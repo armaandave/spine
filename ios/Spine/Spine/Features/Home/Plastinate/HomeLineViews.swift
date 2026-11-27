@@ -29,12 +29,15 @@ struct HomeTopLines: View {
     let tint: HomeHeaderTintModel
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(LaunchHandoff.self) private var launch: LaunchHandoff?
 
     var body: some View {
         let width = glow.screenWidth
         let layout = HomeHeaderLayout(width: width, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
         let contentWidth = width - 2 * HomeDesign.Metric.pageMargin
         let open = state.open != nil
+        // The strands come in after the launch logo has landed as the mark, not before it (they hang from it).
+        let hidden = launch?.hidesHeaderLogo ?? false
         let progress: CGFloat = open || reduceMotion
             ? 0 : TileGeometry.foldProgress(scroll: glow.scrollOffset, tilesBottom: glow.tilesBottom)
         let wings = Self.wingLines(layout: layout, model: model, contentWidth: contentWidth, progress: progress)
@@ -59,8 +62,9 @@ struct HomeTopLines: View {
                 )
             }
         }
-        .opacity(open ? 0 : 1)
+        .opacity(open || hidden ? 0 : 1)
         .animation(HomeDesign.Motion.glowCrossfade(reduceMotion: reduceMotion), value: open)
+        .animation(hidden ? nil : .easeOut(duration: 0.6), value: hidden)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
