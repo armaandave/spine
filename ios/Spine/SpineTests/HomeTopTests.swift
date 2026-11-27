@@ -330,7 +330,7 @@ final class HomeTopTests: XCTestCase {
         XCTAssertTrue(top.contains("HomeHeaderLayout.openHeight"), "open, the tile starts where it always did")
         // HomeTop's own body does not read the open tile, or opening one would redraw the whole page top.
         let body = try XCTUnwrap(top.range(of: "var body: some View {"))
-        let end = try XCTUnwrap(top.range(of: "private var friendsRow"))
+        let end = try XCTUnwrap(top.range(of: "enum Phase: Equatable"))
         XCTAssertFalse(String(top[body.upperBound ..< end.lowerBound]).contains("tilesState.open"))
     }
 

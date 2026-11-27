@@ -311,19 +311,14 @@ final class TileGeometryTests: XCTestCase {
         }
     }
 
-    func testTheFrontPosterIsAlwaysOnTopOfTheFan() {
-        for rest in 0 ..< 10 {
-            let front = TileGeometry.fanPose(tile: 0, index: rest, rest: rest, count: 10, contentWidth: width)
-            XCTAssertEqual(front.scale, HomeDesign.Metric.stripPosterWidth(contentWidth: width) / 120, accuracy: accuracy)
-            XCTAssertEqual(front.brightness, 1)
-            for index in 0 ..< 10 where index != rest {
-                let other = TileGeometry.fanPose(tile: 0, index: index, rest: rest, count: 10, contentWidth: width)
-                XCTAssertGreaterThan(front.z, other.z, "poster \(index) at rest \(rest)")
-            }
+    func testTheMiddlePosterOfAGroupIsOnTopSoTheOuterOnesFoldInBehindIt() {
+        for tile in 0 ... 1 {
+            let z = (0 ... 2).map { TileGeometry.fanPose(tile: tile, index: $0, contentWidth: width).z }
+            XCTAssertEqual(z[1], z.max())
+            XCTAssertGreaterThan(z[1], z[0])
+            XCTAssertGreaterThan(z[1], z[2])
         }
     }
-
-    // MARK: Fold
 
     func testTheFoldFollowsTheScrollOneToOne() {
         XCTAssertEqual(TileGeometry.foldProgress(scroll: 0, tilesBottom: 320), 0)
