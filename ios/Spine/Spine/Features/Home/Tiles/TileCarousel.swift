@@ -204,6 +204,10 @@ private struct TilePosterCell: View {
             contentWidth: contentWidth
         )
         let media = poster.media
+        // Square art (an album) is centered in the 120 x 180 frame; in the closed row it sits top-aligned with the 2:3
+        // posters beside it, so the line lands on its top edge. Open, the carousel keeps its own framing.
+        let art = TilePosterArt.size(for: media)
+        let squareLift = isOpen ? 0 : -(TileGeometry.posterSize.height - art.height) / 2 * pose.scale
         let hold: UserMediaState?? = isFocused ? holdState() : nil
         Button(action: onTap) {
             MediaArtwork(
@@ -227,7 +231,7 @@ private struct TilePosterCell: View {
         .modifier(PosterPoseEffect(
             scale: pose.scale,
             offsetX: pose.offsetX,
-            offsetY: pose.offsetY,
+            offsetY: pose.offsetY + squareLift,
             degrees: pose.degrees,
             onScreenRadius: pose.radius,
             artSize: TilePosterArt.size(for: media)
