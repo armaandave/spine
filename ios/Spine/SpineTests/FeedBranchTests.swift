@@ -85,22 +85,73 @@ final class FeedBranchTests: XCTestCase {
 
     func testTheWingLinesLeaveTheirWingAndLandStraightDownOnTheirPosters() {
         let layout = HomeHeaderLayout(width: 430, topInset: 0)
+        func landings(_ xs: [CGFloat]) -> [CGPoint] { xs.map { CGPoint(x: $0, y: layout.rowTop) } }
         let lines = HomeLineGeometry.wingLines(
-            from: layout.leftWing, toCentersX: [44, 110, 176, 999], landingY: layout.rowTop, left: true
+            from: layout.leftWing, toLandings: landings([44, 110, 176, 999]), left: true
         )
         XCTAssertEqual(lines.count, 3, "only the first three")
         for (line, x) in zip(lines, [44.0, 110, 176]) {
-            XCTAssertEqual(line.start, layout.leftWing)
+            // It starts a few points inside the mark, behind the prong, on the way the strand leaves it.
+            XCTAssertEqual(hypot(line.start.x - layout.leftWing.x, line.start.y - layout.leftWing.y), HomeLineGeometry.insideMark, accuracy: 0.001)
             XCTAssertEqual(line.end, CGPoint(x: x, y: layout.rowTop))
             XCTAssertEqual(line.control2.x, line.end.x, "arrives vertically")
             XCTAssertLessThan(line.control2.y, line.end.y)
             XCTAssertLessThan(line.control1.x, line.start.x, "the left wing's lines fan out to the left")
         }
         let right = HomeLineGeometry.wingLines(
-            from: layout.rightWing, toCentersX: [256, 322], landingY: layout.rowTop, left: false
+            from: layout.rightWing, toLandings: landings([256, 322]), left: false
         )
         XCTAssertEqual(right.count, 2, "fewer titles, fewer lines")
         XCTAssertGreaterThan(right[0].control1.x, right[0].start.x)
+    }
+
+    func testAPulledStrandIsTautAtFullPullAndBowedAtRest() {
+        let from = CGPoint(x: 189, y: 301)
+        let to = CGPoint(x: 100, y: 454)
+        let slack = HomeLineGeometry.wingLine(from: from, angle: 2.35, to: to, index: 0, taut: 0)
+        let taut = HomeLineGeometry.wingLine(from: from, angle: 2.35, to: to, index: 0, taut: 1)
+        func bow(_ line: HomeLine) -> CGFloat {
+            // How far the controls sit from the chord (the line from start to end).
+            func away(_ p: CGPoint) -> CGFloat {
+                let dx = line.end.x - line.start.x, dy = line.end.y - line.start.y
+                return abs((p.x - line.start.x) * dy - (p.y - line.start.y) * dx) / hypot(dx, dy)
+            }
+            return away(line.control1) + away(line.control2)
+        }
+        XCTAssertGreaterThan(bow(slack), 20)
+        XCTAssertEqual(bow(taut), 0, accuracy: 0.001)
+        XCTAssertEqual(taut.end, slack.end, "tied to the same poster")
+        let half = HomeLineGeometry.wingLine(from: from, angle: 2.35, to: to, index: 0, taut: 0.5)
+        XCTAssertEqual(bow(half), bow(slack) / 2, accuracy: 1.5)
+    }
+
+    func testThePullPosesReelTheOuterPostersInBehindTheMiddleAndLiftTheGroup() {
+        let width: CGFloat = 398
+        func pose(_ slot: Int, _ side: CGFloat, count: Int = 3, _ p: CGFloat) -> TileGeometry.PullPose {
+            TileGeometry.pullPose(slot: slot, side: side, count: count, progress: p, contentWidth: width)
+        }
+        // At rest nothing has moved.
+        for slot in 0 ... 2 {
+            XCTAssertEqual(pose(slot, -1, 0), TileGeometry.PullPose(dx: 0, dy: 0, scale: 1, dim: 0))
+        }
+        // Fully pulled: the whole group is 10 pt up, the middle poster is as it was, and the two outer ones sit behind it.
+        let middle = HomeDesign.Metric.fan(index: 1, side: -1, contentWidth: width)
+        for slot in [0, 2] {
+            let outer = HomeDesign.Metric.fan(index: slot, side: -1, contentWidth: width)
+            let full = pose(slot, -1, 1)
+            XCTAssertEqual(outer.x + full.dx, middle.x, accuracy: 0.0001)
+            XCTAssertEqual(full.dy, -10)
+            XCTAssertEqual(full.scale, TileGeometry.foldScale, accuracy: 0.0001)
+            XCTAssertEqual(full.dim, Double(TileGeometry.foldDim), accuracy: 0.0001)
+        }
+        XCTAssertEqual(pose(1, -1, 1), TileGeometry.PullPose(dx: 0, dy: -10, scale: 1, dim: 0))
+        // Halfway is halfway, on both sides, and a poster in a group of one only lifts.
+        XCTAssertEqual(pose(0, 1, 0.5).dy, -5)
+        XCTAssertEqual(pose(0, 1, 0.5).scale, 1 - (1 - TileGeometry.foldScale) / 2, accuracy: 0.0001)
+        XCTAssertEqual(pose(0, -1, count: 1, 1), TileGeometry.PullPose(dx: 0, dy: -10, scale: 1, dim: 0))
+        // Out of range progress is held.
+        XCTAssertEqual(pose(0, -1, 7), pose(0, -1, 1))
+        XCTAssertEqual(pose(0, -1, -3), pose(0, -1, 0))
     }
 
     func testTheCordBendsOnceFromBetweenThePostersToTheLeftEdge() {
@@ -110,13 +161,14 @@ final class FeedBranchTests: XCTestCase {
                 lane: lane, tail: layout.tail, centerX: layout.centerX, bendStart: 612, bendEnd: 716, endY: 1500
             )
             let box = path.boundingRect
-            XCTAssertEqual(box.minX, HomeLineGeometry.laneX(lane), accuracy: 0.01)
-            XCTAssertEqual(box.maxX, layout.centerX + max(HomeLineGeometry.lanes[lane], 0), accuracy: 0.01)
+            XCTAssertEqual(box.minX, min(HomeLineGeometry.laneX(lane), layout.tail.x), accuracy: 0.01)
+            XCTAssertEqual(
+                box.maxX, max(layout.tail.x, layout.centerX + HomeLineGeometry.lanes[lane]), accuracy: 0.01
+            )
             XCTAssertEqual(box.maxY, 1500, accuracy: 0.01)
             XCTAssertEqual(path.currentPoint?.x ?? 0, HomeLineGeometry.laneX(lane), accuracy: 0.01)
         }
         // With no Up next the bend is shorter and still never doubles back.
-        XCTAssertEqual(HomeSectionSpec.bendEnd(rowBottom: 594, hasUpNext: true), 716)
-        XCTAssertEqual(HomeSectionSpec.bendEnd(rowBottom: 594, hasUpNext: false), 642)
+        XCTAssertEqual(HomeSectionSpec.bendEnd(rowBottom: 594), 694, "24 above the next section, 124 under the row")
     }
 }

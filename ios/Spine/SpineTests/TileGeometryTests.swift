@@ -125,14 +125,14 @@ final class TileGeometryTests: XCTestCase {
         XCTAssertEqual(front.scale, poster / 120, accuracy: accuracy)
         XCTAssertEqual(front.offsetX, poster / 2 - 179, accuracy: accuracy)
         XCTAssertEqual(front.offsetY, 2 + poster * 0.75 - 160, accuracy: accuracy)
-        XCTAssertEqual([front.degrees, front.brightness, front.opacity, front.z], [0, 1, 1, 5])
+        XCTAssertEqual([front.degrees, front.brightness, front.opacity, front.z], [0, 1, 1, 4])
         XCTAssertEqual(front.radius, 4)
 
         let second = TileGeometry.fanPose(tile: 0, index: 1, contentWidth: width)
         XCTAssertEqual(second.offsetX - front.offsetX, (poster + 10) - 134, accuracy: accuracy, "a poster and a gap to the right")
-        XCTAssertEqual([second.brightness, second.opacity, second.z], [1, 1, 4])
+        XCTAssertEqual([second.brightness, second.opacity, second.z], [1, 1, 5], "the middle poster is on top")
         let third = TileGeometry.fanPose(tile: 0, index: 2, contentWidth: width)
-        XCTAssertEqual([third.brightness, third.z], [1, 3])
+        XCTAssertEqual([third.brightness, third.z], [1, 4])
 
         // Trending's first poster is leftmost of the group at the right margin.
         let right = TileGeometry.fanPose(tile: 1, index: 0, contentWidth: width)

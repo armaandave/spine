@@ -311,12 +311,12 @@ final class HomeTopTests: XCTestCase {
 
     // MARK: The page top, as the source says it
 
-    func testTheFacesAre26PointsWithAOnePointRingAndFivePointsBetween() {
+    func testTheFacesAre22PointsWithAOnePointRingAndFivePointsBetween() {
         typealias S = HomeFriendsSpec
-        XCTAssertEqual(S.faceSide, 26)
+        XCTAssertEqual(S.faceSide, 22)
         XCTAssertEqual(S.gap, 5)
         XCTAssertEqual(S.ring, 1)
-        // Shorter than the Friends heading's 44 pt line, so the faces sit on its center line.
+        // Shorter than the Friends heading's 26 pt line, so the faces sit on its center line.
         XCTAssertLessThan(S.faceSide, HomePlastinate.Text.friendsLine)
     }
 
@@ -336,32 +336,38 @@ final class HomeTopTests: XCTestCase {
 
     // MARK: The picture, header and closed row, where the design puts them
 
-    func testTheHeaderSitsWhereTheDesignPutsItOnA430PointPhone() {
-        // The design's own numbers, with the status bar taken out of the page's y.
+    func testTheHeaderIsCenteredOnThePageAndHangsItsLinesFromTheMark() {
         let layout = HomeHeaderLayout(width: 430, topInset: 0)
         XCTAssertEqual(layout.wordTop, 231, accuracy: 0.001)
         XCTAssertEqual(layout.baseline, 299.8, accuracy: 0.001)
         XCTAssertEqual(layout.unit, 43.2 / 528, accuracy: 0.00001)
-        XCTAssertEqual(layout.markRect.midX, 215, accuracy: 0.001)
-        XCTAssertEqual(layout.leftWing.x, 189, accuracy: 0.1)
-        XCTAssertEqual(layout.leftWing.y, 301, accuracy: 0.1)
-        XCTAssertEqual(layout.rightWing.x, 241, accuracy: 0.1)
-        XCTAssertEqual(layout.tail.x, 215, accuracy: 0.001)
-        XCTAssertEqual(layout.tail.y, 319.3, accuracy: 0.1)
         XCTAssertEqual(layout.dateTop, 211, accuracy: 0.001)
         XCTAssertEqual(layout.avatarTop, 165, accuracy: 0.001)
         XCTAssertEqual(layout.rowTop, 454, accuracy: 0.001)
+        // The word's ink, from the "H"'s left edge to the "e"'s right edge, is centered on the page.
+        let inkLeft = layout.hLeft + HomeHeaderLayout.hInk.minX
+        let inkRight = layout.meLeft + HomeHeaderLayout.meInk.maxX
+        XCTAssertEqual((inkLeft + inkRight) / 2, 215, accuracy: 0.01)
+        // So the mark sits left of the middle, by how much the word needs, and the avatar and date are on the middle.
+        XCTAssertLessThan(layout.markRect.midX, 215)
+        XCTAssertEqual(layout.avatarLeft + HomeHeaderLayout.avatarSize / 2, 215, accuracy: 0.001)
         // "H" ends a point before the mark and "me" starts a point after it.
-        XCTAssertEqual(layout.hLeft + layout.hWidth, layout.markRect.minX - 1, accuracy: 0.001)
+        XCTAssertEqual(layout.hLeft + HomeHeaderLayout.hBoxWidth, layout.markRect.minX - 1, accuracy: 0.001)
         XCTAssertEqual(layout.meLeft, layout.markRect.maxX + 1, accuracy: 0.001)
-        // The date and the avatar are left-aligned with the word's "H".
-        XCTAssertEqual(layout.textLeft, layout.hLeft)
+        // Everything that hangs off the mark moves with it.
+        XCTAssertEqual(layout.leftWing.x, layout.markRect.midX - 318 * layout.unit, accuracy: 0.001)
+        XCTAssertEqual(layout.rightWing.x, layout.markRect.midX + 318 * layout.unit, accuracy: 0.001)
+        XCTAssertEqual(layout.tail.x, layout.markRect.midX, accuracy: 0.001)
+        XCTAssertEqual(layout.leftWing.y, 301, accuracy: 0.1)
+        XCTAssertEqual(layout.tail.y, 319.3, accuracy: 0.1)
     }
 
-    func testTheMarkStaysCenteredAndTheWordMovesWithTheStatusBarAtEveryWidth() {
+    func testTheWordStaysCenteredAndTheHeaderMovesWithTheStatusBarAtEveryWidth() {
         for width in [375.0, 393, 402, 430, 440] {
             let layout = HomeHeaderLayout(width: width, topInset: 59)
-            XCTAssertEqual(layout.markRect.midX, width / 2, accuracy: 0.001, "\(width)")
+            let inkLeft = layout.hLeft + HomeHeaderLayout.hInk.minX
+            let inkRight = layout.meLeft + HomeHeaderLayout.meInk.maxX
+            XCTAssertEqual((inkLeft + inkRight) / 2, width / 2, accuracy: 0.01, "\(width)")
             XCTAssertEqual(layout.wordTop + 59, 231 * width / 430, accuracy: 0.001, "\(width)")
             XCTAssertGreaterThan(layout.avatarTop, 0, "\(width)")
             XCTAssertEqual(layout.restHeight, layout.rowTop)

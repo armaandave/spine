@@ -88,7 +88,7 @@ final class HomeDesignTests: XCTestCase {
             XCTAssertEqual(left.x, CGFloat(index) * (poster + 10), accuracy: 0.0001, "index \(index)")
             XCTAssertEqual([left.y, left.width], [2, poster])
             XCTAssertEqual(left.height, poster * 1.5, accuracy: 0.0001)
-            XCTAssertEqual([left.degrees, left.brightness, left.opacity, left.z], [0, 1, 1, Double(5 - index)])
+            XCTAssertEqual([left.degrees, left.brightness, left.opacity, left.z], [0, 1, 1, index == 1 ? 5 : 4])
         }
         // Trending is a group that ends at the right margin, rank 1 leftmost.
         XCTAssertEqual(fan(2, 1).x + poster, width, accuracy: 0.0001)

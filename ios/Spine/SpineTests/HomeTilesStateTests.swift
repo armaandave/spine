@@ -466,11 +466,13 @@ final class HomeTilesStateTests: XCTestCase {
         // Scrolling re-evaluates the glow's offset line and the open fold (an open tile's other posters), and nothing
         // else in the tiles.
         let carousel = try tileSource("TileCarousel.swift")
-        XCTAssertEqual(carousel.components(separatedBy: "scrollOffset").count - 1, 1)
-        XCTAssertFalse(carousel.contains("struct PosterFold"), "the closed row has no fold: the lines hold its posters in place")
+        XCTAssertEqual(carousel.components(separatedBy: "scrollOffset").count - 1, 2)
+        let pull = try XCTUnwrap(carousel.range(of: "struct PosterPull"))
         let openFold = try XCTUnwrap(carousel.range(of: "struct PosterOpenFold"))
         let next = try XCTUnwrap(carousel.range(of: "private struct PosterButtonStyle"))
-        XCTAssertTrue(openFold.upperBound < next.lowerBound)
+        XCTAssertTrue(pull.upperBound < openFold.lowerBound && openFold.upperBound < next.lowerBound)
+        let closedBody = carousel[pull.upperBound ..< openFold.lowerBound]
+        XCTAssertEqual(closedBody.components(separatedBy: "glow.scrollOffset").count - 1, 1)
         let openBody = carousel[openFold.upperBound ..< next.lowerBound]
         XCTAssertEqual(openBody.components(separatedBy: "glow.scrollOffset").count - 1, 1)
         for name in ["HomeTilesSection.swift", "TileGeometry.swift", "TileDetailPanel.swift"] {
@@ -479,7 +481,7 @@ final class HomeTilesStateTests: XCTestCase {
         // The folds are transforms, one brightness and (the open fold's far posters) an opacity: no new view, no
         // layout. The open fold reads where its poster sits in the render pass (`visualEffect`'s proxy), which lays
         // nothing out.
-        let body = String(carousel[openFold.upperBound ..< next.lowerBound])
+        let body = String(carousel[pull.upperBound ..< next.lowerBound])
         for forbidden in ["GeometryReader", "overlay", "background", "ZStack", "frame(", "Color."] {
             XCTAssertFalse(body.contains(forbidden), forbidden)
         }
