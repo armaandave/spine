@@ -12,6 +12,8 @@ import SwiftUI
 struct FeedPostRow: View, Equatable {
     let model: FeedCardModel
     let layout: FeedPostLayout
+    /// The row's whole height, the spacing under it included: the cord's lanes run through all of it.
+    let rowHeight: CGFloat
     /// Takes the item's id, so the tap resolves the current row at tap time and never opens stale data.
     let onOpen: (Int) -> Void
 
@@ -30,15 +32,16 @@ struct FeedPostRow: View, Equatable {
 
     private let ink = ArtInk.dark
 
-    init(model: FeedCardModel, layout: FeedPostLayout, onOpen: @escaping (Int) -> Void) {
+    init(model: FeedCardModel, layout: FeedPostLayout, rowHeight: CGFloat, onOpen: @escaping (Int) -> Void) {
         self.model = model
         self.layout = layout
+        self.rowHeight = rowHeight
         self.onOpen = onOpen
         _counted = State(initialValue: Self.knownColors(for: model))
     }
 
     static func == (lhs: FeedPostRow, rhs: FeedPostRow) -> Bool {
-        lhs.model == rhs.model && lhs.layout == rhs.layout
+        lhs.model == rhs.model && lhs.layout == rhs.layout && lhs.rowHeight == rhs.rowHeight
     }
 
     var body: some View {
@@ -58,7 +61,7 @@ struct FeedPostRow: View, Equatable {
                 .padding(.trailing, HomeSectionSpec.rightInset)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: layout.height, alignment: .top)
+        .frame(height: rowHeight, alignment: .top)
         .dynamicTypeSize(...HomeDesign.Text.maxCategory)
         .onAppear { PerfCounters.bump(.feedCardAppear) }
         // Counts the poster's colors for the bar once, off the main thread, at low priority, and only for a row that

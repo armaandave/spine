@@ -21,7 +21,7 @@ struct HomeFeedRows: View {
                 FeedDayWord(label: label)
                     .frame(height: row.height, alignment: .top)
             case let .post(card, layout, cardIndex, _):
-                FeedPostRow(model: card, layout: layout, onOpen: onOpen)
+                FeedPostRow(model: card, layout: layout, rowHeight: row.height, onOpen: onOpen)
                     .equatable()
                     .frame(height: row.height, alignment: .top)
                     .prefetchingFeedCards(at: cardIndex, in: entries)
