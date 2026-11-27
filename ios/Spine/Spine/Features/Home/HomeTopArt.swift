@@ -254,11 +254,15 @@ struct HomeTopArtView: View {
         let backdrop = art.art?.backdrop
         let inset = glow.contentTopInset ?? GlowSpec.estimatedTopInset
         let width = glow.screenWidth
-        // The page's own height (the content), plus the status bar's, which the placement lifts the picture under.
+        // The page's own height (the content), plus the status bar's, which the placement lifts the picture under. The
+        // melt's copies run past the end and are not clipped: the scroll view can end below the content (the tab bar's
+        // safe area), and the picture's colors must reach the bottom of the screen there with no black under them.
         Color.clear
             .frame(maxHeight: .infinity)
             .padding(.bottom, -inset)
-            .onGeometryChange(for: Int.self) { HomeBackdropArt.meltCopies(pageHeight: $0.size.height) } action: { count in
+            // Two copies more than the height needs: a lazy stack's height is an estimate until its rows are built, and the
+            // end of the page must never show the black under the last copy.
+            .onGeometryChange(for: Int.self) { HomeBackdropArt.meltCopies(pageHeight: $0.size.height + 2 * HomeBackdropArt.meltStep) } action: { count in
                 if copies != count { copies = count }
             }
             .overlay(alignment: .top) {
@@ -268,7 +272,6 @@ struct HomeTopArtView: View {
                         .animation(fade, value: open)
                 }
             }
-            .clipped()
             .modifier(GlowPlacement(topInset: inset, topOffset: 0))
             .allowsHitTesting(false)
             .accessibilityHidden(true)
