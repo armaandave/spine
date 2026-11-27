@@ -479,7 +479,7 @@ final class HomeTilesStateTests: XCTestCase {
         // The folds are transforms, one brightness and (the open fold's far posters) an opacity: no new view, no
         // layout. The open fold reads where its poster sits in the render pass (`visualEffect`'s proxy), which lays
         // nothing out.
-        let body = String(carousel[fold.upperBound ..< next.lowerBound])
+        let body = String(carousel[openFold.upperBound ..< next.lowerBound])
         for forbidden in ["GeometryReader", "overlay", "background", "ZStack", "frame(", "Color."] {
             XCTAssertFalse(body.contains(forbidden), forbidden)
         }
