@@ -776,6 +776,9 @@ struct HomeView: View {
                     // Room for the spinner while reloading, drawn only: the glow below is laid out against the
                     // unshifted page, so it stays where it is.
                     .modifier(HomeRefreshShift(model: refresh))
+                    // The room under the last row (for the tab bar) is inside the background, so the picture's colors
+                    // run to the very end of the page and no black band shows under the feed.
+                    .padding(.bottom, 92)
                     // The glow is part of the scrolling content, so the scroll view moves it with the page natively and
                     // it never trails by a frame. It reaches up under the status bar by its own offset.
                     // Today's picture is drawn over the glow, which is out of sight behind it until a tile opens.
@@ -785,7 +788,6 @@ struct HomeView: View {
                             HomeTopArtView(art: viewModel.topArt, glow: glow)
                         }
                     }
-                    .padding(.bottom, 92)
                 }
                 // Pull to refresh without the system control: it changes the scroll view's inset while it spins, and
                 // the glow and its height were read from that inset (`HomeRefreshModel`).
