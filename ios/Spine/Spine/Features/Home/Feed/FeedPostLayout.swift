@@ -5,11 +5,11 @@ import UIKit
 /// The numbers of the feed's day words and posts, from the design (written at a 430 pt phone; only the width of a post's
 /// text column changes with the phone).
 nonisolated enum HomeFeedSpec {
-    /// From the Friends heading to the first day word.
-    static let friendsToFirstDay: CGFloat = 38
-    /// A day word is 32 pt type on a 36 pt line, with the first post 18 pt under it.
-    static let dayWordLine: CGFloat = HomePlastinate.Text.dayWordLine
-    static let dayWordToPost: CGFloat = 18
+    /// From the Friends heading to the first day's label.
+    static let friendsToFirstDay: CGFloat = 22
+    /// A day's label is small caps on a 14 pt line, with the first post 12 pt under it.
+    static let dayWordLine: CGFloat = HomePlastinate.Text.dayLabelLine
+    static let dayWordToPost: CGFloat = 12
     static let dayRowHeight: CGFloat = dayWordLine + dayWordToPost
     /// Between posts, and what the last post of a day adds before the next day word.
     static let postGap: CGFloat = 28

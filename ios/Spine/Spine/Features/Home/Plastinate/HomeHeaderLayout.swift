@@ -9,8 +9,6 @@ import Foundation
 nonisolated struct HomeHeaderLayout: Equatable {
     let width: CGFloat
     let topInset: CGFloat
-    /// The "H" before the mark: its box's width, set in the display font.
-    let hWidth: CGFloat
 
     // MARK: Fixed numbers
 
@@ -36,11 +34,16 @@ nonisolated struct HomeHeaderLayout: Equatable {
     /// The header's height while a tile is open: where the open tile has always started.
     static let openHeight: CGFloat = 76.8
 
-    /// The "H" box's width: 80 pt Inter Tight Black, the tracking after it included, as the word sets it.
-    static let hBoxWidth: CGFloat = {
-        let tracking = HomePlastinate.Text.wordTracking
-        return HomePlastinate.Display.width(of: "H", size: HomePlastinate.Text.wordSize, tracking: tracking)
-    }()
+    /// The "H" and the "me" as the word sets them (80 pt Inter Tight Black, tracking -3): each one's box and where its
+    /// ink starts and ends in it.
+    static let hInk = HomePlastinate.Display.ink(
+        of: "H", size: HomePlastinate.Text.wordSize, tracking: HomePlastinate.Text.wordTracking
+    )
+    static let meInk = HomePlastinate.Display.ink(
+        of: "me", size: HomePlastinate.Text.wordSize, tracking: HomePlastinate.Text.wordTracking
+    )
+    /// The "H" box's width, the tracking after it included.
+    static let hBoxWidth: CGFloat = hInk.advance
 
     /// Page points per logo unit: the mark's body (units 72 to 600) is the font's x-height.
     static let unit: CGFloat = xHeightShare * HomePlastinate.Text.wordSize / (logoBaseline - logoBodyTop)
@@ -48,10 +51,12 @@ nonisolated struct HomeHeaderLayout: Equatable {
     static let markWidth: CGFloat = 2 * logoHalfWidth * unit
     static let markHeight: CGFloat = (logoBottom - logoBodyTop) * unit
 
-    init(width: CGFloat, topInset: CGFloat, hWidth: CGFloat = HomeHeaderLayout.hBoxWidth) {
+    /// The word's ink from the "H"'s left edge to the "e"'s right edge, with the mark between them.
+    static let inkSpan: CGFloat = hInk.advance + wordGap + markWidth + wordGap + meInk.maxX - hInk.minX
+
+    init(width: CGFloat, topInset: CGFloat) {
         self.width = width
         self.topInset = topInset
-        self.hWidth = hWidth
     }
 
     // MARK: The word
@@ -65,24 +70,27 @@ nonisolated struct HomeHeaderLayout: Equatable {
 
     var unit: CGFloat { Self.unit }
 
+    /// The page's middle: the word's ink, the profile picture and the date are all centered on it, so the mark sits
+    /// left of it by however much the word needs.
     var centerX: CGFloat { width / 2 }
 
     /// The mark's box (the logo's own 710 x 803 units), its unit 600 on the baseline.
     var markRect: CGRect {
         CGRect(
-            x: centerX - Self.logoHalfWidth * unit,
+            x: hLeft + Self.hBoxWidth + Self.wordGap,
             y: baseline + (Self.logoBodyTop - Self.logoBaseline) * unit,
             width: Self.markWidth,
             height: Self.markHeight
         )
     }
 
-    /// The word's three pieces: "H" ends before the mark's left edge, "me" starts after its right edge.
-    var hLeft: CGFloat { markRect.minX - Self.wordGap - hWidth }
+    /// The word's three pieces: "H" ends before the mark's left edge, "me" starts after its right edge, and the ink
+    /// from the "H"'s left to the "e"'s right is centered on the page.
+    var hLeft: CGFloat { centerX - Self.inkSpan / 2 - Self.hInk.minX }
     var meLeft: CGFloat { markRect.maxX + Self.wordGap }
 
-    /// The date, the avatar and the word's "H" share a left edge.
-    var textLeft: CGFloat { hLeft }
+    /// The profile picture is centered above the date, and the date above the word.
+    var avatarLeft: CGFloat { centerX - Self.avatarSize / 2 }
     var dateTop: CGFloat { wordTop - Self.dateAboveWord }
     var avatarTop: CGFloat { dateTop - Self.avatarAboveDate - Self.avatarSize }
 
@@ -94,7 +102,7 @@ nonisolated struct HomeHeaderLayout: Equatable {
     var tail: CGPoint { prong(x: 0, y: 875, lift: 3) }
 
     private func prong(x: CGFloat, y: CGFloat, lift: CGFloat) -> CGPoint {
-        CGPoint(x: centerX + x * unit, y: baseline + (y - Self.logoBaseline) * unit - lift)
+        CGPoint(x: markRect.midX + x * unit, y: baseline + (y - Self.logoBaseline) * unit - lift)
     }
 
     // MARK: The closed row
@@ -107,13 +115,13 @@ nonisolated struct HomeHeaderLayout: Equatable {
 
 /// Where Up next, Friends and the cord's bend sit under the closed row.
 nonisolated enum HomeSectionSpec {
-    /// From the closed row's bottom to Up next's top.
-    static let rowToUpNext: CGFloat = 146
-    /// Up next's block.
-    static let upNextHeight: CGFloat = 200
-    /// From Up next's bottom (or the closed row's, with no Up next) to the Friends heading.
-    static let toFriends: CGFloat = 72
-    /// The cord arrives at the left edge this far above the next section's heading.
+    /// From the closed row's bottom to whatever comes next: Up next's capsule, or the Friends heading with no Up next.
+    static let rowToNext: CGFloat = 124
+    /// Up next's slim glass capsule.
+    static let upNextHeight: CGFloat = 52
+    /// From the capsule's bottom to the Friends heading.
+    static let upNextToFriends: CGFloat = 36
+    /// The cord arrives at the left edge this far above the next section.
     static let bendAbove: CGFloat = 24
     /// Where the S-bend starts: just under the closed row's headings, from the row's top.
     static let bendStart: CGFloat = 158
@@ -121,9 +129,11 @@ nonisolated enum HomeSectionSpec {
     static let cordX: CGFloat = 28
     static let contentLeft: CGFloat = 54
     static let rightInset: CGFloat = 20
+    /// The capsule's left edge is this far right of the cord.
+    static let capsuleFromCord: CGFloat = 10
 
     /// Where the cord reaches the left edge, in the page's y, for a closed row that ends at `rowBottom`.
-    static func bendEnd(rowBottom: CGFloat, hasUpNext: Bool) -> CGFloat {
-        rowBottom + (hasUpNext ? rowToUpNext : toFriends) - bendAbove
+    static func bendEnd(rowBottom: CGFloat) -> CGFloat {
+        rowBottom + rowToNext - bendAbove
     }
 }

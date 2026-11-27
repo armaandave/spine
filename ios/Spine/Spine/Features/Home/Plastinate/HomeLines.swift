@@ -122,53 +122,61 @@ nonisolated enum HomeLineGeometry {
 
     /// The cord's four lanes' offsets from its middle, in points.
     static let lanes: [CGFloat] = [-2.4, -0.8, 0.8, 2.4]
-    /// How far the lanes take to ease out of the tail into their places.
-    static let laneEase: CGFloat = 34
     /// The soft bend's control reach, above and below its ends.
     static let bendReach: CGFloat = 56
 
-    /// A cubic leaving `from` at `angle` and arriving at `to` heading straight down.
-    static func wingLine(from: CGPoint, angle: Double, to: CGPoint, index: Int) -> HomeLine {
+    /// How far inside the mark a strand starts, so it comes out from under the prong with no visible start.
+    static let insideMark: CGFloat = 2.5
+
+    /// A cubic leaving `from` at `angle` and arriving at `to` heading straight down. It starts `insideMark` inside the
+    /// mark, behind the prong. `taut` (0 to 1) takes the bow out of it: at 1 it is a straight line.
+    static func wingLine(from: CGPoint, angle: Double, to: CGPoint, index: Int, taut: CGFloat = 0) -> HomeLine {
         let length = hypot(to.x - from.x, to.y - from.y) * controlShare
         let look = HomeLineStyle.look(index)
+        let direction = CGPoint(x: CGFloat(cos(angle)), y: CGFloat(sin(angle)))
+        let start = CGPoint(x: from.x - direction.x * insideMark, y: from.y - direction.y * insideMark)
+        let bowed1 = CGPoint(x: from.x + direction.x * length, y: from.y + direction.y * length)
+        let bowed2 = CGPoint(x: to.x, y: to.y - length)
+        let straight1 = CGPoint(x: start.x + (to.x - start.x) / 3, y: start.y + (to.y - start.y) / 3)
+        let straight2 = CGPoint(x: start.x + (to.x - start.x) * 2 / 3, y: start.y + (to.y - start.y) * 2 / 3)
+        func mix(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
+            CGPoint(x: a.x + (b.x - a.x) * taut, y: a.y + (b.y - a.y) * taut)
+        }
         return HomeLine(
-            start: from,
-            control1: CGPoint(x: from.x + CGFloat(cos(angle)) * length, y: from.y + CGFloat(sin(angle)) * length),
-            control2: CGPoint(x: to.x, y: to.y - length),
+            start: start,
+            control1: mix(bowed1, straight1),
+            control2: mix(bowed2, straight2),
             end: to,
             width: look.width,
             opacity: look.opacity
         )
     }
 
-    /// The lines from a wing to the tops of the posters whose centers are at `posterCenters`, on `side` of the row.
-    static func wingLines(from wing: CGPoint, toCentersX posterCenters: [CGFloat], landingY: CGFloat, left: Bool)
-        -> [HomeLine] {
-        posterCenters.prefix(3).enumerated().map { index, x in
-            wingLine(
-                from: wing,
-                angle: (left ? leftAngles : rightAngles)[index],
-                to: CGPoint(x: x, y: landingY),
-                index: index
-            )
+    /// The lines from a wing to the tops of the posters whose landing points are `landings`.
+    static func wingLines(from wing: CGPoint, toLandings landings: [CGPoint], left: Bool, taut: CGFloat = 0) -> [HomeLine] {
+        landings.prefix(3).enumerated().map { index, landing in
+            wingLine(from: wing, angle: (left ? leftAngles : rightAngles)[index], to: landing, index: index, taut: taut)
         }
     }
 
-    /// One lane of the cord as a path: out of the tail's tip into its place, straight down between the two groups of
-    /// posters to `bendStart`, one soft S-bend to the left edge (vertical at both ends), then straight down to `endY`.
+    /// One lane of the cord as a path: out of the tail (from `insideMark` inside it) in one gentle S into the page's middle
+    /// lane, straight down between the two groups of posters to `bendStart`, one soft S-bend to the left edge (vertical at
+    /// both ends), then straight down to `endY`.
     static func cordPath(lane index: Int, tail: CGPoint, centerX: CGFloat, bendStart: CGFloat, bendEnd: CGFloat, endY: CGFloat)
         -> Path {
         let lane = lanes[index]
         let x = centerX + lane
         let edge = HomeSectionSpec.cordX + lane
+        let start = CGPoint(x: tail.x, y: tail.y - insideMark)
+        let settled = tail.y + settleLength
         // A bend shorter than the design's 104 pt gets shorter reach, so it stays one smooth S and never doubles back.
         let reach = min(bendReach, max(bendEnd - bendStart, 0) * 0.54)
         return Path { path in
-            path.move(to: tail)
+            path.move(to: start)
             path.addCurve(
-                to: CGPoint(x: x, y: tail.y + laneEase),
-                control1: CGPoint(x: tail.x, y: tail.y + 18),
-                control2: CGPoint(x: x, y: tail.y + 12)
+                to: CGPoint(x: x, y: settled),
+                control1: CGPoint(x: start.x, y: start.y + (settled - start.y) * 0.5),
+                control2: CGPoint(x: x, y: settled - (settled - start.y) * 0.5)
             )
             path.addLine(to: CGPoint(x: x, y: bendStart))
             path.addCurve(
@@ -179,6 +187,9 @@ nonisolated enum HomeLineGeometry {
             path.addLine(to: CGPoint(x: edge, y: endY))
         }
     }
+
+    /// How far below the tail's tip the cord has settled into the page's middle.
+    static let settleLength: CGFloat = 70
 
     /// The cord's lanes through the feed: straight down the left edge over `height`.
     static func laneX(_ index: Int) -> CGFloat {

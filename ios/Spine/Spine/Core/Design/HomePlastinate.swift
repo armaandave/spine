@@ -35,26 +35,41 @@ nonisolated enum HomePlastinate {
     nonisolated enum Display {
         private static let weightAxis = 0x7767_6874 // 'wght'
 
-        static func uiFont(size: CGFloat) -> UIFont {
+        static func uiFont(size: CGFloat, weight: CGFloat = 900) -> UIFont {
             let descriptor = UIFontDescriptor(fontAttributes: [
                 .name: "InterTight-Regular",
-                UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): [weightAxis: 900],
+                UIFontDescriptor.AttributeName(rawValue: kCTFontVariationAttribute as String): [weightAxis: weight],
             ])
             return UIFont(descriptor: descriptor, size: size)
         }
 
-        static func font(size: CGFloat) -> Font {
-            Font(uiFont(size: size))
+        static func font(size: CGFloat, weight: CGFloat = 900) -> Font {
+            Font(uiFont(size: size, weight: weight))
         }
 
-        /// The advance of `text` set in the display font at `size` with `tracking` after every letter, as the page
-        /// sets it.
-        static func width(of text: String, size: CGFloat, tracking: CGFloat) -> CGFloat {
+        /// How `text` sits in its box when set in the display font at `size` with `tracking` after every letter: the
+        /// box's width (the advance, tracking included), and where the letters' ink starts and ends in it (the ink may
+        /// run a little past the box when the tracking is negative).
+        struct Ink: Equatable {
+            let advance: CGFloat
+            let minX: CGFloat
+            let maxX: CGFloat
+        }
+
+        static func ink(of text: String, size: CGFloat, tracking: CGFloat, weight: CGFloat = 900) -> Ink {
             let attributed = NSAttributedString(
                 string: text,
-                attributes: [.font: uiFont(size: size), .kern: tracking]
+                attributes: [.font: uiFont(size: size, weight: weight), .kern: tracking]
             )
-            return attributed.size().width
+            let line = CTLineCreateWithAttributedString(attributed)
+            let image = CTLineGetImageBounds(line, nil)
+            let advance = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+            return Ink(advance: advance, minX: image.minX, maxX: image.maxX)
+        }
+
+        /// The advance of `text` set in the display font at `size` with `tracking` after every letter.
+        static func width(of text: String, size: CGFloat, tracking: CGFloat) -> CGFloat {
+            ink(of: text, size: size, tracking: tracking).advance
         }
     }
 
@@ -68,14 +83,13 @@ nonisolated enum HomePlastinate {
         static let sectionSize: CGFloat = 27
         static let sectionLine: CGFloat = 30
         static let sectionTracking: CGFloat = -0.8
-        /// "Friends": 42 pt, line 44.
-        static let friendsSize: CGFloat = 42
-        static let friendsLine: CGFloat = 44
-        static let friendsTracking: CGFloat = -2
-        /// A day word: 32 pt, line 36.
-        static let dayWordSize: CGFloat = 32
-        static let dayWordLine: CGFloat = 36
-        static let dayWordTracking: CGFloat = -1.2
+        /// "Friends": Inter Tight 800, 22 pt, line 26.
+        static let friendsSize: CGFloat = 22
+        static let friendsWeight: CGFloat = 800
+        static let friendsLine: CGFloat = 26
+        static let friendsTracking: CGFloat = -0.5
+        /// A day's label: small caps like "5 TITLES" (`caps`), on a 14 pt line.
+        static let dayLabelLine: CGFloat = 14
         /// The small caps under a heading: "5 TITLES", "3 COMING UP".
         static let caps = Font.system(size: 10.5, weight: .semibold)
         static let capsTracking: CGFloat = 10.5 * 0.1

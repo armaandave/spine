@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Home's Up next block, under the closed row: an open block, no tile and no box. "Up next ›" in the display type at the
-/// content's left (the cord runs to its left), the count in small caps at the right margin, and the next three posters
-/// soonest first, each with its date and its episode under it. One tap anywhere on it opens the Up next page. It shows
-/// only once something is coming up.
+/// Home's Up next, under the closed row: one slim glass capsule, 52 pt tall and fully rounded, with no art inside. "Up
+/// next ›" over how many are coming up on the left, and the next posters, soonest first, on the right. Its left edge is a
+/// little right of the cord and its words start where Friends' and the posts' do. The whole capsule opens the Up next
+/// page. It shows only once something is coming up.
 struct HomeUpNextBlock: View {
     let model: HomeUpNextModel
     // A closure the page rebuilds every time it runs: it says nothing new (`StableInput`).
@@ -20,116 +20,105 @@ struct HomeUpNextBlock: View {
                     taps += 1
                     onOpen()
                 } label: {
-                    UpNextBlockFace(items: items)
+                    UpNextCapsuleFace(items: items)
                 }
-                .buttonStyle(UpNextPressStyle())
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .capsule)
                 .accessibilityLabel("Up next")
                 .accessibilityValue(UpNextPresentation.tileValue(items, today: Date()))
                 .accessibilityHint("Shows what's coming up")
                 .accessibilityIdentifier("home.upNext")
-                .padding(.top, HomeSectionSpec.rowToUpNext)
+                .padding(.leading, UpNextCapsuleSpec.left)
+                .padding(.trailing, HomeDesign.Metric.pageMargin)
+                .padding(.top, HomeSectionSpec.rowToNext)
                 .transition(.opacity)
             } else if model.holdsPlace {
-                // Its place while the first read is on its way: its heading and three quiet posters.
-                UpNextBlockFace(items: [])
+                // Its place while the first read is on its way: the capsule with its heading and quiet posters.
+                UpNextCapsuleFace(items: [])
+                    .glassEffect(.regular, in: .capsule)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Loading Up next")
-                    .padding(.top, HomeSectionSpec.rowToUpNext)
+                    .padding(.leading, UpNextCapsuleSpec.left)
+                    .padding(.trailing, HomeDesign.Metric.pageMargin)
+                    .padding(.top, HomeSectionSpec.rowToNext)
                     .transition(.opacity)
             }
         }
         .animation(SpineMotion.animation(reduceMotion: reduceMotion), value: items.isEmpty)
         .sensoryFeedback(.impact(weight: .light), trigger: taps)
+        // Dark glass whatever the phone is set to.
+        .environment(\.colorScheme, .dark)
     }
 }
 
-/// The numbers of the block, from the design.
-private enum UpNextBlockSpec {
+/// The numbers of the capsule, from the Home board's F1.
+private enum UpNextCapsuleSpec {
     static let height = HomeSectionSpec.upNextHeight
+    /// 10 pt right of the cord.
+    static let left = HomeSectionSpec.cordX + HomeSectionSpec.capsuleFromCord
+    /// The words start where Friends' do.
+    static let textInset = HomeSectionSpec.contentLeft - left
+    static let posterRightInset: CGFloat = 12
     static let maxPosters = 3
-    static let poster = CGSize(width: 64, height: 96)
-    static let posterStep: CGFloat = 96
-    static let posterTop: CGFloat = 56
-    static let dateTop: CGFloat = 160
-    static let codeTop: CGFloat = 176
-    static let countTop: CGFloat = 14
-    static let radius: CGFloat = 4
+    static let poster = CGSize(width: 28, height: 42)
+    static let posterGap: CGFloat = 6
+    static let radius: CGFloat = 5
 }
 
-private struct UpNextBlockFace: View {
+private struct UpNextCapsuleFace: View {
     let items: [UpNextItem]
 
     var body: some View {
-        let shown = Array(items.prefix(UpNextBlockSpec.maxPosters))
-        ZStack(alignment: .topLeading) {
-            HStack(spacing: 5) {
-                Text("Up next")
-                    .font(HomePlastinate.Display.font(size: HomePlastinate.Text.sectionSize))
-                    .tracking(HomePlastinate.Text.sectionTracking)
-                    .lineLimit(1)
-                    .fixedSize()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .heavy))
-                    .padding(.top, 3)
+        let shown = Array(items.prefix(UpNextCapsuleSpec.maxPosters))
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text("Up next")
+                        .font(.system(size: 16, weight: .heavy))
+                        .tracking(-0.3)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .heavy))
+                }
+                .foregroundStyle(.white)
+                Text(UpNextPresentation.countLine(items.count))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.72))
+                    .opacity(items.isEmpty ? 0 : 1)
             }
-            .foregroundStyle(HomePlastinate.Ink.bone)
-            .frame(height: HomePlastinate.Text.sectionLine)
-            .padding(.leading, HomeSectionSpec.contentLeft)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text(UpNextPresentation.countLine(items.count).uppercased())
-                .font(HomePlastinate.Text.caps)
-                .tracking(HomePlastinate.Text.capsTracking)
-                .foregroundStyle(HomePlastinate.Ink.ink2)
-                .opacity(items.isEmpty ? 0 : 1)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.trailing, HomeDesign.Metric.pageMargin)
-                .padding(.top, UpNextBlockSpec.countTop)
-
-            ForEach(0 ..< UpNextBlockSpec.maxPosters, id: \.self) { index in
-                let x = HomeSectionSpec.contentLeft + CGFloat(index) * UpNextBlockSpec.posterStep
-                if index < shown.count {
-                    let item = shown[index]
-                    UpNextBlockPoster(item: item)
-                        .offset(x: x, y: UpNextBlockSpec.posterTop)
-                    Text(UpNextPresentation.shortDate(item.airing.airDate))
-                        .font(.system(size: 12, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(HomePlastinate.Ink.bone)
-                        .lineLimit(1)
-                        .frame(width: UpNextBlockSpec.poster.width, height: 16)
-                        .offset(x: x, y: UpNextBlockSpec.dateTop)
-                    Text(UpNextPresentation.episodeCode(for: item).uppercased())
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .tracking(10.5 * 0.08)
-                        .monospacedDigit()
-                        .foregroundStyle(HomePlastinate.Ink.ink2)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .frame(width: UpNextBlockSpec.poster.width, height: 14)
-                        .offset(x: x, y: UpNextBlockSpec.codeTop)
-                } else if items.isEmpty {
-                    RoundedRectangle(cornerRadius: UpNextBlockSpec.radius, style: .continuous)
-                        .fill(Color.white.opacity(0.06))
-                        .frame(width: UpNextBlockSpec.poster.width, height: UpNextBlockSpec.poster.height)
-                        .offset(x: x, y: UpNextBlockSpec.posterTop)
+            HStack(spacing: UpNextCapsuleSpec.posterGap) {
+                if items.isEmpty {
+                    ForEach(0 ..< UpNextCapsuleSpec.maxPosters, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: UpNextCapsuleSpec.radius, style: .continuous)
+                            .fill(Color.white.opacity(0.08))
+                            .frame(width: UpNextCapsuleSpec.poster.width, height: UpNextCapsuleSpec.poster.height)
+                    }
+                } else {
+                    ForEach(shown) { item in
+                        UpNextCapsulePoster(item: item)
+                    }
                 }
             }
+            .fixedSize()
         }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: UpNextBlockSpec.height, alignment: .top)
-        .contentShape(Rectangle())
+        .padding(.leading, UpNextCapsuleSpec.textInset)
+        .padding(.trailing, UpNextCapsuleSpec.posterRightInset)
+        .frame(maxWidth: .infinity)
+        .frame(height: UpNextCapsuleSpec.height)
+        .contentShape(Capsule())
         .dynamicTypeSize(...HomeDesign.Text.maxCategory)
     }
 }
 
-/// One poster of the block: whole, a half-point ring and a soft shadow, as the closed row's.
-private struct UpNextBlockPoster: View {
+/// One small poster of the capsule, whole, with a half-point white ring.
+private struct UpNextCapsulePoster: View {
     let item: UpNextItem
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: UpNextBlockSpec.radius, style: .continuous)
-        let size = UpNextBlockSpec.poster
+        let shape = RoundedRectangle(cornerRadius: UpNextCapsuleSpec.radius, style: .continuous)
+        let size = UpNextCapsuleSpec.poster
         SpineAsyncImage(
             url: URL(string: item.media.displayPosterURL ?? ""),
             thumbnailSize: size
@@ -144,19 +133,8 @@ private struct UpNextBlockPoster: View {
         }
         .frame(width: size.width, height: size.height)
         .clipShape(shape)
-        .overlay { shape.strokeBorder(HomePlastinate.Ink.ring, lineWidth: 0.5) }
-        .shadow(color: .black.opacity(0.4), radius: 7, y: 6)
+        .overlay { shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5) }
+        .shadow(color: .black.opacity(0.35), radius: 5, y: 4)
         .accessibilityHidden(true)
-    }
-}
-
-/// Dims a little while pressed; the push is the rest of the feedback.
-private struct UpNextPressStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed && !reduceMotion ? 0.7 : 1)
-            .animation(.easeOut(duration: 0.18), value: configuration.isPressed)
     }
 }

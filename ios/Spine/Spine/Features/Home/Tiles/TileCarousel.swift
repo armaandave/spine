@@ -125,6 +125,43 @@ struct PosterPoseEffect: ViewModifier, Animatable {
     }
 }
 
+/// Reels a closed tile's outer posters in behind the middle one as the page scrolls, and lifts the group: the strands
+/// that hold them pull. Each shrinks toward its top center (where its strand is tied), slides in and darkens by the
+/// numbers of `TileGeometry.pullPose`, one to one with how far the row has scrolled toward the top of the screen
+/// (`TileGeometry.foldProgress`), and unfolds as you scroll back. The strands are drawn from the same function
+/// (`HomeTopLines`). Only transforms and one brightness: nothing is laid out again.
+///
+/// Its `gain` is 1 on a closed tile and 0 on an open one (and under Reduce Motion), and animates with the pose, so a
+/// tile that closes onto a scrolled page folds in as it lands. At 0 it reads no scroll.
+struct PosterPull: ViewModifier, Animatable {
+    var gain: CGFloat
+    let glow: HomeGlowModel
+    let tile: Int
+    let slot: Int
+    let count: Int
+    let contentWidth: CGFloat
+    /// Where the poster's top center sits in its 120 x 180 frame, as a fraction of it.
+    let anchor: UnitPoint
+
+    var animatableData: CGFloat {
+        get { gain }
+        set { gain = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let progress = gain == 0
+            ? 0
+            : gain * TileGeometry.foldProgress(scroll: glow.scrollOffset, tilesBottom: glow.tilesBottom)
+        let pose = TileGeometry.pullPose(
+            slot: slot, side: TileGeometry.side(tile: tile), count: count, progress: progress, contentWidth: contentWidth
+        )
+        content
+            .brightness(-pose.dim)
+            .scaleEffect(pose.scale, anchor: anchor)
+            .offset(x: pose.dx, y: pose.dy)
+    }
+}
+
 /// Folds an open tile's other posters in behind the focused one as the page scrolls, the closed fold for the carousel:
 /// each slides along the row toward the focused poster's center, shrinks and darkens by the same numbers, and unfolds
 /// as you scroll back. How far a poster sits from the center is read in the render pass (`visualEffect`), so a swipe
@@ -208,6 +245,15 @@ private struct TilePosterCell: View {
         // posters beside it, so the line lands on its top edge. Open, the carousel keeps its own framing.
         let art = TilePosterArt.size(for: media)
         let squareLift = isOpen ? 0 : -(TileGeometry.posterSize.height - art.height) / 2 * pose.scale
+        // The poster's top center in its frame: the strand is tied there, and the pull shrinks the poster toward it.
+        let fanRest = TileGeometry.fanPose(tile: tile.index, index: index, rest: 0, count: count, contentWidth: contentWidth)
+        let fanHeight = HomeDesign.Metric.fan(
+            index: index, side: TileGeometry.side(tile: tile.index), contentWidth: contentWidth
+        ).height
+        let pullAnchor = UnitPoint(
+            x: 0.5 + fanRest.offsetX / TileGeometry.posterSize.width,
+            y: 0.5 + (fanRest.offsetY - fanHeight / 2) / TileGeometry.posterSize.height
+        )
         let hold: UserMediaState?? = isFocused ? holdState() : nil
         Button(action: onTap) {
             MediaArtwork(
@@ -237,6 +283,10 @@ private struct TilePosterCell: View {
             artSize: TilePosterArt.size(for: media)
         ))
         .frame(width: TileGeometry.posterSize.width, height: TileGeometry.posterSize.height)
+        .modifier(PosterPull(
+            gain: isOpen || reduceMotion ? 0 : 1, glow: glow, tile: tile.index, slot: index, count: count,
+            contentWidth: contentWidth, anchor: pullAnchor
+        ))
         .modifier(PosterOpenFold(gain: isOpen ? 1 : 0, glow: glow))
         // The innermost of these two that applies wins, so an open or a close (a flight) beats a change of focus
         // that happens in the same update. Opening zooms out of the fan and closing zooms back into it, on the same curve.

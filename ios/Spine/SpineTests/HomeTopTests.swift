@@ -412,12 +412,6 @@ final class HomeTopTests: XCTestCase {
             XCTAssertEqual(HomeDesign.Metric.stripPosterWidth(contentWidth: content), poster, accuracy: 0.01, "\(screen)")
         }
     }
-
-    func testTheUpNextBlocksWordsAreTheDesignsShortDateAndEpisodeCode() {
-        XCTAssertEqual(UpNextPresentation.shortDate("2026-11-27"), "11/27")
-        XCTAssertEqual(UpNextPresentation.shortDate("2026-12-05"), "12/5")
-        XCTAssertEqual(UpNextPresentation.shortDate("later"), "")
-    }
 }
 
 // MARK: - Test doubles

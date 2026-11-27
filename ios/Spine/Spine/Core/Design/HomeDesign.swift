@@ -92,7 +92,7 @@ nonisolated enum HomeDesign {
                 height: width * stripRatio,
                 degrees: 0,
                 brightness: 1,
-                z: shown ? Double(5 - role) : 1,
+                z: shown ? (role == 1 ? 5 : 4) : 1,
                 opacity: shown ? 1 : 0
             )
         }

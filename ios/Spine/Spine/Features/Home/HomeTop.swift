@@ -48,44 +48,24 @@ struct HomeTop: View {
                     )
                     .padding(.horizontal, HomeDesign.Metric.pageMargin)
                     HomeUpNextBlock(model: viewModel.upNext, onOpen: onOpenUpNext)
-                    friendsRow
+                    HomeFriendsRow(viewModel: viewModel)
                     HomeFeedStatus(viewModel: viewModel, onFindPeople: onFindPeople)
                 }
                 .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        // Over the whole top, full width, and never part of its layout.
-        .overlay {
+        // Behind the whole top (so behind the word and the mark the strands come out of), full width, and never part of
+        // its layout.
+        .background {
             if case .content = phase {
                 HomeTopLines(
                     model: viewModel.tiles, state: viewModel.tilesState, glow: viewModel.glowModel,
-                    upNext: viewModel.upNext
+                    tint: viewModel.headerTint
                 )
             }
         }
         .animation(SpineMotion.animation(reduceMotion: reduceMotion), value: phase)
-    }
-
-    /// "Friends" at the content's left and, on the same line at the right edge, the faces of the people you follow.
-    private var friendsRow: some View {
-        HStack(spacing: 12) {
-            Text("Friends")
-                .font(HomePlastinate.Display.font(size: HomePlastinate.Text.friendsSize))
-                .tracking(HomePlastinate.Text.friendsTracking)
-                .foregroundStyle(HomePlastinate.Ink.bone)
-                .lineLimit(1)
-                .fixedSize()
-                .frame(height: HomePlastinate.Text.friendsLine)
-                .accessibilityAddTraits(.isHeader)
-            HomeFriendsStrip(model: viewModel.friends)
-        }
-        .padding(.leading, HomeSectionSpec.contentLeft)
-        .padding(.trailing, HomeSectionSpec.rightInset)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, HomeSectionSpec.toFriends)
-        // The first day word sits 38 pt under the heading.
-        .padding(.bottom, HomeFeedSpec.friendsToFirstDay)
     }
 
     /// What the page top shows: the profile's failure, or the page (loading or loaded).
@@ -97,6 +77,34 @@ struct HomeTop: View {
             if let error, !hasProfile { return .failed(error) }
             return .content
         }
+    }
+}
+
+/// "Friends" at the content's left and, on the same line at the right edge, the faces of the people you follow. It sits
+/// under Up next's capsule, or, with no Up next, as far under the closed row as the capsule would be. Its own view, so the
+/// page top is not redrawn when Up next arrives.
+private struct HomeFriendsRow: View {
+    let viewModel: HomeViewModel
+
+    var body: some View {
+        let hasUpNext = !viewModel.upNext.items.isEmpty || viewModel.upNext.holdsPlace
+        HStack(spacing: 12) {
+            Text("Friends")
+                .font(HomePlastinate.Display.font(size: HomePlastinate.Text.friendsSize, weight: HomePlastinate.Text.friendsWeight))
+                .tracking(HomePlastinate.Text.friendsTracking)
+                .foregroundStyle(HomePlastinate.Ink.bone)
+                .lineLimit(1)
+                .fixedSize()
+                .frame(height: HomePlastinate.Text.friendsLine)
+                .accessibilityAddTraits(.isHeader)
+            HomeFriendsStrip(model: viewModel.friends)
+        }
+        .padding(.leading, HomeSectionSpec.contentLeft)
+        .padding(.trailing, HomeSectionSpec.rightInset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, hasUpNext ? HomeSectionSpec.upNextToFriends : HomeSectionSpec.rowToNext)
+        // The first day's label sits under the heading.
+        .padding(.bottom, HomeFeedSpec.friendsToFirstDay)
     }
 }
 
@@ -126,9 +134,7 @@ private struct HomeTopHeader: View {
     /// The date line is worked out when the header appears and again when the day changes under it.
     @State private var today = Date()
     /// The title's and the date's colors from the picture; nil (as before, no glow) until the picture's colors are known.
-    @State private var tints = HeaderTints()
-    /// The mark is milk for the moment after the launch animation hands over, then takes the word's color.
-    @State private var markIsMilk = false
+    @State private var tints = HeaderTints(launch: LaunchPalette.saved())
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(LaunchHandoff.self) private var launch: LaunchHandoff?
 
@@ -140,14 +146,13 @@ private struct HomeTopHeader: View {
         let layout = HomeHeaderLayout(width: glow.screenWidth, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
         let open = viewModel.tilesState.open != nil
         let wordColor = launch?.heldWordColor ?? titleColor
-        let markColor = markIsMilk ? LaunchLogo.milk.color : wordColor
         ZStack(alignment: .topLeading) {
             Button(action: onOpenProfile) {
                 HomeAvatar(profile: viewModel.profile, size: HomeHeaderLayout.avatarSize)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Profile")
-            .offset(x: layout.textLeft, y: layout.avatarTop)
+            .offset(x: layout.avatarLeft, y: layout.avatarTop)
 
             Text(today.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
                 .font(HomeTopSpec.dateFont)
@@ -163,9 +168,9 @@ private struct HomeTopHeader: View {
                 )
                 .lineLimit(1)
                 .fixedSize()
-                .frame(height: HomeHeaderLayout.dateLine)
+                .frame(width: layout.width, height: HomeHeaderLayout.dateLine, alignment: .center)
                 .animation(SpineMotion.animation(reduceMotion: reduceMotion), value: tints)
-                .offset(x: layout.textLeft, y: layout.dateTop)
+                .offset(x: 0, y: layout.dateTop)
                 .dynamicTypeSize(...HomeDesign.Text.maxCategory)
                 .accessibilityHidden(true)
 
@@ -185,9 +190,8 @@ private struct HomeTopHeader: View {
                 .accessibilityLabel("Home")
                 .accessibilityAddTraits(.isHeader)
 
-            HomeMark(color: markColor, glow: wordColor)
+            HomeMark(color: wordColor, glow: wordColor)
                 .animation(SpineMotion.animation(reduceMotion: reduceMotion), value: tints)
-                .animation(.easeInOut(duration: 0.6), value: markIsMilk)
                 .frame(width: layout.markRect.width, height: layout.markRect.height)
                 .opacity(hidesLogo ? 0 : 1)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
@@ -200,12 +204,8 @@ private struct HomeTopHeader: View {
         .onChange(of: tints, initial: true) {
             launch?.headerWordColorChanged(titleColor)
         }
-        .onChange(of: hidesLogo) { old, new in
-            // The launch's logo lands in milk; the mark in the header starts there and takes the word's color.
-            if old, !new {
-                markIsMilk = true
-                DispatchQueue.main.async { markIsMilk = false }
-            }
+        .onChange(of: wordColor, initial: true) {
+            viewModel.headerTint.color = wordColor
         }
         // The header fades with the glow while a tile is open and gives its room up; the open tile rides up into it.
         .opacity(open ? 0 : 1)
@@ -247,8 +247,10 @@ private struct HomeTopHeader: View {
             rememberForLaunch(known, from: source)
             return
         }
-        // Not counted yet: the old picture's colors don't belong on this one, so the header goes back to white first.
-        tints = HeaderTints()
+        // Not counted yet: a tile's poster has no colors of the picture's, so the header goes back to white first. The
+        // picture's own colors are kept as they are (the last launch's, from the first frame) until the count lands,
+        // so the word never flashes white.
+        if !source.isPicture { tints = HeaderTints() }
         async let counted = store.swatches(server: nil, url: source.colors)
         async let glow = glowStore.swatches(server: nil, url: source.glow)
         let (swatches, glowSwatches) = await (counted, glow)
@@ -345,6 +347,11 @@ private struct HeaderTints: Equatable {
     var date: MeterTint.RGB?
 
     init() {}
+
+    /// The title's color from the last launch's palette, before this launch's count; no date color until it lands.
+    init(launch: LaunchPalette?) {
+        title = launch?.headerGlow
+    }
 
     init(swatches: [PosterSwatch], glow: [PosterSwatch]? = nil) {
         title = HomeTitleTint.color(from: swatches, against: glow)

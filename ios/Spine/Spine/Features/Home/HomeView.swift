@@ -20,6 +20,8 @@ final class HomeViewModel {
     let glowModel = HomeGlowModel()
     /// Today's picture at the top of the page, chosen from the rail (else Trending).
     let topArt: HomeTopArtModel
+    /// The color the header's mark is drawn in, which the strands that leave it start in.
+    let headerTint = HomeHeaderTintModel()
     /// Whether the rail has loaded at least once, so Trending cannot be chosen for the picture before it.
     @ObservationIgnored private var inProgressLoaded = false
     /// The people you follow, for the Friends row.

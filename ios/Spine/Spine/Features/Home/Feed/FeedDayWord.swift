@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// A day's word ("Today", "Yesterday", "Monday", "Nov 18") in the display type, standing alone: no rule and no line to it,
-/// only the cord running past on the left.
+/// A day's label ("Today", "Yesterday", "Monday", "Nov 18") in small caps like the counts under the headings, standing
+/// alone: no rule and no line to it, only the cord running past on the left.
 struct FeedDayWord: View {
     let label: String
 
@@ -9,11 +9,12 @@ struct FeedDayWord: View {
         ZStack(alignment: .topLeading) {
             FeedRowLines()
             Text(label)
-                .font(HomePlastinate.Display.font(size: HomePlastinate.Text.dayWordSize))
-                .tracking(HomePlastinate.Text.dayWordTracking)
-                .foregroundStyle(HomePlastinate.Ink.bone)
+                .font(HomePlastinate.Text.caps)
+                .tracking(HomePlastinate.Text.capsTracking)
+                .textCase(.uppercase)
+                .foregroundStyle(HomePlastinate.Ink.ink2)
                 .lineLimit(1)
-                .frame(height: HomePlastinate.Text.dayWordLine)
+                .frame(height: HomePlastinate.Text.dayLabelLine)
                 .padding(.leading, HomeSectionSpec.contentLeft)
                 .accessibilityAddTraits(.isHeader)
         }

@@ -337,7 +337,7 @@ struct LaunchOverlay: UIViewRepresentable {
         case .landing:
             guard let logo = handoff.logoFrame, let word = handoff.wordFrame else { return view.show(.fade) }
             let wordImage = HomeTitleWord.image(color: handoff.wordColor, scale: context.environment.displayScale)
-            view.show(.land(logo: logo, word: word, wordImage: wordImage))
+            view.show(.land(logo: logo, word: word, wordImage: wordImage, color: UIColor(handoff.wordColor)))
         case .fading:
             view.show(.fade)
         }
@@ -352,7 +352,7 @@ struct LaunchOverlay: UIViewRepresentable {
 final class LaunchOverlayView: UIView {
     enum Motion {
         /// Frames in window coordinates.
-        case land(logo: CGRect, word: CGRect, wordImage: UIImage?)
+        case land(logo: CGRect, word: CGRect, wordImage: UIImage?, color: UIColor)
         case fade
     }
 
@@ -390,6 +390,11 @@ final class LaunchOverlayView: UIView {
     private let headerBody = CALayer()
     /// The rising level: the body shows only below it.
     private let level = CAShapeLayer()
+    /// The mark as the header draws it (the Spine mark's path in the word's color, with the word's two glows), which the
+    /// logo becomes as it lands.
+    private let finalMark = CALayer()
+    private let finalWide = CAShapeLayer()
+    private let finalTight = CAShapeLayer()
     private let fills: Bool
     private let palette: LaunchPalette?
     /// What SwiftUI asked for, started once this view is on screen at its size.
@@ -472,7 +477,10 @@ final class LaunchOverlayView: UIView {
         backdrop.addSublayer(light)
 
         // Black under the plaster: see `LaunchChoreography.Frame`.
-        for sublayer in [black, plaster, backdrop, word, logo] {
+        finalMark.opacity = 0
+        finalMark.addSublayer(finalWide)
+        finalMark.addSublayer(finalTight)
+        for sublayer in [black, plaster, backdrop, word, logo, finalMark] {
             layer.addSublayer(sublayer)
         }
     }
@@ -545,8 +553,8 @@ final class LaunchOverlayView: UIView {
         guard let motion, !hasStartedMoving, window != nil, bounds.width > 0 else { return }
         hasStartedMoving = true
         switch motion {
-        case let .land(logo, word, wordImage):
-            land(logoFrame: logo, wordFrame: word, wordImage: wordImage)
+        case let .land(logo, word, wordImage, color):
+            land(logoFrame: logo, wordFrame: word, wordImage: wordImage, color: color)
         case .fade:
             fadeOut()
         }
@@ -601,12 +609,35 @@ final class LaunchOverlayView: UIView {
         layer.add(animation, forKey: key)
     }
 
+    /// Sets the final mark up at the header's mark's size and place, in the word's color with its glows (the word's two
+    /// shadows: 45 % at 6 pt and 30 % at 16 pt).
+    private func configureFinalMark(size: CGSize, center: CGPoint, color: UIColor, scale: CGFloat) {
+        let path = HomeMarkShape().path(in: CGRect(origin: .zero, size: size)).cgPath
+        finalMark.bounds = CGRect(origin: .zero, size: size)
+        finalMark.position = center
+        for (layer, opacity, radius) in [(finalWide, Float(0.3), CGFloat(16)), (finalTight, Float(0.45), CGFloat(6))] {
+            layer.frame = finalMark.bounds
+            layer.contentsScale = scale
+            layer.path = path
+            layer.fillRule = .evenOdd
+            layer.fillColor = color.cgColor
+            layer.shadowPath = path
+            layer.shadowColor = color.cgColor
+            layer.shadowOpacity = opacity
+            layer.shadowRadius = radius
+            layer.shadowOffset = .zero
+        }
+    }
+
     /// Glides the logo into the header's logo and slides "Home" in beside it, once the logo is full.
-    private func land(logoFrame: CGRect, wordFrame: CGRect, wordImage: UIImage?) {
+    private func land(logoFrame: CGRect, wordFrame: CGRect, wordImage: UIImage?, color wordColor: UIColor) {
         let target = convert(logoFrame, from: nil)
         let wordRect = convert(wordFrame, from: nil)
-        let landed = LaunchLogo.tinted("HomeLogoShape", LaunchLogo.milk, over: "HomeLogoRim")
-        let headerGlowStrength = LaunchLogo.headerGlowOpacity(for: LaunchLogo.headerGlow(palette))
+        // The header's mark is a vector path in the word's own color with the word's glow, so the logo lands as that
+        // exact shape in that exact color (`finalMark`), and nothing changes when the header takes over.
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        wordColor.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        let wordRGB = MeterTint.RGB(red: Double(red), green: Double(green), blue: Double(blue))
         // SwiftUI draws the header's logo and word on whole pixels, so the glide ends with the same pictures on the
         // same pixels (this view fills the window, so its points are the window's).
         let scale = max(1, traitCollection.displayScale)
@@ -616,7 +647,7 @@ final class LaunchOverlayView: UIView {
                 y: ((center.y - size.height / 2) * scale).rounded() / scale + size.height / 2
             )
         }
-        let end = snapped(CGPoint(x: target.midX, y: target.midY), landed?.size ?? .zero)
+        let end = snapped(CGPoint(x: target.midX, y: target.midY), target.size)
         let wordCenter = snapped(CGPoint(x: wordRect.midX, y: wordRect.midY), wordImage?.size ?? .zero)
         let now = CACurrentMediaTime()
         let begin = Clock.glide ?? Clock.firstFrame.map { LaunchChoreography.departure(ready: now, firstFrame: $0) } ?? now
@@ -633,6 +664,9 @@ final class LaunchOverlayView: UIView {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        // The logo turns into the word's color on the way in, with no rim: the header's mark has none.
+        headerBody.contents = LaunchLogo.tinted("LaunchLogoShape", wordRGB)?.cgImage
+        configureFinalMark(size: target.size, center: end, color: wordColor, scale: scale)
         if let wordImage {
             word.contents = wordImage.cgImage
             word.contentsScale = wordImage.scale
@@ -671,30 +705,24 @@ final class LaunchOverlayView: UIView {
         }
         // On the way in, the logo turns back to milk and its glow to the picture's main color (no change without one).
         run(self.glow, "opacity", frames.map { glow * (1 - $0.toHeader) })
-        run(headerGlow, "opacity", frames.map { headerGlowStrength * $0.toHeader })
         run(headerBody, "opacity", frames.map(\.toHeader))
         run(word, "opacity", frames.map(\.word))
         run(word, "position.x", frames.map { wordCenter.x - LaunchChoreography.wordSlide * (1 - $0.word) })
-        // Once the logo is in place, its body becomes the header's own image at its exact size: shrunk this far, the
-        // big image is a touch softer, and the hand-over at the end must change nothing. The level is long past the top
-        // by then and reaches well beyond the body, so the bigger bounds stay inside it.
-        if let landed, let landedImage = landed.cgImage {
-            let landedBounds = CGRect(
-                origin: .zero,
-                size: CGSize(width: landed.size.width / plan.endScale, height: landed.size.height / plan.endScale)
-            )
-            func swap(_ layer: CALayer, _ keyPath: String, to value: Any, from old: Any?) {
-                let animation = CAKeyframeAnimation(keyPath: keyPath)
-                animation.values = [old as Any, value]
-                animation.keyTimes = [0, NSNumber(value: Double(LaunchChoreography.landed)), 1]
-                animation.calculationMode = .discrete
-                animation.duration = duration
-                run(layer, keyPath, animation, endingAt: value)
-            }
-            swap(headerBody, "contents", to: landedImage, from: headerBody.contents)
-            swap(headerBody, "bounds", to: NSValue(cgRect: landedBounds), from: NSValue(cgRect: headerBody.bounds))
-            swap(launchBody, "opacity", to: NSNumber(value: 0), from: NSNumber(value: 1))
-        }
+        // The vector mark (with its glow) fades in over the last of the glide, the logo's bitmap goes the moment it is in
+        // place, and the mark is then what the header's own is drawn as: same path, size, pixels and color.
+        let landedAt = Double(LaunchChoreography.landed)
+        let fadeFrom = landedAt - 0.22
+        run(finalMark, "opacity", frames.indices.map { index -> CGFloat in
+            let u = Double(index) / Double(steps)
+            let t = min(1, max(0, (u - fadeFrom) / (landedAt - fadeFrom)))
+            return CGFloat(t * t * (3 - 2 * t))
+        })
+        let hide = CAKeyframeAnimation(keyPath: "opacity")
+        hide.values = [1, 0]
+        hide.keyTimes = [0, NSNumber(value: landedAt)]
+        hide.calculationMode = .discrete
+        hide.duration = duration
+        run(logo, "opacity", hide, endingAt: NSNumber(value: 0))
         CATransaction.commit()
     }
 

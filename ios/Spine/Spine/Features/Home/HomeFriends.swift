@@ -43,10 +43,10 @@ final class HomeFriendsModel {
     }
 }
 
-/// The faces beside the Friends heading: 26 pt circles 5 pt apart with a 1 pt ring, right-aligned to the page's right
+/// The faces beside the Friends heading: 22 pt circles 5 pt apart with a 1 pt ring, right-aligned to the page's right
 /// edge less 20 pt.
 enum HomeFriendsSpec {
-    static let faceSide: CGFloat = 26
+    static let faceSide: CGFloat = 22
     /// Between faces.
     static let gap: CGFloat = 5
     static let ring: CGFloat = 1
