@@ -111,7 +111,7 @@ final class FeedBranchTests: XCTestCase {
             )
             let box = path.boundingRect
             XCTAssertEqual(box.minX, HomeLineGeometry.laneX(lane), accuracy: 0.01)
-            XCTAssertEqual(box.maxX, layout.centerX, accuracy: 0.01, "the tail is on the page's center")
+            XCTAssertEqual(box.maxX, layout.centerX + max(HomeLineGeometry.lanes[lane], 0), accuracy: 0.01)
             XCTAssertEqual(box.maxY, 1500, accuracy: 0.01)
             XCTAssertEqual(path.currentPoint?.x ?? 0, HomeLineGeometry.laneX(lane), accuracy: 0.01)
         }
