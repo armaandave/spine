@@ -8,8 +8,9 @@ nonisolated enum HomeDesign {
         static let pageMargin: CGFloat = 16
         static let tileGap: CGFloat = 12
         static let tileOpenHeight: CGFloat = 410
-        /// The closed row: the labels on top and the strip of posters under them, with room for the seam.
-        static let tileClosedHeight: CGFloat = 196
+        /// The closed row: two groups of three posters with their headings under them, from where the lines land to the
+        /// bottom of the small caps under each heading.
+        static let tileClosedHeight: CGFloat = 140
         static let tileCorner: CGFloat = 30
 
         /// 30% shorter than the mock's 164.
@@ -59,30 +60,38 @@ nonisolated enum HomeDesign {
             let opacity: Double
         }
 
-        static let stripPoster = CGSize(width: 84, height: 126)
-        /// The posters' vertical center, below the row's top.
-        static let stripCenterY: CGFloat = 81
-        /// From the seam to the center of the poster beside it (so the two inner posters are 24 pt apart), and from one
-        /// poster's center to the next (8 pt apart).
-        static let stripInner: CGFloat = 54
-        static let stripStep: CGFloat = 92
-        static let stripCorner: CGFloat = 10
-        /// The black laid over the poster at each place from the seam outward.
-        static let stripDim: [Double] = [0, 0.12, 0.34]
+        /// The closed row: three posters in a group on each side of the middle, left to right, the In progress group
+        /// against the left margin and the Trending group against the right one.
+        static let stripGap: CGFloat = 10
+        /// Between the two groups.
+        static let stripGroupGap: CGFloat = 24
+        /// The posters' top, below the row's top (where the lines land).
+        static let stripTop: CGFloat = 2
+        static let stripCorner: CGFloat = 4
+        /// A poster's height over its width.
+        static let stripRatio: CGFloat = 1.5
 
-        /// The poster at `index` (0 beside the seam, 1 and 2 outward, anything else waiting hidden at the last place)
-        /// on the side `side` of the seam: -1 for In progress, which sits left of it, and 1 for Trending.
+        /// A strip poster's width: what is left of the page's content after the middle gap and four poster gaps, in
+        /// six (56 at 430 pt, about 49.5 at 393 pt).
+        static func stripPosterWidth(contentWidth: CGFloat) -> CGFloat {
+            ((contentWidth - stripGroupGap) / 2 - 2 * stripGap) / 3
+        }
+
+        /// The poster at `index` (0 to 2 from the group's left; anything else waits hidden at the last place) in the
+        /// group on the side `side` of the middle: -1 for In progress, which sits on the left, and 1 for Trending.
         static func fan(index: Int, side: CGFloat, contentWidth: CGFloat) -> Fan {
             let role = min(max(index, 0), 2)
-            let center = contentWidth / 2 + side * (stripInner + stripStep * CGFloat(role))
+            let width = stripPosterWidth(contentWidth: contentWidth)
+            let group = 3 * width + 2 * stripGap
+            let left = side < 0 ? 0 : contentWidth - group
             let shown = index <= 2
             return Fan(
-                x: center - stripPoster.width / 2,
-                y: stripCenterY - stripPoster.height / 2,
-                width: stripPoster.width,
-                height: stripPoster.height,
+                x: left + CGFloat(role) * (width + stripGap),
+                y: stripTop,
+                width: width,
+                height: width * stripRatio,
                 degrees: 0,
-                brightness: 1 - stripDim[role],
+                brightness: 1,
                 z: shown ? Double(5 - role) : 1,
                 opacity: shown ? 1 : 0
             )

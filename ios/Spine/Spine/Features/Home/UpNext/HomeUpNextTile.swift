@@ -1,13 +1,11 @@
 import SwiftUI
 
-/// Home's Up next tile, under In progress and Trending: full width and short, the tiles' glass over the first
-/// title's blurred art, "Up next ›" and the count on the left and the next posters on the right, soonest first. The
-/// whole tile opens the Up next page. It shows only once something is coming up.
-struct HomeUpNextTile: View {
+/// Home's Up next block, under the closed row: an open block, no tile and no box. "Up next ›" in the display type at the
+/// content's left (the cord runs to its left), the count in small caps at the right margin, and the next three posters
+/// soonest first, each with its date and its episode under it. One tap anywhere on it opens the Up next page. It shows
+/// only once something is coming up.
+struct HomeUpNextBlock: View {
     let model: HomeUpNextModel
-    /// The tiles above, and how far the page has scrolled: the posters fold in as the tiles' do.
-    let tiles: HomeTilesState
-    let glow: HomeGlowModel
     // A closure the page rebuilds every time it runs: it says nothing new (`StableInput`).
     @StableInput var onOpen: () -> Void
 
@@ -22,120 +20,119 @@ struct HomeUpNextTile: View {
                     taps += 1
                     onOpen()
                 } label: {
-                    UpNextTileFace(items: items, tiles: tiles, glow: glow)
+                    UpNextBlockFace(items: items)
                 }
-                .buttonStyle(UpNextTilePressStyle())
+                .buttonStyle(UpNextPressStyle())
                 .accessibilityLabel("Up next")
                 .accessibilityValue(UpNextPresentation.tileValue(items, today: Date()))
                 .accessibilityHint("Shows what's coming up")
                 .accessibilityIdentifier("home.upNext")
-                .padding(.top, HomeDesign.Metric.tileGap)
+                .padding(.top, HomeSectionSpec.rowToUpNext)
                 .transition(.opacity)
             } else if model.holdsPlace {
-                // Its place while the first read is on its way: the tile's glass and its title.
-                UpNextTileFace(items: [], tiles: tiles, glow: glow)
+                // Its place while the first read is on its way: its heading and three quiet posters.
+                UpNextBlockFace(items: [])
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Loading Up next")
-                    .padding(.top, HomeDesign.Metric.tileGap)
+                    .padding(.top, HomeSectionSpec.rowToUpNext)
                     .transition(.opacity)
             }
         }
         .animation(SpineMotion.animation(reduceMotion: reduceMotion), value: items.isEmpty)
         .sensoryFeedback(.impact(weight: .light), trigger: taps)
-        // Dark art whatever the phone is set to, as the tiles above.
-        .environment(\.colorScheme, .dark)
     }
 }
 
-/// The numbers of the tile, from the mock.
-private enum UpNextTileSpec {
-    /// Snug round the posters and the two lines: 9 pt above and below a poster, which sits centered in it.
-    static let height: CGFloat = 64
-    static let corner: CGFloat = 26
-    static let leading: CGFloat = 16
-    static let trailing: CGFloat = 12
-    static let posterGap: CGFloat = 6
-    /// A whole 2:3 poster (27 x 40 made 15% bigger).
-    static let poster = CGSize(width: 31, height: 46)
-    static let posterCorner: CGFloat = 5
-    /// From one poster's leading edge to the next.
-    static let posterStep = poster.width + posterGap
-    static let maxPosters = 5
-    static let titleFont = Font.system(size: 17, weight: .heavy)
-    static let chevronFont = Font.system(size: 14, weight: .bold)
+/// The numbers of the block, from the design.
+private enum UpNextBlockSpec {
+    static let height = HomeSectionSpec.upNextHeight
+    static let maxPosters = 3
+    static let poster = CGSize(width: 64, height: 96)
+    static let posterStep: CGFloat = 96
+    static let posterTop: CGFloat = 56
+    static let dateTop: CGFloat = 160
+    static let codeTop: CGFloat = 176
+    static let countTop: CGFloat = 14
+    static let radius: CGFloat = 4
 }
 
-private struct UpNextTileFace: View {
+private struct UpNextBlockFace: View {
     let items: [UpNextItem]
-    let tiles: HomeTilesState
-    let glow: HomeGlowModel
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: UpNextTileSpec.corner, style: .continuous)
-        let shown = Array(items.prefix(UpNextTileSpec.maxPosters))
-        // The poster the others fold in behind: the middle one, or the sooner of the two middle ones.
-        let middle = (shown.count - 1) / 2
-        // Not while a tile is open: this tile sits lower then. It folds or unfolds as the tile closes or opens.
-        let foldGain: CGFloat = tiles.open == nil ? 1 : 0
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 4) {
-                    Text("Up next")
-                        .font(UpNextTileSpec.titleFont)
-                        .tracking(-0.3)
-                    Image(systemName: "chevron.right")
-                        .font(UpNextTileSpec.chevronFont)
-                }
-                .foregroundStyle(.white)
-                // Its line is kept while loading, so the title sits where it will.
-                Text(UpNextPresentation.countLine(items.count))
-                    .font(HomeDesign.Text.tileSubtitle)
-                    .foregroundStyle(TileStyle.subtitle)
-                    .opacity(items.isEmpty ? 0 : 1)
+        let shown = Array(items.prefix(UpNextBlockSpec.maxPosters))
+        ZStack(alignment: .topLeading) {
+            HStack(spacing: 5) {
+                Text("Up next")
+                    .font(HomePlastinate.Display.font(size: HomePlastinate.Text.sectionSize))
+                    .tracking(HomePlastinate.Text.sectionTracking)
+                    .lineLimit(1)
+                    .fixedSize()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .heavy))
+                    .padding(.top, 3)
             }
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .foregroundStyle(HomePlastinate.Ink.bone)
+            .frame(height: HomePlastinate.Text.sectionLine)
+            .padding(.leading, HomeSectionSpec.contentLeft)
 
-            HStack(spacing: UpNextTileSpec.posterGap) {
-                ForEach(Array(shown.enumerated()), id: \.element.id) { index, item in
-                    let slots = CGFloat(index - middle)
-                    UpNextTilePoster(item: item)
-                        .modifier(UpNextPosterFold(gain: foldGain, glow: glow, slotsFromMiddle: slots))
-                        .zIndex(Double(-abs(slots)))
+            Text(UpNextPresentation.countLine(items.count).uppercased())
+                .font(HomePlastinate.Text.caps)
+                .tracking(HomePlastinate.Text.capsTracking)
+                .foregroundStyle(HomePlastinate.Ink.ink2)
+                .opacity(items.isEmpty ? 0 : 1)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.trailing, HomeDesign.Metric.pageMargin)
+                .padding(.top, UpNextBlockSpec.countTop)
+
+            ForEach(0 ..< UpNextBlockSpec.maxPosters, id: \.self) { index in
+                let x = HomeSectionSpec.contentLeft + CGFloat(index) * UpNextBlockSpec.posterStep
+                if index < shown.count {
+                    let item = shown[index]
+                    UpNextBlockPoster(item: item)
+                        .offset(x: x, y: UpNextBlockSpec.posterTop)
+                    Text(UpNextPresentation.shortDate(item.airing.airDate))
+                        .font(.system(size: 12, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(HomePlastinate.Ink.bone)
+                        .lineLimit(1)
+                        .frame(width: UpNextBlockSpec.poster.width, height: 16)
+                        .offset(x: x, y: UpNextBlockSpec.dateTop)
+                    Text(UpNextPresentation.episodeCode(for: item).uppercased())
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .tracking(10.5 * 0.08)
+                        .monospacedDigit()
+                        .foregroundStyle(HomePlastinate.Ink.ink2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(width: UpNextBlockSpec.poster.width, height: 14)
+                        .offset(x: x, y: UpNextBlockSpec.codeTop)
+                } else if items.isEmpty {
+                    RoundedRectangle(cornerRadius: UpNextBlockSpec.radius, style: .continuous)
+                        .fill(Color.white.opacity(0.06))
+                        .frame(width: UpNextBlockSpec.poster.width, height: UpNextBlockSpec.poster.height)
+                        .offset(x: x, y: UpNextBlockSpec.posterTop)
                 }
             }
-            .fixedSize()
         }
-        .padding(.leading, UpNextTileSpec.leading)
-        .padding(.trailing, UpNextTileSpec.trailing)
-        .frame(maxWidth: .infinity)
-        .frame(height: UpNextTileSpec.height)
-        .background {
-            // The feed card's sheen on the art, under the posters and the words, as the card has it. A tile still
-            // loading is the glass alone: the sheen with no art under it reads as a glare.
-            if !items.isEmpty {
-                UpNextTileArt(url: items.first.flatMap { URL(string: $0.media.displayPosterURL ?? "") })
-                    .overlay { FeedCardSheen() }
-            }
-        }
-        .background(TileStyle.veil)
-        .clipShape(shape)
-        .overlay { TileOutline(shape: shape, corner: UpNextTileSpec.corner) }
-        .contentShape(shape)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: UpNextBlockSpec.height, alignment: .top)
+        .contentShape(Rectangle())
         .dynamicTypeSize(...HomeDesign.Text.maxCategory)
     }
 }
 
-/// One small poster, whole, with the tiles' hairline and shadow round it.
-private struct UpNextTilePoster: View {
+/// One poster of the block: whole, a half-point ring and a soft shadow, as the closed row's.
+private struct UpNextBlockPoster: View {
     let item: UpNextItem
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: UpNextTileSpec.posterCorner, style: .continuous)
-        let poster = UpNextTileSpec.poster
+        let shape = RoundedRectangle(cornerRadius: UpNextBlockSpec.radius, style: .continuous)
+        let size = UpNextBlockSpec.poster
         SpineAsyncImage(
             url: URL(string: item.media.displayPosterURL ?? ""),
-            thumbnailSize: poster
+            thumbnailSize: size
         ) { phase in
             if case let .success(image) = phase {
                 image
@@ -145,79 +142,21 @@ private struct UpNextTilePoster: View {
                 TileStyle.artBase
             }
         }
-        .frame(width: poster.width, height: poster.height)
+        .frame(width: size.width, height: size.height)
         .clipShape(shape)
-        .overlay { shape.strokeBorder(TileStyle.posterHairline, lineWidth: TileStyle.strokeWidth) }
-        .shadow(color: .black.opacity(0.35), radius: 6, y: 5)
+        .overlay { shape.strokeBorder(HomePlastinate.Ink.ring, lineWidth: 0.5) }
+        .shadow(color: .black.opacity(0.4), radius: 7, y: 6)
         .accessibilityHidden(true)
     }
 }
 
-/// Folds the posters in behind the middle one as the page scrolls, as the In progress and Trending tiles fold their two
-/// back posters behind the front one: each slides toward the middle poster, shrinks and darkens, one to one with how
-/// far this tile has scrolled off the top, and unfolds as you scroll back. The posters past the middle one's
-/// neighbors fade as they go, as the open carousel's do, so it folds to one poster with two behind it like the fan.
-///
-/// Its `gain` is 1 while no tile is open and 0 while one is, and animates with the tile's open and close (they run
-/// inside an animation); at 0 it reads no scroll.
-private struct UpNextPosterFold: ViewModifier, Animatable {
-    var gain: CGFloat
-    let glow: HomeGlowModel
-    /// Poster steps from the middle poster: negative to its left.
-    let slotsFromMiddle: CGFloat
-
-    var animatableData: CGFloat {
-        get { gain }
-        set { gain = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        // This tile's bottom edge on screen with the page at rest: it sits a gap under the closed tiles.
-        let bottom = (glow.tilesBottom ?? GlowSpec.estimatedTilesBottom)
-            + HomeDesign.Metric.tileGap + UpNextTileSpec.height
-        let progress = gain == 0
-            ? 0
-            : gain * TileGeometry.foldProgress(scroll: glow.scrollOffset, tilesBottom: bottom)
-        let weight = TileGeometry.openFoldWeight(slotsFromFocus: slotsFromMiddle) * progress
-        content
-            .brightness(Double(-TileGeometry.foldDim * weight))
-            .scaleEffect(1 - (1 - TileGeometry.foldScale) * weight)
-            .offset(x: -slotsFromMiddle * UpNextTileSpec.posterStep * progress)
-            .opacity(TileGeometry.openFoldOpacity(slotsFromFocus: slotsFromMiddle, progress: progress))
-    }
-}
-
-/// The first title's art, blurred, saturated and darkened in the image cache as the tiles' is.
-private struct UpNextTileArt: View {
-    let url: URL?
-
-    var body: some View {
-        let style = BlurredArt.Style.tile
-        ZStack {
-            TileStyle.artBase
-            SpineAsyncImage(url: url, thumbnailSize: style.thumbnailSize, processors: [style.processor]) { phase in
-                if case let .success(image) = phase {
-                    image
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFill()
-                } else {
-                    Color.clear
-                }
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
-/// Sinks a little while pressed; the push is the rest of the feedback.
-private struct UpNextTilePressStyle: ButtonStyle {
+/// Dims a little while pressed; the push is the rest of the feedback.
+private struct UpNextPressStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
+            .opacity(configuration.isPressed && !reduceMotion ? 0.7 : 1)
             .animation(.easeOut(duration: 0.18), value: configuration.isPressed)
     }
 }

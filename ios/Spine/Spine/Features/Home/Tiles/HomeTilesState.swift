@@ -36,9 +36,9 @@ enum HomeTileID: String, CaseIterable, Hashable {
 /// Focus is an item id, not a position, so it survives the rail reloading under an open tile: the tile follows the
 /// title, and when the title is gone the focus moves to its nearest surviving neighbor.
 ///
-/// Each tile also keeps a rest place: the title it was on when it closed. A closed tile builds its fan around that
-/// title and opens on it again. It too is an id, so a reload keeps it on the same title, and when that title has
-/// gone it stays at the same place in the list (or at the end of a shorter one).
+/// A tile can keep a rest place: the title the closed row builds around and the tile opens on. It too is an id, so a
+/// reload keeps it on the same title. Plastinate's closed row always shows a list's first three titles, so a closing tile
+/// clears it and every tile rests on its first.
 @MainActor
 @Observable
 final class HomeTilesState {
@@ -204,12 +204,10 @@ final class HomeTilesState {
         withAnimation(animation) { close() }
     }
 
-    /// Starts closing, and the tile rests on the title it was on. The focus and the mounted posters stay until
-    /// `finishClosing()`, so the posters can fly home.
+    /// Starts closing. The closed row always shows a list's first three titles, so the tile rests on its first again
+    /// (and opens there). The focus and the mounted posters stay until `finishClosing()`, so the posters can fly home.
     func close() {
-        if let open, let focusID, let index = ids[open]?.firstIndex(of: focusID) {
-            rests[open] = Rest(id: focusID, index: index)
-        }
+        if let open { rests[open] = nil }
         open = nil
     }
 

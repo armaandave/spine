@@ -104,9 +104,9 @@ nonisolated enum TileGeometry {
 
     // MARK: Fan
 
-    /// Which place of the strip a poster has on a closed tile, counted from the seam outward.
+    /// Which place of the closed row a poster has, counted from the group's left.
     nonisolated enum FanRole: Equatable {
-        /// Beside the seam.
+        /// The group's first poster.
         case front
         case second
         case third
@@ -122,9 +122,6 @@ nonisolated enum TileGeometry {
             case .hidden: 3
             }
         }
-
-        /// Whether the poster folds in behind the front one as the page scrolls.
-        var folds: Bool { self == .second || self == .third }
     }
 
     /// The posters a closed tile shows when it rests on `rest`: that title beside the seam, then the one before it,
@@ -296,30 +293,18 @@ nonisolated enum TileGeometry {
     static let foldScale: CGFloat = 0.82
     static let foldDim: CGFloat = 0.45
 
-    /// Where a back poster's center has to move, in points, to sit centered behind the front poster.
-    static func foldSlide(tile: Int, role: FanRole, contentWidth: CGFloat) -> CGSize {
-        let side = side(tile: tile)
-        let front = HomeDesign.Metric.fan(index: FanRole.front.slot, side: side, contentWidth: contentWidth)
-        let back = HomeDesign.Metric.fan(index: role.slot, side: side, contentWidth: contentWidth)
-        return CGSize(
-            width: front.x + front.width / 2 - (back.x + back.width / 2),
-            height: front.y + front.height / 2 - (back.y + back.height / 2)
-        )
-    }
-
     // MARK: Label
 
     /// The open label's left, and the width of the box each label is laid out in.
     static let labelLeading: CGFloat = 16
-    static let labelWidth: CGFloat = 150
-    /// How far the closed labels stand from the middle of the page: In progress ends 13.5 pt before it and Trending
-    /// starts 14 pt after it.
-    static let labelInnerLeft: CGFloat = 13.5
-    static let labelInnerRight: CGFloat = 14
-    static let titleClosedTop: CGFloat = 156
+    static let labelWidth: CGFloat = 200
+    /// The closed headings sit under their group of posters: 94 pt below the row's top, the small caps 2 pt under the
+    /// heading's 30 pt line.
+    static let titleClosedTop: CGFloat = 94
     static let titleOpenTop: CGFloat = 18
-    /// 24 over 17: the title is drawn at its closed size and scaled up, anchored at its top-leading corner.
-    static let titleOpenScale: CGFloat = 24.0 / 17.0
+    /// The heading is drawn at its closed size (27 pt) and scaled to the open size (24 pt), anchored at its top-leading
+    /// corner.
+    static let titleOpenScale: CGFloat = 24.0 / HomePlastinate.Text.sectionSize
     static let titleLineHeight: CGFloat = 1.15
 
     static func titleTop(isOpen: Bool) -> CGFloat {
@@ -328,41 +313,32 @@ nonisolated enum TileGeometry {
 
     /// The subtitle sits under the title's line box, which grows with the title's size.
     static func subtitleTop(isOpen: Bool) -> CGFloat {
-        titleTop(isOpen: isOpen) + (isOpen ? 24 : 17) * titleLineHeight + (isOpen ? 2 : 1)
+        isOpen
+            ? titleOpenTop + 24 * titleLineHeight + 2
+            : titleClosedTop + HomePlastinate.Text.sectionLine + 2
     }
 
-    /// The left of a label's box: open, at the page's margin; closed, In progress's ends before the seam (its text is
-    /// right-aligned in the box) and Trending's starts after it.
+    /// The left of a label's box: open, at the page's margin; closed, In progress's heading starts at the left margin and
+    /// Trending's is right-aligned in a box that ends at the right one.
     static func labelLeft(tile: Int, isOpen: Bool, contentWidth: CGFloat) -> CGFloat {
         if isOpen { return labelLeading }
-        return tile == 0
-            ? contentWidth / 2 - labelInnerLeft - labelWidth
-            : contentWidth / 2 + labelInnerRight
+        return tile == 0 ? 0 : contentWidth - labelWidth
     }
 
     // MARK: Seam
 
-    /// The seam is a T with a soft bend. Its crossbar runs 8 pt above the row's top, just under "Home" and the profile
-    /// picture, brightest a third of the way in from each edge and dimming both ways: out to the screen's edges and in
-    /// to the middle, where it bends down into the line on a wide 24 pt curve, so the turn is felt more than seen. The
-    /// line starts exactly where the curves end, at the same dim light, and brightens as it runs down to the row's
-    /// bottom. While a tile is open the line glides to the edge the tile's posters came from (In progress's to the
-    /// right, Trending's to the left) and runs from 24 to 384 pt, softer.
-    static let seamBarTop: CGFloat = -8
-    static let seamCornerRadius: CGFloat = 24
-    static let seamRestTop: CGFloat = seamBarTop + seamWidth / 2 + seamCornerRadius
-    static let seamRestHeight: CGFloat = closedHeight - seamRestTop
-    /// The crossbar's brightness across the screen, mirrored about the middle (where the line meets it): the share of
-    /// the width each stop sits at, and its opacity. The line starts at the middle's opacity and brightens below.
-    static let seamBarStops: [(location: CGFloat, opacity: Double)] = [(0, 0), (0.2, 0.3), (0.35, 0.5), (0.5, 0.12)]
-    /// How far down the line (a share of its length) it takes to brighten from the bend's light to full.
+    /// The seam is only there while a tile is open: a thin line that glides to the edge the tile's posters came from
+    /// and runs from 24 to 384 pt, softer. Closed, the closed row has no seam (the lines from the mark take its place).
+    static let seamWidth: CGFloat = 1
+    /// How far down the line (a share of its length) it takes to brighten from its first light to full.
     static let seamLineRamp: CGFloat = 0.25
+    /// The light the line starts with, and brightens from.
+    static let seamLineStart: Double = 0.12
     static let seamOpenTop: CGFloat = 24
     static let seamOpenHeight: CGFloat = 360
     static let seamOpenOpacity: Double = 0.55
     /// How far the open seam is from the screen's edge.
     static let seamOpenInset: CGFloat = 8
-    static let seamWidth: CGFloat = 1
 
     /// The seam's left edge. Open on In progress it is 9 pt from the screen's right edge, on Trending 8 pt from the
     /// left (the screen is the content plus a margin on each side).
@@ -423,9 +399,15 @@ nonisolated enum TileStyle {
     static let highlightWidth: CGFloat = 1
     /// The poster's hairline: 0 0 0 0.5px rgba(255, 255, 255, 0.16).
     static let posterHairline = Color.white.opacity(0.16)
+
+    /// The hairline of a poster that is `closedShare` (0 to 1) of the way to its place in the closed row, where the
+    /// ring is bone at 34 %: the carousel's white one at 0.
+    static func posterRing(closedShare: Double) -> Color {
+        let bone = (red: 0xF6 / 255.0, green: 0xEF / 255.0, blue: 0xE0 / 255.0)
+        func mix(_ open: Double, _ closed: Double) -> Double { open + (closed - open) * closedShare }
+        return Color(red: mix(1, bone.red), green: mix(1, bone.green), blue: mix(1, bone.blue), opacity: mix(0.16, 0.34))
+    }
     static let subtitle = Color.white.opacity(0.84)
-    /// The closed row's subtitles, under the titles' glow.
-    static let subtitleRest = Color.white.opacity(0.72)
     /// The hairline that holds an empty place in the closed row.
     static let emptySlot = Color.white.opacity(0.15)
     static let panelSecondary = Color.white.opacity(0.88)

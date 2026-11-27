@@ -1,0 +1,187 @@
+import CoreGraphics
+import Foundation
+import SwiftUI
+
+/// One hairline: a single cubic from `start` to `end`, in one of the four looks the lines cycle through.
+nonisolated struct HomeLine: Equatable {
+    var start: CGPoint
+    var control1: CGPoint
+    var control2: CGPoint
+    var end: CGPoint
+    var width: CGFloat
+    var opacity: Double
+
+    var path: Path {
+        Path { path in
+            path.move(to: start)
+            path.addCurve(to: end, control1: control1, control2: control2)
+        }
+    }
+}
+
+/// The four looks (width, opacity) every line cycles through, so no two neighbors match.
+nonisolated enum HomeLineStyle {
+    static let looks: [(width: CGFloat, opacity: Double)] = [(0.6, 0.60), (0.8, 0.70), (0.5, 0.50), (0.7, 0.60)]
+
+    static func look(_ index: Int) -> (width: CGFloat, opacity: Double) {
+        looks[((index % looks.count) + looks.count) % looks.count]
+    }
+}
+
+/// The design's seeded random numbers (`round-3/FIBER.js` `rng`, a mulberry32 started from `seed * 2654435761`), so a
+/// post draws the same lines on every launch and every phone.
+nonisolated struct FiberRandom {
+    private var state: UInt32
+
+    init(seed: UInt32) {
+        // JavaScript multiplies in doubles, then keeps the low 32 bits of the integer that results.
+        let product = Double(seed) * 2_654_435_761.0
+        state = UInt32(truncatingIfNeeded: UInt64(product))
+    }
+
+    mutating func next() -> Double {
+        state = state &+ 0x6D2B_79F5
+        var t = state
+        t = (t ^ (t >> 15)) &* (t | 1)
+        t ^= t &+ ((t ^ (t >> 7)) &* (t | 61))
+        return Double(t ^ (t >> 14)) / 4_294_967_296.0
+    }
+
+    /// The design's string hash: h = 7, then h = h * 31 + each UTF-16 unit, kept to 32 bits.
+    static func hash(_ text: String) -> UInt32 {
+        text.utf16.reduce(into: UInt32(7)) { $0 = $0 &* 31 &+ UInt32($1) }
+    }
+}
+
+/// The hairlines from the cord to one post's poster: two or three cubics, each leaving the cord and landing on the
+/// poster's left edge, drawn from the post's id and title. A pure port of the design's `branch()`; nothing branches
+/// anywhere else.
+nonisolated enum FeedBranch {
+    /// Where the lines start (just right of the cord) and end (just left of the poster), in the page's x.
+    static let startX: CGFloat = HomeSectionSpec.cordX + 2
+    static let endX: CGFloat = HomeSectionSpec.contentLeft - 1
+
+    /// The lines for post `id` titled `title` whose poster is `posterHeight` tall and centered `centerY` down the row.
+    static func lines(
+        id: Int, title: String, centerY: CGFloat, posterHeight: CGFloat,
+        startX x0: CGFloat = startX, endX x1: CGFloat = endX
+    ) -> [HomeLine] {
+        var random = FiberRandom(seed: FiberRandom.hash("\(id)|\(title)"))
+        let count = random.next() < 0.5 ? 2 : 3
+        var starts: [Double] = []
+        var ends: [Double] = []
+        let yc = Double(centerY)
+        let bh = Double(posterHeight)
+        for i in 0 ..< count {
+            let spread = Double(i) - Double(count - 1) / 2
+            starts.append(yc + spread * (3 + random.next() * 3) + (random.next() - 0.5) * 2)
+            ends.append(yc + spread * (bh * 0.07 + random.next() * bh * 0.05) + (random.next() - 0.5) * 3)
+        }
+        starts.sort()
+        ends.sort()
+        // At most one crossing: with a 60 % chance, one neighboring pair of ends trades places.
+        if random.next() < 0.6 {
+            let pair = Int((random.next() * Double(count - 1)).rounded(.down))
+            ends.swapAt(pair, pair + 1)
+        }
+        return starts.indices.map { index in
+            let length = Double(x1 - x0)
+            let along = 0.42 + random.next() * 0.16
+            let bowStart = (random.next() - 0.5) * 5
+            let bowEnd = (random.next() - 0.5) * 5
+            let look = HomeLineStyle.look(index)
+            return HomeLine(
+                start: point(Double(x0), starts[index]),
+                control1: point(Double(x0) + length * along, starts[index] + bowStart),
+                control2: point(Double(x1) - length * along, ends[index] + bowEnd),
+                end: point(Double(x1), ends[index]),
+                width: look.width,
+                opacity: look.opacity
+            )
+        }
+    }
+
+    /// JavaScript's `Math.round(v * 10) / 10`, the design's one-decimal coordinates.
+    private static func point(_ x: Double, _ y: Double) -> CGPoint {
+        CGPoint(x: round1(x), y: round1(y))
+    }
+
+    private static func round1(_ value: Double) -> CGFloat {
+        CGFloat(((value * 10) + 0.5).rounded(.down) / 10)
+    }
+}
+
+/// The lines that grow out of the mark's three prongs: three from each wing to the posters of one side of the closed
+/// row, and the cord from the tail.
+nonisolated enum HomeLineGeometry {
+    /// The wing's lines leave at these angles (radians, y down), the left one fanning in from the left and the right
+    /// one mirrored, each a cubic with control lengths 0.42 of the straight distance and a vertical landing.
+    static let leftAngles: [Double] = [2.35, 2.23, 2.11]
+    static let rightAngles: [Double] = [0.80, 0.92, 1.04]
+    static let controlShare: CGFloat = 0.42
+
+    /// The cord's four lanes' offsets from its middle, in points.
+    static let lanes: [CGFloat] = [-2.4, -0.8, 0.8, 2.4]
+    /// How far the lanes take to ease out of the tail into their places.
+    static let laneEase: CGFloat = 34
+    /// The soft bend's control reach, above and below its ends.
+    static let bendReach: CGFloat = 56
+
+    /// A cubic leaving `from` at `angle` and arriving at `to` heading straight down.
+    static func wingLine(from: CGPoint, angle: Double, to: CGPoint, index: Int) -> HomeLine {
+        let length = hypot(to.x - from.x, to.y - from.y) * controlShare
+        let look = HomeLineStyle.look(index)
+        return HomeLine(
+            start: from,
+            control1: CGPoint(x: from.x + CGFloat(cos(angle)) * length, y: from.y + CGFloat(sin(angle)) * length),
+            control2: CGPoint(x: to.x, y: to.y - length),
+            end: to,
+            width: look.width,
+            opacity: look.opacity
+        )
+    }
+
+    /// The lines from a wing to the tops of the posters whose centers are at `posterCenters`, on `side` of the row.
+    static func wingLines(from wing: CGPoint, toCentersX posterCenters: [CGFloat], landingY: CGFloat, left: Bool)
+        -> [HomeLine] {
+        posterCenters.prefix(3).enumerated().map { index, x in
+            wingLine(
+                from: wing,
+                angle: (left ? leftAngles : rightAngles)[index],
+                to: CGPoint(x: x, y: landingY),
+                index: index
+            )
+        }
+    }
+
+    /// One lane of the cord as a path: out of the tail's tip into its place, straight down between the two groups of
+    /// posters to `bendStart`, one soft S-bend to the left edge (vertical at both ends), then straight down to `endY`.
+    static func cordPath(lane index: Int, tail: CGPoint, centerX: CGFloat, bendStart: CGFloat, bendEnd: CGFloat, endY: CGFloat)
+        -> Path {
+        let lane = lanes[index]
+        let x = centerX + lane
+        let edge = HomeSectionSpec.cordX + lane
+        // A bend shorter than the design's 104 pt gets shorter reach, so it stays one smooth S and never doubles back.
+        let reach = min(bendReach, max(bendEnd - bendStart, 0) * 0.54)
+        return Path { path in
+            path.move(to: tail)
+            path.addCurve(
+                to: CGPoint(x: x, y: tail.y + laneEase),
+                control1: CGPoint(x: tail.x, y: tail.y + 18),
+                control2: CGPoint(x: x, y: tail.y + 12)
+            )
+            path.addLine(to: CGPoint(x: x, y: bendStart))
+            path.addCurve(
+                to: CGPoint(x: edge, y: bendEnd),
+                control1: CGPoint(x: x, y: bendStart + reach),
+                control2: CGPoint(x: edge, y: bendEnd - reach)
+            )
+            path.addLine(to: CGPoint(x: edge, y: endY))
+        }
+    }
+
+    /// The cord's lanes through the feed: straight down the left edge over `height`.
+    static func laneX(_ index: Int) -> CGFloat {
+        HomeSectionSpec.cordX + lanes[index]
+    }
+}

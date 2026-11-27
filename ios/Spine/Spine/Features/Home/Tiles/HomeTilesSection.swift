@@ -391,9 +391,9 @@ private struct TileTopHighlight: Shape {
     }
 }
 
-/// The title and the line under it. Closed, In progress's pair is right-aligned and ends at the seam, Trending's
-/// starts there, both with a white glow; the title is drawn at 17 and scaled to 24 about its top-leading corner as the
-/// tile opens, when the pair moves to the page's margin and the glow goes. Everything only moves.
+/// The title and the line under it. Closed, In progress's pair sits under its group of posters at the left margin and
+/// Trending's under its group, ending at the right margin; the title is drawn at 27 and scaled to 24 about its
+/// top-leading corner as the tile opens, when the pair moves to the page's margin. Everything only moves.
 private struct TileLabel: View {
     let tile: HomeTileID
     let title: String
@@ -421,29 +421,30 @@ private struct TileLabel: View {
     }
 
     var body: some View {
-        // In progress's pair ends at the seam while closed; its x is worked out from the measured text width, so it
-        // glides to the open spot instead of snapping with a changed frame alignment.
-        let rightAligned = tile == .inProgress && !isOpen
+        // Closed, each pair sits under its group of posters: In progress's at the left margin and Trending's ending at the
+        // right one (so it is right-aligned there). Its x is worked out from the measured text width, so it glides to
+        // the open spot instead of snapping with a changed frame alignment.
+        let rightAligned = tile == .trending && !isOpen
         let left = TileGeometry.labelLeft(tile: tile.index, isOpen: isOpen, contentWidth: contentWidth)
         let swapped = isOpen && showsBrowseHint
         ZStack(alignment: .topLeading) {
             Text(title)
-                .font(HomeDesign.Text.tileTitle)
-                .tracking(-0.3)
-                .foregroundStyle(.primary)
-                .shadow(color: .white.opacity(isOpen ? 0 : 0.30), radius: 6)
-                .shadow(color: .white.opacity(isOpen ? 0 : 0.16), radius: 16)
+                .font(HomePlastinate.Display.font(size: HomePlastinate.Text.sectionSize))
+                .tracking(HomePlastinate.Text.sectionTracking)
+                .foregroundStyle(HomePlastinate.Ink.bone)
                 .lineLimit(1)
                 .fixedSize()
+                .frame(height: HomePlastinate.Text.sectionLine)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { setWidth($0, \.title) }
                 .scaleEffect(isOpen ? TileGeometry.titleOpenScale : 1, anchor: .topLeading)
                 .offset(x: rightAligned ? left + TileGeometry.labelWidth - widths.title : left, y: TileGeometry.titleTop(isOpen: isOpen))
                 .accessibilityAddTraits(.isHeader)
             // The count and the hint are two texts, each placed by its own width, so the hint (wider than the count)
             // never runs past the seam as the tile opens: it is right-aligned like the count, and both only fade.
-            Text(subtitle)
-                .font(HomeDesign.Text.tileSubtitle)
-                .foregroundStyle(isOpen ? TileStyle.subtitle : TileStyle.subtitleRest)
+            Text(subtitle.uppercased())
+                .font(HomePlastinate.Text.caps)
+                .tracking(HomePlastinate.Text.capsTracking)
+                .foregroundStyle(HomePlastinate.Ink.ink2)
                 .lineLimit(1)
                 .contentTransition(.identity)
                 // A count that arrives with the posters fades in with them.

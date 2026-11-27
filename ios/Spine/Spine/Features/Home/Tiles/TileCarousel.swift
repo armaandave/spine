@@ -107,10 +107,14 @@ struct PosterPoseEffect: ViewModifier, Animatable {
     func body(content: Content) -> some View {
         let radius = TileGeometry.cornerRadius(onScreenRadius, forScale: scale)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        // The radius is animated with the pose, so it tells how far the poster is from the closed row's 4 pt toward the
+        // carousel's 12 pt, and the ring follows it: the bone ring of the closed row becomes the carousel's white one.
+        let closedShare = Double(min(max((HomeDesign.Metric.posterRadius - onScreenRadius)
+            / (HomeDesign.Metric.posterRadius - HomeDesign.Metric.stripCorner), 0), 1))
         content
             .clipShape(shape)
             .overlay {
-                shape.strokeBorder(TileStyle.posterHairline, lineWidth: 0.5 / max(scale, 0.01))
+                shape.strokeBorder(TileStyle.posterRing(closedShare: closedShare), lineWidth: 0.5 / max(scale, 0.01))
             }
             .background {
                 BakedShadowView(size: artSize)
@@ -118,40 +122,6 @@ struct PosterPoseEffect: ViewModifier, Animatable {
             .scaleEffect(scale)
             .rotationEffect(.degrees(degrees))
             .offset(x: offsetX, y: offsetY)
-    }
-}
-
-/// Folds a closed tile's two back posters in behind the front one as the page scrolls: they slide in under it, shrink
-/// and darken, one to one with how far the tile has scrolled off the top (`TileGeometry.foldProgress`), and unfold as
-/// you scroll back. Only transforms and one brightness: nothing is laid out again, and no view is added.
-///
-/// A modifier of its own, so a scroll re-evaluates these few lines for each back poster and not the poster or the
-/// tile. Its `gain` is 1 on a closed tile and 0 on an open one (and on the posters that do not fold), and animates
-/// with the pose, so a tile that closes onto a scrolled page folds in as it lands. At 0 it reads no scroll.
-struct PosterFold: ViewModifier, Animatable {
-    var gain: CGFloat
-    let glow: HomeGlowModel
-    /// The back poster's tilt, which the fold takes out.
-    let degrees: Double
-    /// Where the back poster sits in the poster's frame (as a fraction of it), so it turns and shrinks about itself.
-    let anchor: UnitPoint
-    /// How far its center moves to sit behind the front poster.
-    let slide: CGSize
-
-    var animatableData: CGFloat {
-        get { gain }
-        set { gain = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        let progress = gain == 0
-            ? 0
-            : gain * TileGeometry.foldProgress(scroll: glow.scrollOffset, tilesBottom: glow.tilesBottom)
-        content
-            .brightness(Double(-TileGeometry.foldDim * progress))
-            .scaleEffect(1 - (1 - TileGeometry.foldScale) * progress, anchor: anchor)
-            .rotationEffect(.degrees(-degrees * progress), anchor: anchor)
-            .offset(x: slide.width * progress, y: slide.height * progress)
     }
 }
 
@@ -234,14 +204,6 @@ private struct TilePosterCell: View {
             contentWidth: contentWidth
         )
         let media = poster.media
-        // Where the poster sits in its 120 x 180 frame, as a fraction of it: the point its fold turns and shrinks about.
-        let fanPose = TileGeometry.fanPose(
-            tile: tile.index, index: index, rest: rest, count: count, contentWidth: contentWidth
-        )
-        let foldAnchor = UnitPoint(
-            x: 0.5 + fanPose.offsetX / TileGeometry.posterSize.width,
-            y: 0.5 + fanPose.offsetY / TileGeometry.posterSize.height
-        )
         let hold: UserMediaState?? = isFocused ? holdState() : nil
         Button(action: onTap) {
             MediaArtwork(
@@ -271,13 +233,6 @@ private struct TilePosterCell: View {
             artSize: TilePosterArt.size(for: media)
         ))
         .frame(width: TileGeometry.posterSize.width, height: TileGeometry.posterSize.height)
-        .modifier(PosterFold(
-            gain: !isOpen && role.folds ? 1 : 0,
-            glow: glow,
-            degrees: fanPose.degrees,
-            anchor: foldAnchor,
-            slide: TileGeometry.foldSlide(tile: tile.index, role: role, contentWidth: contentWidth)
-        ))
         .modifier(PosterOpenFold(gain: isOpen ? 1 : 0, glow: glow))
         // The innermost of these two that applies wins, so an open or a close (a flight) beats a change of focus
         // that happens in the same update. Opening zooms out of the fan and closing zooms back into it, on the same curve.

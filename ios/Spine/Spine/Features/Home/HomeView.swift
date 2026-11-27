@@ -761,7 +761,7 @@ struct HomeView: View {
                             onFindPeople: onFindPeople,
                             onOpenUpNext: { showsUpNext = true }
                         )
-                        HomeFeedRows(model: viewModel.feedModel, onOpen: openCard)
+                        HomeFeedRows(model: viewModel.feedModel, glow: glow, onOpen: openCard)
                         HomeFeedFooter(feed: viewModel.feed)
                     }
                     // The picture's long press, for the one who may change it: a region above the header row, so the
