@@ -404,27 +404,6 @@ final class TileGeometryTests: XCTestCase {
         XCTAssertEqual(TileGeometry.openFoldOffset(slotsFromFocus: 2, progress: 0.5), -TileGeometry.step, accuracy: accuracy)
     }
 
-    func testABackPosterSlidesBehindTheFrontOne() {
-        for tile in 0 ... 1 {
-            let side = TileGeometry.side(tile: tile)
-            let front = HomeDesign.Metric.fan(index: 0, side: side, contentWidth: width)
-            for role in [TileGeometry.FanRole.second, .third] {
-                let back = HomeDesign.Metric.fan(index: role.slot, side: side, contentWidth: width)
-                let slide = TileGeometry.foldSlide(tile: tile, role: role, contentWidth: width)
-                XCTAssertEqual(back.x + back.width / 2 + slide.width, front.x + front.width / 2, accuracy: accuracy)
-                XCTAssertEqual(back.y + back.height / 2 + slide.height, front.y + front.height / 2, accuracy: accuracy)
-            }
-        }
-        // Toward the seam's side's front poster: In progress's back posters move right, Trending's left.
-        XCTAssertEqual(TileGeometry.foldSlide(tile: 0, role: .second, contentWidth: width).width, 92, accuracy: accuracy)
-        XCTAssertEqual(TileGeometry.foldSlide(tile: 0, role: .third, contentWidth: width).width, 184, accuracy: accuracy)
-        XCTAssertEqual(TileGeometry.foldSlide(tile: 1, role: .second, contentWidth: width).width, -92, accuracy: accuracy)
-        XCTAssertTrue(TileGeometry.FanRole.second.folds)
-        XCTAssertTrue(TileGeometry.FanRole.third.folds)
-        XCTAssertFalse(TileGeometry.FanRole.front.folds)
-        XCTAssertFalse(TileGeometry.FanRole.hidden.folds)
-    }
-
     // MARK: Focus
 
     func testFocusIndexRoundsToTheNearestPoster() {

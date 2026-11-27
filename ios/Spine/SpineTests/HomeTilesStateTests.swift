@@ -105,102 +105,42 @@ final class HomeTilesStateTests: XCTestCase {
         XCTAssertEqual(state.focusID, id("a"))
     }
 
-    func testReopeningStartsOnTheTitleItClosedOn() {
+    func testReopeningStartsOnTheFirstTitleBecauseTheClosedRowAlwaysShowsTheFirstThree() {
         let state = state(["a", "b", "c"])
         state.openTile(.inProgress)
         state.focus(id("b"))
         state.close()
         state.finishClosing()
+        XCTAssertEqual(state.restIndex(.inProgress), 0)
+        XCTAssertEqual(state.restID(.inProgress), id("a"))
         state.openTile(.inProgress)
-        XCTAssertEqual(state.focusID, id("b"))
-        XCTAssertEqual(state.focusIndex, 1)
+        XCTAssertEqual(state.focusID, id("a"))
+        XCTAssertEqual(state.focusIndex, 0)
     }
 
     // MARK: Rest
 
-    func testATileThatHasNeverClosedRestsOnItsFirstTitle() {
+    func testATileRestsOnItsFirstTitleBeforeAndAfterBeingOpened() {
         let state = state(["a", "b", "c"])
         XCTAssertEqual(state.restIndex(.inProgress), 0)
         XCTAssertEqual(state.restID(.inProgress), id("a"))
         XCTAssertEqual(state.restIndex(.trending), 0, "a tile with no titles")
         XCTAssertNil(state.restID(.trending))
-    }
-
-    func testClosingRestsTheTileOnTheTitleItWasOn() {
-        let state = state(["a", "b", "c", "d"])
-        state.openTile(.inProgress)
-        XCTAssertEqual(state.restIndex(.inProgress), 0, "opening does not move the rest place")
-        state.focus(id("c"))
-        XCTAssertEqual(state.restIndex(.inProgress), 0, "neither does swiping")
-        state.close()
-        XCTAssertEqual(state.restIndex(.inProgress), 2)
-        XCTAssertEqual(state.restID(.inProgress), id("c"))
-        state.finishClosing()
-        XCTAssertEqual(state.restIndex(.inProgress), 2, "the focus resets, the rest place does not")
-    }
-
-    func testEachTileKeepsItsOwnRestPlace() {
-        let state = state(["a", "b", "c"])
-        state.sync([id("x"), id("y"), id("z")], for: .trending)
         state.openTile(.inProgress)
         state.focus(id("c"))
+        XCTAssertEqual(state.restIndex(.inProgress), 0, "swiping does not move the rest place")
         state.close()
-        state.finishClosing()
-        state.openTile(.trending)
-        state.focus(id("y"))
-        state.close()
-        XCTAssertEqual(state.restIndex(.inProgress), 2)
-        XCTAssertEqual(state.restIndex(.trending), 1)
+        XCTAssertEqual(state.restIndex(.inProgress), 0, "neither does closing")
     }
 
-    func testAReloadKeepsTheRestPlaceOnTheSameTitle() {
-        let state = state(["a", "b", "c", "d"])
-        state.openTile(.inProgress)
-        state.focus(id("c"))
-        state.close()
-        state.finishClosing()
-        state.sync([id("n"), id("d"), id("c"), id("a")], for: .inProgress)
-        XCTAssertEqual(state.restID(.inProgress), id("c"))
-        XCTAssertEqual(state.restIndex(.inProgress), 2)
-    }
-
-    func testARestTitleThatLeavesTheListStaysAtThePlaceItHad() {
-        let state = state(["a", "b", "c", "d"])
-        state.openTile(.inProgress)
-        state.focus(id("c"))
-        state.close()
-        state.finishClosing()
-        state.sync([id("a"), id("b"), id("d")], for: .inProgress)
-        XCTAssertEqual(state.restIndex(.inProgress), 2)
-        XCTAssertEqual(state.restID(.inProgress), id("d"))
-        // The list gets shorter than the place: it clamps to the end, and stays there.
-        state.sync([id("a"), id("b")], for: .inProgress)
-        XCTAssertEqual(state.restIndex(.inProgress), 1)
-        state.sync([id("a"), id("b"), id("c"), id("d")], for: .inProgress)
-        XCTAssertEqual(state.restIndex(.inProgress), 1, "it does not drift back")
-    }
-
-    func testAnEmptiedListForgetsTheRestPlace() {
+    func testAReloadKeepsTheTileRestingOnItsFirstTitle() {
         let state = state(["a", "b", "c"])
         state.openTile(.inProgress)
         state.focus(id("c"))
         state.close()
-        state.finishClosing()
-        state.sync([], for: .inProgress)
+        state.sync([id("c"), id("a"), id("b")], for: .inProgress)
         XCTAssertEqual(state.restIndex(.inProgress), 0)
-        XCTAssertNil(state.restID(.inProgress))
-        state.sync([id("x"), id("y"), id("z")], for: .inProgress)
-        XCTAssertEqual(state.restIndex(.inProgress), 0, "new titles start from the first")
-    }
-
-    func testAReloadUnderAnOpenTileLeavesTheRestPlaceUntilItCloses() {
-        let state = state(["a", "b", "c", "d"])
-        state.openTile(.inProgress)
-        state.focus(id("c"))
-        state.sync([id("c"), id("a"), id("b"), id("d")], for: .inProgress)
-        state.close()
-        XCTAssertEqual(state.restIndex(.inProgress), 0, "closed on c, which is now the first")
-        XCTAssertEqual(state.restID(.inProgress), id("c"))
+        XCTAssertEqual(state.restID(.inProgress), id("c"), "the first of the new list")
     }
 
     func testTheGlowAtRestFollowsTheInProgressTilesFrontPoster() {
@@ -220,8 +160,8 @@ final class HomeTilesStateTests: XCTestCase {
         state.focus(id("c"))
         state.close()
         state.syncGlow(glow, model: model)
-        XCTAssertEqual(glow.restLeft, media("c"), "the glow rests on In progress's front poster")
-        XCTAssertEqual(glow.active, media("c"))
+        XCTAssertEqual(glow.restLeft, media("a"), "the glow rests on In progress's first poster")
+        XCTAssertEqual(glow.active, media("a"))
         XCTAssertNil(glow.focused)
 
         state.finishClosing()
@@ -229,7 +169,7 @@ final class HomeTilesStateTests: XCTestCase {
         state.focus(model.trending[1].id)
         state.close()
         state.syncGlow(glow, model: model)
-        XCTAssertEqual(glow.restLeft, media("c"), "Trending's front poster does not move the glow at rest")
+        XCTAssertEqual(glow.restLeft, media("a"), "Trending's front poster does not move the glow at rest")
         XCTAssertNil(glow.focused)
     }
 
@@ -523,17 +463,15 @@ final class HomeTilesStateTests: XCTestCase {
     }
 
     func testTheScrollOffsetIsReadOnlyInTheFoldModifiers() throws {
-        // Scrolling re-evaluates the glow's offset line and the two folds (a closed tile's back posters, an open
-        // tile's other posters), and nothing else in the tiles.
+        // Scrolling re-evaluates the glow's offset line and the open fold (an open tile's other posters), and nothing
+        // else in the tiles.
         let carousel = try tileSource("TileCarousel.swift")
-        XCTAssertEqual(carousel.components(separatedBy: "scrollOffset").count - 1, 2)
-        let fold = try XCTUnwrap(carousel.range(of: "struct PosterFold"))
+        XCTAssertEqual(carousel.components(separatedBy: "scrollOffset").count - 1, 1)
+        XCTAssertFalse(carousel.contains("struct PosterFold"), "the closed row has no fold: the lines hold its posters in place")
         let openFold = try XCTUnwrap(carousel.range(of: "struct PosterOpenFold"))
         let next = try XCTUnwrap(carousel.range(of: "private struct PosterButtonStyle"))
-        XCTAssertTrue(fold.upperBound < openFold.lowerBound && openFold.upperBound < next.lowerBound)
-        let closedBody = carousel[fold.upperBound ..< openFold.lowerBound]
+        XCTAssertTrue(openFold.upperBound < next.lowerBound)
         let openBody = carousel[openFold.upperBound ..< next.lowerBound]
-        XCTAssertEqual(closedBody.components(separatedBy: "glow.scrollOffset").count - 1, 1)
         XCTAssertEqual(openBody.components(separatedBy: "glow.scrollOffset").count - 1, 1)
         for name in ["HomeTilesSection.swift", "TileGeometry.swift", "TileDetailPanel.swift"] {
             XCTAssertFalse(try tileSource(name).contains("scrollOffset"), name)

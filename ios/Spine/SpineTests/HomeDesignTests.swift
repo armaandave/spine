@@ -65,45 +65,46 @@ final class HomeDesignTests: XCTestCase {
         XCTAssertEqual(M.carouselRestScale, 0.84)
         XCTAssertEqual(M.carouselRestBrightness, 0.5)
         XCTAssertEqual(M.posterRadius, 12)
-        XCTAssertEqual(M.stripPoster, CGSize(width: 84, height: 126))
-        XCTAssertEqual(M.stripCenterY, 81)
-        XCTAssertEqual(M.stripInner, 54)
-        XCTAssertEqual(M.stripStep, 92)
-        XCTAssertEqual(M.stripCorner, 10)
-        XCTAssertEqual(M.stripDim, [0, 0.12, 0.34])
+        XCTAssertEqual(M.stripGap, 10)
+        XCTAssertEqual(M.stripGroupGap, 24)
+        XCTAssertEqual(M.stripTop, 2)
+        XCTAssertEqual(M.stripCorner, 4)
+        XCTAssertEqual(M.stripRatio, 1.5)
+        XCTAssertEqual(M.tileClosedHeight, 140)
     }
 
     func testFanTable() {
-        // A 430 pt phone: 398 of content, the seam at 199 in the section (215 on the screen).
+        // A 430 pt phone: 398 of content, two groups of three posters 24 pt apart, 10 pt between posters.
         let width: CGFloat = 398
-        func fan(_ index: Int, _ side: CGFloat) -> HomeDesign.Metric.Fan {
-            HomeDesign.Metric.fan(index: index, side: side, contentWidth: width)
+        func fan(_ index: Int, _ side: CGFloat, _ content: CGFloat = width) -> HomeDesign.Metric.Fan {
+            HomeDesign.Metric.fan(index: index, side: side, contentWidth: content)
         }
-        // In progress, left of the seam: 161, 69 and -23 on the screen, 16 less in the section.
-        for (index, left, brightness, z) in [(0, 103.0, 1.0, 5.0), (1, 11.0, 0.88, 4.0), (2, -81.0, 0.66, 3.0)] {
-            let poster = fan(index, -1)
-            XCTAssertEqual(poster.x, left, accuracy: 0.0001, "index \(index)")
-            XCTAssertEqual(poster.brightness, brightness, accuracy: 0.0001)
-            XCTAssertEqual(poster.z, z)
-            XCTAssertEqual([poster.y, poster.width, poster.height], [18, 84, 126])
-            XCTAssertEqual(poster.degrees, 0)
-            XCTAssertEqual(poster.opacity, 1)
+        let poster = HomeDesign.Metric.stripPosterWidth(contentWidth: width)
+        XCTAssertEqual(poster, (374.0 / 2 - 20) / 3, accuracy: 0.0001)
+        XCTAssertEqual(poster, 56, accuracy: 0.4, "56 at 430")
+        // In progress runs left to right from the left margin, the first title leftmost.
+        for index in 0 ... 2 {
+            let left = fan(index, -1)
+            XCTAssertEqual(left.x, CGFloat(index) * (poster + 10), accuracy: 0.0001, "index \(index)")
+            XCTAssertEqual([left.y, left.width], [2, poster])
+            XCTAssertEqual(left.height, poster * 1.5, accuracy: 0.0001)
+            XCTAssertEqual([left.degrees, left.brightness, left.opacity, left.z], [0, 1, 1, Double(5 - index)])
         }
-        // Trending is the mirror image: 269, 361 and 453.
-        XCTAssertEqual([fan(0, 1).x, fan(1, 1).x, fan(2, 1).x], [211, 303, 395])
-        // The two inner posters are 24 pt apart, the others 8.
-        XCTAssertEqual(fan(0, 1).x - (fan(0, -1).x + 84), 24)
-        XCTAssertEqual(fan(0, -1).x - (fan(1, -1).x + 84), 8)
+        // Trending is a group that ends at the right margin, rank 1 leftmost.
+        XCTAssertEqual(fan(2, 1).x + poster, width, accuracy: 0.0001)
+        XCTAssertEqual(fan(1, 1).x - fan(0, 1).x, poster + 10, accuracy: 0.0001)
+        // The two groups are 24 pt apart.
+        XCTAssertEqual(fan(0, 1).x - (fan(2, -1).x + poster), 24, accuracy: 0.0001)
         // The rest wait hidden at the third place.
         for index in [3, 4] {
             let hidden = fan(index, -1)
             XCTAssertEqual(hidden.x, fan(2, -1).x, "index \(index)")
             XCTAssertEqual(hidden.opacity, 0)
             XCTAssertEqual(hidden.z, 1)
-            XCTAssertEqual(hidden.brightness, 0.66, accuracy: 0.0001)
         }
-        // The strip follows the page's width.
-        XCTAssertEqual(HomeDesign.Metric.fan(index: 0, side: -1, contentWidth: 358).x, 179 - 54 - 42)
+        // At 393 pt (361 of content) the posters are about 49.5 wide and the groups still do not touch.
+        XCTAssertEqual(HomeDesign.Metric.stripPosterWidth(contentWidth: 361), 49.5, accuracy: 0.0001)
+        XCTAssertEqual(fan(0, 1, 361).x - (fan(2, -1, 361).x + 49.5), 24, accuracy: 0.0001)
     }
 
     // MARK: Palette and text

@@ -214,7 +214,7 @@ final class HomeSourceGuardrailTests: XCTestCase {
         XCTAssertFalse(rows.contains("pinnedViews"), "Nothing in the feed is pinned")
         XCTAssertTrue(rows.contains(".equatable()"), "A card skips drawing when its model is equal")
         XCTAssertTrue(rows.contains(".prefetchingFeedCards("), "Cards prefetch the art that follows them")
-        XCTAssertTrue(rows.contains("frame(height: Self.cardRowHeight"), "Rows have fixed heights")
+        XCTAssertTrue(rows.contains("frame(height: row.height"), "Rows have fixed heights")
         let home = code(try read("Features/Home/HomeView.swift"))
         XCTAssertFalse(home.contains("pinnedViews"))
     }

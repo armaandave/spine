@@ -454,62 +454,65 @@ final class BlurredArtTests: XCTestCase {
         return (values.max() ?? 0) - (values.min() ?? 0)
     }
 
-    func testThePictureIsBakedAsOneOpaqueImageInTheFramesShape() throws {
+    func testTheStripIsCroppedTo3x2ShadedAndFadedToNothingAtItsBottom() throws {
         let source = UIImage(cgImage: stripedImage(width: 160, height: 90), scale: 3, orientation: .up)
-        let output = try XCTUnwrap(HomeBackdropMeltProcessor().process(source)?.cgImage)
-        XCTAssertEqual(CGFloat(output.width) / CGFloat(output.height), HomeBackdropArt.aspect, accuracy: 0.01)
-        XCTAssertEqual(output.width, 135, "a 16:9 backdrop is cropped to the media page's 3:2, keeping its height")
+        let output = try XCTUnwrap(HomeStripProcessor().process(source)?.cgImage)
+        XCTAssertEqual(CGFloat(output.width) / CGFloat(output.height), HomeBackdropArt.stripAspect, accuracy: 0.02)
+        XCTAssertEqual(output.height, 90, "a 16:9 backdrop is cropped to 3:2, keeping its height")
         let pixels = rgbaPixels(output)
-        for (x, y) in [(0, 0), (output.width - 1, 0), (10, 45), (output.width - 1, output.height - 1), (5, output.height - 1)] {
-            XCTAssertEqual(pixels.alpha(x, y), 255, "opaque at \(x), \(y)")
-        }
-    }
-
-    func testThePictureIsTheMediaPagesStripSharpThenAWashOfItsColors() throws {
-        let source = UIImage(cgImage: stripedImage(width: 160, height: 90), scale: 3, orientation: .up)
-        let output = try XCTUnwrap(HomeBackdropMeltProcessor().process(source)?.cgImage)
-        let pixels = rgbaPixels(output)
-        // The strip is the top 90 rows; above its last 60% (row 36) the rows are the source's own, never blurred.
-        for row in 0 ... 32 {
+        // Solid and sharp down to 40 % of its height, then fading out, and nothing at the very bottom.
+        for row in 0 ... 30 {
+            XCTAssertEqual(pixels.alpha(10, row), 255, "row \(row) is solid")
             let white = (row / 2) % 2 == 0
             XCTAssertEqual(Int(pixels.red(10, row)), white ? 255 : 0, accuracy: 3, "row \(row) is sharp")
         }
-        // Below the strip is a smooth field of the picture's own colors: no stripes left in it (neighboring rows are
-        // nearly the same) and not black.
-        for row in 92 ..< (output.height - 1) {
-            let step = abs(Int(pixels.red(10, row + 1)) - Int(pixels.red(10, row)))
-            XCTAssertLessThan(step, 10, "rows \(row) and \(row + 1) blend smoothly")
-        }
-        // Dimmed to a dark tint of those colors (`HomeBackdropArt.dim`): never brighter than white times the dim (an
-        // undimmed wash of this black and white source reaches about 240 at the bottom), and still not black.
-        let brightest = Int((255 * HomeBackdropArt.dim).rounded(.up))
-        for row in [100, output.height - 1] {
-            XCTAssertGreaterThan(Int(pixels.red(10, row)), 30, "row \(row) has the picture's color, not black")
-            XCTAssertLessThanOrEqual(Int(pixels.red(10, row)), brightest, "row \(row) is a dim tint, not a pale haze")
-        }
+        XCTAssertLessThan(pixels.alpha(10, 70), 130)
+        XCTAssertLessThan(pixels.alpha(10, output.height - 1), 12)
     }
 
-    func testThePictureProcessorHasAStableIdentifierThatNamesItsNumbers() {
-        let identifier = HomeBackdropMeltProcessor().identifier
-        XCTAssertEqual(identifier, HomeBackdropMeltProcessor().identifier)
-        XCTAssertTrue(identifier.hasPrefix("com.armaan.spine.homebackdrop?"))
-        for part in ["aspect=", "strip=1.5", "fade=0.6", "wash=0.22", "washsat=", "mirror=1", "dim=0.45", "dimspan=0.45"] {
-            XCTAssertTrue(identifier.contains(part), "\(identifier) lacks \(part)")
+    func testAMeltCopyIsBlurredToItsColorsAndFadesInOverTheOneBeforeIt() throws {
+        let source = UIImage(cgImage: stripedImage(width: 160, height: 90), scale: 3, orientation: .up)
+        let solid = rgbaPixels(try XCTUnwrap(HomeMeltProcessor(variant: .solid).process(source)?.cgImage))
+        let faded = try XCTUnwrap(HomeMeltProcessor(variant: .fadedIn).process(source)?.cgImage)
+        let flipped = try XCTUnwrap(HomeMeltProcessor(variant: .fadedInFlipped).process(source)?.cgImage)
+        XCTAssertEqual(CGFloat(faded.width) / CGFloat(faded.height), 900.0 / 700, accuracy: 0.03)
+        let fadedPixels = rgbaPixels(faded)
+        // No stripes are left: neighboring rows are nearly the same color.
+        for row in 0 ..< (faded.height - 1) {
+            XCTAssertLessThan(abs(Int(solid.red(10, row + 1)) - Int(solid.red(10, row))), 12, "row \(row)")
         }
-        XCTAssertNotEqual(identifier, BlurredArt.Style.glow.processor.identifier)
+        XCTAssertEqual(solid.alpha(10, 0), 255)
+        // The copy that fades in starts clear and is solid from where the copy before it ends.
+        XCTAssertLessThan(fadedPixels.alpha(10, 0), 8)
+        XCTAssertEqual(fadedPixels.alpha(10, faded.height - 1), 255)
+        XCTAssertEqual(fadedPixels.alpha(10, faded.height * 7 / 10), 255)
+        // The flipped copy has the same fade and the picture upside down: the first rows are the other's last.
+        let flippedPixels = rgbaPixels(flipped)
+        XCTAssertLessThan(flippedPixels.alpha(10, 0), 8)
+        XCTAssertEqual(Int(flippedPixels.red(10, flipped.height * 7 / 10)), Int(solid.red(10, flipped.height * 3 / 10)), accuracy: 25)
     }
 
-    func testThePicturesRequestIsWhatTheViewLoadsAndNeedsNoBackdropToBeNil() throws {
+    func testThePictureProcessorsHaveStableIdentifiersThatDifferByVariant() {
+        XCTAssertEqual(HomeStripProcessor().identifier, HomeStripProcessor().identifier)
+        XCTAssertTrue(HomeStripProcessor().identifier.hasPrefix("com.armaan.spine.homestrip?"))
+        let ids = HomeMeltProcessor.Variant.allCases.map { HomeMeltProcessor(variant: $0).identifier }
+        XCTAssertEqual(Set(ids).count, 3)
+        for id in ids { XCTAssertTrue(id.hasPrefix("com.armaan.spine.homemelt?")) }
+        XCTAssertNotEqual(HomeStripProcessor().identifier, BlurredArt.Style.glow.processor.identifier)
+    }
+
+    func testThePicturesRequestsAreWhatTheViewsLoadAndNeedNoBackdropToBeNil() throws {
         let url = try XCTUnwrap(URL(string: "https://example.com/backdrop.jpg"))
         let request = try XCTUnwrap(HomeBackdropArt.request(url: url))
         let viewRequest = try XCTUnwrap(SpineImagePipeline.request(
-            url: url, thumbnailSize: HomeBackdropArt.thumbnailSize, processors: [HomeBackdropMeltProcessor()]
+            url: url, thumbnailSize: HomeBackdropArt.thumbnailSize, processors: [HomeStripProcessor()]
         ))
         let cache = ImagePipeline.shared.cache
         XCTAssertEqual(cache.makeImageCacheKey(for: request), cache.makeImageCacheKey(for: viewRequest))
         XCTAssertNotNil(request.thumbnail)
-        XCTAssertEqual(request.processors.count, 1)
+        XCTAssertEqual(HomeBackdropArt.requests(url: url).count, 4, "the strip and the three melt variants")
         XCTAssertNil(HomeBackdropArt.request(url: nil))
+        XCTAssertTrue(HomeBackdropArt.requests(url: nil).isEmpty)
     }
 
     private struct Pixels {
