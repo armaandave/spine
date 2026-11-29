@@ -13,6 +13,28 @@ final class SocialTests: XCTestCase {
         XCTAssertNil(PushRoute(userInfo: ["aps": [:]]))
     }
 
+    func testNotificationsOpenThePostOrListTheyAreAbout() throws {
+        XCTAssertEqual(PushRoute(userInfo: ["route": ["kind": "log", "id": 12]]), .log(id: 12))
+        XCTAssertEqual(
+            PushRoute(userInfo: ["route": ["kind": "progress", "id": 17_592_186_784_123]]),
+            .progress(id: 17_592_186_784_123)
+        )
+        XCTAssertEqual(PushRoute(userInfo: ["route": ["kind": "list", "id": 3]]), .list(id: 3))
+        XCTAssertNil(PushRoute(userInfo: ["route": ["kind": "log"]]))
+
+        let page = try JSONDecoder.api.decode(PagedResponse<AppNotification>.self, from: Data("""
+        {"count": 1, "next": null, "previous": null, "results": [{
+            "id": 4, "kind": "like", "text": "sam and 2 others liked your Dune log.", "bold": ["sam", "Dune"],
+            "actors": [{"id": 2, "username": "sam", "display_name": "sam", "avatar_url": null}],
+            "actor_count": 3, "poster_url": null, "route": {"kind": "log", "id": 12}, "seen": false,
+            "created_at": "2026-11-29T21:00:00Z"
+        }]}
+        """.utf8))
+
+        XCTAssertEqual(page.results.first?.pushRoute, .log(id: 12))
+        XCTAssertEqual(page.results.first?.actorCount, 3)
+    }
+
     func testFollowButtonSaysFollowBackOnlyBeforeYouFollow() {
         let followsYou = SocialRelationship(following: false, requested: false, followedBy: true)
 
@@ -208,6 +230,20 @@ private final class RecordingSocialRepository: SocialRepository {
     func registerPushDevice(_: PushDeviceRegistration) async throws {}
 
     func unregisterPushDevice(token _: String) async throws {}
+
+    func notifications(page _: String?) async throws -> PagedResponse<AppNotification> {
+        PagedResponse(count: 0, next: nil, previous: nil, results: [])
+    }
+
+    func unseenNotificationCount() async throws -> Int { 0 }
+
+    func markNotificationsSeen() async throws {}
+
+    func notificationSettings() async throws -> NotificationSettings {
+        NotificationSettings(follows: true, comments: true, likes: true)
+    }
+
+    func updateNotificationSettings(_ settings: NotificationSettings) async throws -> NotificationSettings { settings }
 }
 
 private struct UnusedMediaRepository: MediaRepository {

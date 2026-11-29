@@ -1,4 +1,4 @@
-"""Apple push notifications for follows, follow requests and reports.
+"""Apple push notifications: follows, likes, comments and replies, and reports.
 
 Nothing is sent unless the APNS_* settings hold a push key. Sends run in Celery once the
 request's transaction commits, so a slow or failing Apple never holds up a follow.
@@ -15,7 +15,7 @@ from django.conf import settings
 from django.db import transaction
 from django.views.decorators.debug import sensitive_variables
 
-from social.models import PushDevice
+from social.models import Notification, PushDevice
 
 logger = logging.getLogger(__name__)
 
@@ -76,8 +76,9 @@ def provider_token():
 def notify(user, body, route):
     """Push ``body`` to each of ``user``'s phones once the transaction commits.
 
-    ``route`` tells the app what a tap opens: ``{"kind": "profile", "username": ...}``
-    or ``{"kind": "follow_requests"}``.
+    ``route`` tells the app what a tap opens: ``{"kind": "profile", "username": ...}``,
+    ``{"kind": "follow_requests"}``, or a post's ``{"kind": ..., "id": ...}`` where
+    the kind is ``log``, ``progress`` or ``list``.
     """
     if not is_configured():
         return
@@ -95,7 +96,12 @@ def send(user_id, body, route):
     token = provider_token()
     if token is None:
         return 0
-    payload = {"aps": {"alert": {"body": body}, "sound": "default"}, "route": route}
+    # The app's badge: what the notifications page hasn't shown yet.
+    badge = Notification.objects.visible_to(user_id).filter(seen=False).count()
+    payload = {
+        "aps": {"alert": {"body": body}, "sound": "default", "badge": badge},
+        "route": route,
+    }
     sent = 0
     with _client() as client:
         for device in devices:

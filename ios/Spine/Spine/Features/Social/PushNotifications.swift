@@ -21,10 +21,22 @@ final class PushNotifications: NSObject, UNUserNotificationCenterDelegate {
         #endif
     }
 
-    /// Off until the app is signed for push (an `aps-environment` entitlement, with the Push Notifications
-    /// capability on its App ID) and the server has a push key. Until then the app doesn't ask for permission, so
-    /// the one-time prompt isn't spent on notifications that can't arrive.
-    static let isAvailable = false
+    /// Only TestFlight builds are signed for push (the `aps-environment` entitlement, on Release only): Spine Dev's
+    /// wildcard profile can't carry it. Spine Dev doesn't ask for permission, so the one-time prompt isn't spent on
+    /// notifications that can't arrive; its notifications page works all the same.
+    static var isAvailable: Bool {
+        #if DEBUG
+        false
+        #else
+        true
+        #endif
+    }
+
+    /// The number on the app's icon: what the notifications page hasn't shown yet.
+    static func setBadge(_ count: Int) {
+        guard isAvailable else { return }
+        UNUserNotificationCenter.current().setBadgeCount(max(count, 0))
+    }
 
     func install() {
         UNUserNotificationCenter.current().delegate = self
@@ -70,7 +82,11 @@ final class PushNotifications: NSObject, UNUserNotificationCenterDelegate {
         _: UNUserNotificationCenter,
         willPresent _: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        // The bell's dot catches up while the app is open.
+        await MainActor.run {
+            NotificationCenter.default.post(name: .notificationsDidChange, object: nil)
+        }
+        return [.banner, .list, .sound, .badge]
     }
 
     nonisolated func userNotificationCenter(
@@ -106,6 +122,9 @@ extension PushRoute: Identifiable {
         switch self {
         case let .profile(username): "profile:\(username)"
         case .followRequests: "follow_requests"
+        case let .log(id): "log:\(id)"
+        case let .progress(id): "progress:\(id)"
+        case let .list(id): "list:\(id)"
         }
     }
 }

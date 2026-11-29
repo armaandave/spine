@@ -21,6 +21,7 @@ from social.models import (
     Block,
     Follow,
     FollowStatus,
+    Notification,
     PushDevice,
     SocialAuditLog,
     UserReport,
@@ -427,6 +428,16 @@ class PushSendTests(SocialTestCase):
         )
         self.assertEqual(claims["iss"], "TEAM123456")
         self.assertEqual(jwt.get_unverified_header(sandbox.headers["authorization"][7:])["kid"], "KEY1234567")
+
+    def test_the_badge_counts_the_notifications_not_yet_seen(self):
+        self.device()
+        for seen in (False, False, True):
+            Notification.objects.create(recipient=self.friend, actor=self.me, kind=Notification.FOLLOW, seen=seen)
+
+        with self.fake_apple():
+            push.send(self.friend.id, "Hi", {})
+
+        self.assertEqual(json.loads(self.requests[0].content)["aps"]["badge"], 2)
 
     def test_a_dead_token_is_dropped_and_other_refusals_are_kept(self):
         self.device()

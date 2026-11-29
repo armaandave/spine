@@ -10,6 +10,8 @@ final class HomeViewModel {
     var profileErrorMessage: String?
     /// Why a write from a tile failed, for an alert. Nil when there is nothing to say.
     var writeFailure: String?
+    /// How many notifications are unseen: the bell's dot, and the app's badge.
+    var unseenNotifications = 0
 
     // MARK: What the page is made of
 
@@ -269,6 +271,16 @@ final class HomeViewModel {
         async let friendsLoad: Void = loadFriends()
         await loadActivity()
         await friendsLoad
+    }
+
+    /// The bell's count, read when Home opens, when the app comes back, and when a push lands or the page is seen. A
+    /// read that fails leaves the count as it was.
+    func loadUnseenNotifications() async {
+        guard let socialRepository,
+              let count = try? await socialRepository.unseenNotificationCount(),
+              !Task.isCancelled else { return }
+        unseenNotifications = count
+        PushNotifications.setBadge(count)
     }
 
     /// The first page of the people you follow, for the Friends row. A read that fails leaves the row as it was.
@@ -683,6 +695,8 @@ struct HomeView: View {
     @State private var selectedPlanning: ActivityItem?
     /// The Up next page, pushed from its tile.
     @State private var showsUpNext = false
+    /// The notifications page, pushed from the bell.
+    @State private var showsNotifications = false
     /// Only for the project owner: a long press on the picture offers to choose the site-wide one.
     @State private var isHomePicturePickerPresented = false
 
@@ -691,6 +705,7 @@ struct HomeView: View {
     @StableInput private var mediaRepository: MediaRepository
     @StableInput private var trackingRepository: TrackingRepository
     @StableInput private var diaryRepository: DiaryRepository
+    @StableInput private var socialRepository: SocialRepository
     @StableInput private var activityRepository: ActivityRepository
     @StableInput private var listRepository: ListRepository
     @StableInput private var peopleRepository: PeopleRepository
@@ -719,6 +734,7 @@ struct HomeView: View {
         self.mediaRepository = mediaRepository
         self.trackingRepository = trackingRepository
         self.diaryRepository = diaryRepository
+        self.socialRepository = socialRepository
         self.activityRepository = activityRepository
         self.listRepository = listRepository
         self.peopleRepository = peopleRepository
@@ -758,6 +774,7 @@ struct HomeView: View {
                             viewModel: viewModel,
                             actions: tileActions,
                             onOpenProfile: { onSelectTab(.profile) },
+                            onOpenNotifications: { showsNotifications = true },
                             onFindPeople: onFindPeople,
                             onOpenUpNext: { showsUpNext = true }
                         )
@@ -821,6 +838,9 @@ struct HomeView: View {
             .toolbarBackground(.hidden, for: .navigationBar)
             .task {
                 await viewModel.loadIfNeeded()
+            }
+            .task {
+                await viewModel.loadUnseenNotifications()
             }
             .background {
                 HomeLaunchReadiness(viewModel: viewModel, isSelected: selectedTab == .home)
@@ -911,6 +931,9 @@ struct HomeView: View {
                     let response = try await mediaRepository.setHomePicture(ref: ref, backdropURL: url)
                     viewModel.topArt.applySitePicture(response)
                 }
+            }
+            .pushDestination(isPresented: $showsNotifications) {
+                NotificationsView(repository: socialRepository, onUnauthorized: onUnauthorized)
             }
             .pushDestination(item: $selectedPlanning) { activity in
                 if let planning = activity.planning {
@@ -1074,6 +1097,12 @@ private struct HomeRefreshTriggers: ViewModifier {
             }
             .onReceive(NotificationCenter.default.publisher(for: .followsDidChange)) { _ in
                 Task { await viewModel.followsDidChange() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .notificationsDidChange)) { _ in
+                Task { await viewModel.loadUnseenNotifications() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                Task { await viewModel.loadUnseenNotifications() }
             }
             .onReceive(NotificationCenter.default.publisher(for: .mediaStateDidChange)) { notification in
                 Task {

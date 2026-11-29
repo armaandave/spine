@@ -221,6 +221,7 @@ struct AppShellView: View {
         .tabBarMinimizeBehavior(.never)
         .environment(\.appNavigationState, appNavigationState)
         .environment(\.userProfileBuilder, profileBuilder)
+        .environment(\.pushRouteBuilder, routeBuilder)
         .environment(posterHold)
         .environment(todayStore)
         .environment(\.titlePageBuilder, titlePageBuilder)
@@ -228,6 +229,7 @@ struct AppShellView: View {
         .fullScreenCover(item: $openedPushRoute) { route in
             pushRouteDestination(route)
                 .environment(\.userProfileBuilder, profileBuilder)
+                .environment(\.pushRouteBuilder, routeBuilder)
                 .environment(posterHold)
                 .environment(todayStore)
                 .environment(\.titlePageBuilder, titlePageBuilder)
@@ -360,30 +362,85 @@ struct AppShellView: View {
         }
     }
 
-    /// What a tapped push opens, over whatever tab is showing.
+    /// What a tapped push opens, over whatever tab is showing. The profile, post and list pages' own Back closes it.
     @ViewBuilder
     private func pushRouteDestination(_ route: PushRoute) -> some View {
         NavigationStack {
-            switch route {
-            case let .profile(username):
-                profileBuilder.build(username)
-            case .followRequests:
-                FollowListView(
-                    username: currentUsername ?? "",
-                    showsFollowers: true,
-                    isOwnProfile: true,
-                    currentUserId: currentUserId,
-                    repository: session.repositories.social,
-                    onUnauthorized: unauthorized
-                )
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(role: .close) {
-                            openedPushRoute = nil
+            if route == .followRequests {
+                routePage(route)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(role: .close) {
+                                openedPushRoute = nil
+                            }
                         }
                     }
-                }
+            } else {
+                routePage(route)
             }
+        }
+    }
+
+    /// The page a push or a notification opens, pushed from any page.
+    private var routeBuilder: PushRouteBuilder {
+        PushRouteBuilder { route in
+            AnyView(routePage(route))
+        }
+    }
+
+    @ViewBuilder
+    private func routePage(_ route: PushRoute) -> some View {
+        let repositories = session.repositories
+        switch route {
+        case let .profile(username):
+            profileBuilder.build(username)
+        case .followRequests:
+            FollowListView(
+                username: currentUsername ?? "",
+                showsFollowers: true,
+                isOwnProfile: true,
+                currentUserId: currentUserId,
+                repository: repositories.social,
+                onUnauthorized: unauthorized
+            )
+        case let .log(id):
+            DiaryLogDetailView(
+                entryId: id,
+                diaryRepository: repositories.diary,
+                mediaRepository: repositories.media,
+                trackingRepository: repositories.tracking,
+                currentUserId: currentUserId,
+                selectedTab: selectedTab,
+                onSelectTab: { selectedTab = $0 },
+                onUnauthorized: unauthorized
+            )
+        case let .progress(id):
+            ProgressPostDetailView(
+                progressId: id,
+                activityRepository: repositories.activity,
+                diaryRepository: repositories.diary,
+                mediaRepository: repositories.media,
+                trackingRepository: repositories.tracking,
+                currentUserId: currentUserId,
+                selectedTab: selectedTab,
+                onSelectTab: { selectedTab = $0 },
+                onUnauthorized: unauthorized
+            )
+        case let .list(id):
+            ProfileListDetailView(
+                listId: id,
+                profileRepository: repositories.profile,
+                listRepository: repositories.lists,
+                peopleRepository: repositories.people,
+                mediaRepository: repositories.media,
+                trackingRepository: repositories.tracking,
+                diaryRepository: repositories.diary,
+                activityRepository: repositories.activity,
+                currentUserId: currentUserId,
+                selectedTab: selectedTab,
+                onSelectTab: { selectedTab = $0 },
+                onUnauthorized: unauthorized
+            )
         }
     }
 }

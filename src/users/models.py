@@ -422,6 +422,22 @@ class User(AbstractUser):
         default=True,
         help_text="Receive a daily digest of upcoming releases",
     )
+    # Which phone pushes to send. The notifications page lists everything either way.
+    push_follows = models.BooleanField(
+        default=True,
+        db_default=True,
+        help_text="Push new followers, follow requests and accepted requests",
+    )
+    push_comments = models.BooleanField(
+        default=True,
+        db_default=True,
+        help_text="Push comments on your posts and replies to your comments",
+    )
+    push_likes = models.BooleanField(
+        default=True,
+        db_default=True,
+        help_text="Push likes on your posts",
+    )
 
     # Integration settings
     token = models.CharField(

@@ -861,6 +861,7 @@ struct ProfileView: View {
                         profileRepository: profileRepository,
                         mediaRepository: mediaRepository,
                         streamingRepository: streamingRepository,
+                        socialRepository: socialRepository,
                         onProfileUpdated: { updated in
                             viewModel.profile = updated
                             Swift.Task<Void, Never> { await viewModel.reload() }
@@ -2486,6 +2487,7 @@ private struct ProfileSettingsSheet: View {
     private let profileRepository: ProfileRepository
     private let mediaRepository: MediaRepository
     private let streamingRepository: StreamingRepository
+    private let socialRepository: SocialRepository
     private let onUnauthorized: () -> Void
 
     init(
@@ -2493,6 +2495,7 @@ private struct ProfileSettingsSheet: View {
         profileRepository: ProfileRepository,
         mediaRepository: MediaRepository,
         streamingRepository: StreamingRepository,
+        socialRepository: SocialRepository,
         onProfileUpdated: @escaping (UserProfile) -> Void,
         onUnauthorized: @escaping () -> Void,
         importCoordinator: LetterboxdImportCoordinator,
@@ -2513,6 +2516,7 @@ private struct ProfileSettingsSheet: View {
         self.profileRepository = profileRepository
         self.mediaRepository = mediaRepository
         self.streamingRepository = streamingRepository
+        self.socialRepository = socialRepository
         self.onUnauthorized = onUnauthorized
         _viewModel = State(initialValue: ProfileSettingsViewModel(
             profileRepository: profileRepository,
@@ -2772,6 +2776,10 @@ private struct ProfileSettingsSheet: View {
                     SettingsDivider()
 
                     StreamingServicesSettingsLink(repository: streamingRepository, onUnauthorized: onUnauthorized)
+
+                    SettingsDivider()
+
+                    NotificationSettingsLink(repository: socialRepository, onUnauthorized: onUnauthorized)
 
                     SettingsDivider()
 
@@ -3775,7 +3783,7 @@ private struct SettingsActionRow: View {
     }
 }
 
-private struct SettingsControlLabel: View {
+struct SettingsControlLabel: View {
     let title: String
     let detail: String
     let systemName: String
