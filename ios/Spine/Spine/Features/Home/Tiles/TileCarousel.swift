@@ -125,20 +125,18 @@ struct PosterPoseEffect: ViewModifier, Animatable {
     }
 }
 
-/// Reels a closed tile's outer posters in behind the middle one as the page scrolls, and lifts the group: the strands
-/// that hold them pull. Each shrinks toward its top center (where its strand is tied), slides in and darkens by the
-/// numbers of `TileGeometry.pullPose`, one to one with how far the row has scrolled toward the top of the screen
-/// (`TileGeometry.foldProgress`), and unfolds as you scroll back. The strands are drawn from the same function
-/// (`HomeTopLines`). Only transforms and one brightness: nothing is laid out again.
+/// Reels a closed tile's posters up into the word's prongs along their own strands as the page scrolls
+/// (`ClosedRowPull`): each moves along its strand toward the prong, shrinking toward its top center (where its strand is
+/// tied) and fading out over the last of its way, starting after its own delay in a ripple from the cord outward. The
+/// strands are drawn from the same function (`HomeTopLines`). Only transforms and an opacity: nothing is laid out again.
 ///
 /// Its `gain` is 1 on a closed tile and 0 on an open one (and under Reduce Motion), and animates with the pose, so a
-/// tile that closes onto a scrolled page folds in as it lands. At 0 it reads no scroll.
+/// tile that closes onto a scrolled page reels back out as it lands. At 0 it reads no scroll.
 struct PosterPull: ViewModifier, Animatable {
     var gain: CGFloat
     let glow: HomeGlowModel
     let tile: Int
     let slot: Int
-    let count: Int
     let contentWidth: CGFloat
     /// Where the poster's top center sits in its 120 x 180 frame, as a fraction of it.
     let anchor: UnitPoint
@@ -149,16 +147,33 @@ struct PosterPull: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        let progress = gain == 0
-            ? 0
-            : gain * TileGeometry.foldProgress(scroll: glow.scrollOffset, tilesBottom: glow.tilesBottom)
-        let pose = TileGeometry.pullPose(
-            slot: slot, side: TileGeometry.side(tile: tile), count: count, progress: progress, contentWidth: contentWidth
-        )
+        let layout = HomeHeaderLayout(width: glow.screenWidth, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
+        let progress = gain == 0 ? 0 : gain * ClosedRowPull.progress(scroll: glow.scrollOffset, layout: layout)
+        let pull = ClosedRowPull.poster(tile: tile, slot: slot, progress: progress, layout: layout, contentWidth: contentWidth)
         content
-            .brightness(-pose.dim)
-            .scaleEffect(pose.scale, anchor: anchor)
-            .offset(x: pose.dx, y: pose.dy)
+            .scaleEffect(pull.scale, anchor: anchor)
+            .offset(x: pull.offset.width, y: pull.offset.height)
+            .opacity(pull.opacity)
+    }
+}
+
+/// A closed tile's heading and count fade out with the tile's first poster as the row is pulled up, and come back on the
+/// way down (`ClosedRowPull.headingOpacity`). Its `gain` is 1 while the tile is closed and 0 while one is open or under
+/// Reduce Motion.
+struct HeadingPull: ViewModifier, Animatable {
+    var gain: CGFloat
+    let glow: HomeGlowModel
+    let tile: Int
+
+    var animatableData: CGFloat {
+        get { gain }
+        set { gain = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let layout = HomeHeaderLayout(width: glow.screenWidth, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
+        let progress = gain == 0 ? 0 : gain * ClosedRowPull.progress(scroll: glow.scrollOffset, layout: layout)
+        content.opacity(ClosedRowPull.headingOpacity(progress: progress, tile: tile))
     }
 }
 
@@ -284,7 +299,7 @@ private struct TilePosterCell: View {
         ))
         .frame(width: TileGeometry.posterSize.width, height: TileGeometry.posterSize.height)
         .modifier(PosterPull(
-            gain: isOpen || reduceMotion ? 0 : 1, glow: glow, tile: tile.index, slot: index, count: count,
+            gain: isOpen || reduceMotion || index > 2 ? 0 : 1, glow: glow, tile: tile.index, slot: index,
             contentWidth: contentWidth, anchor: pullAnchor
         ))
         .modifier(PosterOpenFold(gain: isOpen ? 1 : 0, glow: glow))

@@ -289,38 +289,6 @@ nonisolated enum TileGeometry {
         return Double(1 - beyondNeighbor * progress)
     }
 
-    // MARK: Pull
-
-    /// How a closed row's posters are reeled in by their strands as the row scrolls toward the top of the screen: one pose
-    /// for the poster and the strand that holds it, so the two never drift apart.
-    nonisolated struct PullPose: Equatable {
-        /// Where the poster's top center has moved from its place at rest.
-        var dx: CGFloat
-        var dy: CGFloat
-        /// How much of its size it is, shrinking toward its top center.
-        var scale: CGFloat
-        /// How much darker it is (0 to `foldDim`).
-        var dim: Double
-    }
-
-    /// How far a whole group lifts toward its wing at full pull.
-    static let pullLift: CGFloat = 10
-
-    /// The pose of the poster at `slot` (0 to 2, left to right) of a group on `side` once the row has scrolled `progress`
-    /// (0 to 1) of the way to the top: the group lifts, and the outer posters slide in behind the middle one, shrinking
-    /// to `foldScale` and darkening by `foldDim`. A group of one has no middle to fold behind, so it only lifts.
-    static func pullPose(slot: Int, side: CGFloat, count: Int, progress: CGFloat, contentWidth: CGFloat) -> PullPose {
-        let p = min(max(progress, 0), 1)
-        var pose = PullPose(dx: 0, dy: -pullLift * p, scale: 1, dim: 0)
-        guard (0 ... 2).contains(slot), slot != 1, count >= 2 else { return pose }
-        let middle = HomeDesign.Metric.fan(index: 1, side: side, contentWidth: contentWidth)
-        let own = HomeDesign.Metric.fan(index: slot, side: side, contentWidth: contentWidth)
-        pose.dx = (middle.x - own.x) * p
-        pose.scale = 1 - (1 - foldScale) * p
-        pose.dim = Double(foldDim * p)
-        return pose
-    }
-
     /// A folded back poster is this much of its size, and this much darker.
     static let foldScale: CGFloat = 0.82
     static let foldDim: CGFloat = 0.45

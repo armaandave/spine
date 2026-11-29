@@ -125,35 +125,6 @@ final class FeedBranchTests: XCTestCase {
         XCTAssertEqual(bow(half), bow(slack) / 2, accuracy: 1.5)
     }
 
-    func testThePullPosesReelTheOuterPostersInBehindTheMiddleAndLiftTheGroup() {
-        let width: CGFloat = 398
-        func pose(_ slot: Int, _ side: CGFloat, count: Int = 3, _ p: CGFloat) -> TileGeometry.PullPose {
-            TileGeometry.pullPose(slot: slot, side: side, count: count, progress: p, contentWidth: width)
-        }
-        // At rest nothing has moved.
-        for slot in 0 ... 2 {
-            XCTAssertEqual(pose(slot, -1, 0), TileGeometry.PullPose(dx: 0, dy: 0, scale: 1, dim: 0))
-        }
-        // Fully pulled: the whole group is 10 pt up, the middle poster is as it was, and the two outer ones sit behind it.
-        let middle = HomeDesign.Metric.fan(index: 1, side: -1, contentWidth: width)
-        for slot in [0, 2] {
-            let outer = HomeDesign.Metric.fan(index: slot, side: -1, contentWidth: width)
-            let full = pose(slot, -1, 1)
-            XCTAssertEqual(outer.x + full.dx, middle.x, accuracy: 0.0001)
-            XCTAssertEqual(full.dy, -10)
-            XCTAssertEqual(full.scale, TileGeometry.foldScale, accuracy: 0.0001)
-            XCTAssertEqual(full.dim, Double(TileGeometry.foldDim), accuracy: 0.0001)
-        }
-        XCTAssertEqual(pose(1, -1, 1), TileGeometry.PullPose(dx: 0, dy: -10, scale: 1, dim: 0))
-        // Halfway is halfway, on both sides, and a poster in a group of one only lifts.
-        XCTAssertEqual(pose(0, 1, 0.5).dy, -5)
-        XCTAssertEqual(pose(0, 1, 0.5).scale, 1 - (1 - TileGeometry.foldScale) / 2, accuracy: 0.0001)
-        XCTAssertEqual(pose(0, -1, count: 1, 1), TileGeometry.PullPose(dx: 0, dy: -10, scale: 1, dim: 0))
-        // Out of range progress is held.
-        XCTAssertEqual(pose(0, -1, 7), pose(0, -1, 1))
-        XCTAssertEqual(pose(0, -1, -3), pose(0, -1, 0))
-    }
-
     func testTheCordBendsOnceFromBetweenThePostersToTheLeftEdge() {
         let layout = HomeHeaderLayout(width: 430, topInset: 0)
         for lane in HomeLineGeometry.lanes.indices {

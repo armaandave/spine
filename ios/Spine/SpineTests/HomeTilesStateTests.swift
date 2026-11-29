@@ -466,13 +466,15 @@ final class HomeTilesStateTests: XCTestCase {
         // Scrolling re-evaluates the glow's offset line and the open fold (an open tile's other posters), and nothing
         // else in the tiles.
         let carousel = try tileSource("TileCarousel.swift")
-        XCTAssertEqual(carousel.components(separatedBy: "scrollOffset").count - 1, 2)
+        XCTAssertEqual(carousel.components(separatedBy: "scrollOffset").count - 1, 3)
         let pull = try XCTUnwrap(carousel.range(of: "struct PosterPull"))
+        let heading = try XCTUnwrap(carousel.range(of: "struct HeadingPull"))
         let openFold = try XCTUnwrap(carousel.range(of: "struct PosterOpenFold"))
         let next = try XCTUnwrap(carousel.range(of: "private struct PosterButtonStyle"))
-        XCTAssertTrue(pull.upperBound < openFold.lowerBound && openFold.upperBound < next.lowerBound)
-        let closedBody = carousel[pull.upperBound ..< openFold.lowerBound]
-        XCTAssertEqual(closedBody.components(separatedBy: "glow.scrollOffset").count - 1, 1)
+        XCTAssertTrue(pull.upperBound < heading.lowerBound && heading.upperBound < openFold.lowerBound)
+        XCTAssertTrue(openFold.upperBound < next.lowerBound)
+        XCTAssertEqual(carousel[pull.upperBound ..< heading.lowerBound].components(separatedBy: "glow.scrollOffset").count - 1, 1)
+        XCTAssertEqual(carousel[heading.upperBound ..< openFold.lowerBound].components(separatedBy: "glow.scrollOffset").count - 1, 1)
         let openBody = carousel[openFold.upperBound ..< next.lowerBound]
         XCTAssertEqual(openBody.components(separatedBy: "glow.scrollOffset").count - 1, 1)
         for name in ["HomeTilesSection.swift", "TileGeometry.swift", "TileDetailPanel.swift"] {

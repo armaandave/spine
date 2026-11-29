@@ -38,16 +38,17 @@ struct HomeTopLines: View {
         let open = state.open != nil
         // The strands come in after the launch logo has landed as the mark, not before it (they hang from it).
         let hidden = launch?.hidesHeaderLogo ?? false
-        let progress: CGFloat = open || reduceMotion
-            ? 0 : TileGeometry.foldProgress(scroll: glow.scrollOffset, tilesBottom: glow.tilesBottom)
-        let wings = Self.wingLines(layout: layout, model: model, contentWidth: contentWidth, progress: progress)
+        let progress: CGFloat = open || reduceMotion ? 0 : ClosedRowPull.progress(scroll: glow.scrollOffset, layout: layout)
+        let wings = Self.wingStrands(layout: layout, model: model, contentWidth: contentWidth, progress: progress)
         let rowBottom = layout.rowTop + TileGeometry.closedHeight
         let bendStart = layout.rowTop + HomeSectionSpec.bendStart
         let bendEnd = HomeSectionSpec.bendEnd(rowBottom: rowBottom)
         let markColor = tint.color
         Canvas { context, size in
-            for line in wings {
-                HomeStrand.stroke(line, tint: markColor, fadeShare: HomeStrand.wingFadeShare, in: &context)
+            for strand in wings {
+                HomeStrand.stroke(
+                    strand.line, fadeTo: strand.fadeTo, tint: markColor, in: &context
+                )
             }
             for lane in HomeLineGeometry.lanes.indices {
                 let look = HomeLineStyle.look(lane)
@@ -69,44 +70,47 @@ struct HomeTopLines: View {
         .accessibilityHidden(true)
     }
 
-    /// The wing lines for the posters as they are at `progress` of the pull (fewer for a tile with fewer titles; one to
-    /// the glyph of a tile that offers something).
-    static func wingLines(layout: HomeHeaderLayout, model: HomeTilesModel, contentWidth: CGFloat, progress: CGFloat)
-        -> [HomeLine] {
-        var lines: [HomeLine] = []
+    /// A wing's strand as drawn: the part of its cubic from the prong to the poster's current top center, and the point its
+    /// tint-to-ivory gradient runs to (a share of the whole strand, so the color stays put as the strand shortens).
+    struct WingStrand: Equatable {
+        var line: HomeLine
+        var fadeTo: CGPoint
+    }
+
+    /// The wing strands for the posters as they are at `progress` of the pull (fewer for a tile with fewer titles; one to
+    /// the glyph of a tile that offers something, which is not pulled).
+    static func wingStrands(layout: HomeHeaderLayout, model: HomeTilesModel, contentWidth: CGFloat, progress: CGFloat)
+        -> [WingStrand] {
+        var strands: [WingStrand] = []
         for tile in HomeTileID.allCases {
             let count: Int
-            let posters: Int
+            let pulled: Bool
             switch model.shownFace(for: tile) {
             case .items:
-                posters = model.posters(for: tile).count
-                count = min(posters, 3)
+                count = min(model.posters(for: tile).count, 3)
+                pulled = true
             case .offer:
-                posters = 0
                 count = 1
+                pulled = false
             case .loading, .message:
-                posters = 0
                 count = 0
+                pulled = false
             }
-            let side = TileGeometry.side(tile: tile.index)
-            let landings = (0 ..< count).map { slot -> CGPoint in
-                let fan = HomeDesign.Metric.fan(index: slot, side: side, contentWidth: contentWidth)
-                let pull = TileGeometry.pullPose(
-                    slot: slot, side: side, count: min(posters, 3), progress: progress, contentWidth: contentWidth
+            for slot in 0 ..< count {
+                let pull = ClosedRowPull.poster(
+                    tile: tile.index, slot: slot, progress: pulled ? progress : 0, layout: layout, contentWidth: contentWidth
                 )
-                return CGPoint(
-                    x: HomeDesign.Metric.pageMargin + fan.x + fan.width / 2 + pull.dx,
-                    y: layout.rowTop + pull.dy
+                // A strand that has been pulled all the way in (its poster gone) is no longer drawn past the prong.
+                let rest = pull.full.end
+                let start = pull.full.start
+                let fadeTo = CGPoint(
+                    x: start.x + (rest.x - start.x) * HomeStrand.wingFadeShare,
+                    y: start.y + (rest.y - start.y) * HomeStrand.wingFadeShare
                 )
+                strands.append(WingStrand(line: pull.strand, fadeTo: fadeTo))
             }
-            lines += HomeLineGeometry.wingLines(
-                from: tile == .inProgress ? layout.leftWing : layout.rightWing,
-                toLandings: landings,
-                left: tile == .inProgress,
-                taut: progress
-            )
         }
-        return lines
+        return strands
     }
 }
 
@@ -144,12 +148,8 @@ enum HomeStrand {
         return (Double(r), Double(g), Double(b))
     }
 
-    static func stroke(_ line: HomeLine, tint: Color, fadeShare: CGFloat, in context: inout GraphicsContext) {
-        let end = CGPoint(
-            x: line.start.x + (line.end.x - line.start.x) * fadeShare,
-            y: line.start.y + (line.end.y - line.start.y) * fadeShare
-        )
-        stroke(line.path, from: line.start, to: end, tint: tint, width: line.width, opacity: line.opacity, in: &context)
+    static func stroke(_ line: HomeLine, fadeTo: CGPoint, tint: Color, in context: inout GraphicsContext) {
+        stroke(line.path, from: line.start, to: fadeTo, tint: tint, width: line.width, opacity: line.opacity, in: &context)
     }
 
     static func stroke(

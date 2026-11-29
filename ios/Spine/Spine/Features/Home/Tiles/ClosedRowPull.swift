@@ -1,0 +1,122 @@
+import CoreGraphics
+import Foundation
+
+/// The closed row's pull: as the page scrolls, the six posters are reeled up into the word's prongs along their own
+/// strands, one after another in a ripple from the cord outward, alternating sides. Everything about it is one pure
+/// function of the scroll progress, so a poster's pose and its strand's trim are computed together and cannot drift apart.
+///
+/// - Progress `p` runs 0 to 1 over the scroll that takes the word's prongs to 40 pt under the top of the safe area, so
+///   the whole pull is done while the word is still on screen.
+/// - Each poster starts after its own delay (the inner one of the left group at 0, then the inner one of the right group
+///   at 0.07, the left group's middle at 0.14, and so on out to the right group's outer one at 0.35) and takes 0.65 of
+///   `p`, eased in and out: no springs, no overshoot.
+/// - On its strand (the cubic from the prong to the top of the poster) its top center travels from the poster's end
+///   (s = 1) to near the prong (s = 0.08) while it shrinks to 0.2 of its size about its top center and fades out over the
+///   last quarter. The strand is the cubic from the prong to that point, so it shortens as the poster is pulled, and it
+///   straightens as it tightens.
+nonisolated enum ClosedRowPull {
+    /// How much of `p` each poster's own pull takes, and how much later each next poster starts.
+    static let window: CGFloat = 0.65
+    static let step: CGFloat = 0.07
+    /// Where on its strand a poster's top center is at the end (the start is 1, the poster's own place).
+    static let endAlong: CGFloat = 0.08
+    static let endScale: CGFloat = 0.2
+    /// A poster is fully there until this share of its pull, and gone at the end of it.
+    static let fadeFrom: CGFloat = 0.75
+    /// The word's prongs stop this far under the top of the safe area when the pull is complete.
+    static let topClearance: CGFloat = 40
+
+    /// How far the page scrolls (points) for the pull to finish.
+    static func span(layout: HomeHeaderLayout) -> CGFloat {
+        max(layout.leftWing.y - topClearance, 1)
+    }
+
+    static func progress(scroll: CGFloat, layout: HomeHeaderLayout) -> CGFloat {
+        min(max(scroll / span(layout: layout), 0), 1)
+    }
+
+    /// When the poster at `slot` (0 to 2, left to right) of `tile` (0 left, 1 right) starts: the ripple goes from the
+    /// cord outward and alternates sides, so the left group's inner poster is first and the right group's outer last.
+    static func delay(tile: Int, slot: Int) -> CGFloat {
+        let fromCord = tile == 0 ? 2 - slot : slot
+        return (CGFloat(fromCord) * 2 + CGFloat(tile)) * step
+    }
+
+    /// The poster's own progress, 0 to 1, from the scroll's `p`.
+    static func local(_ p: CGFloat, tile: Int, slot: Int) -> CGFloat {
+        let x = min(max((p - delay(tile: tile, slot: slot)) / window, 0), 1)
+        return x * x * (3 - 2 * x)
+    }
+
+    /// One poster at progress `p`.
+    struct Poster: Equatable {
+        /// Its own progress, 0 to 1.
+        var t: CGFloat
+        /// How far along its strand its top center is, 1 at rest.
+        var along: CGFloat
+        /// Where its top center is, and how much of its size it is.
+        var top: CGPoint
+        var scale: CGFloat
+        var opacity: Double
+        /// The strand from the prong to its top center, and the whole strand it is cut from.
+        var strand: HomeLine
+        var full: HomeLine
+        /// Where the poster's top center is at rest.
+        var rest: CGPoint
+
+        /// How far its top center has moved from its place at rest.
+        var offset: CGSize { CGSize(width: top.x - rest.x, height: top.y - rest.y) }
+    }
+
+    /// Where the strand to the poster at `slot` of `tile` ends at rest: the top center of the poster, in the page's
+    /// coordinates (the page's x, the content's y).
+    static func landing(tile: Int, slot: Int, layout: HomeHeaderLayout, contentWidth: CGFloat) -> CGPoint {
+        let fan = HomeDesign.Metric.fan(index: slot, side: TileGeometry.side(tile: tile), contentWidth: contentWidth)
+        return CGPoint(x: HomeDesign.Metric.pageMargin + fan.x + fan.width / 2, y: layout.rowTop)
+    }
+
+    static func poster(
+        tile: Int, slot: Int, progress p: CGFloat, layout: HomeHeaderLayout, contentWidth: CGFloat
+    ) -> Poster {
+        let t = local(p, tile: tile, slot: slot)
+        let rest = landing(tile: tile, slot: slot, layout: layout, contentWidth: contentWidth)
+        let left = tile == 0
+        let full = HomeLineGeometry.wingLine(
+            from: left ? layout.leftWing : layout.rightWing,
+            angle: (left ? HomeLineGeometry.leftAngles : HomeLineGeometry.rightAngles)[slot],
+            to: rest,
+            index: slot,
+            taut: t
+        )
+        let along = 1 - (1 - endAlong) * t
+        let strand = trimmed(full, to: along)
+        let fade = t <= fadeFrom ? 1 : max(0, 1 - (t - fadeFrom) / (1 - fadeFrom))
+        return Poster(
+            t: t, along: along, top: strand.end, scale: 1 - (1 - endScale) * t, opacity: Double(fade),
+            strand: strand, full: full, rest: rest
+        )
+    }
+
+    /// The part of `line`'s cubic from its start to the point `s` of the way along it (de Casteljau).
+    static func trimmed(_ line: HomeLine, to s: CGFloat) -> HomeLine {
+        func lerp(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
+            CGPoint(x: a.x + (b.x - a.x) * s, y: a.y + (b.y - a.y) * s)
+        }
+        let p01 = lerp(line.start, line.control1)
+        let p12 = lerp(line.control1, line.control2)
+        let p23 = lerp(line.control2, line.end)
+        let p012 = lerp(p01, p12)
+        let p123 = lerp(p12, p23)
+        let p0123 = lerp(p012, p123)
+        var cut = line
+        cut.control1 = p01
+        cut.control2 = p012
+        cut.end = p0123
+        return cut
+    }
+
+    /// How much of a tile's heading and count is left: it fades out with the tile's first poster.
+    static func headingOpacity(progress p: CGFloat, tile: Int) -> Double {
+        Double(1 - local(p, tile: tile, slot: 0))
+    }
+}
