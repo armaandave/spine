@@ -113,6 +113,24 @@ final class SocialTests: XCTestCase {
     }
 
     @MainActor
+    func testANotificationSwitchSavesAsItMovesAndGoesBackIfTheSaveFails() async {
+        let social = RecordingSocialRepository()
+        let viewModel = NotificationSettingsViewModel(repository: social, onUnauthorized: {})
+        await viewModel.load()
+
+        await viewModel.set(\.likes, to: false)
+
+        XCTAssertEqual(social.savedSettings, [NotificationSettings(follows: true, comments: true, likes: false)])
+        XCTAssertEqual(viewModel.settings?.likes, false)
+
+        social.failsSettingsSave = true
+        await viewModel.set(\.comments, to: false)
+
+        XCTAssertEqual(viewModel.settings, NotificationSettings(follows: true, comments: true, likes: false))
+        XCTAssertNotNil(viewModel.saveErrorMessage)
+    }
+
+    @MainActor
     func testRemovingAFollowerTakesThemOffYourList() async {
         let social = RecordingSocialRepository()
         let viewModel = FollowListViewModel(
@@ -185,6 +203,8 @@ private final class RecordingSocialRepository: SocialRepository {
     var removed: [String] = []
     var answers: [(id: Int, accept: Bool)] = []
     var listLoads = 0
+    var savedSettings: [NotificationSettings] = []
+    var failsSettingsSave = false
 
     private let friend = SocialUser(
         id: 3,
@@ -243,7 +263,13 @@ private final class RecordingSocialRepository: SocialRepository {
         NotificationSettings(follows: true, comments: true, likes: true)
     }
 
-    func updateNotificationSettings(_ settings: NotificationSettings) async throws -> NotificationSettings { settings }
+    func updateNotificationSettings(_ settings: NotificationSettings) async throws -> NotificationSettings {
+        if failsSettingsSave {
+            throw URLError(.notConnectedToInternet)
+        }
+        savedSettings.append(settings)
+        return settings
+    }
 }
 
 private struct UnusedMediaRepository: MediaRepository {
