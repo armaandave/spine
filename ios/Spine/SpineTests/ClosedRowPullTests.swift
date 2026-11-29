@@ -13,9 +13,10 @@ final class ClosedRowPullTests: XCTestCase {
         ClosedRowPull.poster(tile: tile, slot: slot, progress: p, layout: layout, contentWidth: contentWidth)
     }
 
-    func testThePullFinishesWhileTheWordIsStillOnScreen() {
-        // The prongs reach 40 pt under the top of the safe area: the span is their height in the content less 40.
-        XCTAssertEqual(ClosedRowPull.span(layout: layout), layout.leftWing.y - 40, accuracy: accuracy)
+    func testThePullFinishesAsTheWordLeavesTheScreen() {
+        // The prongs reach the top of the screen: the span is their height on the screen at rest.
+        XCTAssertEqual(ClosedRowPull.span(layout: layout), layout.leftWing.y + layout.topInset, accuracy: accuracy)
+        XCTAssertGreaterThan(ClosedRowPull.span(layout: layout), 1.4 * (layout.leftWing.y - 40), "longer than the 40 pt version")
         XCTAssertEqual(ClosedRowPull.progress(scroll: 0, layout: layout), 0)
         XCTAssertEqual(ClosedRowPull.progress(scroll: ClosedRowPull.span(layout: layout), layout: layout), 1)
         XCTAssertEqual(ClosedRowPull.progress(scroll: ClosedRowPull.span(layout: layout) / 2, layout: layout), 0.5, accuracy: accuracy)
@@ -25,6 +26,23 @@ final class ClosedRowPullTests: XCTestCase {
         XCTAssertNotEqual(
             ClosedRowPull.span(layout: HomeHeaderLayout(width: 430, topInset: 47)), ClosedRowPull.span(layout: layout)
         )
+    }
+
+    /// An open tile mounts every one of its titles (up to ten), and each of them evaluates its pull. Only the first three
+    /// hang on strands; the rest must come back unmoved and not index past the three strands' angles (which crashed the app
+    /// the moment a poster was tapped).
+    func testPostersPastTheThirdSlotAreNeverMovedAndDoNotCrash() {
+        for tile in 0 ... 1 {
+            for slot in 3 ... 9 {
+                for p in [CGFloat(0), 0.5, 1] {
+                    let pose = poster(tile, slot, p)
+                    XCTAssertEqual(pose.scale, 1)
+                    XCTAssertEqual(pose.opacity, 1)
+                    XCTAssertEqual(pose.offset, .zero)
+                }
+            }
+        }
+        XCTAssertEqual(poster(0, -1, 0.7).offset, .zero)
     }
 
     func testThePostersLeaveInARippleFromTheCordOutwardAlternatingSides() {

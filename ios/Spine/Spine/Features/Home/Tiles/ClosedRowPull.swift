@@ -5,8 +5,8 @@ import Foundation
 /// strands, one after another in a ripple from the cord outward, alternating sides. Everything about it is one pure
 /// function of the scroll progress, so a poster's pose and its strand's trim are computed together and cannot drift apart.
 ///
-/// - Progress `p` runs 0 to 1 over the scroll that takes the word's prongs to 40 pt under the top of the safe area, so
-///   the whole pull is done while the word is still on screen.
+/// - Progress `p` runs 0 to 1 over the scroll that takes the word's prongs to the top of the screen, so
+///   the whole pull is done as the word leaves the screen.
 /// - Each poster starts after its own delay (the inner one of the left group at 0, then the inner one of the right group
 ///   at 0.07, the left group's middle at 0.14, and so on out to the right group's outer one at 0.35) and takes 0.65 of
 ///   `p`, eased in and out: no springs, no overshoot.
@@ -23,12 +23,10 @@ nonisolated enum ClosedRowPull {
     static let endScale: CGFloat = 0.2
     /// A poster is fully there until this share of its pull, and gone at the end of it.
     static let fadeFrom: CGFloat = 0.75
-    /// The word's prongs stop this far under the top of the safe area when the pull is complete.
-    static let topClearance: CGFloat = 40
-
-    /// How far the page scrolls (points) for the pull to finish.
+    /// How far the page scrolls (points) for the pull to finish: until the word's prongs reach the top of the screen
+    /// (their height on the screen at rest), so the last poster disappears into the word just as the word leaves.
     static func span(layout: HomeHeaderLayout) -> CGFloat {
-        max(layout.leftWing.y - topClearance, 1)
+        max(layout.leftWing.y + layout.topInset, 1)
     }
 
     static func progress(scroll: CGFloat, layout: HomeHeaderLayout) -> CGFloat {
@@ -78,6 +76,13 @@ nonisolated enum ClosedRowPull {
     static func poster(
         tile: Int, slot: Int, progress p: CGFloat, layout: HomeHeaderLayout, contentWidth: CGFloat
     ) -> Poster {
+        // Only the three posters of the closed row hang on strands. A tile that opens mounts all of its titles, and the
+        // ones past the third have no strand and nothing to be pulled by: they are never moved.
+        guard (0 ... 2).contains(slot) else {
+            let rest = CGPoint(x: HomeDesign.Metric.pageMargin, y: layout.rowTop)
+            let line = HomeLine(start: rest, control1: rest, control2: rest, end: rest, width: 0, opacity: 0)
+            return Poster(t: 0, along: 1, top: rest, scale: 1, opacity: 1, strand: line, full: line, rest: rest)
+        }
         let t = local(p, tile: tile, slot: slot)
         let rest = landing(tile: tile, slot: slot, layout: layout, contentWidth: contentWidth)
         let left = tile == 0
