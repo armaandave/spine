@@ -6,14 +6,14 @@ import UIKit
 /// text column changes with the phone).
 nonisolated enum HomeFeedSpec {
     /// From the Friends heading to the first day's label.
-    static let friendsToFirstDay: CGFloat = 22
-    /// A day's label is small caps on a 14 pt line, with the first post 12 pt under it.
+    static let friendsToFirstDay: CGFloat = 16
+    /// A day's label is small caps on a 14 pt line, with the first post 10 pt under it.
     static let dayWordLine: CGFloat = HomePlastinate.Text.dayLabelLine
-    static let dayWordToPost: CGFloat = 12
+    static let dayWordToPost: CGFloat = 10
     static let dayRowHeight: CGFloat = dayWordLine + dayWordToPost
     /// Between posts, and what the last post of a day adds before the next day word.
-    static let postGap: CGFloat = 28
-    static let dayEndGap: CGFloat = 18
+    static let postGap: CGFloat = 20
+    static let dayEndGap: CGFloat = 8
 
     /// A post's poster, the square art of an album or a game, and the Planning day's fan of posters 56 x 84.
     static let posterSize = CGSize(width: 64, height: 96)

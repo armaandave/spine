@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Home's Up next, under the closed row: one slim glass capsule, 52 pt tall and fully rounded, with no art inside. "Up
-/// next ›" over how many are coming up on the left, and the next posters, soonest first, on the right. Its left edge is a
-/// little right of the cord and its words start where Friends' and the posts' do. The whole capsule opens the Up next
-/// page. It shows only once something is coming up.
+/// Home's Up next, under the closed row: one small glass plate (the app's glass, radius 20, no art inside). A heading row
+/// ("Up next ›" and, at the right, how many are coming up in small caps), and under it the next posters, soonest first,
+/// each with its date and its episode under it. Its left edge is a little right of the cord and its words start where
+/// Friends' and the posts' do. The whole plate opens the Up next page. It shows only once something is coming up.
 struct HomeUpNextBlock: View {
     let model: HomeUpNextModel
     // A closure the page rebuilds every time it runs: it says nothing new (`StableInput`).
@@ -20,25 +20,25 @@ struct HomeUpNextBlock: View {
                     taps += 1
                     onOpen()
                 } label: {
-                    UpNextCapsuleFace(items: items)
+                    UpNextPlateFace(items: items)
                 }
                 .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: UpNextPlateSpec.radius))
                 .accessibilityLabel("Up next")
                 .accessibilityValue(UpNextPresentation.tileValue(items, today: Date()))
                 .accessibilityHint("Shows what's coming up")
                 .accessibilityIdentifier("home.upNext")
-                .padding(.leading, UpNextCapsuleSpec.left)
+                .padding(.leading, UpNextPlateSpec.left)
                 .padding(.trailing, HomeDesign.Metric.pageMargin)
                 .padding(.top, HomeSectionSpec.rowToNext)
                 .transition(.opacity)
             } else if model.holdsPlace {
-                // Its place while the first read is on its way: the capsule with its heading and quiet posters.
-                UpNextCapsuleFace(items: [])
-                    .glassEffect(.regular, in: .capsule)
+                // Its place while the first read is on its way: the plate with its heading and quiet posters.
+                UpNextPlateFace(items: [])
+                    .glassEffect(.regular, in: .rect(cornerRadius: UpNextPlateSpec.radius))
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Loading Up next")
-                    .padding(.leading, UpNextCapsuleSpec.left)
+                    .padding(.leading, UpNextPlateSpec.left)
                     .padding(.trailing, HomeDesign.Metric.pageMargin)
                     .padding(.top, HomeSectionSpec.rowToNext)
                     .transition(.opacity)
@@ -51,74 +51,102 @@ struct HomeUpNextBlock: View {
     }
 }
 
-/// The numbers of the capsule, from the Home board's F1.
-private enum UpNextCapsuleSpec {
+/// The numbers of the plate, from the round 5 board's "Glass plate" at 60 % of its size.
+private enum UpNextPlateSpec {
     static let height = HomeSectionSpec.upNextHeight
+    static let radius: CGFloat = 20
     /// 10 pt right of the cord.
     static let left = HomeSectionSpec.cordX + HomeSectionSpec.capsuleFromCord
     /// The words start where Friends' do.
     static let textInset = HomeSectionSpec.contentLeft - left
-    static let posterRightInset: CGFloat = 12
-    static let maxPosters = 3
+    static let verticalPadding: CGFloat = 10
+    static let headingHeight: CGFloat = 16
+    static let headingToPosters: CGFloat = 6
+    /// The count's right edge is this far from the plate's right edge.
+    static let countInset: CGFloat = 16
+    static let maxPosters = 5
     static let poster = CGSize(width: 28, height: 42)
-    static let posterGap: CGFloat = 6
-    static let radius: CGFloat = 5
+    static let posterGap: CGFloat = 14
+    static let radiusPoster: CGFloat = 3
+    static let posterToDate: CGFloat = 2
+    static let dateLine: CGFloat = 11
+    static let codeLine: CGFloat = 9
 }
 
-private struct UpNextCapsuleFace: View {
+private struct UpNextPlateFace: View {
     let items: [UpNextItem]
 
     var body: some View {
-        let shown = Array(items.prefix(UpNextCapsuleSpec.maxPosters))
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 4) {
+        let shown = Array(items.prefix(UpNextPlateSpec.maxPosters))
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                HStack(spacing: 3) {
                     Text("Up next")
-                        .font(.system(size: 16, weight: .heavy))
+                        .font(HomePlastinate.Display.font(size: 15, weight: 800))
                         .tracking(-0.3)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .heavy))
+                        .font(.system(size: 9, weight: .heavy))
                 }
-                .foregroundStyle(.white)
-                Text(UpNextPresentation.countLine(items.count))
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.72))
+                .foregroundStyle(HomePlastinate.Ink.bone)
+                Spacer(minLength: 8)
+                Text(UpNextPresentation.countLine(items.count).uppercased())
+                    .font(.system(size: 9, weight: .semibold))
+                    .tracking(9 * 0.1)
+                    .foregroundStyle(HomePlastinate.Ink.ink2)
                     .opacity(items.isEmpty ? 0 : 1)
+                    .padding(.trailing, UpNextPlateSpec.countInset)
             }
             .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: UpNextPlateSpec.headingHeight)
 
-            HStack(spacing: UpNextCapsuleSpec.posterGap) {
+            HStack(alignment: .top, spacing: UpNextPlateSpec.posterGap) {
                 if items.isEmpty {
-                    ForEach(0 ..< UpNextCapsuleSpec.maxPosters, id: \.self) { _ in
-                        RoundedRectangle(cornerRadius: UpNextCapsuleSpec.radius, style: .continuous)
+                    ForEach(0 ..< UpNextPlateSpec.maxPosters, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: UpNextPlateSpec.radiusPoster, style: .continuous)
                             .fill(Color.white.opacity(0.08))
-                            .frame(width: UpNextCapsuleSpec.poster.width, height: UpNextCapsuleSpec.poster.height)
+                            .frame(width: UpNextPlateSpec.poster.width, height: UpNextPlateSpec.poster.height)
                     }
                 } else {
                     ForEach(shown) { item in
-                        UpNextCapsulePoster(item: item)
+                        VStack(spacing: 0) {
+                            UpNextPlatePoster(item: item)
+                            Text(UpNextPresentation.shortDate(item.airing.airDate))
+                                .font(.system(size: 9.5, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(HomePlastinate.Ink.bone)
+                                .frame(height: UpNextPlateSpec.dateLine)
+                                .padding(.top, UpNextPlateSpec.posterToDate)
+                            Text(UpNextPresentation.episodeCode(for: item).uppercased())
+                                .font(.system(size: 8, weight: .semibold))
+                                .tracking(8 * 0.08)
+                                .monospacedDigit()
+                                .foregroundStyle(HomePlastinate.Ink.ink2)
+                                .frame(height: UpNextPlateSpec.codeLine)
+                        }
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(width: UpNextPlateSpec.poster.width)
                     }
                 }
             }
-            .fixedSize()
+            .padding(.top, UpNextPlateSpec.headingToPosters)
         }
-        .padding(.leading, UpNextCapsuleSpec.textInset)
-        .padding(.trailing, UpNextCapsuleSpec.posterRightInset)
-        .frame(maxWidth: .infinity)
-        .frame(height: UpNextCapsuleSpec.height)
-        .contentShape(Capsule())
+        .padding(.leading, UpNextPlateSpec.textInset)
+        .padding(.vertical, UpNextPlateSpec.verticalPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: UpNextPlateSpec.height, alignment: .top)
+        .contentShape(RoundedRectangle(cornerRadius: UpNextPlateSpec.radius, style: .continuous))
         .dynamicTypeSize(...HomeDesign.Text.maxCategory)
     }
 }
 
-/// One small poster of the capsule, whole, with a half-point white ring.
-private struct UpNextCapsulePoster: View {
+/// One small poster of the plate, whole, with a half-point white ring.
+private struct UpNextPlatePoster: View {
     let item: UpNextItem
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: UpNextCapsuleSpec.radius, style: .continuous)
-        let size = UpNextCapsuleSpec.poster
+        let shape = RoundedRectangle(cornerRadius: UpNextPlateSpec.radiusPoster, style: .continuous)
+        let size = UpNextPlateSpec.poster
         SpineAsyncImage(
             url: URL(string: item.media.displayPosterURL ?? ""),
             thumbnailSize: size
@@ -134,7 +162,6 @@ private struct UpNextCapsulePoster: View {
         .frame(width: size.width, height: size.height)
         .clipShape(shape)
         .overlay { shape.strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5) }
-        .shadow(color: .black.opacity(0.35), radius: 5, y: 4)
         .accessibilityHidden(true)
     }
 }

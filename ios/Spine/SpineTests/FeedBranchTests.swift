@@ -129,7 +129,7 @@ final class FeedBranchTests: XCTestCase {
         let layout = HomeHeaderLayout(width: 430, topInset: 0)
         for lane in HomeLineGeometry.lanes.indices {
             let path = HomeLineGeometry.cordPath(
-                lane: lane, tail: layout.tail, centerX: layout.centerX, bendStart: 612, bendEnd: 716, endY: 1500
+                lane: lane, tail: layout.tail, centerX: layout.centerX, bendStart: 596, bendEnd: 626, endY: 1500
             )
             let box = path.boundingRect
             XCTAssertEqual(box.minX, min(HomeLineGeometry.laneX(lane), layout.tail.x), accuracy: 0.01)
@@ -140,6 +140,7 @@ final class FeedBranchTests: XCTestCase {
             XCTAssertEqual(path.currentPoint?.x ?? 0, HomeLineGeometry.laneX(lane), accuracy: 0.01)
         }
         // With no Up next the bend is shorter and still never doubles back.
-        XCTAssertEqual(HomeSectionSpec.bendEnd(rowBottom: 594), 694, "24 above the next section, 124 under the row")
+        XCTAssertEqual(HomeSectionSpec.bendEnd(rowBottom: 594), 626, "12 above the next section, 44 under the row")
+        XCTAssertEqual(HomeSectionSpec.bendStart(rowBottom: 594), 596, "just under the closed row's small caps")
     }
 }

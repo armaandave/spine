@@ -41,7 +41,7 @@ struct HomeTopLines: View {
         let progress: CGFloat = open || reduceMotion ? 0 : ClosedRowPull.progress(scroll: glow.scrollOffset, layout: layout)
         let wings = Self.wingStrands(layout: layout, model: model, contentWidth: contentWidth, progress: progress)
         let rowBottom = layout.rowTop + TileGeometry.closedHeight
-        let bendStart = layout.rowTop + HomeSectionSpec.bendStart
+        let bendStart = HomeSectionSpec.bendStart(rowBottom: rowBottom)
         let bendEnd = HomeSectionSpec.bendEnd(rowBottom: rowBottom)
         let markColor = tint.color
         Canvas { context, size in

@@ -343,7 +343,8 @@ final class HomeTopTests: XCTestCase {
         XCTAssertEqual(layout.unit, 43.2 / 528, accuracy: 0.00001)
         XCTAssertEqual(layout.dateTop, 211, accuracy: 0.001)
         XCTAssertEqual(layout.avatarTop, 165, accuracy: 0.001)
-        XCTAssertEqual(layout.rowTop, 454, accuracy: 0.001)
+        XCTAssertEqual(layout.rowTop, layout.tail.y + 72, accuracy: 0.001, "the posters sit 72 pt under the prongs")
+        XCTAssertEqual(layout.rowTop, 391.3, accuracy: 0.1)
         // The word's ink, from the "H"'s left edge to the "e"'s right edge, is centered on the page.
         let inkLeft = layout.hLeft + HomeHeaderLayout.hInk.minX
         let inkRight = layout.meLeft + HomeHeaderLayout.meInk.maxX
@@ -417,6 +418,24 @@ final class HomeTopTests: XCTestCase {
             let content = screen - 32
             XCTAssertEqual(HomeDesign.Metric.stripPosterWidth(contentWidth: content), poster, accuracy: 0.01, "\(screen)")
         }
+    }
+
+    func testTheUpNextPlatesWordsAreTheDesignsShortDateAndEpisodeCode() {
+        XCTAssertEqual(UpNextPresentation.shortDate("2026-11-27"), "11/27")
+        XCTAssertEqual(UpNextPresentation.shortDate("2026-12-05"), "12/5")
+        XCTAssertEqual(UpNextPresentation.shortDate("later"), "")
+    }
+
+    func testTheGapsUnderTheClosedRowAreTightened() {
+        XCTAssertEqual(HomeSectionSpec.rowToNext, 44)
+        XCTAssertEqual(HomeSectionSpec.upNextToFriends, 28)
+        XCTAssertEqual(HomeFeedSpec.friendsToFirstDay, 16)
+        XCTAssertEqual(HomeFeedSpec.dayWordToPost, 10)
+        XCTAssertEqual(HomeFeedSpec.postGap, 20)
+        // A day's last post to the next day's label.
+        XCTAssertEqual(HomeFeedSpec.postGap + HomeFeedSpec.dayEndGap, 28)
+        // The plate: 10 + 16 + 6 + 42 + 2 + 11 + 9 + 10.
+        XCTAssertEqual(HomeSectionSpec.upNextHeight, 106)
     }
 }
 
