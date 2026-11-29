@@ -11,9 +11,16 @@ nonisolated enum HomeFeedSpec {
     static let dayWordLine: CGFloat = HomePlastinate.Text.dayLabelLine
     static let dayWordToPost: CGFloat = 10
     static let dayRowHeight: CGFloat = dayWordLine + dayWordToPost
-    /// Between posts, and what the last post of a day adds before the next day word.
-    static let postGap: CGFloat = 20
-    static let dayEndGap: CGFloat = 8
+    /// Between rails, and what the last rail of a day adds before the next day label (22 pt in all).
+    static let postGap: CGFloat = 10
+    static let dayEndGap: CGFloat = 12
+
+    /// Each post sits on its own glass rail: its left edge 16 pt right of the cord, its right edge at the page margin, radius
+    /// 20, 12 pt of padding all round.
+    static let railLeft: CGFloat = HomeSectionSpec.cordX + 16
+    static let railRightInset: CGFloat = HomeDesign.Metric.pageMargin
+    static let railRadius: CGFloat = 20
+    static let railPadding: CGFloat = 12
 
     /// A post's poster, the square art of an album or a game, and the Planning day's fan of posters 56 x 84.
     static let posterSize = CGSize(width: 64, height: 96)
@@ -26,8 +33,6 @@ nonisolated enum HomeFeedSpec {
     static let textGap: CGFloat = 12
 
     // The text column, top to bottom.
-    static let ruleHeight: CGFloat = 1
-    static let authorTop: CGFloat = 8
     static let authorHeight: CGFloat = 16
     static let titleTop: CGFloat = 2
     static let titleLine: CGFloat = 18
@@ -74,10 +79,9 @@ nonisolated struct FeedPostLayout: Equatable {
     let meterHeight: CGFloat?
     let hasCounts: Bool
 
-    /// The text column's height: its rule, author, title, marks, words, meter and counts.
+    /// The text column's height: its author, title, marks, words, meter and counts.
     var textHeight: CGFloat {
-        var height = HomeFeedSpec.ruleHeight + HomeFeedSpec.authorTop + HomeFeedSpec.authorHeight
-            + HomeFeedSpec.titleTop + CGFloat(titleLines) * HomeFeedSpec.titleLine
+        var height = HomeFeedSpec.authorHeight + HomeFeedSpec.titleTop + CGFloat(titleLines) * HomeFeedSpec.titleLine
         if hasMarks { height += HomeFeedSpec.marksTop + HomeFeedSpec.marksHeight }
         for (index, detail) in details.enumerated() {
             height += (index == 0 ? HomeFeedSpec.detailsTop : HomeFeedSpec.detailsGap) + detail.height
@@ -87,8 +91,8 @@ nonisolated struct FeedPostLayout: Equatable {
         return height
     }
 
-    /// The row's content height: the poster or the text, whichever is taller.
-    var height: CGFloat { max(posterSize.height, textHeight) }
+    /// The rail's height: the poster or the text, whichever is taller, and the padding above and below.
+    var height: CGFloat { max(posterSize.height, textHeight) + 2 * HomeFeedSpec.railPadding }
 
     /// Whether the poster is the Planning day's fan.
     var isFan: Bool { posterSize == HomeFeedSpec.fanSize }
@@ -100,8 +104,8 @@ nonisolated struct FeedPostLayout: Equatable {
         } else {
             poster = card.art.isSquare ? HomeFeedSpec.squareSize : HomeFeedSpec.posterSize
         }
-        let textLeft = HomeSectionSpec.contentLeft + poster.width + HomeFeedSpec.textGap
-        let textWidth = max(width - HomeSectionSpec.rightInset - textLeft, 80)
+        let textLeft = HomeFeedSpec.railLeft + HomeFeedSpec.railPadding + poster.width + HomeFeedSpec.textGap
+        let textWidth = max(width - HomeFeedSpec.railRightInset - HomeFeedSpec.railPadding - textLeft, 80)
 
         let title = NSMutableAttributedString(
             string: card.title, attributes: [.font: HomeFeedSpec.titleFont]

@@ -38,9 +38,9 @@ final class FeedRowsTests: XCTestCase {
             return nil
         }
         XCTAssertEqual(posts.map(\.1), [false, true, false])
-        XCTAssertEqual(posts[0].2, posts[0].0.height + 20)
-        XCTAssertEqual(posts[1].2, posts[1].0.height + 20 + 8)
-        XCTAssertEqual(posts[2].2, posts[2].0.height + 20)
+        XCTAssertEqual(posts[0].2, posts[0].0.height + 10)
+        XCTAssertEqual(posts[1].2, posts[1].0.height + 10 + 12)
+        XCTAssertEqual(posts[2].2, posts[2].0.height + 10)
         XCTAssertEqual(rows.first?.height, 24, "a day label is a 14 pt line with the first post 10 pt under it")
     }
 
@@ -53,18 +53,18 @@ final class FeedRowsTests: XCTestCase {
         let card = try XCTUnwrap(cards(["2026-11-07"]).first)
         let layout = FeedPostLayout.make(for: card, width: 430)
         XCTAssertEqual(layout.posterSize, CGSize(width: 64, height: 96))
-        XCTAssertEqual(layout.textLeft, 130)
-        XCTAssertEqual(layout.textWidth, 280, "the column runs from 130 to the right edge less 20")
-        XCTAssertEqual(layout.height, max(96, layout.textHeight))
-        // Its rule, author, title, marks, counts: 1 + 8 + 16 + 2 + 18 + (3 + 20) + (8 + 14).
-        XCTAssertEqual(layout.textHeight, 90 + (layout.meterHeight.map { 12 + $0 } ?? 0)
+        XCTAssertEqual(layout.textLeft, 132, "the rail at 44, 12 of padding, the 64 pt poster and 12 more")
+        XCTAssertEqual(layout.textWidth, 270, "the column runs to 12 pt inside the rail, which ends at the margin")
+        XCTAssertEqual(layout.height, max(96, layout.textHeight) + 24, "the rail is the taller of the two and 12 pt of padding above and below")
+        // Its author, title, marks, counts: 16 + 2 + 18 + (3 + 20) + (8 + 14).
+        XCTAssertEqual(layout.textHeight, 81 + (layout.meterHeight.map { 12 + $0 } ?? 0)
             + layout.details.enumerated().reduce(0) { $0 + ($1.offset == 0 ? 5 : 3) + $1.element.height })
     }
 
     func testTextColumnsFollowThePhonesWidth() throws {
         let card = try XCTUnwrap(cards(["2026-11-07"]).first)
-        XCTAssertEqual(FeedPostLayout.make(for: card, width: 393).textWidth, 243)
-        XCTAssertEqual(FeedPostLayout.make(for: card, width: 440).textWidth, 290)
+        XCTAssertEqual(FeedPostLayout.make(for: card, width: 393).textWidth, 233)
+        XCTAssertEqual(FeedPostLayout.make(for: card, width: 440).textWidth, 280)
     }
 
     func testLinesOfTextAreCountedFromTheWidthAndCappedAtTheLimit() {

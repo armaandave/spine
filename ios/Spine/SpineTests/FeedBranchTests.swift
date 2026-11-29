@@ -75,6 +75,20 @@ final class FeedBranchTests: XCTestCase {
         XCTAssertEqual(counts, [2, 3], "both happen")
     }
 
+    func testALineToARailOnlyAFewPointsAwayKeepsItsLandingsTogether() {
+        // The rail's left edge is 14 pt from the cord: with the spread based on 30 pt the ends stay within a few points of
+        // each other, where the poster's own height would spread them past 15.
+        let spread = FeedBranch.lines(id: 9, title: "Hamnet", centerY: 60, posterHeight: 30, startX: 30, endX: 44)
+        let tall = FeedBranch.lines(id: 9, title: "Hamnet", centerY: 60, posterHeight: 96, startX: 30, endX: 44)
+        func range(_ lines: [HomeLine]) -> CGFloat { (lines.map(\.end.y).max() ?? 0) - (lines.map(\.end.y).min() ?? 0) }
+        XCTAssertLessThan(range(spread), range(tall))
+        for line in spread {
+            XCTAssertEqual(line.start.x, 30)
+            XCTAssertEqual(line.end.x, 44)
+            XCTAssertTrue((50 ... 70).contains(line.end.y))
+        }
+    }
+
     func testTheLinesCycleThroughTheFourLooks() {
         XCTAssertEqual(HomeLineStyle.look(0).width, 0.6)
         XCTAssertEqual(HomeLineStyle.look(1).opacity, 0.70)

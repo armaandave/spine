@@ -431,9 +431,10 @@ final class HomeTopTests: XCTestCase {
         XCTAssertEqual(HomeSectionSpec.upNextToFriends, 28)
         XCTAssertEqual(HomeFeedSpec.friendsToFirstDay, 16)
         XCTAssertEqual(HomeFeedSpec.dayWordToPost, 10)
-        XCTAssertEqual(HomeFeedSpec.postGap, 20)
-        // A day's last post to the next day's label.
-        XCTAssertEqual(HomeFeedSpec.postGap + HomeFeedSpec.dayEndGap, 28)
+        XCTAssertEqual(HomeFeedSpec.postGap, 10, "between rails")
+        // A day's last rail to the next day's label.
+        XCTAssertEqual(HomeFeedSpec.postGap + HomeFeedSpec.dayEndGap, 22)
+        XCTAssertEqual(HomeFeedSpec.railLeft, 44)
         // The plate: 10 + 16 + 6 + 42 + 2 + 11 + 9 + 10.
         XCTAssertEqual(HomeSectionSpec.upNextHeight, 106)
     }

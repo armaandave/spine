@@ -46,19 +46,23 @@ struct FeedPostRow: View, Equatable {
 
     var body: some View {
         let _ = PerfCounters.bump(.feedCardBody)
+        let pad = HomeFeedSpec.railPadding
+        // The branch runs from the cord to the rail's left edge at the poster's vertical middle. With only about 14 pt to
+        // travel, the lines' landing spread is based on 30 pt, not the poster's height, so they don't read as an "x".
+        let startX = FeedBranch.startX
+        let endX = HomeFeedSpec.railLeft
+        let branch = FeedBranch.lines(
+            id: model.id, title: model.title, centerY: pad + layout.posterSize.height / 2,
+            posterHeight: endX - startX < 20 ? 30 : layout.posterSize.height, startX: startX, endX: endX
+        )
         ZStack(alignment: .topLeading) {
-            // The cord's lanes through this row, and the post's branch to its poster.
-            FeedRowLines(
-                branch: FeedBranch.lines(
-                    id: model.id, title: model.title, centerY: layout.posterSize.height / 2,
-                    posterHeight: layout.posterSize.height
-                )
-            )
-            content
+            // The cord's lanes through this row, and the post's branch to its rail.
+            FeedRowLines(branch: branch)
+            rail
             FeedPostAuthor(username: model.username, avatarURL: model.avatarURL, dayLabel: model.dayLabel)
-                .padding(.top, HomeFeedSpec.ruleHeight + HomeFeedSpec.authorTop)
+                .padding(.top, pad)
                 .padding(.leading, layout.textLeft)
-                .padding(.trailing, HomeSectionSpec.rightInset)
+                .padding(.trailing, HomeFeedSpec.railRightInset + pad)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .frame(height: rowHeight, alignment: .top)
@@ -69,25 +73,32 @@ struct FeedPostRow: View, Equatable {
         .task(id: FeedMeterColors.countURL(for: model), priority: .utility) { await countColors() }
     }
 
-    // MARK: Content
+    // MARK: Rail
 
-    /// Everything but the author line: one accessibility element that opens the post.
-    private var content: some View {
-        ZStack(alignment: .topLeading) {
-            FeedPostPoster(art: model.art, title: model.title, holdMedia: model.holdMedia, size: layout.posterSize)
-                .padding(.leading, HomeSectionSpec.contentLeft)
-            textColumn
-                .padding(.leading, layout.textLeft)
-                .padding(.trailing, HomeSectionSpec.rightInset)
+    /// The post's glass rail, everything but the author line: one button that opens the post.
+    private var rail: some View {
+        let pad = HomeFeedSpec.railPadding
+        return Button { onOpen(model.id) } label: {
+            ZStack(alignment: .topLeading) {
+                FeedPostPoster(art: model.art, title: model.title, holdMedia: model.holdMedia, size: layout.posterSize)
+                    .padding(.leading, pad)
+                    .padding(.top, pad)
+                textColumn
+                    .padding(.leading, layout.textLeft - HomeFeedSpec.railLeft)
+                    .padding(.top, pad)
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(height: layout.height, alignment: .top)
+            .background { GlassRailSurface() }
+            .contentShape(RoundedRectangle(cornerRadius: HomeFeedSpec.railRadius, style: .continuous))
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .contentShape(Rectangle())
-        .onTapGesture { onOpen(model.id) }
+        .buttonStyle(GlassRailPressStyle())
+        .padding(.leading, HomeFeedSpec.railLeft)
+        .padding(.trailing, HomeFeedSpec.railRightInset)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Self.accessibilityText(for: model))
         .accessibilityHint(model.accessibilityHint)
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction(.default) { onOpen(model.id) }
     }
 
     /// The presenter's words, then where the meter stands.
@@ -100,11 +111,8 @@ struct FeedPostRow: View, Equatable {
 
     private var textColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Rectangle()
-                .fill(HomePlastinate.Ink.rule)
-                .frame(height: HomeFeedSpec.ruleHeight)
             // The author line is drawn above, as its own link; this keeps its place.
-            Color.clear.frame(height: HomeFeedSpec.authorTop + HomeFeedSpec.authorHeight)
+            Color.clear.frame(height: HomeFeedSpec.authorHeight)
             titleText
                 .padding(.top, HomeFeedSpec.titleTop)
             if layout.hasMarks, let headline = model.headline {
