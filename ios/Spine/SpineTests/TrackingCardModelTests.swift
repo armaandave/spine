@@ -69,8 +69,14 @@ final class TrackingCardModelTests: XCTestCase {
     }
 
     func testTheDateIsOneLogsDayElseTheStartWithTheYearOnlyWhenItIsNotThisYear() {
-        let logged = UserMediaState(isTracked: true, status: "Completed", diaryEntryId: 4, diaryCount: 1, diaryConsumedAt: "2026-11-18")
-        XCTAssertEqual(Self.model("movie", state: logged).date, "Logged Nov 18")
+        let dropped = UserMediaState(isTracked: true, status: "Dropped", diaryEntryId: 4, diaryCount: 1, diaryConsumedAt: "2026-11-18")
+        XCTAssertEqual(Self.model("movie", state: dropped).word, "Dropped")
+        XCTAssertEqual(Self.model("movie", state: dropped).date, "Logged Nov 18")
+
+        let completed = UserMediaState(isTracked: true, status: "Completed", diaryEntryId: 4, diaryCount: 1, diaryConsumedAt: "2026-11-18")
+        let finished = Self.model("movie", state: completed)
+        XCTAssertEqual(finished.word, "Logged Nov 18", "A finished title's one log takes the status word's place")
+        XCTAssertNil(finished.date)
 
         var reading = UserMediaState(isTracked: true, status: "In progress")
         reading.startDate = "2025-01-17"
