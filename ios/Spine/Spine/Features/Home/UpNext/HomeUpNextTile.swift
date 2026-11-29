@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Home's Up next, under the closed row: one small glass plate (the app's glass, radius 20, no art inside). A heading row
 /// ("Up next ›" and, at the right, how many are coming up in small caps), and under it the next posters, soonest first,
-/// each with its date and its episode under it. Its left edge is a little right of the cord and its words start where
+/// each with its date under it. Its left edge is a little right of the cord and its words start where
 /// Friends' and the posts' do. The whole plate opens the Up next page. It shows only once something is coming up.
 struct HomeUpNextBlock: View {
     let model: HomeUpNextModel
@@ -70,7 +70,6 @@ private enum UpNextPlateSpec {
     static let radiusPoster: CGFloat = 3
     static let posterToDate: CGFloat = 2
     static let dateLine: CGFloat = 11
-    static let codeLine: CGFloat = 9
 }
 
 private struct UpNextPlateFace: View {
@@ -116,12 +115,6 @@ private struct UpNextPlateFace: View {
                                 .foregroundStyle(HomePlastinate.Ink.bone)
                                 .frame(height: UpNextPlateSpec.dateLine)
                                 .padding(.top, UpNextPlateSpec.posterToDate)
-                            Text(UpNextPresentation.episodeCode(for: item).uppercased())
-                                .font(.system(size: 8, weight: .semibold))
-                                .tracking(8 * 0.08)
-                                .monospacedDigit()
-                                .foregroundStyle(HomePlastinate.Ink.ink2)
-                                .frame(height: UpNextPlateSpec.codeLine)
                         }
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)

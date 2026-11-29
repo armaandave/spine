@@ -435,8 +435,8 @@ final class HomeTopTests: XCTestCase {
         // A day's last rail to the next day's label.
         XCTAssertEqual(HomeFeedSpec.postGap + HomeFeedSpec.dayEndGap, 22)
         XCTAssertEqual(HomeFeedSpec.railLeft, 44)
-        // The plate: 10 + 16 + 6 + 42 + 2 + 11 + 9 + 10.
-        XCTAssertEqual(HomeSectionSpec.upNextHeight, 106)
+        // The plate: 10 + 16 + 6 + 42 + 2 + 11 + 10.
+        XCTAssertEqual(HomeSectionSpec.upNextHeight, 97)
     }
 }
 
