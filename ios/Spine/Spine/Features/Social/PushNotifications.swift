@@ -82,7 +82,7 @@ final class PushNotifications: NSObject, UNUserNotificationCenterDelegate {
         _: UNUserNotificationCenter,
         willPresent _: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        // The bell's dot catches up while the app is open.
+        // The profile's Notifications number catches up while the app is open.
         await MainActor.run {
             NotificationCenter.default.post(name: .notificationsDidChange, object: nil)
         }

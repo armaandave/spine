@@ -127,7 +127,7 @@ struct NotificationSettingsView: View {
                     toggle(\.likes, settings: settings, title: "Likes", detail: "Likes on your logs, progress and lists", systemName: "heart.fill")
                 }
             }
-            Text("The bell on Home lists everything, whichever of these are on.")
+            Text("Notifications on your profile lists everything, whichever of these are on.")
                 .font(.footnote)
                 .foregroundStyle(.white.opacity(0.46))
                 .padding(.horizontal, 3)

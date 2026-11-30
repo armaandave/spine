@@ -151,7 +151,7 @@ These defaults are now agent guidance:
    - Activity is diary logs, each day's progress on a title, starting a title, status moves (paused, stopped, picked back up) and a day of titles added to Planning (only for builds that ask), as defined in `docs/activity-contract.md` and read from the Activity calculation (not ratings without a log, marks, or list activity).
    - Newest date first (no algorithmic ranking yet).
 10. Social notifications:
-    - A notifications page (the bell on Home) lists new followers, follow requests, accepted requests, likes on your logs, days of progress and lists, comments on your posts, and replies to your comments (`src/api/services/notifications.py`). Likes on one post share a line. Opening the page marks it seen; what's unseen is the bell's dot and the app's badge.
+    - A notifications page (the Notifications row on your own profile) lists new followers, follow requests, accepted requests, likes on your logs, days of progress and lists, comments on your posts, and replies to your comments (`src/api/services/notifications.py`). Likes on one post share a line. Opening the page marks it seen; what's unseen is that row's number and the app's badge.
     - Each of those also pushes to the person concerned, unless they turned its kind off in Settings › Notifications (Follows, Comments, Likes). A like waits a minute before it pushes, so a quick unlike sends nothing. A report pushes to the project owner (`src/social/push.py`).
     - Pushes need the `APNS_*` key settings on the server and the app's push entitlement (Release builds only: Spine Dev's wildcard profile can't carry it).
 11. Performance expectation:

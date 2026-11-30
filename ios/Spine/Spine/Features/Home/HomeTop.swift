@@ -11,7 +11,6 @@ struct HomeTop: View {
     // Closures the page rebuilds every time it runs: they say nothing new (`StableInput`).
     @StableInput var actions: HomeTilesActions
     @StableInput var onOpenProfile: () -> Void
-    @StableInput var onOpenNotifications: () -> Void
     @StableInput var onFindPeople: () -> Void
     @StableInput var onOpenUpNext: () -> Void
 
@@ -23,12 +22,7 @@ struct HomeTop: View {
             // It sits above the tiles, on the picture's soft lower part, and squeezes up to the top of the page as a
             // tile opens, with the tile; its left stays where it is.
             HomeHeaderSqueeze(state: viewModel.tilesState, glow: viewModel.glowModel) {
-                HomeTopHeader(
-                    viewModel: viewModel,
-                    onOpenProfile: onOpenProfile,
-                    onOpenNotifications: onOpenNotifications,
-                    onOpenTitle: actions.onOpenTitle
-                )
+                HomeTopHeader(viewModel: viewModel, onOpenProfile: onOpenProfile, onOpenTitle: actions.onOpenTitle)
             }
 
             switch phase {
@@ -107,7 +101,6 @@ struct HomeTop: View {
 /// The numbers of the page top that the design's tokens do not hold: they come from the Home mock.
 private enum HomeTopSpec {
     static let avatar: CGFloat = 36
-    static let bellToAvatar: CGFloat = 6
     /// Below the status bar while a tile is open. The mock's 64 less a 47 pt safe area.
     static let squeezedTop: CGFloat = 17
     /// How small the header gets while a tile is open.
@@ -155,7 +148,6 @@ private enum HomeTopSpec {
 private struct HomeTopHeader: View {
     let viewModel: HomeViewModel
     let onOpenProfile: () -> Void
-    let onOpenNotifications: () -> Void
     let onOpenTitle: (MediaRef) -> Void
 
     /// The date line is worked out when the header appears and again when the day changes under it.
@@ -236,14 +228,11 @@ private struct HomeTopHeader: View {
                     .allowsHitTesting(!labelHidden)
                     .accessibilityHidden(labelHidden)
                 }
-                HStack(spacing: HomeTopSpec.bellToAvatar) {
-                    NotificationBell(unseen: viewModel.unseenNotifications, action: onOpenNotifications)
-                    Button(action: onOpenProfile) {
-                        HomeAvatar(profile: viewModel.profile, size: HomeTopSpec.avatar)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Profile")
+                Button(action: onOpenProfile) {
+                    HomeAvatar(profile: viewModel.profile, size: HomeTopSpec.avatar)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Profile")
             }
         }
         .frame(minHeight: HomeTopArtSpec.headerRowHeight, alignment: .bottom)

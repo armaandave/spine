@@ -190,7 +190,7 @@ def page_response(request):
 
 
 def unseen_count(user):
-    """How many lines the person hasn't seen: the bell's dot and the app's badge."""
+    """Return how many lines the person hasn't seen: the profile row's number."""
     return Notification.objects.visible_to(user).filter(seen=False).count()
 
 

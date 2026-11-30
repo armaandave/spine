@@ -240,32 +240,3 @@ private struct NotificationRow: View {
         return (line.seen ? "" : "New. ") + line.text + time
     }
 }
-
-/// Home's bell: opens the notifications page, with a dot while something there is unseen.
-struct NotificationBell: View {
-    let unseen: Int
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "bell")
-                .font(.system(size: 19, weight: .semibold))
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
-                .frame(width: 36, height: 36)
-                .overlay(alignment: .topTrailing) {
-                    if unseen > 0 {
-                        Circle()
-                            .fill(.red)
-                            .frame(width: 9, height: 9)
-                            .offset(x: -6, y: 6)
-                            .transition(.scale.combined(with: .opacity))
-                    }
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .animation(.snappy, value: unseen > 0)
-        .accessibilityLabel(unseen > 0 ? "Notifications, \(unseen) new" : "Notifications")
-    }
-}
