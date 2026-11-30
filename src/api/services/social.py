@@ -5,6 +5,7 @@ from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import ValidationError
 
 from api.permissions import can_view_user_profile, user_blocks, users_blocked
+from api.services import notifications
 from app import single_weight
 from app.models import DiaryEntry
 from lists.models import CustomList
@@ -48,10 +49,7 @@ def follow_user(actor, username):
         action="follow" if status == FollowStatus.ACCEPTED else "follow_request",
         target_user=target,
     )
-    if status == FollowStatus.ACCEPTED:
-        push.notify(target, f"{_name(actor)} started following you.", _profile_route(actor))
-    else:
-        push.notify(target, f"{_name(actor)} wants to follow you.", {"kind": "follow_requests"})
+    notifications.followed(actor, target, pending=status == FollowStatus.PENDING)
     return follow
 
 
@@ -60,6 +58,7 @@ def unfollow_user(actor, username):
     User = get_user_model()
     target = get_object_or_404(User, username=username)
     Follow.objects.filter(from_user=actor, to_user=target).delete()
+    notifications.request_withdrawn(actor, target)
     SocialAuditLog.objects.create(actor=actor, action="unfollow", target_user=target)
 
 
@@ -76,10 +75,10 @@ def answer_follow_request(owner, request_id, accept):
         follow.status = FollowStatus.ACCEPTED
         follow.save(update_fields=["status", "updated_at"])
         SocialAuditLog.objects.create(actor=owner, action="follow_request_accept", target_user=requester)
-        push.notify(requester, f"{_name(owner)} accepted your follow request.", _profile_route(owner))
     else:
         follow.delete()
         SocialAuditLog.objects.create(actor=owner, action="follow_request_reject", target_user=requester)
+    notifications.request_answered(owner, requester, accepted=accept)
 
 
 def remove_follower(owner, username):
@@ -133,11 +132,13 @@ def unblock_user(actor, username):
 
 
 def set_like(user, *, target_type, target_id, liked):
-    """Create/delete a like for a supported target."""
+    """Create/delete a like for a supported target, telling its owner on their page."""
+    owner = None
     if target_type == ContentLike.DIARY_ENTRY:
         entry = get_object_or_404(DiaryEntry.objects.select_related("user"), id=target_id)
         if not _can_view_diary_entry(user, entry):
             raise Http404
+        owner = entry.user
     elif target_type == ContentLike.CUSTOM_LIST:
         custom_list = get_object_or_404(
             CustomList.objects.select_related("owner").prefetch_related("collaborators"),
@@ -148,23 +149,29 @@ def set_like(user, *, target_type, target_id, liked):
             and not custom_list.user_can_view(user)
         ):
             raise Http404
+        owner = custom_list.owner
     elif target_type == ContentLike.PROGRESS_POST:
         post = get_object_or_404(ProgressPost.objects.select_related("actor"), id=target_id)
         if not can_view_user_profile(user, post.actor):
             raise Http404
+        owner = post.actor
     if liked:
-        ContentLike.objects.get_or_create(
+        like, created = ContentLike.objects.get_or_create(
             user=user,
             target_type=target_type,
             target_id=target_id,
         )
+        if created:
+            notifications.liked(like, owner)
         action = "like"
     else:
-        ContentLike.objects.filter(
+        deleted, _ = ContentLike.objects.filter(
             user=user,
             target_type=target_type,
             target_id=target_id,
         ).delete()
+        if deleted:
+            notifications.unliked(user, target_type, target_id)
         action = "unlike"
     SocialAuditLog.objects.create(
         actor=user,
@@ -197,6 +204,8 @@ def add_comment(user, body, *, entry=None, post=None, parent_id=None):
     with transaction.atomic():
         parent = _locked_thread(user, parent_id, entry=entry, post=post) if parent_id is not None else None
         comment = Comment.objects.create(user=user, body=body, diary_entry=entry, progress_post=post, parent=parent)
+    replied_to = get_user_model().objects.filter(comments__id=parent_id).first() if parent_id is not None else None
+    notifications.commented(comment, owner=entry.user if entry else post.actor, replied_to=replied_to)
     SocialAuditLog.objects.create(
         actor=user,
         action="comment",
@@ -259,6 +268,7 @@ def _delete_comment(user, comment_id):
         comment.body = ""
         comment.is_deleted = True
         comment.save(update_fields=["body", "is_deleted"])
+        notifications.comment_removed(comment)
         return
     comment.delete()
     parent = comment.parent

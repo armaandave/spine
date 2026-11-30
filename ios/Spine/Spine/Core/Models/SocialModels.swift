@@ -82,28 +82,81 @@ enum FollowState: Equatable {
     }
 }
 
-/// Where tapping a push opens, from the `route` the backend sends with it, or a share link the app was opened with.
+/// Where tapping a push or a line on the notifications page opens, from the `route` the backend sends with it, or a
+/// share link the app was opened with.
 enum PushRoute: Equatable {
     case profile(username: String)
     case followRequests
-    /// A shared log you can see.
+    /// A log you can see: a shared one, or one a notification is about.
     case log(entryId: Int)
     /// A shared log you can't see in the app: the card its link was sent with.
     case sharedLog(ShareLinkResolution)
+    /// A day's progress, by the address the feed opens it with.
+    case progress(id: Int)
+    case list(id: Int)
 
     /// `nonisolated` so the notification delegate can read a tapped push off the main actor.
     nonisolated init?(userInfo: [AnyHashable: Any]) {
         guard let route = userInfo["route"] as? [String: Any], let kind = route["kind"] as? String else { return nil }
-        switch kind {
-        case "profile":
-            guard let username = route["username"] as? String, !username.isEmpty else { return nil }
+        self.init(kind: kind, username: route["username"] as? String, id: (route["id"] as? NSNumber)?.intValue)
+    }
+
+    nonisolated init?(kind: String, username: String?, id: Int?) {
+        switch (kind, username, id) {
+        case let ("profile", username?, _) where !username.isEmpty:
             self = .profile(username: username)
-        case "follow_requests":
+        case ("follow_requests", _, _):
             self = .followRequests
+        case let ("log", _, id?):
+            self = .log(entryId: id)
+        case let ("progress", _, id?):
+            self = .progress(id: id)
+        case let ("list", _, id?):
+            self = .list(id: id)
         default:
             return nil
         }
     }
+}
+
+/// One line on the notifications page. The backend writes the sentence; `bold` names the parts drawn in bold.
+struct AppNotification: Decodable, Identifiable, Equatable {
+    struct Route: Decodable, Equatable {
+        let kind: String
+        let username: String?
+        let id: Int?
+    }
+
+    let id: Int
+    let kind: String
+    let text: String
+    let bold: [String]
+    let actors: [UserSummary]
+    let actorCount: Int
+    let posterUrl: String?
+    let route: Route
+    let seen: Bool
+    let createdAt: String?
+
+    var pushRoute: PushRoute? {
+        PushRoute(kind: route.kind, username: route.username, id: route.id)
+    }
+}
+
+struct UnseenNotificationsResponse: Decodable {
+    let count: Int
+}
+
+/// Which pushes come to this phone. The notifications page lists everything either way.
+struct NotificationSettings: Codable, Equatable {
+    var follows: Bool
+    var comments: Bool
+    var likes: Bool
+}
+
+extension Notification.Name {
+    /// Something new may be on the notifications page (a push came in), or it was just seen.
+    static let notificationsDidChange = Notification.Name("notificationsDidChange")
 }
 
 extension Notification.Name {

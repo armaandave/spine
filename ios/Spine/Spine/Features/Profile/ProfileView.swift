@@ -24,6 +24,8 @@ final class ProfileViewModel {
     /// What the Follow button on someone else's profile says.
     var followState = FollowState.none
     var socialMessage: SocialActionMessage?
+    /// How many notifications you haven't seen, on your own profile's Notifications row (and the app's badge).
+    var unseenNotifications = 0
 
     private let profileRepository: ProfileRepository
     private let trackingRepository: TrackingRepository
@@ -126,6 +128,16 @@ final class ProfileViewModel {
         await loadPinnedLists(generation: generation)
         await loadYear(generation: generation)
         await ratingsLoaded
+    }
+
+    /// Your own profile's Notifications row: read when the profile opens, when the app comes back, and when a push
+    /// lands or the page is seen. A read that fails leaves the number as it was.
+    func loadUnseenNotifications() async {
+        guard username == nil,
+              let count = try? await socialRepository.unseenNotificationCount(),
+              !Task.isCancelled else { return }
+        unseenNotifications = count
+        PushNotifications.setBadge(count)
     }
 
     /// A list was made, edited or deleted: its tags may have changed.
@@ -791,6 +803,7 @@ struct ProfileView: View {
             .task {
                 await viewModel.loadOnAppear()
             }
+            .modifier(ProfileNotificationsCount(viewModel: viewModel))
             .onReceive(NotificationCenter.default.publisher(for: .letterboxdImportDidSucceed)) { _ in
                 Swift.Task<Void, Never> { await viewModel.reload() }
             }
@@ -861,6 +874,7 @@ struct ProfileView: View {
                         profileRepository: profileRepository,
                         mediaRepository: mediaRepository,
                         streamingRepository: streamingRepository,
+                        socialRepository: socialRepository,
                         onProfileUpdated: { updated in
                             viewModel.profile = updated
                             Swift.Task<Void, Never> { await viewModel.reload() }
@@ -1593,7 +1607,9 @@ struct ProfileView: View {
                 profileMenuLink(
                     destination,
                     profile: profile,
-                    count: destination.count(from: profile.counts),
+                    count: destination == .notifications
+                        ? (viewModel.unseenNotifications > 0 ? viewModel.unseenNotifications : nil)
+                        : destination.count(from: profile.counts),
                     showsDivider: index != destinations.count - 1
                 )
             }
@@ -1610,6 +1626,13 @@ struct ProfileView: View {
         showsDivider: Bool
     ) -> some View {
         switch destination {
+        case .notifications:
+            NavigationLink {
+                NotificationsView(repository: socialRepository, onUnauthorized: onUnauthorized)
+            } label: {
+                ProfileMenuRow(title: destination.title, count: count, showsDivider: showsDivider)
+            }
+            .buttonStyle(ProfileMenuRowButtonStyle())
         case .library:
             Button {
                 onOpenLibrary(.tracked)
@@ -1960,6 +1983,25 @@ private struct ProfileStatChip: View {
     }
 }
 
+/// Keeps your own profile's Notifications number current: when the profile opens, when the app comes back, and when a
+/// push lands or the page is seen.
+private struct ProfileNotificationsCount: ViewModifier {
+    let viewModel: ProfileViewModel
+
+    func body(content: Content) -> some View {
+        content
+            .task {
+                await viewModel.loadUnseenNotifications()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .notificationsDidChange)) { _ in
+                Swift.Task<Void, Never> { await viewModel.loadUnseenNotifications() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                Swift.Task<Void, Never> { await viewModel.loadUnseenNotifications() }
+            }
+    }
+}
+
 enum ProfileMenuDestination: CaseIterable, Hashable {
     case library
     case diary
@@ -1969,10 +2011,13 @@ enum ProfileMenuDestination: CaseIterable, Hashable {
     case planned
     case likes
     case tags
+    /// Your own profile only; its number is what you haven't seen yet.
+    case notifications
     case stats
 
     var title: String {
         switch self {
+        case .notifications: "Notifications"
         case .library: "Library"
         case .diary: "Diary"
         case .activity: "Activity"
@@ -1985,13 +2030,14 @@ enum ProfileMenuDestination: CaseIterable, Hashable {
         }
     }
 
-    /// Library and Planned open the Library tab, which shows only your own titles.
+    /// Library and Planned open the Library tab, which shows only your own titles; Notifications are only yours.
     var opensForOtherUsers: Bool {
-        self != .library && self != .planned
+        self != .library && self != .planned && self != .notifications
     }
 
     func count(from counts: ProfileCounts) -> Int? {
         switch self {
+        case .notifications: nil
         case .library: counts.libraryItems
         case .diary: counts.diaryEntries
         case .activity: counts.activity
@@ -2496,6 +2542,7 @@ private struct ProfileSettingsSheet: View {
     private let profileRepository: ProfileRepository
     private let mediaRepository: MediaRepository
     private let streamingRepository: StreamingRepository
+    private let socialRepository: SocialRepository
     private let onUnauthorized: () -> Void
 
     init(
@@ -2503,6 +2550,7 @@ private struct ProfileSettingsSheet: View {
         profileRepository: ProfileRepository,
         mediaRepository: MediaRepository,
         streamingRepository: StreamingRepository,
+        socialRepository: SocialRepository,
         onProfileUpdated: @escaping (UserProfile) -> Void,
         onUnauthorized: @escaping () -> Void,
         importCoordinator: LetterboxdImportCoordinator,
@@ -2523,6 +2571,7 @@ private struct ProfileSettingsSheet: View {
         self.profileRepository = profileRepository
         self.mediaRepository = mediaRepository
         self.streamingRepository = streamingRepository
+        self.socialRepository = socialRepository
         self.onUnauthorized = onUnauthorized
         _viewModel = State(initialValue: ProfileSettingsViewModel(
             profileRepository: profileRepository,
@@ -2782,6 +2831,10 @@ private struct ProfileSettingsSheet: View {
                     SettingsDivider()
 
                     StreamingServicesSettingsLink(repository: streamingRepository, onUnauthorized: onUnauthorized)
+
+                    SettingsDivider()
+
+                    NotificationSettingsLink(repository: socialRepository, onUnauthorized: onUnauthorized)
 
                     SettingsDivider()
 
@@ -3785,7 +3838,7 @@ private struct SettingsActionRow: View {
     }
 }
 
-private struct SettingsControlLabel: View {
+struct SettingsControlLabel: View {
     let title: String
     let detail: String
     let systemName: String

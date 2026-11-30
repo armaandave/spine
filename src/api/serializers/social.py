@@ -1,3 +1,4 @@
+from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
 from social.models import PushDevice
@@ -24,6 +25,20 @@ class CommentWriteSerializer(serializers.Serializer):
 
     body = serializers.CharField(max_length=2000)
     parent_id = serializers.IntegerField(min_value=1, required=False)
+
+
+class NotificationSettingsSerializer(serializers.ModelSerializer):
+    """The three push switches: follows, comments and likes."""
+
+    follows = serializers.BooleanField(source="push_follows", required=False)
+    comments = serializers.BooleanField(source="push_comments", required=False)
+    likes = serializers.BooleanField(source="push_likes", required=False)
+
+    class Meta:
+        """Read and write the user's push fields."""
+
+        model = get_user_model()
+        fields = ["follows", "comments", "likes"]
 
 
 class PushDeviceSerializer(serializers.Serializer):
