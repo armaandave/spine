@@ -21,8 +21,8 @@ final class HomeHeaderTintModel {
 ///
 /// While a tile opens they stay attached (`OpenPose`): the header's prongs rise and shrink with the word, the open tile's
 /// posters (up to ten) each hang on a strand that leaves the mark along its prongs by how far the poster is from the
-/// center, the other tile's strands shorten into its wing, and the cord runs down to the centered poster's top. The
-/// carousel's position is read here, as it scrolls, so a swipe re-ties the strands with no snapping.
+/// center and the other tile's strands shorten into its wing, while the cord's upper stretch fades out (nothing stays put
+/// as the titles change). The carousel's position is read here, as it scrolls, so a swipe re-ties the strands with no snapping.
 ///
 /// It is drawn into one `Canvas` that is only a background of the page top, so it never takes part in layout: it reads the
 /// posters' places from the same numbers the row lays them out with, and the page's width, so the lines land on the
@@ -148,7 +148,6 @@ private struct OpenLines: View, Animatable {
         let bendEnd = HomeSectionSpec.bendEnd(rowTop: layout.rowTop)
         let shift = OpenPose.pageShift(p: p, layout: layout)
         let upperEnd = OpenPose.cordEnd(p: p, bendStart: bendStart, layout: layout)
-        let boost = 1 + 0.3 * OpenPose.headerProgress(p)
         let markColor = markColor
         Canvas { context, size in
             for strand in drawn {
@@ -158,7 +157,7 @@ private struct OpenLines: View, Animatable {
             }
             for lane in HomeLineGeometry.lanes.indices {
                 let look = HomeLineStyle.look(lane)
-                let opacity = min(1, look.opacity * Double(boost))
+                let opacity = look.opacity
                 let start = CGPoint(x: tail.x, y: tail.y - inside)
                 let end = CGPoint(x: start.x, y: start.y + HomeStrand.cordFadeLength)
                 if p == 0 {
@@ -175,7 +174,14 @@ private struct OpenLines: View, Animatable {
                 let upper = HomeLineGeometry.cordUpperPath(
                     lane: lane, tail: tail, centerX: layout.centerX, endY: upperEnd, inside: inside
                 )
-                HomeStrand.stroke(upper, from: start, to: end, tint: markColor, width: look.width, opacity: opacity, in: &context)
+                // The upper stretch hangs from the mark whatever title is centered, so it fades out as the tile opens: from then
+                // on only each poster's own strand is drawn, and it comes and goes with its poster.
+                let upperOpacity = opacity * Double(1 - OpenPose.headerProgress(p))
+                if upperOpacity > 0.002 {
+                    HomeStrand.stroke(
+                        upper, from: start, to: end, tint: markColor, width: look.width, opacity: upperOpacity, in: &context
+                    )
+                }
                 let lower = HomeLineGeometry.cordLowerPath(
                     lane: lane, centerX: layout.centerX, bendStart: bendStart + shift, bendEnd: bendEnd + shift,
                     endY: max(size.height, bendEnd + shift)

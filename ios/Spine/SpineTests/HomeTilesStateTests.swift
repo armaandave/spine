@@ -400,7 +400,12 @@ final class HomeTilesStateTests: XCTestCase {
 
         state.close()
         state.syncGlow(glow, model: model)
-        XCTAssertNil(glow.focused, "closing gives the glow back at once")
+        XCTAssertFalse(glow.isOpen)
+        XCTAssertEqual(glow.focused, media("c"), "closing keeps the glow on its poster while the picture fades back in")
+
+        state.finishClosing()
+        state.syncGlow(glow, model: model)
+        XCTAssertNil(glow.focused, "the glow lets go once the posters have flown home")
     }
 
     func testTheGlowFollowsTheTrendingTile() {
@@ -420,6 +425,9 @@ final class HomeTilesStateTests: XCTestCase {
         state.syncGlow(glow, model: model)
         XCTAssertEqual(glow.active, media("y"))
         state.close()
+        state.syncGlow(glow, model: model)
+        XCTAssertEqual(glow.active, media("y"), "closing keeps the glow on its poster while the picture fades back in")
+        state.finishClosing()
         state.syncGlow(glow, model: model)
         XCTAssertEqual(glow.active, media("a"))
     }
@@ -535,7 +543,7 @@ final class HomeTilesStateTests: XCTestCase {
         XCTAssertFalse(section.contains("accessibilityHidden(!frame.hitTestable)"))
         XCTAssertFalse(section.contains("accessibilityHidden(false)"))
         XCTAssertEqual(try tileSource("TileCarousel.swift").components(separatedBy: "accessibilityHidden(!isOpen)").count - 1, 1)
-        XCTAssertTrue(section.contains("accessibilityHidden(!isOpen)"), "the label hides itself until its tile opens")
+        XCTAssertTrue(section.contains("accessibilityHidden(true)"), "the closed label hides itself: the tap targets say what it says")
         let tapTarget = try tapTargetSource()
         XCTAssertEqual(
             tapTarget.components(separatedBy: "accessibilityHidden(state.open != nil)").count - 1, 4,

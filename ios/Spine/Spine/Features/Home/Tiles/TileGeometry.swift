@@ -290,36 +290,17 @@ nonisolated enum TileGeometry {
 
     // MARK: Label
 
-    /// The open label's left (the page's margin: the section starts there), and the width of the box each label is laid out
-    /// in.
-    static let labelLeading: CGFloat = 0
+    /// The width of the box each closed label is laid out in.
     static let labelWidth: CGFloat = 200
     /// The closed headings sit under their group of posters: 94 pt below the row's top, the small caps 2 pt under the
     /// heading's 30 pt line.
     static let titleClosedTop: CGFloat = 94
-    /// Open, the title sits on the row of the profile picture and the Close button, above the section's own top.
-    static let titleOpenTop: CGFloat = OpenPose.chromeTopLocal
-    /// The heading is drawn at its closed size (27 pt) and scaled to the open size (24 pt), anchored at its top-leading
-    /// corner.
-    static let titleOpenScale: CGFloat = 24.0 / HomePlastinate.Text.sectionSize
-    static let titleLineHeight: CGFloat = 1.15
+    static let subtitleClosedTop: CGFloat = titleClosedTop + HomePlastinate.Text.sectionLine + 2
 
-    static func titleTop(isOpen: Bool) -> CGFloat {
-        isOpen ? titleOpenTop : titleClosedTop
-    }
-
-    /// The subtitle sits under the title's line box, which grows with the title's size.
-    static func subtitleTop(isOpen: Bool) -> CGFloat {
-        isOpen
-            ? titleOpenTop + 24 * titleLineHeight + 2
-            : titleClosedTop + HomePlastinate.Text.sectionLine + 2
-    }
-
-    /// The left of a label's box: open, at the page's margin; closed, In progress's heading starts at the left margin and
-    /// Trending's is right-aligned in a box that ends at the right one.
-    static func labelLeft(tile: Int, isOpen: Bool, contentWidth: CGFloat) -> CGFloat {
-        if isOpen { return labelLeading }
-        return tile == 0 ? 0 : contentWidth - labelWidth
+    /// The left of a closed label's box: In progress's heading starts at the left margin and Trending's is right-aligned
+    /// in a box that ends at the right one.
+    static func labelLeft(tile: Int, contentWidth: CGFloat) -> CGFloat {
+        tile == 0 ? 0 : contentWidth - labelWidth
     }
 
     // MARK: Seam

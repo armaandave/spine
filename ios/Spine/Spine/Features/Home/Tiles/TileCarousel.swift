@@ -445,9 +445,9 @@ struct TileCarousel: View {
                 if rest > 0 { placeAtRest(proxy: proxy) }
             }
             .onChange(of: isOpen) { _, nowOpen in
-                // An open starts on the title the tile rests on. Closing does not scroll it: the posters fly home from
-                // where they are, and the carousel goes back to the rest title once they have landed.
-                if nowOpen { placeAtRest(proxy: proxy) }
+                // An open starts on the title that was tapped (the focus). Closing does not scroll it: the posters fly home
+                // from where they are, and the carousel goes back to the rest title once they have landed.
+                if nowOpen { placeAtFocus(proxy: proxy) }
             }
             .onChange(of: state.isFullyMounted(tile)) { _, mounted in
                 if !mounted { placeAtRest(proxy: proxy) }
@@ -518,6 +518,17 @@ struct TileCarousel: View {
         if state.open == tile, state.focusID != id { return }
         if state.open == nil, state.isFullyMounted(tile) { return }
         resting.value = state.restIndex(tile)
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            proxy.scrollTo(id, anchor: .center)
+        }
+    }
+
+    /// An open starts on the focused title, at once: the posters are in the closed row then, so nothing is seen to move.
+    private func placeAtFocus(proxy: ScrollViewProxy) {
+        guard let id = state.focusID, let index = state.focusIndex else { return placeAtRest(proxy: proxy) }
+        resting.value = index
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {

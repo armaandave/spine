@@ -16,18 +16,19 @@ import SwiftUI
 nonisolated enum OpenPose {
     // MARK: Numbers of the design
 
-    /// The word's size when open, as a share of its size at rest, and where its top and the date's top sit on screen.
+    /// The word's size when open, as a share of its size at rest, and where its top and the date's top sit on screen: the
+    /// date well below the status bar and the Dynamic Island, the word under it.
     static let wordScale: CGFloat = 0.42
-    static let wordTopScreen: CGFloat = 72
-    static let dateTopScreen: CGFloat = 56
-    /// The top of the row of the tile's title, the profile picture and the Close button, on screen.
-    static let chromeTopScreen: CGFloat = 66
+    static let wordTopScreen: CGFloat = 96
+    static let dateTopScreen: CGFloat = 76
+    /// The open word and date start at the page's margin.
+    static let wordLeft: CGFloat = 16
+    /// The top of the Close button, on screen: level with the compact word.
+    static let chromeTopScreen: CGFloat = 96
     /// Where the open tile starts on screen: its posters are 70 pt below it, so the centered one's top is at 198 and its foot
     /// at 378.
     static let sectionTopScreen: CGFloat = 128
-    /// The profile picture's left, and the Close button's left, from the screen's right edge.
-    static let avatarFromRight: CGFloat = 94
-    /// The open tile's title sits this far above the open tile's own top (the section's local y).
+    /// The Close button sits this far above the open tile's own top (the section's local y).
     static var chromeTopLocal: CGFloat { chromeTopScreen - sectionTopScreen }
 
     /// The carousel: the neighbors are 128 pt from the center, each further one 82 more, up to 3.4 places out; a poster
@@ -90,11 +91,13 @@ nonisolated enum OpenPose {
 
     /// The header at progress `p`: where the word, the date and the picture are, and how tall the header is.
     struct Header: Equatable {
-        /// The word's scale about the page's middle, and its top.
+        /// The word's scale, and where its box's top left is.
         var scale: CGFloat
+        var wordLeft: CGFloat
         var wordTop: CGFloat
         var dateTop: CGFloat
-        var avatar: CGPoint
+        /// How far the date has gone from its centered place to the page's margin, 0 to 1.
+        var along: CGFloat
         /// The header's height, which is the room above the tile.
         var height: CGFloat
     }
@@ -104,21 +107,20 @@ nonisolated enum OpenPose {
         let inset = layout.topInset
         return Header(
             scale: lerp(1, wordScale, e),
+            // The word's ink (not its box) starts at the margin.
+            wordLeft: lerp(layout.hLeft, wordLeft - HomeHeaderLayout.hInk.minX * wordScale, e),
             wordTop: lerp(layout.wordTop, wordTopScreen - inset, e),
             dateTop: lerp(layout.dateTop, dateTopScreen - inset, e),
-            avatar: CGPoint(
-                x: lerp(layout.avatarLeft, layout.width - avatarFromRight, e),
-                y: lerp(layout.avatarTop, chromeTopScreen - inset, e)
-            ),
+            along: e,
             height: lerp(layout.restHeight, layout.openHeight, e)
         )
     }
 
-    /// A point of the closed word (a prong's tip) where the header has taken it: scaled about the page's middle and
-    /// moved with the word's top.
+    /// A point of the closed word (a prong's tip) where the header has taken it: scaled about the word's top left and moved
+    /// with it.
     static func mapped(_ point: CGPoint, header: Header, layout: HomeHeaderLayout) -> CGPoint {
         CGPoint(
-            x: layout.centerX + (point.x - layout.centerX) * header.scale,
+            x: header.wordLeft + (point.x - layout.hLeft) * header.scale,
             y: header.wordTop + (point.y - layout.wordTop) * header.scale
         )
     }

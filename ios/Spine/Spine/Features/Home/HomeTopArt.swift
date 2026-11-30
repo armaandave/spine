@@ -249,8 +249,9 @@ struct HomeTopArtView: View {
     @State private var copies = 0
 
     var body: some View {
-        let open = glow.focused != nil
-        let fade = HomeDesign.Motion.glowCrossfade(reduceMotion: reduceMotion)
+        // On the open's own sweep, so the picture fades back in all through a close and the glow's colors never cut out.
+        let open = glow.isOpen
+        let fade = TileMotion.openProgress(reduceMotion: reduceMotion)
         let backdrop = art.art?.backdrop
         let inset = glow.contentTopInset ?? GlowSpec.estimatedTopInset
         let width = glow.screenWidth
