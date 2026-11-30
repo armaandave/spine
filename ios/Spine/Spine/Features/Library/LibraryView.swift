@@ -1037,7 +1037,11 @@ struct PosterMarksPill: View {
     /// The pill against Library's grid poster: a smaller poster (Recent Activity's) draws it smaller by the same
     /// amount, so it sits on that poster as it does here.
     var scale: CGFloat = 1
+    /// A height of its own, unscaled: Recent Activity gives it the progress pill's, so a row of pills lines up.
+    var height: CGFloat?
 
+    /// The progress pill's height.
+    static let progressPillHeight: CGFloat = 19
     /// 65% of the progress pill's 19 pt.
     static let height: CGFloat = 12.35
     private static let markSize: CGFloat = 8
@@ -1063,7 +1067,7 @@ struct PosterMarksPill: View {
             }
         }
         .padding(.horizontal, 5 * scale)
-        .frame(height: Self.height * scale)
+        .frame(height: height ?? Self.height * scale)
         .glassEffect(.regular.tint(.black.opacity(0.3)), in: .capsule)
     }
 }
