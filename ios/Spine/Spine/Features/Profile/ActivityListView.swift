@@ -63,8 +63,17 @@ struct ActivityListView: View {
                     }
                     .padding(.bottom, 14)
                 }
-                content
-                    .spineContentTransition(value: contentPhase)
+                ActivityListContent(
+                    viewModel: viewModel,
+                    activityRepository: activityRepository,
+                    diaryRepository: diaryRepository,
+                    mediaRepository: mediaRepository,
+                    trackingRepository: trackingRepository,
+                    currentUserId: currentUserId,
+                    selectedTab: selectedTab,
+                    onSelectTab: onSelectTab,
+                    onUnauthorized: onUnauthorized
+                )
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
@@ -95,6 +104,26 @@ struct ActivityListView: View {
         .onReceive(NotificationCenter.default.publisher(for: .mediaStateDidChange)) { _ in
             viewModel.markStale()
         }
+    }
+}
+
+/// The Activity list's months and rows, for a page that brings the scroll view: a lazy stack that pins section
+/// headers, with `diaryPinnedHeaders()` on its scroll view. The profile's Activity page and the Diary tab's Activity
+/// both show it.
+struct ActivityListContent: View {
+    let viewModel: ActivityFeedViewModel
+    let activityRepository: ActivityRepository
+    let diaryRepository: DiaryRepository
+    let mediaRepository: MediaRepository
+    let trackingRepository: TrackingRepository
+    let currentUserId: Int?
+    let selectedTab: AppTab
+    let onSelectTab: (AppTab) -> Void
+    let onUnauthorized: () -> Void
+
+    var body: some View {
+        content
+            .spineContentTransition(value: contentPhase)
     }
 
     @ViewBuilder
