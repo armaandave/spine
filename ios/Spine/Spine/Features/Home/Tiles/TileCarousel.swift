@@ -157,26 +157,6 @@ struct PosterPull: ViewModifier, Animatable {
     }
 }
 
-/// A closed tile's heading and count fade out with the tile's last poster as the row is pulled up, and come back on the
-/// way down (`ClosedRowPull.headingOpacity`). Its `gain` is 1 while the tile is closed and 0 while one is open or under
-/// Reduce Motion.
-struct HeadingPull: ViewModifier, Animatable {
-    var gain: CGFloat
-    let glow: HomeGlowModel
-    let tile: Int
-
-    var animatableData: CGFloat {
-        get { gain }
-        set { gain = newValue }
-    }
-
-    func body(content: Content) -> some View {
-        let layout = HomeHeaderLayout(width: glow.screenWidth, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
-        let progress = gain == 0 ? 0 : gain * ClosedRowPull.progress(scroll: glow.scrollOffset, layout: layout)
-        content.opacity(ClosedRowPull.headingOpacity(progress: progress, tile: tile))
-    }
-}
-
 /// Folds an open tile's other posters in behind the focused one as the page scrolls, the closed fold for the carousel:
 /// each slides along the row toward the focused poster's center, shrinks and darkens by the same numbers, and unfolds
 /// as you scroll back. How far a poster sits from the center is read in the render pass (`visualEffect`), so a swipe
