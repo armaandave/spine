@@ -32,7 +32,14 @@ struct LogShareSheet: View {
         NavigationStack {
             ZStack {
                 PostPageBackground(url: backdropURL, accentHex: accentHex)
-                preview
+                if mode == .link {
+                    // The short link card sits in the middle of the whole sheet, not of the space under its bar.
+                    preview
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .ignoresSafeArea()
+                } else {
+                    preview
+                }
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -93,8 +100,8 @@ struct LogShareSheet: View {
                 }
                 .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
                 .padding(.horizontal, mode == .link ? 20 : 32)
-                .padding(.top, 8)
-                .padding(.bottom, 24)
+                .padding(.top, mode == .link ? 0 : 8)
+                .padding(.bottom, mode == .link ? 0 : 24)
                 .id(mode)
                 .transition(.opacity)
                 .animation(.easeOut(duration: 0.2), value: mode)
