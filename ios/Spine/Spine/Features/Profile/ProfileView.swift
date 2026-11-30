@@ -1726,12 +1726,12 @@ struct ProfileView: View {
         }
     }
 
-    /// The Stats page: All Time from the menu, or a year and type from the This Year section.
     /// The media bar on the profile's pages offers the owner's types: on someone else's pages their switches decide.
     private static func mediaBarTypes(of profile: UserProfile) -> [String] {
         APIConstants.pickerMediaTypes(enabled: profile.preferences.enabledMediaTypes)
     }
 
+    /// The Stats page: All Time from the menu, or a year and type from the This Year section.
     private func statsView(_ profile: UserProfile, period: StatsPeriod = .allTime, mediaType: String? = nil) -> some View {
         StatsView(
             profileRepository: profileRepository,

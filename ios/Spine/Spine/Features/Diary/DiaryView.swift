@@ -622,15 +622,11 @@ struct DiaryView: View {
             .onReceive(NotificationCenter.default.publisher(for: .myAnimeListImportDidSucceed)) { _ in
                 Task { await reloadDiary() }
             }
-            // A log written elsewhere refreshes in place, keeping the scroll position and the month view. Activity only
-            // marks itself stale and reloads when it's next on screen, as the profile's Activity page does.
             .onReceive(NotificationCenter.default.publisher(for: .diaryEntriesDidChange)) { _ in
-                activityViewModel?.markStale()
-                Task { await viewModel.refreshLoadedEntries() }
+                refreshAfterWrite()
             }
             .onReceive(NotificationCenter.default.publisher(for: .mediaStateDidChange)) { _ in
-                activityViewModel?.markStale()
-                Task { await viewModel.refreshLoadedEntries() }
+                refreshAfterWrite()
             }
             .onReceive(NotificationCenter.default.publisher(for: .streamingPreferencesDidChange)) { _ in
                 Task {
@@ -882,6 +878,19 @@ struct DiaryView: View {
             guard diaryNeedsReload else { return }
             diaryNeedsReload = false
             Task { await reloadDiary(loadsFilterOptions: true) }
+        }
+    }
+
+    /// A log or a save made elsewhere. The page on screen refreshes now, the diary in place, keeping the scroll
+    /// position and the month view; the other refreshes when it's next shown.
+    private func refreshAfterWrite() {
+        activityViewModel?.markStale()
+        switch page {
+        case .diary:
+            Task { await viewModel.refreshLoadedEntries() }
+        case .activity:
+            diaryNeedsReload = true
+            Task { await activityViewModel?.reloadIfStale() }
         }
     }
 
