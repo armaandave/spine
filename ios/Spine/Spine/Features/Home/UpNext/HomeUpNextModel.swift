@@ -63,7 +63,7 @@ final class HomeUpNextModel {
 
 /// The words and dates Up next shows, worked out from the server's rows and today on the phone's calendar.
 nonisolated enum UpNextPresentation {
-    /// One month of the page: "November", or "January 2027" outside today's year.
+    /// One month of the page: "November 2026", always with its year, as on the Diary.
     struct MonthSection: Identifiable, Equatable {
         let id: String
         let title: String
@@ -121,10 +121,8 @@ nonisolated enum UpNextPresentation {
     /// The rows by month, in the server's order.
     static func monthSections(
         _ items: [UpNextItem],
-        today: Date,
         calendar: Calendar = .autoupdatingCurrent
     ) -> [MonthSection] {
-        let thisYear = calendar.component(.year, from: today)
         var order: [String] = []
         var grouped: [String: (title: String, items: [UpNextItem])] = [:]
         for item in items {
@@ -135,7 +133,7 @@ nonisolated enum UpNextPresentation {
                 let month = calendar.component(.month, from: day)
                 let name = calendar.standaloneMonthSymbols[month - 1]
                 id = String(format: "%04d-%02d", year, month)
-                title = year == thisYear ? name : "\(name) \(year)"
+                title = "\(name) \(year)"
             } else {
                 id = "later"
                 title = "Later"

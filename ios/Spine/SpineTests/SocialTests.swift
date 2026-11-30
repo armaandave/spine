@@ -14,7 +14,7 @@ final class SocialTests: XCTestCase {
     }
 
     func testNotificationsOpenThePostOrListTheyAreAbout() throws {
-        XCTAssertEqual(PushRoute(userInfo: ["route": ["kind": "log", "id": 12]]), .log(id: 12))
+        XCTAssertEqual(PushRoute(userInfo: ["route": ["kind": "log", "id": 12]]), .log(entryId: 12))
         XCTAssertEqual(
             PushRoute(userInfo: ["route": ["kind": "progress", "id": 17_592_186_784_123]]),
             .progress(id: 17_592_186_784_123)
@@ -31,7 +31,7 @@ final class SocialTests: XCTestCase {
         }]}
         """.utf8))
 
-        XCTAssertEqual(page.results.first?.pushRoute, .log(id: 12))
+        XCTAssertEqual(page.results.first?.pushRoute, .log(entryId: 12))
         XCTAssertEqual(page.results.first?.actorCount, 3)
     }
 

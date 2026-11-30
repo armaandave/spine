@@ -520,3 +520,41 @@ class SocialAuditLog(models.Model):
             models.Index(fields=["target_user", "-created_at"]),
             models.Index(fields=["action", "-created_at"]),
         ]
+
+
+class ShareLink(models.Model):
+    """A log's address for sharing, /@<user>/<kind>/<slug>, and its link card.
+
+    The app draws the card and sends it with every share and after every edit; a
+    card drawn before the log's last change isn't shown. `key` is the code a link to
+    a log only some people can see carries. A deleted log keeps its link, so the page
+    can say so.
+    """
+
+    entry = models.OneToOneField(
+        "app.DiaryEntry",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="share_link",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="share_links",
+    )
+    kind = models.CharField(max_length=20)
+    slug = models.SlugField(max_length=120)
+    key = models.CharField(max_length=32)
+    title = models.CharField(max_length=255, blank=True, default="")
+    picture = models.ImageField(upload_to="share-cards/", blank=True, default="")
+    picture_drawn_for = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "kind", "slug"],
+                name="share_link_unique_address",
+            ),
+        ]

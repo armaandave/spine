@@ -10,7 +10,14 @@ from api.views.auth import (
     RefreshView,
     RegisterView,
 )
-from api.views.diary import DiaryDetailView, DiaryLikeView, DiaryListView, DiaryTagsView
+from api.views.diary import (
+    DiaryDetailView,
+    DiaryLikeView,
+    DiaryListView,
+    DiaryShareView,
+    DiaryTagsView,
+    ShareResolveView,
+)
 from api.views.featured import (
     FeaturedHealthView,
     FeaturedListsView,
@@ -286,6 +293,8 @@ urlpatterns = [
     path("diary/tags/", DiaryTagsView.as_view(), name="api-diary-tags"),
     path("diary/<int:entry_id>/", DiaryDetailView.as_view(), name="api-diary-detail"),
     path("diary/<int:entry_id>/like/", DiaryLikeView.as_view(), name="api-diary-like"),
+    path("diary/<int:entry_id>/share/", DiaryShareView.as_view(), name="api-diary-share"),
+    path("share/resolve/", ShareResolveView.as_view(), name="api-share-resolve"),
     path("diary/<int:entry_id>/comments/", DiaryCommentsView.as_view(), name="api-diary-comments"),
     path("planning/<int:planning_id>/", PlanningDayView.as_view(), name="api-planning-day"),
     path("progress/<int:progress_id>/", ProgressPostView.as_view(), name="api-progress-post"),

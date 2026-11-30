@@ -18,6 +18,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from redis.asyncio import Redis as RedisClient
 
 from app.converters import MediaTypeChecker, SourceChecker
+from social import share_pages
 
 try:
     from health_check.views import HealthCheckView
@@ -31,6 +32,12 @@ register_converter(SourceChecker, "source")
 register_converter(MediaTypeChecker, "media_type")
 
 urlpatterns = [
+    # Share links (api.services.sharing): the page a link opens, its card, and the file that lets
+    # iPhones open them in Spine. Before the app's routes, which never start with "@".
+    path(".well-known/apple-app-site-association", share_pages.apple_app_site_association),
+    path("@<str:username>/<slug:kind>/<slug:slug>", share_pages.share_page, name="share-page"),
+    path("@<str:username>/<slug:kind>/<slug:slug>/", share_pages.share_page),
+    path("@<str:username>/<slug:kind>/<slug:slug>/card.jpg", share_pages.share_card, name="share-card"),
     path("api/v1/", include("api.urls")),
     path("api/schema/", SpectacularAPIView.as_view(), name="api-schema"),
     path(

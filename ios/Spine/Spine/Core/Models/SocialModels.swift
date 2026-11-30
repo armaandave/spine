@@ -82,11 +82,16 @@ enum FollowState: Equatable {
     }
 }
 
-/// Where tapping a push, or a line on the notifications page, opens, from the `route` the backend sends with it.
-enum PushRoute: Equatable, Hashable {
+/// Where tapping a push or a line on the notifications page opens, from the `route` the backend sends with it, or a
+/// share link the app was opened with.
+enum PushRoute: Equatable {
     case profile(username: String)
     case followRequests
-    case log(id: Int)
+    /// A log you can see: a shared one, or one a notification is about.
+    case log(entryId: Int)
+    /// A shared log you can't see in the app: the card its link was sent with.
+    case sharedLog(ShareLinkResolution)
+    /// A day's progress, by the address the feed opens it with.
     case progress(id: Int)
     case list(id: Int)
 
@@ -103,7 +108,7 @@ enum PushRoute: Equatable, Hashable {
         case ("follow_requests", _, _):
             self = .followRequests
         case let ("log", _, id?):
-            self = .log(id: id)
+            self = .log(entryId: id)
         case let ("progress", _, id?):
             self = .progress(id: id)
         case let ("list", _, id?):

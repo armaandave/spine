@@ -672,12 +672,39 @@ struct LogShareStory: View {
 enum LogSharePicture {
     /// The Story picture at 1080 x 1920.
     static func story(for content: LogShareContent) async -> UIImage? {
-        let art = await LogShareArt.load(for: content)
+        story(content, art: await LogShareArt.load(for: content))
+    }
+
+    static func story(_ content: LogShareContent, art: LogShareArt) -> UIImage? {
         let renderer = ImageRenderer(content: LogShareStory(content: content, art: art))
         renderer.proposedSize = ProposedViewSize(LogShareStory.size)
         renderer.scale = 3
         renderer.isOpaque = true
         return renderer.uiImage
+    }
+
+    /// The link card at 1200 x 630: the picture a link's preview shows.
+    static func linkCard(_ content: LogShareContent, art: LogShareArt) -> UIImage? {
+        let renderer = ImageRenderer(content: LogShareLinkCard(content: content, art: art))
+        renderer.proposedSize = ProposedViewSize(LogShareLinkCard.size)
+        renderer.scale = 2
+        renderer.isOpaque = true
+        return renderer.uiImage
+    }
+
+    /// The link card as the server keeps it.
+    static func jpeg(_ card: UIImage) -> Data? {
+        card.jpegData(compressionQuality: 0.85)
+    }
+
+    /// Sends a new link card for a log that has a link, after an edit, so its page and previews show the log as it
+    /// is now. Quietly does nothing when it can't: the page shows the poster until the next share.
+    static func refreshCard(entry: DiaryEntry, detail: MediaDetail?, repository: DiaryRepository) async {
+        guard entry.shareUrl != nil else { return }
+        let content = LogShareContent(entry: entry, detail: detail)
+        let art = await LogShareArt.load(for: content)
+        guard let card = linkCard(content, art: art).flatMap(jpeg) else { return }
+        _ = try? await repository.share(entryId: entry.id, card: card)
     }
 
     /// Opens the iOS share sheet over whatever is on screen, the share sheet included.
