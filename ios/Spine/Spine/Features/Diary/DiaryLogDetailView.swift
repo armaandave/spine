@@ -94,6 +94,12 @@ final class DiaryLogDetailViewModel {
                 MediaStateChange.post(ref: ref)
             }
             NotificationCenter.default.post(name: .diaryEntriesDidChange, object: nil)
+            // A shared log's link shows it as it is now: its page gets a new card.
+            if let updated = self.entry, updated.shareUrl != nil {
+                let detail = mediaDetail
+                let repository = diaryRepository
+                Task { await LogSharePicture.refreshCard(entry: updated, detail: detail, repository: repository) }
+            }
             return true
         } catch {
             errorMessage = error.localizedDescription
@@ -281,6 +287,8 @@ struct DiaryLogDetailView: View {
             if let entry = viewModel.entry {
                 LogShareSheet(
                     content: LogShareContent(entry: entry, detail: viewModel.mediaDetail),
+                    entryId: entry.id,
+                    repository: diaryRepository,
                     backdropURL: pageArtURL,
                     accentHex: pageAccentHex
                 )

@@ -6,6 +6,8 @@ struct RootView: View {
     @State private var onboardingStore: OnboardingStore
     /// The launch screen's logo flying into Home's header, once per launch.
     @State private var launch = LaunchHandoff()
+    /// A share link the app was opened with, until someone is signed in to open it.
+    @State private var links = ShareLinkInbox()
 
     init() {
         self.init(repositories: .current())
@@ -34,6 +36,9 @@ struct RootView: View {
             }
         }
         .environment(launch)
+        .environment(links)
+        .onOpenURL { links.receive($0) }
+        .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { links.receive($0.webpageURL) }
         .overlay {
             if launch.phase != .done {
                 LaunchOverlay(handoff: launch, phase: launch.phase)
@@ -46,6 +51,9 @@ struct RootView: View {
             if stage == .signedOut { LaunchPalette.remember(nil) }
         }
         .task {
+            #if DEBUG
+            links.receiveLaunchArgument()
+            #endif
             await session.start()
             if case .signedIn = session.state {
                 onboardingStore.markWelcomeSeen()
