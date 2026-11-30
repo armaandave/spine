@@ -2227,7 +2227,8 @@ enum RecentActivityBadge {
         return LibraryPosterMarks.marks(rating: activity.object.rating, liked: activity.object.liked == true)
     }
 
-    /// Library's stars pill sized to the rail's smaller poster.
+    /// Library's stars pill sized to the rail's smaller poster. Its height is the progress pill's, so every pill in the
+    /// rail has the same height and top edge.
     static let marksScale = PosterSlot.profileRail.size.width / PosterSlot.tagGrid.size.width
 
     /// "2h 30m", "2h" or "45m"; from 10 hours up, whole hours ("13h" for 12h 45m), so it stays on one line.
@@ -2378,7 +2379,7 @@ private struct RecentActivityPoster: View {
                         .lineLimit(1)
                         .padding(5)
                 } else if let marks = RecentActivityBadge.marks(for: item.activity) {
-                    PosterMarksPill(marks: marks, scale: RecentActivityBadge.marksScale)
+                    PosterMarksPill(marks: marks, scale: RecentActivityBadge.marksScale, height: PosterMarksPill.progressPillHeight)
                         .padding(5)
                 }
             }
