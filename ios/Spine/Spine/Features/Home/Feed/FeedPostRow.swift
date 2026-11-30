@@ -89,7 +89,13 @@ struct FeedPostRow: View, Equatable {
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .frame(height: layout.height, alignment: .top)
-            .background { GlassRailSurface() }
+            // A whisper of the poster's colours under the glass.
+            .background {
+                ZStack {
+                    GlassRailWhisper(art: model.art)
+                    GlassRailSurface()
+                }
+            }
             .contentShape(RoundedRectangle(cornerRadius: HomeFeedSpec.railRadius, style: .continuous))
         }
         .buttonStyle(GlassRailPressStyle())

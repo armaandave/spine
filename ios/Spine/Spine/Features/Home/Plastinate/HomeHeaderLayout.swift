@@ -117,8 +117,8 @@ nonisolated struct HomeHeaderLayout: Equatable {
 nonisolated enum HomeSectionSpec {
     /// From the closed row's bottom to whatever comes next: Up next's glass plate, or the Friends heading with no Up next.
     static let rowToNext: CGFloat = 44
-    /// Up next's glass plate: 10 pt of padding, a 20 pt heading row, 6 pt, the 54 pt posters, 10 pt of padding.
-    static let upNextHeight: CGFloat = 100
+    /// Up next's glass plate, under its heading: 11 pt, the 54 pt posters, 11 pt.
+    static let upNextHeight: CGFloat = 76
     /// From the plate's bottom to the Friends heading.
     static let upNextToFriends: CGFloat = 28
     /// The S-bend starts this far above the closed row's headings, just under the posters.

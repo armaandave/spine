@@ -68,7 +68,12 @@ enum FeedCardArt {
         return ArtLuma.remembered(key: url.absoluteString).map(shownLuma)
     }
 
-    /// Every image the card shows: its poster (or a Planning card's fan), the baked art and the avatar.
+    /// The whisper of the poster under the post's glass rail.
+    static func whisperRequest(for art: FeedCardArtSpec) -> ImageRequest? {
+        RailWhisper.request(url: url(from: art.backgroundURL))
+    }
+
+    /// Every image the post shows: its poster (or a Planning card's fan), the whisper under its rail and the avatar.
     static func prefetchRequests(for model: FeedCardModel) -> [ImageRequest] {
         let posters: [ImageRequest?]
         if model.art.planningPosterURLs.isEmpty {
@@ -78,7 +83,7 @@ enum FeedCardArt {
                 posterRequest(urlString: $0, isSquare: model.art.isSquare)
             }
         }
-        return (posters + [backgroundRequest(for: model.art), avatarRequest(urlString: model.avatarURL)])
+        return (posters + [whisperRequest(for: model.art), avatarRequest(urlString: model.avatarURL)])
             .compactMap { $0 }
     }
 

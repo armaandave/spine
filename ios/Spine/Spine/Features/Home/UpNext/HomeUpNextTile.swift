@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// Home's Up next, under the closed row: one small glass plate (the app's glass, radius 20, no art inside) with "Up next ›"
-/// and under it the next posters, soonest first, and nothing else. It hangs off the cord like a post's rail: its left edge
-/// where the rails' is, with a branch of two or three hairlines from the cord to it. Its words start where Friends' do.
-/// The whole plate opens the Up next page. It shows only once something is coming up.
+/// Home's Up next, under the closed row: the heading "Up next ›", set like "Friends", and under it one slim glass plate
+/// (the app's glass, radius 20) holding only the next posters, soonest first. The plate hangs off the cord like a post's
+/// rail: its left edge where the rails' is, with a branch of two or three hairlines from the cord to its middle. The
+/// heading and the posters start where Friends' words do. The heading and the plate are one button that opens the Up
+/// next page. It shows only once something is coming up.
 struct HomeUpNextBlock: View {
     let model: HomeUpNextModel
     // A closure the page rebuilds every time it runs: it says nothing new (`StableInput`).
@@ -20,10 +21,9 @@ struct HomeUpNextBlock: View {
                     taps += 1
                     onOpen()
                 } label: {
-                    UpNextPlateFace(items: items)
+                    UpNextPlateFace(items: items, interactive: true)
                 }
                 .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .rect(cornerRadius: UpNextPlateSpec.radius))
                 .accessibilityLabel("Up next")
                 .accessibilityValue(UpNextPresentation.tileValue(items, today: Date()))
                 .accessibilityHint("Shows what's coming up")
@@ -34,9 +34,8 @@ struct HomeUpNextBlock: View {
                 .padding(.top, HomeSectionSpec.rowToNext)
                 .transition(.opacity)
             } else if model.holdsPlace {
-                // Its place while the first read is on its way: the plate with its heading and quiet posters.
+                // Its place while the first read is on its way: the heading and the plate with quiet posters.
                 UpNextPlateFace(items: [])
-                    .glassEffect(.regular, in: .rect(cornerRadius: UpNextPlateSpec.radius))
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Loading Up next")
                     .padding(.leading, UpNextPlateSpec.left)
@@ -53,20 +52,17 @@ struct HomeUpNextBlock: View {
     }
 }
 
-/// The numbers of the plate, from the round 5 board's "Glass plate" at 60 % of its size, with only its heading and
-/// posters left.
+/// The numbers of the block, from the round 6 board's "Heading": "Up next ›" set like "Friends" above a slim glass plate
+/// that holds only the posters.
 private enum UpNextPlateSpec {
-    static let height = HomeSectionSpec.upNextHeight
+    static let plateHeight = HomeSectionSpec.upNextHeight
     static let radius: CGFloat = 20
     /// Where the posts' rails start, 16 pt right of the cord.
     static let left = HomeFeedSpec.railLeft
-    /// The words start where Friends' do.
+    /// The heading and the posters start where Friends' words do.
     static let textInset = HomeSectionSpec.contentLeft - left
-    static let verticalPadding: CGFloat = 10
-    static let headingSize: CGFloat = 18
-    static let chevronSize: CGFloat = 11
-    static let headingHeight: CGFloat = 20
-    static let headingToPosters: CGFloat = 6
+    static let chevronSize: CGFloat = 13
+    static let headingToPlate: CGFloat = 10
     static let maxPosters = 5
     /// As tall as the posters and the dates under them were.
     static let poster = CGSize(width: 36, height: 54)
@@ -74,6 +70,8 @@ private enum UpNextPlateSpec {
     static let radiusPoster: CGFloat = 4
     /// The branch's landings spread as a rail's do: it is only 14 pt from the cord.
     static let branchSpread: CGFloat = 30
+    /// The branch lands on the plate's middle, under the heading.
+    static let branchY = HomePlastinate.Text.friendsLine + headingToPlate + plateHeight / 2
 }
 
 /// The plate's branch: two or three hairlines from the cord to the plate's left edge at its middle, drawn as a post's
@@ -81,7 +79,7 @@ private enum UpNextPlateSpec {
 private struct UpNextBranch: View {
     var body: some View {
         let branch = FeedBranch.lines(
-            id: 0, title: "Up next", centerY: UpNextPlateSpec.height / 2, posterHeight: UpNextPlateSpec.branchSpread,
+            id: 0, title: "Up next", centerY: UpNextPlateSpec.branchY, posterHeight: UpNextPlateSpec.branchSpread,
             startX: FeedBranch.startX, endX: UpNextPlateSpec.left
         )
         Canvas { context, _ in
@@ -94,44 +92,52 @@ private struct UpNextBranch: View {
     }
 }
 
+/// "Up next ›" in Friends' type, and under it the glass plate with the posters. `interactive` lights the glass where
+/// it is pressed (the loaded block, which is a button); the placeholder's stays still.
 private struct UpNextPlateFace: View {
     let items: [UpNextItem]
+    var interactive = false
 
     var body: some View {
-        let shown = Array(items.prefix(UpNextPlateSpec.maxPosters))
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: UpNextPlateSpec.headingToPlate) {
             HStack(spacing: 4) {
                 Text("Up next")
-                    .font(HomePlastinate.Display.font(size: UpNextPlateSpec.headingSize, weight: 800))
-                    .tracking(-0.3)
+                    .font(HomePlastinate.Display.font(size: HomePlastinate.Text.friendsSize, weight: HomePlastinate.Text.friendsWeight))
+                    .tracking(HomePlastinate.Text.friendsTracking)
                 Image(systemName: "chevron.right")
                     .font(.system(size: UpNextPlateSpec.chevronSize, weight: .heavy))
             }
             .foregroundStyle(HomePlastinate.Ink.bone)
             .lineLimit(1)
-            .frame(height: UpNextPlateSpec.headingHeight)
+            .frame(height: HomePlastinate.Text.friendsLine)
+            .padding(.leading, UpNextPlateSpec.textInset)
 
-            HStack(alignment: .top, spacing: UpNextPlateSpec.posterGap) {
-                if items.isEmpty {
-                    ForEach(0 ..< UpNextPlateSpec.maxPosters, id: \.self) { _ in
-                        RoundedRectangle(cornerRadius: UpNextPlateSpec.radiusPoster, style: .continuous)
-                            .fill(Color.white.opacity(0.08))
-                            .frame(width: UpNextPlateSpec.poster.width, height: UpNextPlateSpec.poster.height)
-                    }
-                } else {
-                    ForEach(shown) { item in
-                        UpNextPlatePoster(item: item)
-                    }
+            plate
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .dynamicTypeSize(...HomeDesign.Text.maxCategory)
+    }
+
+    private var plate: some View {
+        let shown = Array(items.prefix(UpNextPlateSpec.maxPosters))
+        return HStack(spacing: UpNextPlateSpec.posterGap) {
+            if items.isEmpty {
+                ForEach(0 ..< UpNextPlateSpec.maxPosters, id: \.self) { _ in
+                    RoundedRectangle(cornerRadius: UpNextPlateSpec.radiusPoster, style: .continuous)
+                        .fill(Color.white.opacity(0.08))
+                        .frame(width: UpNextPlateSpec.poster.width, height: UpNextPlateSpec.poster.height)
+                }
+            } else {
+                ForEach(shown) { item in
+                    UpNextPlatePoster(item: item)
                 }
             }
-            .padding(.top, UpNextPlateSpec.headingToPosters)
         }
         .padding(.leading, UpNextPlateSpec.textInset)
-        .padding(.vertical, UpNextPlateSpec.verticalPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: UpNextPlateSpec.height, alignment: .top)
-        .contentShape(RoundedRectangle(cornerRadius: UpNextPlateSpec.radius, style: .continuous))
-        .dynamicTypeSize(...HomeDesign.Text.maxCategory)
+        .frame(height: UpNextPlateSpec.plateHeight)
+        .glassEffect(interactive ? .regular.interactive() : .regular, in: .rect(cornerRadius: UpNextPlateSpec.radius))
     }
 }
 

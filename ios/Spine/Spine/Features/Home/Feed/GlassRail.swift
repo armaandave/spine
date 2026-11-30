@@ -1,3 +1,4 @@
+import NukeUI
 import SwiftUI
 
 /// The glass rail a post sits on: a faint white fill, a half-point white ring inside its edge and a one-point highlight
@@ -11,6 +12,38 @@ struct GlassRailSurface: View {
             .overlay { shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5) }
             .overlay { FeedCardTopHighlight().fill(Color.white.opacity(0.10)) }
             .allowsHitTesting(false)
+    }
+}
+
+/// A whisper of the post's poster under its rail's glass (`RailWhisper`): its colours, blurred, strongest at the
+/// rail's left edge and gone by four fifths of the way across. Baked, so the row draws one image and no live blur.
+struct GlassRailWhisper: View {
+    let art: FeedCardArtSpec
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let frame = RailWhisper.frame
+        Color.clear
+            .overlay(alignment: .topLeading) {
+                LazyImage(
+                    request: RailWhisper.request(url: FeedCardArt.url(from: art.backgroundURL)),
+                    transaction: Transaction(animation: SpineMotion.animation(reduceMotion: reduceMotion))
+                ) { state in
+                    if let image = state.image {
+                        image
+                            .resizable()
+                            .interpolation(.high)
+                            .transition(.opacity)
+                    }
+                }
+                .frame(width: frame.width, height: frame.height)
+                .offset(x: frame.minX, y: frame.minY)
+                .opacity(RailWhisper.opacity(accentHex: art.accentHex))
+            }
+            .clipShape(RoundedRectangle(cornerRadius: HomeFeedSpec.railRadius, style: .continuous))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 

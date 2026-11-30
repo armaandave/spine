@@ -95,7 +95,7 @@ final class FeedCardArtTests: XCTestCase {
         let url = URL(string: "https://p/4.jpg")
         let expected = [
             SpineImagePipeline.request(url: url, thumbnailSize: CGSize(width: 60, height: 90)),
-            BlurredArt.request(url: url, style: .card),
+            RailWhisper.request(url: url),
             SpineImagePipeline.request(url: URL(string: "https://p/av.jpg"), thumbnailSize: CGSize(width: 20, height: 20)),
         ]
         XCTAssertEqual(try requests.map { try key($0) }, try expected.map { try key($0) })
@@ -116,7 +116,7 @@ final class FeedCardArtTests: XCTestCase {
         let model = FeedCardPresenter.model(for: row, isNewestOfTitle: true, planning: day)
         XCTAssertEqual(model.art.planningPosterURLs.count, 3)
         let requests = FeedCardArt.prefetchRequests(for: model)
-        // Three posters, the baked art (from the first poster) and no avatar.
+        // Three posters, the rail's whisper (from the first poster) and no avatar.
         XCTAssertEqual(
             requests.compactMap { $0.url?.absoluteString },
             ["https://p/a.jpg", "https://p/b.jpg", "https://p/c.jpg", "https://p/a.jpg"]
