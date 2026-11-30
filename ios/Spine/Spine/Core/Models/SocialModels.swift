@@ -82,10 +82,14 @@ enum FollowState: Equatable {
     }
 }
 
-/// Where tapping a push opens, from the `route` the backend sends with it.
+/// Where tapping a push opens, from the `route` the backend sends with it, or a share link the app was opened with.
 enum PushRoute: Equatable {
     case profile(username: String)
     case followRequests
+    /// A shared log you can see.
+    case log(entryId: Int)
+    /// A shared log you can't see in the app: the card its link was sent with.
+    case sharedLog(ShareLinkResolution)
 
     /// `nonisolated` so the notification delegate can read a tapped push off the main actor.
     nonisolated init?(userInfo: [AnyHashable: Any]) {

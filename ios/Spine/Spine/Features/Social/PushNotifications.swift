@@ -106,6 +106,8 @@ extension PushRoute: Identifiable {
         switch self {
         case let .profile(username): "profile:\(username)"
         case .followRequests: "follow_requests"
+        case let .log(entryId): "log:\(entryId)"
+        case let .sharedLog(resolution): "shared_log:\(resolution.entryId)"
         }
     }
 }

@@ -12,6 +12,8 @@ struct AppShellView: View {
     @State private var profileTabImage = ProfileTabImage.fallback
     @State private var appNavigationState = AppNavigationState()
     @State private var openedPushRoute: PushRoute?
+    @State private var linkProblem: String?
+    @Environment(ShareLinkInbox.self) private var links
     /// What every poster's hold menu runs through.
     @State private var posterHold: PosterHoldController
     /// What you did today on each title: Home's tiles and every media page's Your Tracking bar read it.
@@ -236,9 +238,19 @@ struct AppShellView: View {
         .onChange(of: push?.pendingRoute, initial: true) {
             openPendingPushRoute()
         }
-        // A cold launch from a tapped push gets its route before the profile has loaded.
+        .onChange(of: links.pendingURL, initial: true) {
+            openPendingLink()
+        }
+        // A cold launch from a tapped push or link gets it before the profile has loaded.
         .onChange(of: currentUserId) {
             openPendingPushRoute()
+            openPendingLink()
+        }
+        .alert(linkProblem ?? "", isPresented: Binding(
+            get: { linkProblem != nil },
+            set: { if !$0 { linkProblem = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
         }
         .task(id: currentUserId) {
             guard currentUserId != nil else { return }
@@ -301,6 +313,24 @@ struct AppShellView: View {
         openedPushRoute = route
     }
 
+    /// Opens a share link: the log when you can see it, else the card it was sent with.
+    private func openPendingLink() {
+        guard let url = links.pendingURL, currentUserId != nil else { return }
+        links.pendingURL = nil
+        Task {
+            do {
+                let resolution = try await session.repositories.diary.resolveShareLink(url)
+                openedPushRoute = resolution.canView ? .log(entryId: resolution.entryId) : .sharedLog(resolution)
+            } catch APIError.unauthorized {
+                unauthorized()
+            } catch let APIError.httpStatus(code, _) where code == 410 {
+                linkProblem = "This log was deleted."
+            } catch {
+                linkProblem = "This link doesn't open anything you can see."
+            }
+        }
+    }
+
     private func logout() {
         Task {
             await push?.signOut()
@@ -360,13 +390,31 @@ struct AppShellView: View {
         }
     }
 
-    /// What a tapped push opens, over whatever tab is showing.
+    /// What a tapped push or share link opens, over whatever tab is showing.
     @ViewBuilder
     private func pushRouteDestination(_ route: PushRoute) -> some View {
         NavigationStack {
             switch route {
             case let .profile(username):
                 profileBuilder.build(username)
+            case let .log(entryId):
+                DiaryLogDetailView(
+                    entryId: entryId,
+                    diaryRepository: session.repositories.diary,
+                    mediaRepository: session.repositories.media,
+                    trackingRepository: session.repositories.tracking,
+                    currentUserId: currentUserId,
+                    selectedTab: selectedTab,
+                    onSelectTab: { tab in
+                        openedPushRoute = nil
+                        selectedTab = tab
+                    },
+                    onUnauthorized: unauthorized
+                )
+            case let .sharedLog(resolution):
+                SharedLogPictureView(resolution: resolution) {
+                    openedPushRoute = nil
+                }
             case .followRequests:
                 FollowListView(
                     username: currentUsername ?? "",
