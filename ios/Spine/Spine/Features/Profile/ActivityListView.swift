@@ -51,11 +51,12 @@ struct ActivityListView: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                DiaryPageTitle(title: title)
                 content
                     .spineContentTransition(value: contentPhase)
             }
             .padding(.horizontal, 16)
-            .padding(.top, 12)
+            .padding(.top, 4)
             .padding(.bottom, 28)
         }
         .diaryPinnedHeaders()
@@ -65,7 +66,6 @@ struct ActivityListView: View {
         .background {
             LogBackdrop(url: URL(string: viewModel.items.first?.media?.displayPosterURL ?? ""))
         }
-        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -134,7 +134,6 @@ struct ActivityListView: View {
                     .foregroundStyle(.white.opacity(0.6))
             }
         }
-        .padding(.horizontal, 4)
         .padding(.bottom, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
