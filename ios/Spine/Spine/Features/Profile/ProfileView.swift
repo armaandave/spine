@@ -1994,8 +1994,6 @@ private struct ProfileNotificationsCount: ViewModifier {
 }
 
 enum ProfileMenuDestination: CaseIterable, Hashable {
-    /// Your own profile only; its number is what you haven't seen yet.
-    case notifications
     case library
     case diary
     case activity
@@ -2004,6 +2002,8 @@ enum ProfileMenuDestination: CaseIterable, Hashable {
     case planned
     case likes
     case tags
+    /// Your own profile only; its number is what you haven't seen yet.
+    case notifications
     case stats
 
     var title: String {

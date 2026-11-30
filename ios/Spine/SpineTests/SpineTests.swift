@@ -7823,7 +7823,6 @@ final class SpineTests: XCTestCase {
         )
 
         XCTAssertEqual(ProfileMenuDestination.allCases.map(\.title), [
-            "Notifications",
             "Library",
             "Diary",
             "Activity",
@@ -7832,9 +7831,10 @@ final class SpineTests: XCTestCase {
             "Planned",
             "Likes",
             "Tags",
+            "Notifications",
             "Stats",
         ])
-        XCTAssertEqual(ProfileMenuDestination.allCases.map { $0.count(from: counts) }, [nil, 1, 2, 8, 3, 4, 5, 6, 7, nil])
+        XCTAssertEqual(ProfileMenuDestination.allCases.map { $0.count(from: counts) }, [1, 2, 8, 3, 4, 5, 6, 7, nil, nil])
     }
 
     private func profileFixture(
