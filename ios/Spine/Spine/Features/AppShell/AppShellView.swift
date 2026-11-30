@@ -161,9 +161,11 @@ struct AppShellView: View {
 
             LazyTab(isSelected: selectedTab == .diary) {
                 DiaryView(
+                    username: currentUsername,
                     diaryRepository: session.repositories.diary,
                     mediaRepository: session.repositories.media,
                     trackingRepository: session.repositories.tracking,
+                    activityRepository: session.repositories.activity,
                     currentUserId: currentUserId,
                     enabledMediaTypes: currentUserMediaTypes,
                     selectedTab: selectedTab,

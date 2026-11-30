@@ -1,12 +1,16 @@
 import SwiftUI
 
 /// A person's Activity: months newest first, one row per title per day, in the Diary's look. The profile's Activity
-/// row opens it plain; a Stats number opens it filtered, with the number in words on top and what it includes with no
-/// date under that. A row opens the log or the day's progress it is.
+/// row opens it plain, under a media bar; a Stats number opens it filtered, with the number in words on top and what it
+/// includes with no date under that. A row opens the log or the day's progress it is.
 struct ActivityListView: View {
     @State private var viewModel: ActivityFeedViewModel
+    /// The media bar's type, "" for every type.
+    @State private var pickedType = ""
 
     private let title: String
+    /// The media bar's types; none for a list opened from a number, which has no bar.
+    private let mediaTypes: [String]
     private let activityRepository: ActivityRepository
     private let diaryRepository: DiaryRepository
     private let mediaRepository: MediaRepository
@@ -21,6 +25,7 @@ struct ActivityListView: View {
         username: String,
         filter: ActivityListFilter = .everything,
         title: String = "Activity",
+        mediaTypes: [String] = [],
         activityRepository: ActivityRepository,
         diaryRepository: DiaryRepository,
         mediaRepository: MediaRepository,
@@ -31,6 +36,7 @@ struct ActivityListView: View {
         onUnauthorized: @escaping () -> Void = {}
     ) {
         self.title = title
+        self.mediaTypes = mediaTypes
         self.activityRepository = activityRepository
         self.diaryRepository = diaryRepository
         self.mediaRepository = mediaRepository
@@ -52,8 +58,23 @@ struct ActivityListView: View {
         ScrollView(showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                 DiaryPageTitle(title: title)
-                content
-                    .spineContentTransition(value: contentPhase)
+                if !mediaTypes.isEmpty {
+                    MediaTypeBar(selectedType: $pickedType, availableTypes: mediaTypes, allowsEmptySelection: true) { type in
+                        Task { await viewModel.select(mediaType: type.isEmpty ? nil : type) }
+                    }
+                    .padding(.bottom, 14)
+                }
+                ActivityListContent(
+                    viewModel: viewModel,
+                    activityRepository: activityRepository,
+                    diaryRepository: diaryRepository,
+                    mediaRepository: mediaRepository,
+                    trackingRepository: trackingRepository,
+                    currentUserId: currentUserId,
+                    selectedTab: selectedTab,
+                    onSelectTab: onSelectTab,
+                    onUnauthorized: onUnauthorized
+                )
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
@@ -83,6 +104,26 @@ struct ActivityListView: View {
         .onReceive(NotificationCenter.default.publisher(for: .mediaStateDidChange)) { _ in
             viewModel.markStale()
         }
+    }
+}
+
+/// The Activity list's months and rows, for a page that brings the scroll view: a lazy stack that pins section
+/// headers, with `diaryPinnedHeaders()` on its scroll view. The profile's Activity page and the Diary tab's Activity
+/// both show it.
+struct ActivityListContent: View {
+    let viewModel: ActivityFeedViewModel
+    let activityRepository: ActivityRepository
+    let diaryRepository: DiaryRepository
+    let mediaRepository: MediaRepository
+    let trackingRepository: TrackingRepository
+    let currentUserId: Int?
+    let selectedTab: AppTab
+    let onSelectTab: (AppTab) -> Void
+    let onUnauthorized: () -> Void
+
+    var body: some View {
+        content
+            .spineContentTransition(value: contentPhase)
     }
 
     @ViewBuilder

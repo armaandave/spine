@@ -24,13 +24,15 @@ final class ActivityFeedViewModel {
     /// A profile's username, or nil for the activity of the people the signed-in user follows (Home).
     private let username: String?
     /// What an Activity list asks for, sent with every page; nil for Home and the profile's rail.
-    private let filter: ActivityListFilter?
+    private var filter: ActivityListFilter?
     private let pageSize: Int
     private let activityRepository: ActivityRepository
     private let onUnauthorized: () -> Void
     private var nextCursorLink: String?
     private var didLoad = false
     private var isLoadingFirstPage = false
+    /// Bumped by every first page asked for, so one asked for before the type changed is dropped when it lands.
+    private var firstPageGeneration = 0
     /// Something changed elsewhere since the last load: reload when the screen next appears.
     private var isStale = false
 
@@ -76,6 +78,16 @@ final class ActivityFeedViewModel {
         await loadFirstPage(force: true)
     }
 
+    /// The list's media bar picked a type, nil for every type: the list starts over on that type's first page.
+    func select(mediaType: String?) async {
+        guard var filter, filter.mediaType != mediaType else { return }
+        filter.mediaType = mediaType
+        self.filter = filter
+        items = []
+        nextCursorLink = nil
+        await loadFirstPage(force: true, restarting: true)
+    }
+
     func loadNextPageIfNeeded(currentItem: ActivityItem) async {
         await loadNextPageIfNeeded(itemID: currentItem.id)
     }
@@ -113,19 +125,25 @@ final class ActivityFeedViewModel {
         items[index].engagement = engagement
     }
 
-    private func loadFirstPage(force: Bool) async {
-        guard !isLoadingFirstPage, force || !didLoad else { return }
+    /// `restarting` goes ahead even while a first page loads, as a new type's does: the older page is dropped.
+    private func loadFirstPage(force: Bool, restarting: Bool = false) async {
+        guard restarting || !isLoadingFirstPage, force || !didLoad else { return }
+        firstPageGeneration += 1
+        let generation = firstPageGeneration
         isLoadingFirstPage = true
         isLoadingInitial = items.isEmpty
         errorMessage = nil
         nextPageErrorMessage = nil
         defer {
-            isLoadingFirstPage = false
-            isLoadingInitial = false
+            if generation == firstPageGeneration {
+                isLoadingFirstPage = false
+                isLoadingInitial = false
+            }
         }
 
         do {
             let response = try await page(cursorLink: nil)
+            guard generation == firstPageGeneration else { return }
             items = Self.deduplicated(response.results)
             nextCursorLink = response.nextCursor
             topLine = response.topLine
@@ -136,6 +154,7 @@ final class ActivityFeedViewModel {
         } catch is CancellationError {
             return
         } catch {
+            guard generation == firstPageGeneration else { return }
             errorMessage = error.localizedDescription
             handleUnauthorized(error)
         }

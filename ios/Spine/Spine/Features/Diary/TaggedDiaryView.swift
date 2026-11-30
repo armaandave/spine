@@ -22,10 +22,14 @@ final class TaggedDiaryViewModel {
     var isLoading = true
     var errorMessage: String?
     var selectedTab: TaggedDiaryTab = .diary
+    /// The types the media bar and the filter sheet offer: those the signed-in user has on.
+    let mediaTypes = APIConstants.pickerMediaTypes(enabled: SignedInUserCache().load()?.enabledMediaTypes ?? [])
 
     private let tag: String
     private let diaryRepository: DiaryRepository
     private let onUnauthorized: () -> Void
+    /// Bumped by every load, so one asked for before the type changed is dropped when it lands.
+    private var generation = 0
 
     init(tag: String, diaryRepository: DiaryRepository, onUnauthorized: @escaping () -> Void) {
         self.tag = tag.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -37,16 +41,33 @@ final class TaggedDiaryViewModel {
         Self.uniqueMedia(from: entries)
     }
 
+    /// The media bar picked a type, nil for every type.
+    func select(mediaType: String?) async {
+        guard filter.mediaType != mediaType else { return }
+        filter.selectMediaType(mediaType)
+        entries = []
+        await load()
+    }
+
     func load() async {
+        generation += 1
+        let current = generation
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer {
+            if current == generation {
+                isLoading = false
+            }
+        }
 
         do {
-            var requestFilter = filter
+            var requestFilter = filter.diaryRequest
             requestFilter.tag = tag
-            entries = try await diaryRepository.list(filter: requestFilter)
+            let loaded = try await diaryRepository.list(filter: requestFilter)
+            guard current == generation else { return }
+            entries = loaded
         } catch {
+            guard current == generation else { return }
             errorMessage = error.localizedDescription
             if case APIError.unauthorized = error {
                 onUnauthorized()
@@ -106,6 +127,7 @@ struct TaggedDiaryView: View {
             ScrollView(showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                     DiaryPageTitle(title: tag)
+                    mediaBar
                     viewToggle
                     content
                         .spineContentTransition(value: contentPhase)
@@ -131,6 +153,7 @@ struct TaggedDiaryView: View {
                 MediaFilterButton(
                     filter: $viewModel.filter,
                     scope: .diary,
+                    mediaTypes: viewModel.mediaTypes,
                     showsTagFilter: false,
                     surface: .toolbar
                 ) {
@@ -159,6 +182,22 @@ struct TaggedDiaryView: View {
         .onReceive(NotificationCenter.default.publisher(for: .diaryEntriesDidChange)) { _ in
             Task { await viewModel.load() }
         }
+    }
+
+    /// The same type as the filter sheet's. A tap goes through `select`, which empties the page and loads the type;
+    /// a type picked in the sheet reaches the bar through `get`.
+    private var mediaBar: some View {
+        MediaTypeBar(
+            selectedType: Binding(
+                get: { viewModel.filter.mediaType ?? "" },
+                set: { _ in }
+            ),
+            availableTypes: viewModel.mediaTypes,
+            allowsEmptySelection: true
+        ) { type in
+            Task { await viewModel.select(mediaType: type.isEmpty ? nil : type) }
+        }
+        .padding(.bottom, 14)
     }
 
     private var viewToggle: some View {

@@ -174,28 +174,33 @@ final class ActivityPhase5Tests: XCTestCase {
 
     // MARK: Only a build that asks gets Planning rows
 
-    func testOnlyAPlainListAndHomeAskForPlanning() async throws {
+    func testOnlyHomeAndTheProfilesListAskForPlanningWhateverTypeItsBarPicks() async throws {
         respond(#"{"next_cursor": null, "previous_cursor": null, "results": []}"#)
         let repository = APIActivityRepository(client: client())
+        var picked = ActivityListFilter.everything
+        picked.mediaType = "movie"
 
         _ = try await repository.feedPage(pageSize: 25, cursorLink: nil)
         _ = try await repository.userActivityList(username: "reader", filter: .everything, pageSize: 40, cursorLink: nil)
+        _ = try await repository.userActivityList(username: "reader", filter: picked, pageSize: 40, cursorLink: nil)
         let number = ActivityListFilter(mediaType: "book", startDate: "2026-01-01", endDate: "2026-12-31", counts: .titles)
         _ = try await repository.userActivityList(username: "reader", filter: number, pageSize: 40, cursorLink: nil)
         _ = try await repository.userActivityPage(username: "reader", pageSize: 10, cursorLink: nil)
 
-        let includes = Phase5RequestProtocol.requests.map { request in
-            URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?
-                .first { $0.name == "include" }?.value
+        let queries = Phase5RequestProtocol.requests.map { request in
+            URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
         }
-        XCTAssertEqual(includes, ["planning", "planning", nil, nil], "Home and a plain list ask; a number and the rail don't")
+        XCTAssertEqual(
+            queries.map { $0.first { $0.name == "include" }?.value },
+            ["planning", "planning", "planning", nil, nil],
+            "Home and the profile's list ask, with a type too; a number and the rail don't"
+        )
+        XCTAssertEqual(queries[2].first { $0.name == "media_type" }?.value, "movie")
         XCTAssertEqual(
             Phase5RequestProtocol.requests.map { Self.path(of: $0) },
-            ["/api/v1/feed/", "/api/v1/users/reader/activity/", "/api/v1/users/reader/activity/", "/api/v1/users/reader/activity/"]
+            ["/api/v1/feed/"] + Array(repeating: "/api/v1/users/reader/activity/", count: 4)
         )
-        XCTAssertTrue(ActivityListFilter.everything.asksForPlanning)
-        XCTAssertFalse(number.asksForPlanning)
-        XCTAssertFalse(ActivityListFilter(mediaType: "movie").asksForPlanning)
+        XCTAssertFalse(ActivityListFilter(mediaType: "movie").asksForPlanning, "A Stats number of one type")
     }
 
     func testThePlanningTitlesAreAskedForWithTheRowsType() async throws {

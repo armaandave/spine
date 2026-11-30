@@ -5046,6 +5046,15 @@ final class SpineTests: XCTestCase {
         XCTAssertEqual(repository.requestedPages, [nil, "2"])
     }
 
+    @MainActor
+    func testTheLikesMediaBarShowsItsTypeAndTVTakesSeasonsAndEpisodes() {
+        let likes = ["movie", "tv", "season", "episode", "book"].map { mediaSummary(id: $0, mediaType: $0, backdropURL: nil) }
+
+        XCTAssertEqual(ProfileLikesView.liked(likes, ofType: "").map(\.title), ["movie", "tv", "season", "episode", "book"])
+        XCTAssertEqual(ProfileLikesView.liked(likes, ofType: "tv").map(\.title), ["tv", "season", "episode"])
+        XCTAssertEqual(ProfileLikesView.liked(likes, ofType: "book").map(\.title), ["book"])
+    }
+
     func testDiaryLogDateLabelKeepsImportedCalendarDate() {
         XCTAssertEqual(DiaryLogFormat.dateLabel("2026-06-06T00:00:00Z"), "Jun 6, 2026")
         XCTAssertEqual(DiaryLogFormat.dateLabel("2026-06-06"), "Jun 6, 2026")

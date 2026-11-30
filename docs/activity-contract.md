@@ -155,8 +155,8 @@ Planning too, not "To Read".
   deletes its Planning rows (AC-2's receiver) and the read checks it again, so the row
   says 5, then 4 when one is removed.
 - **Its face** is the day's earliest add: that title's poster and name, so the row
-  doesn't change as more are added. On Home with a `media_type`, only that type's titles
-  count.
+  doesn't change as more are added. On Home or a profile's list with a `media_type`, only
+  that type's titles count.
 - **Visibility** is progress's (AC-5). It has no likes or comments, so `like_count` and
   `comment_count` are 0, there is no post page (`/api/v1/progress/<id>/` is 404 for its
   id), and no push (AC-7).
@@ -166,9 +166,10 @@ Planning too, not "To Read".
 - **Only builds that ask get it.** `include=planning` on `/api/v1/feed/` and on
   `/api/v1/users/<username>/activity/`. Without it both return exactly what they did
   before, cursors included, because installed builds print an unknown row as "shared
-  activity". On a profile it is also ignored when the request names a number (a type,
-  dates, `counts`): a list always adds up to its number. The profile rail and the profile
-  row's `counts.activity` don't ask.
+  activity". On a profile it is also ignored when the request names dates or `counts`: a
+  list opened from a number always adds up to it. A `media_type` alone is the profile's own
+  list narrowed by its media bar, which keeps that type's Planning rows. The profile rail
+  and the profile row's `counts.activity` don't ask.
 - **Opening it:** `GET /api/v1/planning/<object.id>/` returns the titles added that day,
   oldest add first: `{"actor", "consumed_at", "summary", "count", "results"}`, `results`
   being media summaries. `media_type` narrows it to the type the row counted. It needs a
@@ -306,8 +307,10 @@ log row carries no review text, and its `media` has `show_title` and `episode_ti
   told. A plain measure gives every day's row.
 - `view=list` makes a plain request read as a list too.
 - `include=planning` adds the Planning row (AC-8) to a plain list only: it is ignored
-  when the request has a type, dates or `counts`, because a Planning row is no part of
-  any number.
+  when the request has dates or `counts`, because a Planning row is no part of any
+  number. With `include=planning`, a `media_type` alone is no number either: it is the
+  profile's own list narrowed by its media bar, so it gets that type's Planning rows and
+  none of the three below.
 
 A signed-in viewer of a list with a type, dates or `counts` also gets, beside `results`:
 `top_line`, the number tapped in words ("360 pages", "5 books", "11 active days",
