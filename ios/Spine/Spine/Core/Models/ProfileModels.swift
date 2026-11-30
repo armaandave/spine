@@ -227,6 +227,22 @@ struct AvatarUploadResponse: Decodable {
     let avatarUrl: String?
 }
 
+/// A log's share link (`POST diary/<id>/share/`): its address and the title its preview shows.
+struct ShareLinkResponse: Decodable, Equatable {
+    let url: String
+    let title: String
+}
+
+/// What a share link the app was opened with shows (`GET share/resolve/`): the log, when you may see it in the
+/// app; else the card the link was sent with.
+struct ShareLinkResolution: Decodable, Equatable {
+    let entryId: Int
+    let canView: Bool
+    var title: String? = nil
+    var user: UserSummary? = nil
+    var pictureUrl: String? = nil
+}
+
 struct ProfileBackdropSaveRequest: Codable, Equatable {
     let ref: MediaRef
     let backdropUrl: String

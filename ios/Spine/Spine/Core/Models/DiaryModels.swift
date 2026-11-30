@@ -29,6 +29,8 @@ struct DiaryEntry: Codable, Identifiable {
     /// The log's own page only: whether someone else may share it (a public log on a public account). Nil elsewhere
     /// and from servers before sharing; the owner can always share their own.
     var canShare: Bool? = nil
+    /// The log's own page only: its share link once someone has shared it, so an edit sends a new card.
+    var shareUrl: String? = nil
     let viewerHasLiked: Bool
     let createdAt: String?
     let updatedAt: String?

@@ -126,17 +126,14 @@ struct TaggedDiaryView: View {
         ZStack {
             ScrollView(showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    DiaryPageTitle(title: tag)
                     mediaBar
-
-                    Section {
-                        content
-                            .spineContentTransition(value: contentPhase)
-                    } header: {
-                        viewToggle
-                    }
+                    viewToggle
+                    content
+                        .spineContentTransition(value: contentPhase)
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
                 .padding(.bottom, 28)
             }
             .diaryPinnedHeaders()
@@ -148,7 +145,6 @@ struct TaggedDiaryView: View {
             // A faint wash of the newest log's artwork, like the Diary tab's.
             LogBackdrop(url: URL(string: viewModel.entries.first?.media.displayPosterURL ?? ""))
         }
-        .navigationTitle(tag)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -214,7 +210,6 @@ struct TaggedDiaryView: View {
         // White on dark glass whatever the phone's appearance, like the month headers.
         .environment(\.colorScheme, .dark)
         .padding(.bottom, 16)
-        .diaryPinnedHeaderBlur()
     }
 
     @ViewBuilder
@@ -250,9 +245,6 @@ struct TaggedDiaryView: View {
                         onUnauthorized: onUnauthorized
                     )
                 }
-                // The switch is what pins here, so the months' cards scroll under its blur instead of
-                // keeping their top edge under a pinned tab.
-                .environment(\.diaryPinnedHeaderTop, nil)
             case .grid:
                 mediaGrid
             }

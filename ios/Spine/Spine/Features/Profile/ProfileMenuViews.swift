@@ -368,7 +368,8 @@ private struct ProfileDiaryEntriesScreen: View {
     var body: some View {
         ZStack {
             ScrollView(showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    DiaryPageTitle(title: title)
                     MediaTypeBar(selectedType: $pickedType, availableTypes: mediaTypes, allowsEmptySelection: true) { type in
                         Task { await viewModel.select(mediaType: type.isEmpty ? nil : type) }
                     }
@@ -400,10 +401,11 @@ private struct ProfileDiaryEntriesScreen: View {
                     }
                     .spineContentTransition(value: contentPhase)
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
                 .padding(.bottom, 28)
             }
+            .diaryPinnedHeaders()
             .refreshable {
                 await viewModel.load()
             }
@@ -412,7 +414,6 @@ private struct ProfileDiaryEntriesScreen: View {
             // A faint wash of the newest log's artwork, like the Diary tab's.
             LogBackdrop(url: URL(string: viewModel.entries.first?.media.displayPosterURL ?? ""))
         }
-        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)

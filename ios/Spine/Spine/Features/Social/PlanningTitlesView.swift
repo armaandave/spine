@@ -89,11 +89,9 @@ struct PlanningTitlesView: View {
             .padding(.top, 12)
             .padding(.bottom, 28)
         }
+        .diaryCleanTop()
         .background {
             LogBackdrop(url: URL(string: viewModel.day?.results.first?.displayPosterURL ?? ""))
-        }
-        .overlay(alignment: .top) {
-            DiaryTopSoftScrim()
         }
         .navigationTitle("Planning")
         .navigationBarTitleDisplayMode(.inline)

@@ -82,7 +82,7 @@ struct UpNextView: View {
             }
         } else {
             let refs = items.map(\.media.ref)
-            let sections = UpNextPresentation.monthSections(items, today: today)
+            let sections = UpNextPresentation.monthSections(items)
             ForEach(sections) { section in
                 if section.id != sections.first?.id {
                     DiaryMonthGap()
