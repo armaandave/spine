@@ -6,11 +6,15 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from api.pagination import StandardResultsSetPagination
-from api.permissions import can_view_user_profile
-from api.serializers.common import prime_viewer_state
+from api.permissions import can_view_user_profile, users_blocked
+from api.serializers.common import (
+    prime_viewer_state,
+    user_summary,
+)
 from api.serializers.diary import DiaryEntryWriteSerializer
 from api.services import diary as diary_service
 from api.services import filters as filter_service
+from api.services import sharing
 from api.services import stats as stats_service
 from api.services import tracking as tracking_service
 from api.services.social import set_like
@@ -18,7 +22,7 @@ from app import anime_tracking, exposure, tv_tracking
 from app.curation import curated_prefetches
 from app.models import CustomBackdropPreference, CustomPosterPreference, DiaryEntry
 from app.services import delete_diary_entry
-from social.models import ContentLike
+from social.models import ContentLike, ShareLink
 from streaming import filters as streaming_filters
 
 
@@ -146,6 +150,32 @@ class DiaryListView(APIView):
         return Response(payload, status=status.HTTP_201_CREATED)
 
 
+def viewer_sees(entry, viewer):
+    """Return whether the viewer may see the log in the app.
+
+    The diary list's rule: their profile, and an accepted follow for a followers-only
+    log.
+    """
+    if entry.user_id == viewer.id:
+        return True
+    if not can_view_user_profile(viewer, entry.user):
+        return False
+    return stats_service.visible_diary_entries(user=entry.user, viewer=viewer).filter(id=entry.id).exists()
+
+
+def with_share(payload, entry, request):
+    """Add whether the viewer may share the log, and its link once it has one.
+
+    The log's own page only, so list payloads stay as they are.
+    """
+    shareable = diary_service.can_share(entry, request.user)
+    links = ShareLink.objects.filter(entry=entry).select_related("user")
+    link = links.first() if shareable else None
+    payload["can_share"] = shareable
+    payload["share_url"] = sharing.url(link, request) if link is not None else None
+    return payload
+
+
 class DiaryDetailView(APIView):
     """Read, update, or delete a diary entry."""
 
@@ -156,18 +186,11 @@ class DiaryDetailView(APIView):
             DiaryEntry.objects.select_related("item", "user").prefetch_related("tags"),
             id=entry_id,
         )
-        if entry.user != request.user:
-            if not can_view_user_profile(request.user, entry.user):
-                return Response(status=status.HTTP_404_NOT_FOUND)
-            # The diary list's rule: a followers-only log needs an accepted follow.
-            visible = stats_service.visible_diary_entries(user=entry.user, viewer=request.user)
-            if not visible.filter(id=entry.id).exists():
-                return Response(status=status.HTTP_404_NOT_FOUND)
+        if not viewer_sees(entry, request.user):
+            return Response(status=status.HTTP_404_NOT_FOUND)
         exposure.require_media_type(entry.item.media_type)
         payload = diary_service.diary_payload(entry, request=request, viewer=request.user, include_tv_log=True)
-        # Only the log's own page reads it, so list payloads stay as they are.
-        payload["can_share"] = diary_service.can_share(entry, request.user)
-        return Response(payload)
+        return Response(with_share(payload, entry, request))
 
     def patch(self, request, entry_id):
         entry = get_object_or_404(DiaryEntry, id=entry_id, user=request.user)
@@ -186,7 +209,7 @@ class DiaryDetailView(APIView):
             payload.update(diary_service.tv_write_payload(tv_write, serializer.validated_data, created=False))
         if anime_write is not None:
             payload.update(diary_service.anime_write_payload(anime_write, created=False))
-        return Response(payload)
+        return Response(with_share(payload, entry, request))
 
     def delete(self, request, entry_id):
         entry = get_object_or_404(DiaryEntry, id=entry_id, user=request.user)
@@ -260,3 +283,68 @@ class DiaryLikeView(APIView):
                 liked=False,
             ),
         )
+
+
+class DiaryShareView(APIView):
+    """Share a log: its lasting link, keeping the card the app drew (``picture``)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, entry_id):
+        entries = DiaryEntry.objects.select_related("item", "user")
+        entry = get_object_or_404(entries, id=entry_id)
+        viewer = request.user
+        if not viewer_sees(entry, viewer) or not diary_service.can_share(entry, viewer):
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        exposure.require_media_type(entry.item.media_type)
+        diary_service.prime_show_titles([entry])
+        link = sharing.link_for(entry)
+        picture = request.FILES.get("picture")
+        if picture is not None:
+            problem = sharing.check_picture(picture)
+            if problem:
+                return Response(
+                    {"picture": [problem]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            sharing.save_picture(link, picture)
+        return Response(
+            {"url": sharing.url(link, request), "title": sharing.preview_title(entry)},
+        )
+
+
+class ShareResolveView(APIView):
+    """Say what a share link the app was opened with shows.
+
+    The log, when the viewer may see it in the app; else the card the link was sent
+    with, when the link opens; else 404 (410 for a deleted log).
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        link, key = sharing.find_by_url(request.query_params.get("url"))
+        if link is None or not not_blocked(request.user, link.user):
+            return Response({"detail": "not_found"}, status=status.HTTP_404_NOT_FOUND)
+        entry = link.entry
+        if entry is None:
+            gone = {"detail": "deleted", "title": link.title}
+            return Response(gone, status=status.HTTP_410_GONE)
+        if viewer_sees(entry, request.user):
+            return Response({"entry_id": entry.id, "can_view": True})
+        if not sharing.opens_for(link, key):
+            return Response({"detail": "private"}, status=status.HTTP_404_NOT_FOUND)
+        return Response(
+            {
+                "entry_id": entry.id,
+                "can_view": False,
+                "title": link.title,
+                "user": user_summary(entry.user, request),
+                "picture_url": sharing.card_or_poster_url(link, request),
+            }
+        )
+
+
+def not_blocked(viewer, owner):
+    """Return whether a link may show anything: a block hides it, as the profile."""
+    return viewer.id == owner.id or not users_blocked(viewer, owner)

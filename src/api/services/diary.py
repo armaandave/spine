@@ -15,6 +15,7 @@ from api.serializers.common import (
     user_state_for_item,
     user_summary,
 )
+from api.services import sharing
 from api.services import tracking as tracking_service
 from app import (
     anime_tracking,
@@ -143,9 +144,7 @@ def can_share(entry, viewer):
     """
     if viewer is not None and viewer.is_authenticated and entry.user_id == viewer.id:
         return True
-    # A half-star log is always public, as the payload's visibility says.
-    is_public = single_weight.uses_half_star_rating(entry.item) or entry.visibility == "public"
-    return is_public and not entry.user.profile_private
+    return sharing.is_public(entry)
 
 
 def consumed_at_payload(entry):
