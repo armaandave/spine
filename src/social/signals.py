@@ -1,4 +1,4 @@
-from django.db.models.signals import pre_delete
+from django.db.models.signals import post_delete, pre_delete
 from django.dispatch import receiver
 
 from social.models import ShareLink
@@ -13,3 +13,10 @@ def forget_share_card(sender, instance, **kwargs):  # noqa: ARG001
         link.picture = ""
         link.picture_drawn_for = None
         link.save(update_fields=["picture", "picture_drawn_for"])
+
+
+@receiver(post_delete, sender=ShareLink)
+def delete_share_card_file(sender, instance, **kwargs):  # noqa: ARG001
+    """Remove a link's card file with the link (an account's links go with it)."""
+    if instance.picture:
+        instance.picture.storage.delete(instance.picture.name)

@@ -286,7 +286,11 @@ class DiaryLikeView(APIView):
 
 
 class DiaryShareView(APIView):
-    """Share a log: its lasting link, keeping the card the app drew (``picture``)."""
+    """Share a log: its lasting link, keeping the card the owner's app drew.
+
+    Anyone who may share the log gets its link; only its owner's ``picture`` is kept,
+    so nobody else can change what its link shows.
+    """
 
     permission_classes = [IsAuthenticated]
 
@@ -298,8 +302,7 @@ class DiaryShareView(APIView):
             return Response(status=status.HTTP_404_NOT_FOUND)
         exposure.require_media_type(entry.item.media_type)
         diary_service.prime_show_titles([entry])
-        link = sharing.link_for(entry)
-        picture = request.FILES.get("picture")
+        picture = request.FILES.get("picture") if entry.user_id == viewer.id else None
         if picture is not None:
             problem = sharing.check_picture(picture)
             if problem:
@@ -307,6 +310,8 @@ class DiaryShareView(APIView):
                     {"picture": [problem]},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+        link = sharing.link_for(entry)
+        if picture is not None:
             sharing.save_picture(link, picture)
         return Response(
             {"url": sharing.url(link, request), "title": sharing.preview_title(entry)},

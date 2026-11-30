@@ -121,6 +121,33 @@ class ShareLinkTests(TestCase):
         Follow.objects.create(from_user=self.viewer, to_user=self.owner, status=FollowStatus.ACCEPTED)
         self.assertTrue(self.resolve(hidden_url.split("?")[0]).data["can_view"])
 
+    def test_only_the_owners_app_sets_what_a_link_shows(self):
+        entry = self.log(self.item())
+        self.share(entry, self.viewer, picture=card())
+        self.assertFalse(ShareLink.objects.get().picture)
+
+        self.share(entry, picture=card())
+        self.assertTrue(ShareLink.objects.get().picture)
+
+    def test_a_season_page_names_its_show(self):
+        Item.objects.create(
+            source=Sources.MANUAL.value,
+            media_type=MediaTypes.TV.value,
+            media_id="severance",
+            title="Severance",
+        )
+        season = Item.objects.create(
+            source=Sources.MANUAL.value,
+            media_type=MediaTypes.SEASON.value,
+            media_id="severance",
+            season_number=2,
+            title="Season 2",
+        )
+        url = self.share(self.log(season)).data["url"]
+
+        self.assertTrue(url.endswith("/@saiuri/show/severance-season-2"))
+        self.assertContains(self.page(url), "Severance, Season 2 · saiuri&#x27;s log")
+
     def test_others_share_only_public_logs_of_public_accounts(self):
         Follow.objects.create(from_user=self.viewer, to_user=self.owner, status=FollowStatus.ACCEPTED)
         followers_only = self.log(self.item(), visibility="followers")

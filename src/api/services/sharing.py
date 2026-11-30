@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils.text import slugify
+from PIL import Image, UnidentifiedImageError
 
 from api.serializers.common import image_url, media_summary_from_item
 from app import single_weight
@@ -28,7 +29,7 @@ KINDS = {
     "music": "album",
 }
 MAX_PICTURE_BYTES = 5 * 1024 * 1024
-PICTURE_TYPES = {"image/jpeg", "image/png"}
+PICTURE_FORMAT = "JPEG"
 ADDRESS_SEGMENTS = 3
 MAX_ADDRESS_TRIES = 50
 
@@ -44,7 +45,12 @@ def is_public(entry):
 
 
 def _show_title(entry):
-    return getattr(entry, "tv_show_title", None) or entry.item.title
+    if not hasattr(entry, "tv_show_title"):
+        # The diary service imports this module, so it's loaded here.
+        from api.services.diary import prime_show_titles
+
+        prime_show_titles([entry])
+    return entry.tv_show_title or entry.item.title
 
 
 def display_title(entry):
@@ -157,13 +163,14 @@ def has_fresh_picture(link):
 
 
 def save_picture(link, upload):
-    """Keep the card the app drew, in place of the last one."""
-    if link.picture:
-        link.picture.delete(save=False)
+    """Keep the card the app drew in place of the last one, removed once it's saved."""
+    old = link.picture.name if link.picture else ""
     link.picture.save(f"{secrets.token_hex(16)}.jpg", upload, save=False)
     link.picture_drawn_for = link.entry.updated_at
     link.title = display_title(link.entry)
     link.save(update_fields=["picture", "picture_drawn_for", "title"])
+    if old:
+        link.picture.storage.delete(old)
 
 
 def base_url(request):
@@ -214,9 +221,16 @@ def card_or_poster_url(link, request):
 
 
 def check_picture(upload):
-    """Return why the server won't keep a card, else None."""
-    if upload.content_type not in PICTURE_TYPES:
-        return "Upload a JPEG or PNG image."
+    """Return why the server won't keep a card, else None: it must really be a JPEG."""
     if upload.size > MAX_PICTURE_BYTES:
         return "The picture must be 5 MB or smaller."
+    try:
+        with Image.open(upload) as image:
+            image_format = image.format
+    except (UnidentifiedImageError, OSError):
+        image_format = None
+    finally:
+        upload.seek(0)
+    if image_format != PICTURE_FORMAT:
+        return "Upload a JPEG image."
     return None

@@ -68,7 +68,9 @@ def share_card(request, username, kind, slug):
     if link is None or not link.picture or not sharing.opens_for(link, key):
         raise Http404
     response = FileResponse(link.picture.open("rb"), content_type="image/jpeg")
-    response["Cache-Control"] = "public, max-age=300"
+    # A card only a key opens stays out of shared caches: it goes when its log does.
+    public = sharing.is_public(link.entry)
+    response["Cache-Control"] = "public, max-age=300" if public else "private, no-store"
     return response
 
 
