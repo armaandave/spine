@@ -518,7 +518,9 @@ def _load_facts(user, show_item, tv):
     seasons = {}
     viewings = []
     if tv is not None and tv.pk is not None:
-        for season in Season.objects.filter(related_tv=tv).select_related("item"):
+        # In season order: Postgres returns unordered rows in any order, and a write's
+        # season progress changes are recorded in this order.
+        for season in Season.objects.filter(related_tv=tv).select_related("item").order_by("item__season_number"):
             seasons[season.item.season_number] = season
         rows = (
             Episode.objects.filter(related_season__related_tv=tv)
