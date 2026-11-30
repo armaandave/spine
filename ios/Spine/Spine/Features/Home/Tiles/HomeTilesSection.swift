@@ -540,7 +540,8 @@ private struct TileOfferGlyph: View {
 }
 
 /// The glass Close button. The glass is on the button itself, with a circle to tap, and the label says Collapse so
-/// the progress sheet's own Close stays the only Close.
+/// the progress sheet's own Close stays the only Close. The button is the 44 pt a control needs, its glass the profile
+/// picture's 36 pt circle inside it, and it lays out at the glass's size, so the circle sits where the design puts it.
 private struct TileCloseButton: View {
     let label: String
     let action: () -> Void
@@ -555,11 +556,15 @@ private struct TileCloseButton: View {
             Image(systemName: "xmark")
                 .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(.primary)
-                .frame(width: TileGeometry.closeSize, height: TileGeometry.closeSize)
+                .frame(
+                    width: TileGeometry.closeSize + 2 * TileGeometry.closeTapOutset,
+                    height: TileGeometry.closeSize + 2 * TileGeometry.closeTapOutset
+                )
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .glassEffect(.regular.interactive(), in: Circle().inset(by: TileGeometry.closeTapOutset))
+        .padding(-TileGeometry.closeTapOutset)
         .accessibilityLabel(label)
         .accessibilityIdentifier("home.tile.close")
         .sensoryFeedback(.impact(weight: .light), trigger: ticks)

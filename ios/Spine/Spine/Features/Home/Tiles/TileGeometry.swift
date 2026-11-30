@@ -356,7 +356,9 @@ nonisolated enum TileGeometry {
     /// buttons stay put as you swipe between titles.
     static let panelMeterBlock: CGFloat = 34
     static let buttonHeight: CGFloat = 44
+    /// The open tile's Close: drawn at the profile picture's size, tappable 4 pt past it all round (44 pt).
     static let closeSize: CGFloat = 36
+    static let closeTapOutset: CGFloat = 4
 
     /// A long series' window sits as on the tile panel (15 episodes behind the current one), not as on a feed card.
     static func panelMeter(_ model: ProgressMeterModel?) -> ProgressMeterModel? {
