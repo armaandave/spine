@@ -26,6 +26,9 @@ class BookTrackingMigrationTests(TransactionTestCase):
         super().tearDown()
 
     def test_normalizes_legacy_book_rows_without_discarding_progress(self):
+        # The user is made before the rollback, with today's model: rolling app back
+        # also unapplies later users migrations (new columns today's model writes).
+        user = get_user_model().objects.create_user(username="book-migration")
         executor = MigrationExecutor(connection)
         executor.migrate(self.migrate_from)
         old_apps = executor.loader.project_state(self.migrate_from).apps
@@ -36,10 +39,6 @@ class BookTrackingMigrationTests(TransactionTestCase):
         HistoricalBookSession = old_apps.get_model(
             "app",
             "HistoricalBookSession",
-        )
-        user = get_user_model().objects.create_user(
-            username="book-migration",
-            password="password",
         )
         now = timezone.now()
 
