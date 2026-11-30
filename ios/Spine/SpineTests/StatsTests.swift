@@ -522,7 +522,7 @@ final class StatsTests: XCTestCase {
             ["media_type": "movie", "group": "complete", "page_size": "48"],
         ], "Only the in-range groups send dates; the lifetime ones never do")
         XCTAssertEqual(viewModel.items.first?.seenInRange, 2)
-        XCTAssertEqual(viewModel.items.first.flatMap(StatsCollectionsData.caption), "+2 · 2 of 3")
+        XCTAssertEqual(viewModel.items.first.flatMap { StatsCollectionsData.caption($0, group: .progressedInRange, showsAll: true) }, "+2 · 2 of 3")
     }
 
     func testPeopleShowAllRequestsOneRoleInItsOrderAndPages() async throws {

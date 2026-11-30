@@ -74,14 +74,6 @@ struct StatsReleaseYearsChartSection: View {
             StatsChartFootnote(text: note)
         }
 
-        if let newVsOlder = releaseYears.newVsOlder {
-            let items = StatsReleaseYearsChartData.newVsOlderItems(newVsOlder)
-            if !items.isEmpty {
-                StatsNewVsOlderCard(items: items)
-                    .padding(.top, StatsChartStyle.cardSpacing)
-            }
-        }
-
         StatsSectionEnd()
     }
 }
@@ -172,7 +164,7 @@ enum StatsReleaseYearsChartData {
     /// The Logs switch's bars: logs by the year they were made, with only `logs` filled in.
     static func logSeries(_ rows: [StatsLogYearRow], grouping: StatsReleaseGrouping, currentYear: Int) -> [StatsReleasePoint] {
         let years = rows.map {
-            StatsReleaseYearRow(year: $0.year, titles: 0, logs: $0.logs, rated: 0, averageStars: nil, byType: [:])
+            StatsReleaseYearRow(year: $0.year, titles: 0, logs: $0.logs, rated: 0, averageStars: nil, byType: $0.byType ?? [:])
         }
         return series(years, grouping: grouping, currentYear: currentYear)
     }
@@ -185,12 +177,12 @@ enum StatsReleaseYearsChartData {
         return points.first { !$0.isEarlier && $0.start <= year && year <= $0.end }
     }
 
-    /// The bars' parts. Titles stack by type when `stacked`; Logs and Ratings are one part.
+    /// The bars' parts. Titles and Logs stack by type when `stacked`; Ratings are one part.
     static func parts(_ points: [StatsReleasePoint], mode: StatsReleaseMode = .titles, stacked: Bool) -> [StatsReleaseBarPart] {
         points.flatMap { point -> [StatsReleaseBarPart] in
             guard let value = point.value(for: mode), value > 0 else { return [] }
             let types = StatsChartStyle.orderedTypes(point.byType)
-            if mode == .titles, stacked, !types.isEmpty {
+            if mode != .ratings, stacked, !types.isEmpty {
                 return types.map { StatsReleaseBarPart(label: point.label, mediaType: $0.mediaType, value: Double($0.count)) }
             }
             return [StatsReleaseBarPart(label: point.label, mediaType: nil, value: value)]
@@ -257,7 +249,7 @@ enum StatsReleaseYearsChartData {
     }
 
     /// The picked bar's readout: "Released in 1999", "4 titles · 4.0 average", and its logs (each
-    /// type's too on Global) when it has any. Logs: "Logged in 2026", "38 logs", never split by type.
+    /// type's too on Global) when it has any. Logs: "Logged in 2026", "38 logs" and, on Global, its split by type.
     static func selection(for point: StatsReleasePoint, stacked: Bool, mode: StatsReleaseMode = .titles) -> StatsChartSelection {
         var options: [StatsChartDrillOption] = []
         if point.logs > 0, let whole = drillDown(for: point, mode: mode) {
@@ -268,7 +260,11 @@ enum StatsReleaseYearsChartData {
                 : []
             options = StatsChartDrillOption.options(whole: whole, parts: parts)
         }
-        return StatsChartSelection(title: selectionTitle(point, mode: mode), detail: detail(point, mode: mode), drillOptions: options)
+        var text = detail(point, mode: mode)
+        if mode == .logs, stacked, let split = StatsChartCopy.typeSplit(point.byType) {
+            text += " · \(split)"
+        }
+        return StatsChartSelection(title: selectionTitle(point, mode: mode), detail: text, drillOptions: options)
     }
 
     /// What the picked bar's year means, which the section's name doesn't say: "Released in 1999",
@@ -277,16 +273,6 @@ enum StatsReleaseYearsChartData {
         let verb = mode == .logs ? "Logged" : "Released"
         if point.isEarlier { return "\(verb) before \(point.end + 1)" }
         return point.isDecade ? "\(verb) in the \(point.label)" : "\(verb) in \(point.label)"
-    }
-
-    /// The new-vs-older counts with their labels; empty when all three are 0.
-    static func newVsOlderItems(_ counts: StatsNewVsOlder) -> [(label: String, value: Int)] {
-        guard counts.new + counts.recent + counts.older > 0 else { return [] }
-        return [
-            ("New release", counts.new),
-            ("1–7 years old", counts.recent),
-            ("8+ years old", counts.older),
-        ]
     }
 
     private static func decade(of year: Int) -> Int {
@@ -354,8 +340,8 @@ private struct StatsReleaseYearsChartCard: View {
 
     /// The label under the finger while scrubbing.
     @State private var scrubbed: String?
-    /// The last picked bar, kept after the finger lifts.
-    @State private var picked: String?
+    /// The picked bar, kept after the finger lifts and cleared by tapping it again.
+    @State private var pick = StatsBarPick()
 
     private var isStacked: Bool { mediaType == nil }
 
@@ -364,13 +350,13 @@ private struct StatsReleaseYearsChartCard: View {
             ? StatsReleaseYearsChartData.logSeries(releaseYears.logsByYear, grouping: grouping, currentYear: currentYear)
             : StatsReleaseYearsChartData.series(releaseYears.rows, grouping: grouping, currentYear: currentYear)
         let parts = StatsReleaseYearsChartData.parts(points, mode: mode, stacked: isStacked)
-        let legendTypes = mode == .titles && isStacked ? StatsChartStyle.types(in: points.map(\.byType)) : []
+        let legendTypes = mode != .ratings && isStacked ? StatsChartStyle.types(in: points.map(\.byType)) : []
         let seriesNames = Set(parts.map(\.seriesName))
         let domain = (legendTypes + ["all"]).filter(seriesNames.contains)
         let range = domain.map { name in
             name == "all" ? allColor : StatsChartStyle.color(for: name)
         }
-        let pickedPoint = StatsReleaseYearsChartData.highlighted(points, label: scrubbed ?? picked, mode: mode, period: period)
+        let pickedPoint = StatsReleaseYearsChartData.highlighted(points, label: scrubbed ?? pick.picked, mode: mode, period: period)
         let summary = StatsReleaseYearsChartData.summaryTitle(points, mode: mode)
 
         VStack(alignment: .leading, spacing: 14) {
@@ -390,7 +376,7 @@ private struct StatsReleaseYearsChartCard: View {
                     Text(summary ?? StatsReleaseYearsChartData.emptyTitle(mode: mode))
                         .font(.headline)
                         .foregroundStyle(.white)
-                    Text("Drag across the chart to see each \(grouping == .years ? "year" : "decade").")
+                    Text("Tap a bar to see its \(grouping == .years ? "year" : "decade").")
                         .font(.footnote)
                         .foregroundStyle(StatsChartStyle.secondaryText)
                         .lineLimit(1)
@@ -445,13 +431,13 @@ private struct StatsReleaseYearsChartCard: View {
         // Scrubbing is the user's own switch; the finger lifting isn't.
         .sensoryFeedback(.selection, trigger: scrubbed) { _, new in new != nil }
         .onChange(of: scrubbed) { _, new in
-            if let new { picked = new }
+            pick.scrubbed(to: new)
         }
         .onChange(of: grouping) {
-            picked = nil
+            pick.clear()
         }
         .onChange(of: period) {
-            picked = nil
+            pick.clear()
         }
     }
 
@@ -486,41 +472,5 @@ private struct StatsReleaseYAxis: ViewModifier {
                 ticks: StatsChartStyle.countTicks(maximum: Int(points.compactMap { $0.value(for: mode) }.max() ?? 0))
             )
         }
-    }
-}
-
-// MARK: - New vs older
-
-private struct StatsNewVsOlderCard: View {
-    let items: [(label: String, value: Int)]
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                if index > 0 {
-                    Rectangle()
-                        .fill(.white.opacity(0.09))
-                        .frame(width: 0.5, height: 34)
-                }
-                VStack(spacing: 3) {
-                    Text(item.value.formatted())
-                        .font(.title3.bold())
-                        .foregroundStyle(.white)
-                        .monospacedDigit()
-                    Text(item.label)
-                        .font(.caption)
-                        .foregroundStyle(StatsChartStyle.secondaryText)
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity)
-                .accessibilityElement(children: .combine)
-            }
-        }
-        .padding(.vertical, 14)
-        .padding(.horizontal, 8)
-        .frame(maxWidth: .infinity)
-        .diaryCard()
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("When you got to them")
     }
 }

@@ -133,6 +133,8 @@ struct StatsLabelValueRow: View {
 struct StatsStars: View {
     let stars: Double
     var size: CGFloat = 11
+    /// The words VoiceOver speaks in place of "Rated 3.5 out of 5 stars", where the stars stand for a bar or an axis end.
+    var spokenLabel: String?
 
     var body: some View {
         HStack(spacing: 1) {
@@ -143,7 +145,7 @@ struct StatsStars: View {
         .font(.system(size: size, weight: .bold))
         .foregroundStyle(LogComposerStyle.starGold)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Self.accessibilityLabel(for: stars))
+        .accessibilityLabel(spokenLabel ?? Self.accessibilityLabel(for: stars))
     }
 
     /// "3.5" is ★★★½. Off-scale values (STAT-109) round down to the half star below.

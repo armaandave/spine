@@ -9,19 +9,38 @@ final class StatsPageLayoutTests: XCTestCase {
         let page = try decode(Self.pageJSON(mediaType: nil))
 
         XCTAssertEqual(StatsPageSection.sections(for: page), [
-            .header, .time, .top, .activity, .ratings, .ratedVsEveryone, .releaseYears,
+            .top, .header, .time, .activity, .breakdown, .ratings, .releaseYears,
             .genres, .languages, .listProgress, .highestRated, .mostLogged, .milestones,
         ])
     }
 
-    func testATypeTabMovesActivityDownAddsCollectionsAndFoldsTimeIntoTheHeader() throws {
+    func testATypeTabLeadsWithItsRankedListThenActivityAndBreakdownAndFoldsTimeIntoTheHeader() throws {
         let page = try decode(Self.pageJSON(mediaType: "movie"))
 
         XCTAssertEqual(StatsPageSection.sections(for: page), [
-            .header, .top, .ratings, .ratedVsEveryone, .releaseYears, .genres,
-            .languages, .activity, .listProgress, .collections, .highestRated, .mostLogged, .milestones,
+            .top, .header, .activity, .breakdown, .ratings, .releaseYears, .genres,
+            .languages, .collections, .listProgress, .highestRated, .mostLogged, .milestones,
         ])
         XCTAssertNotNil(page.time, "The tab's Time row still feeds the header's third number")
+    }
+
+    func testTheTagHintStaysUnderTheNumbersAndTheRankedListLeadsOnlyWhenTagged() throws {
+        let hint = "Tag a ranked movie list top2025"
+        let untagged = try decode(Self.pageJSON(mediaType: "movie", topSource: "highest_rated", tagHint: hint))
+        XCTAssertEqual(Array(StatsPageSection.sections(for: untagged).prefix(3)), [.header, .topHint, .activity])
+
+        let untaggedGlobal = try decode(Self.pageJSON(mediaType: nil, topSource: "highest_rated", tagHint: hint))
+        XCTAssertEqual(Array(StatsPageSection.sections(for: untaggedGlobal).prefix(4)), [.header, .time, .topHint, .activity])
+
+        let tagged = try decode(Self.pageJSON(mediaType: "movie", tagHint: hint))
+        XCTAssertEqual(Array(StatsPageSection.sections(for: tagged).prefix(2)), [.top, .header])
+        XCTAssertFalse(StatsPageSection.sections(for: tagged).contains(.topHint))
+    }
+
+    func testBreakdownHidesWhenNoRowHasNumbers() throws {
+        let page = try decode(Self.pageJSON(mediaType: "movie", newVsOlder: #"{"new": 0, "recent": 0, "older": 0}"#))
+
+        XCTAssertFalse(StatsPageSection.sections(for: page).contains(.breakdown))
     }
 
     func testPeopleFollowGenresAndLanguagesAndEmptyGroupsHide() throws {
@@ -37,8 +56,8 @@ final class StatsPageLayoutTests: XCTestCase {
         let page = try decode(Self.pageJSON(mediaType: "movie", people: people))
 
         XCTAssertEqual(StatsPageSection.sections(for: page), [
-            .header, .top, .ratings, .ratedVsEveryone, .releaseYears, .genres,
-            .languages, .people, .activity, .listProgress, .collections, .highestRated, .mostLogged, .milestones,
+            .top, .header, .activity, .breakdown, .ratings, .releaseYears, .genres,
+            .languages, .people, .collections, .listProgress, .highestRated, .mostLogged, .milestones,
         ])
         XCTAssertEqual(StatsPeopleData.visibleGroups(page.people).map(\.role), ["cast"], "The empty Directors group hides")
 
@@ -141,7 +160,7 @@ final class StatsPageLayoutTests: XCTestCase {
         }
         """)
 
-        XCTAssertEqual(StatsPageSection.sections(for: page), [.header, .activity, .genres])
+        XCTAssertEqual(StatsPageSection.sections(for: page), [.header, .activity, .breakdown, .genres])
     }
 
     func testShowAllScreensNameTheirScope() {
@@ -175,7 +194,9 @@ final class StatsPageLayoutTests: XCTestCase {
         topSource: String = "list",
         collections: String? = nil,
         genres: String? = nil,
-        people: String? = nil
+        people: String? = nil,
+        tagHint: String? = nil,
+        newVsOlder: String = #"{"new": 4, "recent": 0, "older": 0}"#
     ) -> String {
         let list = topSource == "list" ? #"{"id": 81, "name": "My 2025", "total": 24}"# : "null"
         let collectionsBlock = collections ?? (mediaType == nil ? "null" : collectionsJSON)
@@ -194,7 +215,7 @@ final class StatsPageLayoutTests: XCTestCase {
           "header": {"titles": 4, "logs": 5, "active_days": 3, "longest_daily_streak": 2, "details": []},
           "time": {"rows": [{"media_type": "movie", "unit": "minutes", "value": 480, "known": 4, "total": 4, "approximate": false}],
                    "hours_total": null},
-          "top": {"source": "\(topSource)", "tag": "top2025", "tag_hint": null, "hint_private": false, "list": \(list),
+          "top": {"source": "\(topSource)", "tag": "top2025", "tag_hint": \(tagHint.map { "\"\($0)\"" } ?? "null"), "hint_private": false, "list": \(list),
                   "items": [{"rank": 1, "media": \(media(id: 1, title: "One")), "stars": "5.0"}]},
           "highest_rated": {"total": 1, "items": [{"media": \(media(id: 1, title: "One")), "stars": "5.0", "day": "2025-03-02"}]},
           "activity": {"months": [{"month": "2025-03", "count": 5, "by_type": {"movie": 5}}],
@@ -207,7 +228,7 @@ final class StatsPageLayoutTests: XCTestCase {
                                             "difference": "1.9", "source": "letterboxd"}],
                                 "lower": []},
           "release_years": {"rows": [{"year": 2024, "titles": 4, "logs": 5, "rated": 3, "average_stars": "4.0", "by_type": {"movie": 4}}],
-                            "coverage": {"known": 4, "total": 4}, "new_vs_older": {"new": 4, "recent": 0, "older": 0}},
+                            "coverage": {"known": 4, "total": 4}, "new_vs_older": \(newVsOlder)},
           "genres": \(genresBlock),
           "languages": {"rows": [{"name": "English", "titles": 4, "rated": 3, "average_stars": "4.0", "by_type": {"movie": 4}}],
                         "total": 1, "coverage": null, "media_types": ["movie", "tv"]},

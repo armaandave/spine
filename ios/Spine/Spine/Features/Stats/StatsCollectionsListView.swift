@@ -35,13 +35,15 @@ struct StatsCollectionsListView: View {
     @State private var viewModel: StatsCollectionsPageModel
     /// The group's name: "Complete", "Completed in 2025".
     let title: String
+    let group: StatsCollectionGroup
     let services: StatsRouteServices
 
     @State private var route: StatsRoute?
 
-    init(viewModel: StatsCollectionsPageModel, title: String, services: StatsRouteServices) {
+    init(viewModel: StatsCollectionsPageModel, title: String, group: StatsCollectionGroup, services: StatsRouteServices) {
         _viewModel = State(initialValue: viewModel)
         self.title = title
+        self.group = group
         self.services = services
     }
 
@@ -107,7 +109,10 @@ struct StatsCollectionsListView: View {
         } else {
             ForEach(StatsPosterGridLayout.rows(viewModel.items, idPrefix: "collectionsAll")) { row in
                 StatsPosterGridRowView(row: row) { series in
-                    StatsCollectionTile(series: series) {
+                    StatsCollectionTile(
+                        series: series,
+                        caption: StatsCollectionsData.caption(series, group: group, showsAll: true)
+                    ) {
                         route = .series(series.ref)
                     }
                 }

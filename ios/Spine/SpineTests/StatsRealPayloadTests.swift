@@ -34,7 +34,7 @@ final class StatsRealPayloadTests: XCTestCase {
                 "\(name): the page's sections don't match the payload"
             )
             XCTAssertFalse(page.isEmpty, "\(name): the sample library fills every fixture")
-            XCTAssertEqual(StatsPageSection.sections(for: page).first, .header, name)
+            XCTAssertTrue([.top, .header].contains(StatsPageSection.sections(for: page).first), "\(name): the ranked list or the numbers lead")
         }
     }
 
@@ -314,14 +314,14 @@ final class StatsRealPayloadTests: XCTestCase {
         let shown: [StatsPageSection: Bool] = [
             .header: number(section("header"), "titles") + number(section("header"), "logs") > 0,
             .time: count(section("time"), "rows") > 0,
-            // A tagged list's posters, or the owner's tag hint without one.
-            .top: top?["source"] as? String == "list"
-                ? count(top, "items") > 0
-                : !((top?["tag_hint"] as? String) ?? "").trimmingCharacters(in: .whitespaces).isEmpty,
+            // A tagged list's posters lead the page; the owner's tag hint without one sits under the numbers.
+            .top: top?["source"] as? String == "list" && count(top, "items") > 0,
+            .topHint: top?["source"] as? String != "list"
+                && !((top?["tag_hint"] as? String) ?? "").trimmingCharacters(in: .whitespaces).isEmpty,
+            .breakdown: breakdownShows(json),
             .highestRated: count(section("highest_rated"), "items") > 0,
             .activity: section("activity")?["busiest_day"] is JSON,
             .ratings: number(section("ratings"), "rated") > 0,
-            .ratedVsEveryone: count(section("rated_vs_everyone"), "higher") + count(section("rated_vs_everyone"), "lower") > 0,
             .releaseYears: count(section("release_years"), "rows") > 0,
             .genres: count(section("genres"), "rows") + count(section("genres"), "music") > 0,
             .languages: count(section("languages"), "rows") > 0,
@@ -333,6 +333,21 @@ final class StatsRealPayloadTests: XCTestCase {
         ]
         let order = isGlobal ? StatsPageSection.globalOrder : StatsPageSection.typeOrder
         return order.filter { shown[$0] ?? false }
+    }
+
+    /// Whether any Breakdown row has numbers: new against older releases, or first times and reviews against the logs.
+    private static func breakdownShows(_ json: JSON) -> Bool {
+        func number(_ object: JSON?, _ key: String) -> Int { object?[key] as? Int ?? 0 }
+        let header = json["header"] as? JSON
+        let logs = number(header, "logs")
+        let details = (header?["details"] as? [JSON]) ?? []
+        func hasNumbers(_ key: String) -> Bool {
+            guard let value = details.first(where: { $0["key"] as? String == key })?["value"] as? Int else { return false }
+            return max(logs - value, 0) + value > 0
+        }
+        let newVsOlder = (json["release_years"] as? JSON)?["new_vs_older"] as? JSON
+        let releases = number(newVsOlder, "new") + number(newVsOlder, "recent") + number(newVsOlder, "older") > 0
+        return releases || hasNumbers("rewatches") || hasNumbers("reviews")
     }
 
     /// A year's own progress when the payload has it (`in_range`), else the lifetime groups.

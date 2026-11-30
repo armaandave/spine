@@ -21,6 +21,8 @@ enum StatsPosterGridLayout {
     static let slot: PosterSlot = .tagGrid
     static var cellSize: CGSize { slot.size }
     static let rowSpacing: CGFloat = 16
+    /// Rows of posters with nothing under them (Highest rated, Most watched) sit closer than rows with captions.
+    static let markRowSpacing: CGFloat = 14
 
     /// `items` in rows of `columns`, in order; the last row may be short.
     static func rows<Item: Identifiable>(
@@ -44,10 +46,12 @@ enum StatsPosterGridLayout {
 struct StatsPosterGridRowView<Item: Identifiable, Cell: View>: View {
     let row: StatsPosterGridRow<Item>
     var columns = StatsPosterGridLayout.columns
+    /// `.bottom` for cells of different heights that stand on one line: an album's cover is shorter than a poster.
+    var alignment: VerticalAlignment = .top
     @ViewBuilder let cell: (Item) -> Cell
 
     var body: some View {
-        HStack(alignment: .top, spacing: 0) {
+        HStack(alignment: alignment, spacing: 0) {
             ForEach(0 ..< columns, id: \.self) { column in
                 if column > 0 {
                     Spacer(minLength: 4)
@@ -93,6 +97,49 @@ struct StatsPosterCell<Caption: View>: View {
                 caption()
                     .frame(width: StatsPosterGridLayout.cellSize.width, alignment: .leading)
             }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// A poster standing on its cell's bottom edge with nothing under it, as tall as its art (an album's cover is shorter
+/// than a poster). `marks` is a pill 5 pt above the art's bottom, centred; a season's tag sits on the art's top-leading
+/// corner, since the pill owns the bottom.
+struct StatsPosterMarkCell<Marks: View>: View {
+    let media: MediaSummary
+    let accessibilityText: String
+    let action: () -> Void
+    @ViewBuilder let marks: () -> Marks
+
+    var body: some View {
+        let art = StatsPosterGridLayout.slot.artworkSize(
+            mediaType: media.ref.mediaType,
+            orientation: media.posterOrientation
+        )
+        Button(action: action) {
+            MediaArtwork(
+                url: media.displayPosterURL,
+                title: media.displayTitle,
+                slot: StatsPosterGridLayout.slot,
+                mediaType: media.ref.mediaType,
+                orientation: media.posterOrientation
+            )
+            .posterHoldMenu(media)
+            .overlay(alignment: .bottom) {
+                marks()
+                    .padding(.bottom, 5)
+            }
+            .overlay(alignment: .topLeading) {
+                if let season = StatsRatedPosterCell.seasonTag(for: media.ref) {
+                    StatsPosterSeasonTag(text: season)
+                }
+            }
+            .shadow(color: .black.opacity(0.28), radius: 8, y: 4)
+            .frame(width: StatsPosterGridLayout.cellSize.width, height: art.height, alignment: .bottom)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

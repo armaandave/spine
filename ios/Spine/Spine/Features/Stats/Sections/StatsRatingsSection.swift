@@ -81,18 +81,16 @@ enum StatsRatingsChartData {
         }
     }
 
-    /// The axis labels: the first and last bucket, "½★" and "5★".
+    /// The axis labels: the first and last bucket, drawn as a half star and five stars.
     static func axisLabels(_ buckets: [StatsRatingsBucket]) -> [String] {
         StatsChartAxis.edgeLabels(buckets.map(\.stars.text))
     }
 
-    /// A bucket's label under the axis: "½★", "3★", "3½★".
-    static func axisLabel(forStars text: String) -> String? {
+    /// The stars an axis end draws, in gold: a half star at the left end (about 10 pt), five small stars at the
+    /// right (about 9 pt). Nil for a label that isn't a bucket's stars.
+    static func axisStars(forStars text: String) -> (stars: Double, size: CGFloat, spoken: String)? {
         guard let value = StatsDecimal.value(text), value > 0 else { return nil }
-        let halves = Int((value * 2).rounded())
-        let whole = halves / 2
-        let half = halves % 2 == 1 ? "½" : ""
-        return whole == 0 ? "\(half)★" : "\(whole)\(half)★"
+        return (value, value < 1 ? 10 : 9, StatsChartCopy.spokenStars(value))
     }
 
     /// A picked bucket's readout: "3½ stars", "37 ratings · 30 movies, 7 TV", and its logs, each
@@ -107,7 +105,8 @@ enum StatsRatingsChartData {
         return StatsChartSelection(
             title: StatsChartCopy.spokenStars(bucket.stars.value),
             detail: detail,
-            drillOptions: bucket.count > 0 ? StatsChartDrillOption.options(whole: .rating(bucket), parts: parts) : []
+            drillOptions: bucket.count > 0 ? StatsChartDrillOption.options(whole: .rating(bucket), parts: parts) : [],
+            titleStars: bucket.stars.value
         )
     }
 
@@ -128,8 +127,8 @@ private struct StatsRatingsChartCard: View {
 
     /// The bucket under the finger while scrubbing, by its stars ("3.5").
     @State private var scrubbed: String?
-    /// The last picked bucket, kept after the finger lifts.
-    @State private var picked: String?
+    /// The picked bucket, kept after the finger lifts and cleared by tapping it again.
+    @State private var pick = StatsBarPick()
 
     private var isStacked: Bool { mediaType == nil }
 
@@ -143,7 +142,7 @@ private struct StatsRatingsChartCard: View {
             StatsChartStyle.color(for: name == "all" ? mediaType : name)
         }
         let ticks = StatsChartStyle.countTicks(maximum: buckets.map(\.count).max() ?? 0)
-        let pickedBucket = buckets.first { $0.stars.text == (scrubbed ?? picked) }
+        let pickedBucket = buckets.first { $0.stars.text == (scrubbed ?? pick.picked) }
 
         VStack(alignment: .leading, spacing: 14) {
             StatsChartReadout(
@@ -152,7 +151,7 @@ private struct StatsRatingsChartCard: View {
             ) {
                 VStack(alignment: .leading, spacing: 2) {
                     headline
-                    Text("Drag across the chart to see each rating.")
+                    Text("Tap a bar to see its ratings.")
                         .font(.footnote)
                         .foregroundStyle(StatsChartStyle.secondaryText)
                         .lineLimit(1)
@@ -172,8 +171,10 @@ private struct StatsRatingsChartCard: View {
             .chartForegroundStyleScale(domain: domain, range: range)
             .chartLegend(.hidden)
             .chartXScale(domain: buckets.map(\.stars.text))
-            .statsEdgeXAxis(labels: StatsRatingsChartData.axisLabels(buckets)) { stars in
-                StatsRatingsChartData.axisLabel(forStars: stars) ?? stars
+            .statsEdgeViewXAxis(labels: StatsRatingsChartData.axisLabels(buckets)) { stars in
+                if let end = StatsRatingsChartData.axisStars(forStars: stars) {
+                    StatsStars(stars: end.stars, size: end.size, spokenLabel: end.spoken)
+                }
             }
             .statsCountYAxis(ticks: ticks)
             .chartXSelection(value: $scrubbed)
@@ -206,7 +207,7 @@ private struct StatsRatingsChartCard: View {
         .statsChartCard()
         .sensoryFeedback(.selection, trigger: scrubbed) { _, new in new != nil }
         .onChange(of: scrubbed) { _, new in
-            if let new { picked = new }
+            pick.scrubbed(to: new)
         }
     }
 

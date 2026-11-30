@@ -25,8 +25,8 @@ extension StatsTitlesPageModel where Item == StatsRatedTitle {
     }
 }
 
-/// Every rated title in the current Stats scope (STAT-205), highest first, with gold stars
-/// under each poster.
+/// Every rated title in the current Stats scope (STAT-205), highest first, with its stars and heart
+/// in Library's pill on the poster.
 struct StatsHighestRatedListView: View {
     @State private var viewModel: StatsHighestRatedViewModel
     let scopeTitle: String
