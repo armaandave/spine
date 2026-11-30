@@ -79,8 +79,11 @@ nonisolated enum ClosedRowPull {
         return CGPoint(x: HomeDesign.Metric.pageMargin + fan.x + fan.width / 2, y: layout.rowTop)
     }
 
+    /// `wings` are where the prongs are if not at rest (an open tile's header has taken them up and made them smaller, and
+    /// `inside` with them).
     static func poster(
-        tile: Int, slot: Int, progress p: CGFloat, layout: HomeHeaderLayout, contentWidth: CGFloat
+        tile: Int, slot: Int, progress p: CGFloat, layout: HomeHeaderLayout, contentWidth: CGFloat,
+        wings: (left: CGPoint, right: CGPoint)? = nil, inside: CGFloat = HomeLineGeometry.insideMark
     ) -> Poster {
         // Only the three posters of the closed row hang on strands. A tile that opens mounts all of its titles, and the
         // ones past the third have no strand and nothing to be pulled by: they are never moved.
@@ -93,11 +96,12 @@ nonisolated enum ClosedRowPull {
         let rest = landing(tile: tile, slot: slot, layout: layout, contentWidth: contentWidth)
         let left = tile == 0
         let full = HomeLineGeometry.wingLine(
-            from: left ? layout.leftWing : layout.rightWing,
+            from: left ? (wings?.left ?? layout.leftWing) : (wings?.right ?? layout.rightWing),
             angle: (left ? HomeLineGeometry.leftAngles : HomeLineGeometry.rightAngles)[slot],
             to: rest,
             index: slot,
-            taut: t
+            taut: t,
+            inside: inside
         )
         let along = 1 - (1 - endAlong) * t
         let strand = trimmed(full, to: along)

@@ -133,7 +133,9 @@ nonisolated enum HomeLineGeometry {
 
     /// A cubic leaving `from` at `angle` and arriving at `to` heading straight down. It starts `insideMark` inside the
     /// mark, behind the prong. `taut` (0 to 1) takes the bow out of it: at 1 it is a straight line.
-    static func wingLine(from: CGPoint, angle: Double, to: CGPoint, index: Int, taut: CGFloat = 0) -> HomeLine {
+    static func wingLine(
+        from: CGPoint, angle: Double, to: CGPoint, index: Int, taut: CGFloat = 0, inside insideMark: CGFloat = HomeLineGeometry.insideMark
+    ) -> HomeLine {
         let length = hypot(to.x - from.x, to.y - from.y) * controlShare
         let look = HomeLineStyle.look(index)
         let direction = CGPoint(x: CGFloat(cos(angle)), y: CGFloat(sin(angle)))
@@ -189,6 +191,43 @@ nonisolated enum HomeLineGeometry {
                 to: CGPoint(x: edge, y: bendEnd),
                 control1: CGPoint(x: x, y: bendStart + topReach),
                 control2: CGPoint(x: edge, y: bendEnd - bottomReach)
+            )
+            path.addLine(to: CGPoint(x: edge, y: endY))
+        }
+    }
+
+    /// The cord's upper stretch alone, for a tile that is opening: out of the tail in one gentle S into the page's middle
+    /// lane (shorter if `endY` is nearer than the S would reach), then straight down to `endY`.
+    static func cordUpperPath(lane index: Int, tail: CGPoint, centerX: CGFloat, endY: CGFloat, inside: CGFloat) -> Path {
+        let x = centerX + lanes[index]
+        let start = CGPoint(x: tail.x, y: tail.y - inside)
+        let settled = max(min(tail.y + settleLength, endY), start.y + 1)
+        return Path { path in
+            path.move(to: start)
+            path.addCurve(
+                to: CGPoint(x: x, y: settled),
+                control1: CGPoint(x: start.x, y: start.y + (settled - start.y) * 0.5),
+                control2: CGPoint(x: x, y: settled - (settled - start.y) * 0.5)
+            )
+            if endY > settled { path.addLine(to: CGPoint(x: x, y: endY)) }
+        }
+    }
+
+    /// The cord's lower stretch alone: from the middle lane at `bendStart`, one long soft S-bend to the left edge, then
+    /// straight down to `endY` (the same bend as `cordPath`'s).
+    static func cordLowerPath(
+        lane index: Int, centerX: CGFloat, bendStart: CGFloat, bendEnd: CGFloat, endY: CGFloat
+    ) -> Path {
+        let lane = lanes[index]
+        let x = centerX + lane
+        let edge = HomeSectionSpec.cordX + lane
+        let height = max(bendEnd - bendStart, 0)
+        return Path { path in
+            path.move(to: CGPoint(x: x, y: bendStart))
+            path.addCurve(
+                to: CGPoint(x: edge, y: bendEnd),
+                control1: CGPoint(x: x, y: bendStart + height * bendTopReach),
+                control2: CGPoint(x: edge, y: bendEnd - height * bendBottomReach)
             )
             path.addLine(to: CGPoint(x: edge, y: endY))
         }

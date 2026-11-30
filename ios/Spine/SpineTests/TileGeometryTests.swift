@@ -36,18 +36,13 @@ final class TileGeometryTests: XCTestCase {
         }
     }
 
-    func testTheOtherTileSlidesAwayFromTheSeamAndFades() {
-        let leftWhenRightOpens = TileGeometry.frame(tile: 0, open: 1)
-        XCTAssertEqual(leftWhenRightOpens.height, 140)
-        XCTAssertEqual(leftWhenRightOpens.slide, -130)
-        XCTAssertEqual(leftWhenRightOpens.opacity, 0)
-        XCTAssertFalse(leftWhenRightOpens.hitTestable)
-        XCTAssertFalse(leftWhenRightOpens.isOpen)
-
-        let rightWhenLeftOpens = TileGeometry.frame(tile: 1, open: 0)
-        XCTAssertEqual(rightWhenLeftOpens.slide, 130)
-        XCTAssertEqual(rightWhenLeftOpens.opacity, 0)
-        XCTAssertFalse(rightWhenLeftOpens.hitTestable)
+    func testTheOtherTileStaysPutAndTakesNoTouches() {
+        // Its posters are reeled into its wing prong by themselves (`OpenPose.poster`), so its frame does not move.
+        for (tile, open) in [(0, 1), (1, 0)] {
+            XCTAssertEqual(TileGeometry.frame(tile: tile, open: open), TileFrame(
+                height: 140, slide: 0, opacity: 1, z: 1, isOpen: false, hitTestable: false
+            ))
+        }
     }
 
     func testTheStripPostersAndTheSeamOnA430Phone() {
@@ -79,14 +74,14 @@ final class TileGeometryTests: XCTestCase {
         // its left once Trending is.
         XCTAssertEqual(TileGeometry.seamLeft(open: 0, contentWidth: contentWidth) + margin, 430 - 9, accuracy: accuracy)
         XCTAssertEqual(TileGeometry.seamLeft(open: 1, contentWidth: contentWidth) + margin, 8, accuracy: accuracy)
-        // The headings: In progress's starts at the left margin, Trending's box ends at the right one; open, both at 16.
+        // The headings: In progress's starts at the left margin, Trending's box ends at the right one; open, both at the section's left, which is the page's 16 pt margin.
         XCTAssertEqual(TileGeometry.labelLeft(tile: 0, isOpen: false, contentWidth: contentWidth), 0)
         XCTAssertEqual(
             TileGeometry.labelLeft(tile: 1, isOpen: false, contentWidth: contentWidth) + TileGeometry.labelWidth,
             contentWidth, accuracy: accuracy
         )
-        XCTAssertEqual(TileGeometry.labelLeft(tile: 0, isOpen: true, contentWidth: contentWidth), 16)
-        XCTAssertEqual(TileGeometry.labelLeft(tile: 1, isOpen: true, contentWidth: contentWidth), 16)
+        XCTAssertEqual(TileGeometry.labelLeft(tile: 0, isOpen: true, contentWidth: contentWidth), 0)
+        XCTAssertEqual(TileGeometry.labelLeft(tile: 1, isOpen: true, contentWidth: contentWidth), 0)
     }
 
     func testTheEmptyPlacesAreTheOnesNoTitleFills() {
@@ -504,10 +499,10 @@ final class TileGeometryTests: XCTestCase {
 
     func testTheLabelGrowsAndRises() {
         XCTAssertEqual(TileGeometry.titleTop(isOpen: false), 94)
-        XCTAssertEqual(TileGeometry.titleTop(isOpen: true), 18)
+        XCTAssertEqual(TileGeometry.titleTop(isOpen: true), -62, "on the row of the picture and Close, above the section")
         XCTAssertEqual(TileGeometry.titleOpenScale, 24.0 / 27.0, accuracy: 0.0001, "27 shrinks to 24")
         XCTAssertEqual(TileGeometry.subtitleTop(isOpen: false), 126, accuracy: 0.0001)
-        XCTAssertEqual(TileGeometry.subtitleTop(isOpen: true), 47.6, accuracy: 0.0001)
+        XCTAssertEqual(TileGeometry.subtitleTop(isOpen: true), -62 + 24 * 1.15 + 2, accuracy: 0.0001)
     }
 
     // MARK: Panel
@@ -553,8 +548,7 @@ final class TileGeometryTests: XCTestCase {
         XCTAssertEqual(TileGeometry.panelTop, 268)
         XCTAssertEqual(TileGeometry.panelInset, 16)
         XCTAssertEqual(TileGeometry.buttonHeight, 44)
-        XCTAssertEqual(TileGeometry.closeSize, 44)
-        XCTAssertEqual(TileGeometry.closeInset, 12)
+        XCTAssertEqual(TileGeometry.closeSize, 36)
         // The panel's last pixel stays inside the tile: top, a 23 pt title row, the 34 pt block, 12 and a button.
         XCTAssertLessThan(268 + 23 + TileGeometry.panelMeterBlock + 12 + TileGeometry.buttonHeight, 410)
     }

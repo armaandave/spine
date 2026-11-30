@@ -130,7 +130,9 @@ final class HomeSourceGuardrailTests: XCTestCase {
             let name = file.lastPathComponent
             // TitleDissolve.swift holds `SwipeTitle`, the Trending panel's title: a view of its own that reads the
             // position, so a scroll frame redraws that title and not the panel around it.
-            guard !["InProgressMorphPanel.swift", "TileCarousel.swift", "HomeTilesState.swift", "TitleDissolve.swift"]
+            // HomeLineViews.swift holds `OpenLines`, the strands' Canvas: a view of its own that reads the position, so
+            // the carousel's continuous place re-ties the strands as it scrolls and nothing else is redrawn.
+            guard !["InProgressMorphPanel.swift", "TileCarousel.swift", "HomeTilesState.swift", "TitleDissolve.swift", "HomeLineViews.swift"]
                 .contains(name) else {
                 continue
             }

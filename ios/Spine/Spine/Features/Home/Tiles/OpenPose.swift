@@ -1,0 +1,281 @@
+import CoreGraphics
+import Foundation
+import SwiftUI
+
+/// "Word rises" (round 6): how Home's top looks at every moment of a tile opening, as pure functions of one open
+/// progress `p` (0 closed, 1 open) and, for the carousel, one continuous position `c` (an integer is a title centered).
+/// The header, the posters, the strands and the cord are all drawn from these, so they cannot drift apart.
+///
+/// The word rises and shrinks (it never fades) about the page's middle, with the date centered above it, the profile
+/// picture moves beside the Close button and the tile's title goes to the left of the same row. The posters ride from
+/// their closed-row places into a carousel that hangs on strands from the mark's three prongs, the other tile's posters are
+/// reeled into their own wing prong, and everything runs backwards on close.
+///
+/// Every place is in the page's coordinates (x across the screen, y down from the top of Home's content). The design's
+/// own numbers are screen coordinates at 430 pt, so they are turned into page y by the status bar's height (`topInset`).
+nonisolated enum OpenPose {
+    // MARK: Numbers of the design
+
+    /// The word's size when open, as a share of its size at rest, and where its top and the date's top sit on screen.
+    static let wordScale: CGFloat = 0.42
+    static let wordTopScreen: CGFloat = 72
+    static let dateTopScreen: CGFloat = 56
+    /// The top of the row of the tile's title, the profile picture and the Close button, on screen.
+    static let chromeTopScreen: CGFloat = 66
+    /// Where the open tile starts on screen: its posters are 70 pt below it, so the centered one's top is at 198 and its foot
+    /// at 378.
+    static let sectionTopScreen: CGFloat = 128
+    /// The profile picture's left, and the Close button's left, from the screen's right edge.
+    static let avatarFromRight: CGFloat = 94
+    /// The open tile's title sits this far above the open tile's own top (the section's local y).
+    static var chromeTopLocal: CGFloat { chromeTopScreen - sectionTopScreen }
+
+    /// The carousel: the neighbors are 128 pt from the center, each further one 82 more, up to 3.4 places out; a poster
+    /// is 1 / (1 + 0.26 * its distance) of its size, darkened up to half, and gone by 3.4 places out.
+    static let neighborStep: CGFloat = 128
+    static let farStep: CGFloat = 82
+    static let farSpan: CGFloat = 3.4
+    static let sizePerPlace: CGFloat = 0.26
+    static let maxDim: Double = 0.5
+    static let dimPerPlace: Double = 0.38
+    static let fadeFrom: CGFloat = 2.5
+    static let fadeSpan: CGFloat = 0.9
+    /// Poses are worked out for at most this far from the center.
+    static let reach: CGFloat = 3.6
+
+    /// How far from the center (in places) a strand has slid all the way to a wing prong, and how far its first stretch
+    /// leans out from straight down at that point (radians).
+    static let originReach: CGFloat = 0.8
+    static let lean: Double = 0.78
+
+    /// A poster of the other tile, reeled into its wing prong, shrinks to this.
+    static let reeledScale: CGFloat = 0.1
+    static let posterFrame = CGSize(width: 120, height: 180)
+
+    // MARK: Helpers
+
+    static func clamp(_ v: CGFloat, _ lo: CGFloat = 0, _ hi: CGFloat = 1) -> CGFloat {
+        min(max(v, lo), hi)
+    }
+
+    static func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
+        a + (b - a) * t
+    }
+
+    static func mix(_ a: CGPoint, _ b: CGPoint, _ t: CGFloat) -> CGPoint {
+        CGPoint(x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t))
+    }
+
+    /// Cubic in-out.
+    static func ease(_ t: CGFloat) -> CGFloat {
+        t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
+    }
+
+    // MARK: Sub-progress
+
+    /// The header's (word, date, picture, the room it takes).
+    static func headerProgress(_ p: CGFloat) -> CGFloat { ease(clamp(p / 0.8)) }
+    /// How much of the open tile's own title, the Close button and the panel has come in.
+    static func chromeOpacity(_ p: CGFloat) -> Double { Double(clamp((p - 0.5) / 0.4)) }
+    /// The closed row's headings and counts leave fast.
+    static func headingOpacity(_ p: CGFloat) -> Double { Double(1 - clamp(headerProgress(p) * 3)) }
+    /// A poster's own progress, `delay` after the start.
+    static func posterProgress(_ p: CGFloat, delay: CGFloat) -> CGFloat { ease(clamp((p - delay) / 0.73)) }
+    /// How long a poster waits to set out: the centered one first, then one more 0.09 for each place away, up to three.
+    static func delay(distance: CGFloat) -> CGFloat { 0.09 * min(abs(distance), 3) }
+    /// The other tile's posters all set out at once, a little after the start.
+    static let reelDelay: CGFloat = 0.04
+
+    // MARK: The header
+
+    /// The header at progress `p`: where the word, the date and the picture are, and how tall the header is.
+    struct Header: Equatable {
+        /// The word's scale about the page's middle, and its top.
+        var scale: CGFloat
+        var wordTop: CGFloat
+        var dateTop: CGFloat
+        var avatar: CGPoint
+        /// The header's height, which is the room above the tile.
+        var height: CGFloat
+    }
+
+    static func header(p: CGFloat, layout: HomeHeaderLayout) -> Header {
+        let e = headerProgress(p)
+        let inset = layout.topInset
+        return Header(
+            scale: lerp(1, wordScale, e),
+            wordTop: lerp(layout.wordTop, wordTopScreen - inset, e),
+            dateTop: lerp(layout.dateTop, dateTopScreen - inset, e),
+            avatar: CGPoint(
+                x: lerp(layout.avatarLeft, layout.width - avatarFromRight, e),
+                y: lerp(layout.avatarTop, chromeTopScreen - inset, e)
+            ),
+            height: lerp(layout.restHeight, layout.openHeight, e)
+        )
+    }
+
+    /// A point of the closed word (a prong's tip) where the header has taken it: scaled about the page's middle and
+    /// moved with the word's top.
+    static func mapped(_ point: CGPoint, header: Header, layout: HomeHeaderLayout) -> CGPoint {
+        CGPoint(
+            x: layout.centerX + (point.x - layout.centerX) * header.scale,
+            y: header.wordTop + (point.y - layout.wordTop) * header.scale
+        )
+    }
+
+    /// The section's height as the tile opens: 140 closed, 410 open.
+    static func sectionHeight(p: CGFloat) -> CGFloat {
+        lerp(TileGeometry.closedHeight, HomeDesign.Metric.tileOpenHeight, headerProgress(p))
+    }
+
+    /// How far everything under the section has moved from where it is with the tile closed: the header's room and the
+    /// section's, together.
+    static func pageShift(p: CGFloat, layout: HomeHeaderLayout) -> CGFloat {
+        header(p: p, layout: layout).height + sectionHeight(p: p) - layout.restHeight - TileGeometry.closedHeight
+    }
+
+    // MARK: The carousel when open
+
+    static func sign(_ d: CGFloat) -> CGFloat { d < 0 ? -1 : 1 }
+
+    /// A poster `d` places from the center: its center's x.
+    static func x(d: CGFloat, centerX: CGFloat) -> CGFloat {
+        let a = min(abs(d), farSpan)
+        return centerX + sign(d) * (a <= 1 ? neighborStep * a : neighborStep + farStep * (a - 1))
+    }
+
+    static func scale(d: CGFloat) -> CGFloat { 1 / (1 + sizePerPlace * abs(d)) }
+
+    static func dim(d: CGFloat) -> Double { min(maxDim, dimPerPlace * Double(min(abs(d), 1.4))) }
+
+    static func opacity(d: CGFloat) -> Double { Double(clamp(1 - (abs(d) - fadeFrom) / fadeSpan)) }
+
+    /// The top center of a poster `d` places from the center, with the carousel open: its foot is 378 on screen.
+    static func openTop(d: CGFloat, layout: HomeHeaderLayout) -> CGPoint {
+        let d = clamp(d, -reach, reach)
+        let foot = sectionTopScreen + TileGeometry.top + posterFrame.height - layout.topInset
+        return CGPoint(x: x(d: d, centerX: layout.centerX), y: foot - posterFrame.height * scale(d: d))
+    }
+
+    /// Where a poster of the closed row is.
+    struct Closed: Equatable {
+        /// The poster's top center, and its scale (of its 120 x 180 frame) and opacity.
+        var top: CGPoint
+        var scale: CGFloat
+        var opacity: Double
+    }
+
+    /// A poster of a tile at progress `p`.
+    struct Poster: Equatable {
+        /// Its own progress, 0 to 1.
+        var along: CGFloat
+        var top: CGPoint
+        var scale: CGFloat
+        var opacity: Double
+        var dim: Double
+    }
+
+    /// A poster `d` places from the carousel's center (`active`: its tile is the open one) at progress `p`. The open tile's
+    /// posters go from the closed row to their places in the carousel, each after its own delay; the other tile's posters
+    /// go to its wing prong (`wing`, where the header has taken it), shrinking and fading as they go.
+    static func poster(
+        p: CGFloat, d: CGFloat, active: Bool, closed: Closed, wing: CGPoint, layout: HomeHeaderLayout
+    ) -> Poster {
+        if active {
+            let e = posterProgress(p, delay: delay(distance: d))
+            let open = openTop(d: d, layout: layout)
+            let clamped = clamp(d, -reach, reach)
+            return Poster(
+                along: e,
+                top: mix(closed.top, open, e),
+                scale: lerp(closed.scale, scale(d: clamped), e),
+                opacity: closed.opacity + (opacity(d: clamped) - closed.opacity) * Double(e),
+                dim: dim(d: clamped) * Double(e)
+            )
+        }
+        let e = posterProgress(p, delay: reelDelay)
+        return Poster(
+            along: e,
+            top: mix(closed.top, wing, e),
+            scale: lerp(closed.scale, reeledScale, e),
+            opacity: closed.opacity * Double(1 - clamp(e * 1.6)),
+            dim: 0
+        )
+    }
+
+    // MARK: Strands
+
+    /// Where a strand leaves the mark for a poster `d` places from the center: from the tail for the centered one, sliding
+    /// along the prongs toward the left or right wing as the poster goes to one side.
+    static func origin(d: CGFloat, tail: CGPoint, leftWing: CGPoint, rightWing: CGPoint) -> (point: CGPoint, angle: Double) {
+        let t = clamp(d / originReach, -1, 1)
+        let point = t < 0 ? mix(tail, leftWing, -t) : mix(tail, rightWing, t)
+        return (point, Double.pi / 2 - Double(t) * lean)
+    }
+
+    /// The cubic from `from`, leaving at `angle`, to `to`, arriving straight down; control lengths 0.42 of the distance. The
+    /// curve starts `inside` points back along its own direction, under the prong.
+    static func cubic(from: CGPoint, angle: Double, to: CGPoint, inside: CGFloat) -> HomeLine {
+        let length = hypot(to.x - from.x, to.y - from.y) * HomeLineGeometry.controlShare
+        let direction = CGPoint(x: CGFloat(cos(angle)), y: CGFloat(sin(angle)))
+        return HomeLine(
+            start: CGPoint(x: from.x - direction.x * inside, y: from.y - direction.y * inside),
+            control1: CGPoint(x: from.x + direction.x * length, y: from.y + direction.y * length),
+            control2: CGPoint(x: to.x, y: to.y - length),
+            end: to,
+            width: 0.75,
+            opacity: 0
+        )
+    }
+
+    /// The strand of an open-tile poster `d` places from the center, when the poster has gone `along` of its way from
+    /// `closed` (the strand it hangs on in the closed row, drawn with its own look) to the open one, which ends at `end`.
+    static func carouselStrand(
+        d: CGFloat, along e: CGFloat, closed: HomeLine, closedOpacity: Double, end: CGPoint,
+        tail: CGPoint, leftWing: CGPoint, rightWing: CGPoint, inside: CGFloat
+    ) -> HomeLine {
+        let clamped = clamp(d, -reach, reach)
+        let origin = origin(d: clamped, tail: tail, leftWing: leftWing, rightWing: rightWing)
+        let open = cubic(from: origin.point, angle: origin.angle, to: end, inside: inside)
+        let centered = max(0, 1 - abs(clamped)) * e
+        let openOpacity = (0.4 + 0.45 * Double(max(0, 1 - abs(clamped) / 1.6))) * opacity(d: clamped)
+        return HomeLine(
+            start: mix(closed.start, open.start, e),
+            control1: mix(closed.control1, open.control1, e),
+            control2: mix(closed.control2, open.control2, e),
+            end: mix(closed.end, end, e),
+            width: lerp(closed.width, 0.75 + 0.3 * centered, e),
+            opacity: closedOpacity + (openOpacity - closedOpacity) * Double(e)
+        )
+    }
+
+    /// The strand of a poster of the other tile: its closed strand shortens into the wing prong as the poster is reeled in.
+    static func reeledStrand(along e: CGFloat, closed: HomeLine, wing: CGPoint) -> HomeLine {
+        HomeLine(
+            start: mix(closed.start, wing, e),
+            control1: mix(closed.control1, wing, e),
+            control2: mix(closed.control2, wing, e),
+            end: mix(closed.end, wing, e),
+            width: closed.width,
+            opacity: closed.opacity * Double(1 - e)
+        )
+    }
+
+    // MARK: The cord
+
+    /// Where the cord's upper stretch ends: at the closed row's bend with the tile closed, at the centered poster's top
+    /// once it is open.
+    static func cordEnd(p: CGFloat, bendStart: CGFloat, layout: HomeHeaderLayout) -> CGFloat {
+        lerp(bendStart, openTop(d: 0, layout: layout).y, headerProgress(p))
+    }
+}
+
+/// How long an open or a close takes, and its curve: one linear sweep of `p`, whose parts (`OpenPose`) ease themselves. The
+/// header, the posters, the strands and the cord all run on this one animation, so they always agree.
+extension TileMotion {
+    static let openDuration = 0.75
+
+    static func openProgress(reduceMotion: Bool) -> Animation {
+        reduceMotion ? HomeDesign.Motion.reduced : .linear(duration: openDuration)
+    }
+}

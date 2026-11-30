@@ -124,9 +124,10 @@ private enum HomeTopSpec {
 // MARK: - Header
 
 /// Your picture and the day's date over the word "Home" with the Spine mark in it, all in the picture's colors. The
-/// profile picture is on the left, 10 pt above the date, and opens your profile. While a tile is open the header fades
-/// out and gives its room to the open tile; it comes back as the tile closes. It reads the profile, the picture and
-/// whether a tile is open, and nothing else.
+/// profile picture is 10 pt above the date and opens your profile. While a tile is open the word rises and shrinks about
+/// the page's middle with the date centered above it, and the picture moves to the right beside the tile's Close button
+/// (`OpenPose`); they all come back as the tile closes. It reads the profile, the picture and whether a tile is open, and
+/// nothing else.
 private struct HomeTopHeader: View {
     let viewModel: HomeViewModel
     let onOpenProfile: () -> Void
@@ -145,6 +146,7 @@ private struct HomeTopHeader: View {
         let glow = viewModel.glowModel
         let layout = HomeHeaderLayout(width: glow.screenWidth, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
         let open = viewModel.tilesState.open != nil
+        let p: CGFloat = open ? 1 : 0
         let wordColor = launch?.heldWordColor ?? titleColor
         ZStack(alignment: .topLeading) {
             Button(action: onOpenProfile) {
@@ -152,7 +154,7 @@ private struct HomeTopHeader: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Profile")
-            .offset(x: layout.avatarLeft, y: layout.avatarTop)
+            .modifier(HeaderPose(p: p, layout: layout, piece: .avatar))
 
             Text(today.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
                 .font(HomeTopSpec.dateFont)
@@ -170,7 +172,7 @@ private struct HomeTopHeader: View {
                 .fixedSize()
                 .frame(width: layout.width, height: HomeHeaderLayout.dateLine, alignment: .center)
                 .animation(SpineMotion.animation(reduceMotion: reduceMotion), value: tints)
-                .offset(x: 0, y: layout.dateTop)
+                .modifier(HeaderPose(p: p, layout: layout, piece: .date))
                 .dynamicTypeSize(...HomeDesign.Text.maxCategory)
                 .accessibilityHidden(true)
 
@@ -185,7 +187,7 @@ private struct HomeTopHeader: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                     launch?.headerMoved(word: frame)
                 }
-                .offset(x: layout.hLeft, y: layout.wordTop)
+                .modifier(HeaderPose(p: p, layout: layout, piece: .word))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Home")
                 .accessibilityAddTraits(.isHeader)
@@ -197,7 +199,7 @@ private struct HomeTopHeader: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                     launch?.headerMoved(logo: frame)
                 }
-                .offset(x: layout.markRect.minX, y: layout.markRect.minY)
+                .modifier(HeaderPose(p: p, layout: layout, piece: .mark))
                 .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -207,12 +209,9 @@ private struct HomeTopHeader: View {
         .onChange(of: wordColor, initial: true) {
             viewModel.headerTint.color = wordColor
         }
-        // The header fades with the glow while a tile is open and gives its room up; the open tile rides up into it.
-        .opacity(open ? 0 : 1)
-        .allowsHitTesting(!open)
-        .accessibilityHidden(open)
-        .frame(height: open ? HomeHeaderLayout.openHeight : layout.restHeight, alignment: .top)
-        .animation(TileMotion.frame(closing: !open, reduceMotion: reduceMotion), value: open)
+        // While a tile is open the header keeps only the room of its top row, and the open tile starts under it.
+        .modifier(HeaderHeight(p: p, layout: layout))
+        .animation(TileMotion.openProgress(reduceMotion: reduceMotion), value: open)
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
             today = Date()
         }
@@ -264,6 +263,60 @@ private struct HomeTopHeader: View {
     private func rememberForLaunch(_ swatches: [PosterSwatch]?, from source: TintSource) {
         guard source.isPicture, let swatches else { return }
         LaunchPalette.remember(LaunchPalette(swatches: swatches))
+    }
+}
+
+/// Where a piece of the header is at open progress `p` (`OpenPose.header`): the word and the mark scale about the page's
+/// middle and move with the word's top, the date and the picture only move. Its animated data is `p`, so the pieces move
+/// together on the one animation of an open or a close.
+private struct HeaderPose: ViewModifier, Animatable {
+    enum Piece { case avatar, date, word, mark }
+
+    var p: CGFloat
+    let layout: HomeHeaderLayout
+    let piece: Piece
+
+    var animatableData: CGFloat {
+        get { p }
+        set { p = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let header = OpenPose.header(p: p, layout: layout)
+        let scale: CGFloat
+        let origin: CGPoint
+        switch piece {
+        case .avatar:
+            scale = 1
+            origin = header.avatar
+        case .date:
+            scale = 1
+            origin = CGPoint(x: 0, y: header.dateTop)
+        case .word:
+            scale = header.scale
+            origin = OpenPose.mapped(CGPoint(x: layout.hLeft, y: layout.wordTop), header: header, layout: layout)
+        case .mark:
+            scale = header.scale
+            origin = OpenPose.mapped(layout.markRect.origin, header: header, layout: layout)
+        }
+        return content
+            .scaleEffect(scale, anchor: .topLeading)
+            .offset(x: origin.x, y: origin.y)
+    }
+}
+
+/// The header's room: down to the closed row, and only down to the open tile's start while one is open.
+private struct HeaderHeight: ViewModifier, Animatable {
+    var p: CGFloat
+    let layout: HomeHeaderLayout
+
+    var animatableData: CGFloat {
+        get { p }
+        set { p = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.frame(height: OpenPose.header(p: p, layout: layout).height, alignment: .top)
     }
 }
 

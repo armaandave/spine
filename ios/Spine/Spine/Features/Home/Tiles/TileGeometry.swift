@@ -62,16 +62,14 @@ nonisolated enum TileGeometry {
         isOpen ? HomeDesign.Metric.tileOpenHeight : closedHeight
     }
 
-    /// How far the tile that is not open slides away from the seam as it fades out.
-    static let otherSlide: CGFloat = 130
-
     /// Which side of the seam tile `tile` (0 In progress, 1 Trending) sits on: -1 left, 1 right.
     static func side(tile: Int) -> CGFloat {
         tile == 0 ? -1 : 1
     }
 
     /// Tile `tile` (0 left, 1 right) while tile `open` is open (nil when none is). The open tile is 410 tall; the
-    /// other keeps its place, slides away from the seam and fades out.
+    /// other keeps its place and takes no touches: its posters are reeled into its wing prong by themselves
+    /// (`OpenPose.poster`) and its headings fade (`OpenPose.headingOpacity`).
     static func frame(tile: Int, open: Int?) -> TileFrame {
         guard let open else {
             return TileFrame(height: closedHeight, slide: 0, opacity: 1, z: 1, isOpen: false, hitTestable: true)
@@ -81,10 +79,7 @@ nonisolated enum TileGeometry {
                 height: HomeDesign.Metric.tileOpenHeight, slide: 0, opacity: 1, z: 3, isOpen: true, hitTestable: true
             )
         }
-        return TileFrame(
-            height: closedHeight, slide: side(tile: tile) * otherSlide, opacity: 0, z: 1, isOpen: false,
-            hitTestable: false
-        )
+        return TileFrame(height: closedHeight, slide: 0, opacity: 1, z: 1, isOpen: false, hitTestable: false)
     }
 
     // MARK: Carousel layout
@@ -295,13 +290,15 @@ nonisolated enum TileGeometry {
 
     // MARK: Label
 
-    /// The open label's left, and the width of the box each label is laid out in.
-    static let labelLeading: CGFloat = 16
+    /// The open label's left (the page's margin: the section starts there), and the width of the box each label is laid out
+    /// in.
+    static let labelLeading: CGFloat = 0
     static let labelWidth: CGFloat = 200
     /// The closed headings sit under their group of posters: 94 pt below the row's top, the small caps 2 pt under the
     /// heading's 30 pt line.
     static let titleClosedTop: CGFloat = 94
-    static let titleOpenTop: CGFloat = 18
+    /// Open, the title sits on the row of the profile picture and the Close button, above the section's own top.
+    static let titleOpenTop: CGFloat = OpenPose.chromeTopLocal
     /// The heading is drawn at its closed size (27 pt) and scaled to the open size (24 pt), anchored at its top-leading
     /// corner.
     static let titleOpenScale: CGFloat = 24.0 / HomePlastinate.Text.sectionSize
@@ -359,8 +356,7 @@ nonisolated enum TileGeometry {
     /// buttons stay put as you swipe between titles.
     static let panelMeterBlock: CGFloat = 34
     static let buttonHeight: CGFloat = 44
-    static let closeSize: CGFloat = 44
-    static let closeInset: CGFloat = 12
+    static let closeSize: CGFloat = 36
 
     /// A long series' window sits as on the tile panel (15 episodes behind the current one), not as on a feed card.
     static func panelMeter(_ model: ProgressMeterModel?) -> ProgressMeterModel? {

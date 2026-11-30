@@ -31,8 +31,6 @@ nonisolated struct HomeHeaderLayout: Equatable {
     static let wordGap: CGFloat = 1
     /// From the tail's tip (the lowest prong) to the closed row's top, where the lines land; the posters are 2 pt below.
     static let tailToRow: CGFloat = 72
-    /// The header's height while a tile is open: where the open tile has always started.
-    static let openHeight: CGFloat = 76.8
 
     /// The "H" and the "me" as the word sets them (80 pt Inter Tight Black, tracking -3): each one's box and where its
     /// ink starts and ends in it.
@@ -111,6 +109,9 @@ nonisolated struct HomeHeaderLayout: Equatable {
     var rowTop: CGFloat { tail.y + Self.tailToRow }
     /// The header's height while no tile is open: down to the row.
     var restHeight: CGFloat { rowTop }
+    /// The header's height while a tile is open: the open tile starts at the same place on screen on every phone
+    /// (`OpenPose.sectionTopScreen`), so its centered poster's foot is always 378 pt down.
+    var openHeight: CGFloat { OpenPose.sectionTopScreen - topInset }
 }
 
 /// Where Up next, Friends and the cord's bend sit under the closed row.

@@ -19,9 +19,14 @@ final class HomeHeaderTintModel {
 /// are reeled in (`TileGeometry.pullPose`, the same function the posters move by), and the strands straighten as they go
 /// taut.
 ///
+/// While a tile opens they stay attached (`OpenPose`): the header's prongs rise and shrink with the word, the open tile's
+/// posters (up to ten) each hang on a strand that leaves the mark along its prongs by how far the poster is from the
+/// center, the other tile's strands shorten into its wing, and the cord runs down to the centered poster's top. The
+/// carousel's position is read here, as it scrolls, so a swipe re-ties the strands with no snapping.
+///
 /// It is drawn into one `Canvas` that is only a background of the page top, so it never takes part in layout: it reads the
 /// posters' places from the same numbers the row lays them out with, and the page's width, so the lines land on the
-/// posters at every width. It fades out while a tile is open and back as it closes.
+/// posters at every width.
 struct HomeTopLines: View {
     let model: HomeTilesModel
     let state: HomeTilesState
@@ -32,38 +37,14 @@ struct HomeTopLines: View {
     @Environment(LaunchHandoff.self) private var launch: LaunchHandoff?
 
     var body: some View {
-        let width = glow.screenWidth
-        let layout = HomeHeaderLayout(width: width, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
-        let contentWidth = width - 2 * HomeDesign.Metric.pageMargin
         let open = state.open != nil
         // The strands come in after the launch logo has landed as the mark, not before it (they hang from it).
         let hidden = launch?.hidesHeaderLogo ?? false
-        let progress: CGFloat = open || reduceMotion ? 0 : ClosedRowPull.progress(scroll: glow.scrollOffset, layout: layout)
-        let wings = Self.wingStrands(layout: layout, model: model, contentWidth: contentWidth, progress: progress)
-        let bendStart = HomeSectionSpec.bendStart(rowTop: layout.rowTop)
-        let bendEnd = HomeSectionSpec.bendEnd(rowTop: layout.rowTop)
-        let markColor = tint.color
-        Canvas { context, size in
-            for strand in wings {
-                HomeStrand.stroke(
-                    strand.line, fadeTo: strand.fadeTo, tint: markColor, in: &context
-                )
-            }
-            for lane in HomeLineGeometry.lanes.indices {
-                let look = HomeLineStyle.look(lane)
-                let path = HomeLineGeometry.cordPath(
-                    lane: lane, tail: layout.tail, centerX: layout.centerX,
-                    bendStart: bendStart, bendEnd: bendEnd, endY: size.height
-                )
-                let start = CGPoint(x: layout.tail.x, y: layout.tail.y - HomeLineGeometry.insideMark)
-                HomeStrand.stroke(
-                    path, from: start, to: CGPoint(x: start.x, y: start.y + HomeStrand.cordFadeLength),
-                    tint: markColor, width: look.width, opacity: look.opacity, in: &context
-                )
-            }
-        }
-        .opacity(open || hidden ? 0 : 1)
-        .animation(HomeDesign.Motion.glowCrossfade(reduceMotion: reduceMotion), value: open)
+        OpenLines(
+            p: open ? 1 : 0, model: model, state: state, glow: glow, markColor: tint.color, reduceMotion: reduceMotion
+        )
+        .animation(TileMotion.openProgress(reduceMotion: reduceMotion), value: open)
+        .opacity(hidden ? 0 : 1)
         .animation(hidden ? nil : .easeOut(duration: 0.6), value: hidden)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -113,6 +94,158 @@ struct HomeTopLines: View {
     }
 }
 
+/// The strands and the cord at open progress `p`, drawn into one Canvas. `p` is its animated data, so the lines are
+/// worked out again on every frame of an open or a close, from the same numbers the header and the posters use.
+private struct OpenLines: View, Animatable {
+    var p: CGFloat
+    let model: HomeTilesModel
+    let state: HomeTilesState
+    let glow: HomeGlowModel
+    let markColor: Color
+    let reduceMotion: Bool
+
+    var animatableData: CGFloat {
+        get { p }
+        set { p = newValue }
+    }
+
+    /// A strand as the Canvas draws it: its cubic, the point where its color has gone to ivory (a share of the whole
+    /// strand, so the color stays put as a pulled strand shortens), and how much of the mark's color its far end keeps
+    /// (the centered poster's strand takes on half the color).
+    private struct Drawn {
+        var line: HomeLine
+        var fadeTo: CGPoint
+        var restTint: CGFloat = 0
+    }
+
+    private func fadePoint(from start: CGPoint, to end: CGPoint) -> CGPoint {
+        CGPoint(
+            x: start.x + (end.x - start.x) * HomeStrand.wingFadeShare,
+            y: start.y + (end.y - start.y) * HomeStrand.wingFadeShare
+        )
+    }
+
+    var body: some View {
+        let width = glow.screenWidth
+        let layout = HomeHeaderLayout(width: width, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
+        let contentWidth = width - 2 * HomeDesign.Metric.pageMargin
+        let header = OpenPose.header(p: p, layout: layout)
+        let tail = OpenPose.mapped(layout.tail, header: header, layout: layout)
+        let leftWing = OpenPose.mapped(layout.leftWing, header: header, layout: layout)
+        let rightWing = OpenPose.mapped(layout.rightWing, header: header, layout: layout)
+        let inside = HomeLineGeometry.insideMark * header.scale
+        // The closed row's scroll pull, let go of as the tile opens (the posters' own pull does the same, `PosterPull`).
+        let scrollProgress: CGFloat = reduceMotion ? 0 : ClosedRowPull.progress(scroll: glow.scrollOffset, layout: layout)
+        let pull = scrollProgress * (1 - p)
+        // The tile that is open, or that is still closing: its posters and the place of the carousel.
+        let active = state.open ?? state.mounted
+        let position = CGFloat(state.scrollPosition ?? Double(state.focusIndex ?? 0))
+        let drawn = strands(
+            layout: layout, contentWidth: contentWidth, pull: pull, tail: tail, wings: (leftWing, rightWing),
+            inside: inside, active: active, position: position
+        )
+        let bendStart = HomeSectionSpec.bendStart(rowTop: layout.rowTop)
+        let bendEnd = HomeSectionSpec.bendEnd(rowTop: layout.rowTop)
+        let shift = OpenPose.pageShift(p: p, layout: layout)
+        let upperEnd = OpenPose.cordEnd(p: p, bendStart: bendStart, layout: layout)
+        let boost = 1 + 0.3 * OpenPose.headerProgress(p)
+        let markColor = markColor
+        Canvas { context, size in
+            for strand in drawn {
+                HomeStrand.stroke(
+                    strand.line, fadeTo: strand.fadeTo, tint: markColor, restTint: strand.restTint, in: &context
+                )
+            }
+            for lane in HomeLineGeometry.lanes.indices {
+                let look = HomeLineStyle.look(lane)
+                let opacity = min(1, look.opacity * Double(boost))
+                let start = CGPoint(x: tail.x, y: tail.y - inside)
+                let end = CGPoint(x: start.x, y: start.y + HomeStrand.cordFadeLength)
+                if p == 0 {
+                    // At rest it is one path, as it always was.
+                    let path = HomeLineGeometry.cordPath(
+                        lane: lane, tail: layout.tail, centerX: layout.centerX,
+                        bendStart: bendStart, bendEnd: bendEnd, endY: size.height
+                    )
+                    HomeStrand.stroke(path, from: start, to: end, tint: markColor, width: look.width, opacity: opacity, in: &context)
+                    continue
+                }
+                // Opening: the upper stretch runs down to the centered poster's top, and the lower stretch goes down
+                // with the page, so the two part company as the page makes room for the tile.
+                let upper = HomeLineGeometry.cordUpperPath(
+                    lane: lane, tail: tail, centerX: layout.centerX, endY: upperEnd, inside: inside
+                )
+                HomeStrand.stroke(upper, from: start, to: end, tint: markColor, width: look.width, opacity: opacity, in: &context)
+                let lower = HomeLineGeometry.cordLowerPath(
+                    lane: lane, centerX: layout.centerX, bendStart: bendStart + shift, bendEnd: bendEnd + shift,
+                    endY: max(size.height, bendEnd + shift)
+                )
+                HomeStrand.stroke(lower, from: start, to: end, tint: markColor, width: look.width, opacity: opacity, in: &context)
+            }
+        }
+    }
+
+    // MARK: Strands
+
+    private func strands(
+        layout: HomeHeaderLayout, contentWidth: CGFloat, pull: CGFloat, tail: CGPoint,
+        wings: (left: CGPoint, right: CGPoint), inside: CGFloat, active: HomeTileID?, position: CGFloat
+    ) -> [Drawn] {
+        var out: [Drawn] = []
+        for tile in HomeTileID.allCases {
+            let posters = model.posters(for: tile)
+            let isActive = tile == active
+            let count: Int
+            let pulled: Bool
+            switch model.shownFace(for: tile) {
+            case .items:
+                count = isActive ? posters.count : min(posters.count, 3)
+                pulled = true
+            case .offer:
+                count = 1
+                pulled = false
+            case .loading, .message:
+                count = 0
+                pulled = false
+            }
+            let wing = tile == .inProgress ? wings.left : wings.right
+            // The farthest first, so the centered strand is drawn last, on top.
+            let order = Array(0 ..< count).sorted { abs(CGFloat($0) - position) > abs(CGFloat($1) - position) }
+            for slot in order {
+                let ride = ClosedRowPull.poster(
+                    tile: tile.index, slot: min(slot, 2), progress: pulled ? pull : 0, layout: layout,
+                    contentWidth: contentWidth, wings: wings, inside: inside
+                )
+                let closed = ride.strand
+                let closedOpacity = slot <= 2 ? closed.opacity : 0
+                if isActive, posters.indices.contains(slot) {
+                    let d = CGFloat(slot) - position
+                    let along = OpenPose.posterProgress(p, delay: OpenPose.delay(distance: d))
+                    // A square cover sits in the middle of its 120 x 180 frame: the strand ties to the cover's top.
+                    let artHeight = TilePosterArt.size(for: posters[slot].media).height
+                    let clamped = min(max(d, -OpenPose.reach), OpenPose.reach)
+                    var end = OpenPose.openTop(d: d, layout: layout)
+                    end.y += (OpenPose.posterFrame.height - artHeight) / 2 * OpenPose.scale(d: clamped)
+                    let line = OpenPose.carouselStrand(
+                        d: d, along: along, closed: closed, closedOpacity: closedOpacity, end: end,
+                        tail: tail, leftWing: wings.left, rightWing: wings.right, inside: inside
+                    )
+                    let fadeTo = OpenPose.mix(
+                        fadePoint(from: ride.full.start, to: ride.full.end), fadePoint(from: line.start, to: line.end), along
+                    )
+                    out.append(Drawn(line: line, fadeTo: fadeTo, restTint: 0.5 * max(0, 1 - abs(clamped)) * along))
+                } else if slot <= 2 {
+                    let along = OpenPose.posterProgress(p, delay: OpenPose.reelDelay)
+                    var line = closed
+                    if p > 0 { line = OpenPose.reeledStrand(along: along, closed: closed, wing: wing) }
+                    out.append(Drawn(line: line, fadeTo: fadePoint(from: ride.full.start, to: ride.full.end)))
+                }
+            }
+        }
+        return out
+    }
+}
+
 /// How a strand that leaves the mark is stroked: a gradient along its own direction that starts as the mark's color and
 /// eases to ivory, then ivory the rest of the way.
 enum HomeStrand {
@@ -121,11 +254,16 @@ enum HomeStrand {
     /// The cord has turned ivory this far (in points) below the tail.
     static let cordFadeLength: CGFloat = 70
 
-    /// The gradient's stops from `tint` (nearly opaque, as the mark is) to ivory at `opacity`, eased.
-    static func gradient(tint: Color, opacity: Double) -> Gradient {
+    /// The gradient's stops from `tint` (nearly opaque, as the mark is) to ivory at `opacity`, eased. `restTint` is how much
+    /// of the tint the far end keeps (0 to 1): the centered poster's strand ends halfway between ivory and the mark's color.
+    static func gradient(tint: Color, opacity: Double, restTint: CGFloat = 0) -> Gradient {
         let steps = 6
         let from = rgb(tint)
-        let to = rgb(HomePlastinate.Ink.ivory)
+        let ivory = rgb(HomePlastinate.Ink.ivory)
+        let keep = Double(restTint)
+        let to = (
+            ivory.0 + (from.0 - ivory.0) * keep, ivory.1 + (from.1 - ivory.1) * keep, ivory.2 + (from.2 - ivory.2) * keep
+        )
         let startOpacity = max(opacity, 0.9)
         let stops = (0 ... steps).map { step -> Gradient.Stop in
             let t = Double(step) / Double(steps)
@@ -147,17 +285,25 @@ enum HomeStrand {
         return (Double(r), Double(g), Double(b))
     }
 
-    static func stroke(_ line: HomeLine, fadeTo: CGPoint, tint: Color, in context: inout GraphicsContext) {
-        stroke(line.path, from: line.start, to: fadeTo, tint: tint, width: line.width, opacity: line.opacity, in: &context)
+    static func stroke(
+        _ line: HomeLine, fadeTo: CGPoint, tint: Color, restTint: CGFloat = 0, in context: inout GraphicsContext
+    ) {
+        guard line.opacity > 0.002 else { return }
+        stroke(
+            line.path, from: line.start, to: fadeTo, tint: tint, width: line.width, opacity: line.opacity,
+            restTint: restTint, in: &context
+        )
     }
 
     static func stroke(
-        _ path: Path, from: CGPoint, to: CGPoint, tint: Color, width: CGFloat, opacity: Double,
+        _ path: Path, from: CGPoint, to: CGPoint, tint: Color, width: CGFloat, opacity: Double, restTint: CGFloat = 0,
         in context: inout GraphicsContext
     ) {
         context.stroke(
             path,
-            with: .linearGradient(gradient(tint: tint, opacity: opacity), startPoint: from, endPoint: to),
+            with: .linearGradient(
+                gradient(tint: tint, opacity: opacity, restTint: restTint), startPoint: from, endPoint: to
+            ),
             lineWidth: width
         )
     }
