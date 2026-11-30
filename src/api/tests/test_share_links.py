@@ -147,6 +147,9 @@ class ShareLinkTests(TestCase):
         url = self.share(entry).data["url"]
         self.client.force_authenticate(self.owner)
         self.assertEqual(self.client.get(f"/api/v1/diary/{entry.id}/").data["share_url"], url)
+        # An edit's answer says it too, so the app sends a new card.
+        edited = self.client.patch(f"/api/v1/diary/{entry.id}/", {"review": "Better on a rewatch."}, format="json")
+        self.assertEqual(edited.data["share_url"], url)
 
     def test_iphones_learn_spine_opens_share_links(self):
         self.client.force_authenticate(None)
