@@ -43,8 +43,7 @@ final class HomeFriendsModel {
     }
 }
 
-/// The faces beside the Friends heading: 22 pt circles 5 pt apart with a 1 pt ring, right-aligned to the page's right
-/// edge less 20 pt.
+/// The faces beside the Friends heading: 22 pt circles 5 pt apart with a 1 pt ring, starting just after the heading.
 enum HomeFriendsSpec {
     static let faceSide: CGFloat = 22
     /// Between faces.
@@ -68,7 +67,7 @@ struct HomeFriendsStrip: View {
     }
 
     @State private var overflow = Overflow()
-    /// The strip's own width, so the faces sit against its right edge until they fill it.
+    /// The strip's own width, so the faces sit against its left edge (by the heading) until they fill it.
     @State private var stripWidth: CGFloat = 0
 
     var body: some View {
@@ -95,7 +94,7 @@ struct HomeFriendsStrip: View {
                     .accessibilityHint("Opens profile")
                 }
             }
-            .frame(minWidth: stripWidth, alignment: .trailing)
+            .frame(minWidth: stripWidth, alignment: .leading)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stripWidth = $0 }
         // Scrolls only when the faces run past the strip's edge; when they all fit it stays still.

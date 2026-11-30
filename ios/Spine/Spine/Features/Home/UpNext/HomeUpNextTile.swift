@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Home's Up next, under the closed row: the heading "Up next ›", set like "Friends", and under it one slim glass plate
+/// Home's Up next, under the closed row: the heading "Up next", set like "Friends", and under it one slim glass plate
 /// (the app's glass, radius 20) holding only the next posters, soonest first. The plate hangs off the cord like a post's
 /// rail: its left edge where the rails' is, with a branch of two or three hairlines from the cord to its middle. The
 /// heading and the posters start where Friends' words do. The heading and the plate are one button that opens the Up
@@ -52,7 +52,7 @@ struct HomeUpNextBlock: View {
     }
 }
 
-/// The numbers of the block, from the round 6 board's "Heading": "Up next ›" set like "Friends" above a slim glass plate
+/// The numbers of the block, from the round 6 board's "Heading": "Up next" set like "Friends" above a slim glass plate
 /// that holds only the posters.
 private enum UpNextPlateSpec {
     static let plateHeight = HomeSectionSpec.upNextHeight
@@ -61,7 +61,6 @@ private enum UpNextPlateSpec {
     static let left = HomeFeedSpec.railLeft
     /// The heading and the posters start where Friends' words do.
     static let textInset = HomeSectionSpec.contentLeft - left
-    static let chevronSize: CGFloat = 13
     static let headingToPlate: CGFloat = 10
     static let maxPosters = 5
     /// As tall as the posters and the dates under them were.
@@ -92,7 +91,7 @@ private struct UpNextBranch: View {
     }
 }
 
-/// "Up next ›" in Friends' type, and under it the glass plate with the posters. `interactive` lights the glass where
+/// "Up next" in Friends' type, and under it the glass plate with the posters. `interactive` lights the glass where
 /// it is pressed (the loaded block, which is a button); the placeholder's stays still.
 private struct UpNextPlateFace: View {
     let items: [UpNextItem]
@@ -100,14 +99,10 @@ private struct UpNextPlateFace: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: UpNextPlateSpec.headingToPlate) {
-            HStack(spacing: 4) {
-                Text("Up next")
-                    .font(HomePlastinate.Display.font(size: HomePlastinate.Text.friendsSize, weight: HomePlastinate.Text.friendsWeight))
-                    .tracking(HomePlastinate.Text.friendsTracking)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: UpNextPlateSpec.chevronSize, weight: .heavy))
-            }
-            .foregroundStyle(HomePlastinate.Ink.bone)
+            Text("Up next")
+                .font(HomePlastinate.Display.font(size: HomePlastinate.Text.friendsSize, weight: HomePlastinate.Text.friendsWeight))
+                .tracking(HomePlastinate.Text.friendsTracking)
+                .foregroundStyle(HomePlastinate.Ink.bone)
             .lineLimit(1)
             .frame(height: HomePlastinate.Text.friendsLine)
             .padding(.leading, UpNextPlateSpec.textInset)
