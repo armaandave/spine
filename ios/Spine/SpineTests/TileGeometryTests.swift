@@ -229,20 +229,47 @@ final class TileGeometryTests: XCTestCase {
 
     // MARK: Rest
 
-    func testTheFanIsBuiltAroundTheTitleTheTileRestsOn() {
-        // In the middle: the title beside the seam, the one before it next, then the one after it.
+    func testTheRestTitleIsInTheMiddleSlotWithItsNeighborsBesideIt() {
+        // In the middle of the list: the title before it on the left, the one after it on the right.
         var slots = TileGeometry.fanSlots(rest: 4, count: 10)
-        XCTAssertEqual([slots.front, slots.second, slots.third], [4, 3, 5])
+        XCTAssertEqual([slots.front, slots.second, slots.third], [3, 4, 5])
         slots = TileGeometry.fanSlots(rest: 1, count: 3)
-        XCTAssertEqual([slots.front, slots.second, slots.third], [1, 0, 2])
-        // At the first title: today's fan, 1, 2 and 3 (indexes 0, 1, 2).
+        XCTAssertEqual([slots.front, slots.second, slots.third], [0, 1, 2])
+        // At the start: titles 0, 1 and 2, the rest title in the first or the middle slot.
         slots = TileGeometry.fanSlots(rest: 0, count: 10)
         XCTAssertEqual([slots.front, slots.second, slots.third], [0, 1, 2])
-        // At the last: the last in front and the two before it behind.
+        slots = TileGeometry.fanSlots(rest: 1, count: 10)
+        XCTAssertEqual([slots.front, slots.second, slots.third], [0, 1, 2])
+        // At the end: the last three, the rest title in the middle or the last slot.
+        slots = TileGeometry.fanSlots(rest: 8, count: 10)
+        XCTAssertEqual([slots.front, slots.second, slots.third], [7, 8, 9])
         slots = TileGeometry.fanSlots(rest: 9, count: 10)
-        XCTAssertEqual([slots.front, slots.second, slots.third], [9, 7, 8])
+        XCTAssertEqual([slots.front, slots.second, slots.third], [7, 8, 9])
         slots = TileGeometry.fanSlots(rest: 2, count: 3)
-        XCTAssertEqual([slots.front, slots.second, slots.third], [2, 0, 1])
+        XCTAssertEqual([slots.front, slots.second, slots.third], [0, 1, 2])
+    }
+
+    func testTheClosedSlotsMapToTitlesBothWays() {
+        for count in [1, 2, 3, 4, 10] {
+            for rest in 0 ..< count {
+                var seen: [Int] = []
+                for slot in 0 ..< min(count, 3) {
+                    let title = TileGeometry.closedIndex(slot: slot, rest: rest, count: count)
+                    XCTAssertEqual(TileGeometry.closedSlot(index: title, rest: rest, count: count), slot)
+                    seen.append(title)
+                }
+                XCTAssertEqual(seen.count, min(count, 3))
+                XCTAssertEqual(Set(seen).count, seen.count)
+                // The rest title is in the row, and in the middle slot whenever the list has a title on each side of it.
+                XCTAssertNotNil(TileGeometry.closedSlot(index: rest, rest: rest, count: count))
+                if rest > 0, rest < count - 1 {
+                    XCTAssertEqual(TileGeometry.closedSlot(index: rest, rest: rest, count: count), 1)
+                }
+                for index in 0 ..< count where !seen.contains(index) {
+                    XCTAssertNil(TileGeometry.closedSlot(index: index, rest: rest, count: count))
+                }
+            }
+        }
     }
 
     func testShortListsFillOnlyTheSlotsTheyHave() {
@@ -254,7 +281,7 @@ final class TileGeometryTests: XCTestCase {
         XCTAssertEqual([slots.front, slots.second], [0, 1])
         XCTAssertNil(slots.third)
         slots = TileGeometry.fanSlots(rest: 1, count: 2)
-        XCTAssertEqual([slots.front, slots.second], [1, 0])
+        XCTAssertEqual([slots.front, slots.second], [0, 1], "two titles fill the first two slots whichever is the rest")
         XCTAssertNil(slots.third)
         slots = TileGeometry.fanSlots(rest: 0, count: 0)
         XCTAssertEqual(slots.front, 0)
@@ -262,14 +289,14 @@ final class TileGeometryTests: XCTestCase {
     }
 
     func testARestPastTheEndsIsKeptInsideTheList() {
-        XCTAssertEqual(TileGeometry.fanSlots(rest: 99, count: 5).front, 4)
+        XCTAssertEqual(TileGeometry.fanSlots(rest: 99, count: 5).front, 2)
         XCTAssertEqual(TileGeometry.fanSlots(rest: -3, count: 5).front, 0)
     }
 
     func testEachPosterHasOneRoleAndTheRestAreHidden() {
         let roles = (0 ..< 10).map { TileGeometry.fanRole(index: $0, rest: 5, count: 10) }
-        XCTAssertEqual(roles[5], .front)
-        XCTAssertEqual(roles[4], .second)
+        XCTAssertEqual(roles[4], .front)
+        XCTAssertEqual(roles[5], .second, "the rest title is in the middle slot")
         XCTAssertEqual(roles[6], .third)
         XCTAssertEqual(roles.filter { $0 == .hidden }.count, 7)
         // The first title's fan is the original one.
@@ -499,7 +526,7 @@ final class TileGeometryTests: XCTestCase {
         XCTAssertEqual(TileGeometry.titleClosedTop, 94)
         XCTAssertEqual(TileGeometry.subtitleClosedTop, 126, accuracy: 0.0001)
         // The open tile has no title of its own: Close sits level with the compact word, above the section.
-        XCTAssertEqual(OpenPose.chromeTopLocal, -32)
+        XCTAssertEqual(OpenPose.chromeTopLocal, -48)
     }
 
     // MARK: Panel

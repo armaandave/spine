@@ -274,11 +274,13 @@ private struct HomeTile: View {
     private func tapTarget(face: TileFace) -> some View {
         switch face {
         case .items:
-            // Each of the three posters of the closed row is its own button: it opens the tile on that title.
+            // Each of the three posters of the closed row is its own button: it opens the tile on the title in that slot.
             let posters = model.posters(for: tile)
             let slots = min(posters.count, TileGeometry.fanMountedCount)
+            let rest = state.restIndex(tile)
             ForEach(0 ..< slots, id: \.self) { slot in
-                Button(action: { onOpen(slot) }) {
+                let title = TileGeometry.closedIndex(slot: slot, rest: rest, count: posters.count)
+                Button(action: { onOpen(title) }) {
                     TileTapArea()
                 }
                 .buttonStyle(TileTapStyle())
@@ -288,7 +290,7 @@ private struct HomeTile: View {
                 .accessibilityLabel(
                     slot == 0
                         ? model.openLabel(for: tile)
-                        : "Open \(tile.title) at \(posters[slot].media.displayTitle)"
+                        : "Open \(tile.title) at \(posters[title].media.displayTitle)"
                 )
                 // The first keeps the tile's own identifier, which the perf harness taps.
                 .accessibilityIdentifier(slot == 0 ? tile.identifier : "\(tile.identifier).\(slot + 1)")

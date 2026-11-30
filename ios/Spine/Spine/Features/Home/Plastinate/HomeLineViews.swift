@@ -217,13 +217,18 @@ private struct OpenLines: View, Animatable {
             let wing = tile == .inProgress ? wings.left : wings.right
             // The farthest first, so the centered strand is drawn last, on top.
             let order = Array(0 ..< count).sorted { abs(CGFloat($0) - position) > abs(CGFloat($1) - position) }
+            let rest = state.restIndex(tile)
             for slot in order {
+                // The slot of the closed row this title is in (the open tile's titles beyond the row share the nearest).
+                let closedSlot = isActive
+                    ? min(max(slot - TileGeometry.closedStart(rest: rest, count: posters.count), 0), 2) : min(slot, 2)
+                let inRow = !isActive || TileGeometry.closedSlot(index: slot, rest: rest, count: posters.count) != nil
                 let ride = ClosedRowPull.poster(
-                    tile: tile.index, slot: min(slot, 2), progress: pulled ? pull : 0, layout: layout,
+                    tile: tile.index, slot: closedSlot, progress: pulled ? pull : 0, layout: layout,
                     contentWidth: contentWidth, wings: wings, inside: inside
                 )
                 let closed = ride.strand
-                let closedOpacity = slot <= 2 ? closed.opacity : 0
+                let closedOpacity = inRow ? closed.opacity : 0
                 if isActive, posters.indices.contains(slot) {
                     let d = CGFloat(slot) - position
                     let along = OpenPose.posterProgress(p, delay: OpenPose.delay(distance: d))

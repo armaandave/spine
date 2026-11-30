@@ -124,9 +124,9 @@ private enum HomeTopSpec {
 // MARK: - Header
 
 /// Your picture and the day's date over the word "Home" with the Spine mark in it, all in the picture's colors. The
-/// profile picture is 10 pt above the date and opens your profile. While a tile is open the word rises and shrinks to the
-/// page's top left with the date left-aligned above it, and the picture fades out, leaving the tile's Close button alone
-/// at the right (`OpenPose`); they all come back as the tile closes. It reads the profile, the picture and whether a tile is open, and
+/// profile picture is 10 pt above the date and opens your profile. While a tile is open the word rises and shrinks about the
+/// page's middle with the date centered above it, and the picture fades out, leaving the tile's Close button alone at the
+/// right (`OpenPose`); they all come back as the tile closes. It reads the profile, the picture and whether a tile is open, and
 /// nothing else.
 private struct HomeTopHeader: View {
     let viewModel: HomeViewModel
@@ -136,8 +136,6 @@ private struct HomeTopHeader: View {
     @State private var today = Date()
     /// The title's and the date's colors from the picture; nil (as before, no glow) until the picture's colors are known.
     @State private var tints = HeaderTints(launch: LaunchPalette.saved())
-    /// The date's width, for moving it from the middle to the page's margin.
-    @State private var dateWidth: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(LaunchHandoff.self) private var launch: LaunchHandoff?
 
@@ -158,7 +156,7 @@ private struct HomeTopHeader: View {
             .accessibilityLabel("Profile")
             .allowsHitTesting(!open)
             .accessibilityHidden(open)
-            .modifier(HeaderPose(p: p, layout: layout, piece: .avatar, dateWidth: dateWidth))
+            .modifier(HeaderPose(p: p, layout: layout, piece: .avatar))
 
             Text(today.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
                 .font(HomeTopSpec.dateFont)
@@ -174,10 +172,9 @@ private struct HomeTopHeader: View {
                 )
                 .lineLimit(1)
                 .fixedSize()
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { dateWidth = $0 }
                 .frame(width: layout.width, height: HomeHeaderLayout.dateLine, alignment: .center)
                 .animation(SpineMotion.animation(reduceMotion: reduceMotion), value: tints)
-                .modifier(HeaderPose(p: p, layout: layout, piece: .date, dateWidth: dateWidth))
+                .modifier(HeaderPose(p: p, layout: layout, piece: .date))
                 .dynamicTypeSize(...HomeDesign.Text.maxCategory)
                 .accessibilityHidden(true)
 
@@ -192,7 +189,7 @@ private struct HomeTopHeader: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                     launch?.headerMoved(word: frame)
                 }
-                .modifier(HeaderPose(p: p, layout: layout, piece: .word, dateWidth: dateWidth))
+                .modifier(HeaderPose(p: p, layout: layout, piece: .word))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Home")
                 .accessibilityAddTraits(.isHeader)
@@ -204,7 +201,7 @@ private struct HomeTopHeader: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                     launch?.headerMoved(logo: frame)
                 }
-                .modifier(HeaderPose(p: p, layout: layout, piece: .mark, dateWidth: dateWidth))
+                .modifier(HeaderPose(p: p, layout: layout, piece: .mark))
                 .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -272,9 +269,8 @@ private struct HomeTopHeader: View {
     }
 }
 
-/// Where a piece of the header is at open progress `p` (`OpenPose.header`): the word and the mark scale about the word's top
-/// left and travel with it to the page's top left, the date travels there too (from the middle to the margin), and the
-/// picture only fades out, in place. Its animated data is `p`, so the pieces move together on the one animation of an
+/// Where a piece of the header is at open progress `p` (`OpenPose.header`): the word and the mark scale about the page's
+/// middle and rise with the word's top, the date rises with them, and the picture only fades out, in place. Its animated data is `p`, so the pieces move together on the one animation of an
 /// open or a close.
 private struct HeaderPose: ViewModifier, Animatable {
     enum Piece { case avatar, date, word, mark }
@@ -282,7 +278,6 @@ private struct HeaderPose: ViewModifier, Animatable {
     var p: CGFloat
     let layout: HomeHeaderLayout
     let piece: Piece
-    let dateWidth: CGFloat
 
     var animatableData: CGFloat {
         get { p }
@@ -301,11 +296,7 @@ private struct HeaderPose: ViewModifier, Animatable {
             opacity = OpenPose.headingOpacity(p)
         case .date:
             scale = 1
-            // Centered in the page's width at rest, and left at the margin once open.
-            let restLeft = (layout.width - dateWidth) / 2
-            origin = CGPoint(
-                x: dateWidth > 0 ? OpenPose.lerp(0, OpenPose.wordLeft - restLeft, header.along) : 0, y: header.dateTop
-            )
+            origin = CGPoint(x: 0, y: header.dateTop)
         case .word:
             scale = header.scale
             origin = OpenPose.mapped(CGPoint(x: layout.hLeft, y: layout.wordTop), header: header, layout: layout)

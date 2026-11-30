@@ -101,7 +101,7 @@ nonisolated enum TileGeometry {
 
     /// Which place of the closed row a poster has, counted from the group's left.
     nonisolated enum FanRole: Equatable {
-        /// The group's first poster.
+        /// The group's first (left) slot.
         case front
         case second
         case third
@@ -119,29 +119,41 @@ nonisolated enum TileGeometry {
         }
     }
 
-    /// The posters a closed tile shows when it rests on `rest`: that title beside the seam, then the one before it,
-    /// then the one after it. At the first title the other two are the second and third; at the last, the two before
-    /// it (the mirror image).
+    /// The title in the closed group's first slot when the tile rests on `rest`: the rest title is in the MIDDLE slot, the
+    /// one before it on its left and the one after it on its right. At the list's start the slots hold titles 0, 1 and 2,
+    /// and at its end the last three.
+    static func closedStart(rest: Int, count: Int) -> Int {
+        guard count > 0 else { return 0 }
+        let rest = min(max(rest, 0), count - 1)
+        return max(0, min(rest - 1, count - 3))
+    }
+
+    /// The titles in the closed group's slots 0, 1 and 2, left to right (nil for a slot with no title: a list of fewer
+    /// than three).
     static func fanSlots(rest: Int, count: Int) -> (front: Int, second: Int?, third: Int?) {
         guard count > 0 else { return (0, nil, nil) }
-        let front = min(max(rest, 0), count - 1)
-        let back: [Int]
-        if front == 0 {
-            back = [1, 2].filter { $0 < count }
-        } else if front == count - 1 {
-            back = [count - 3, count - 2].filter { $0 >= 0 }
-        } else {
-            back = [front - 1, front + 1]
-        }
-        return (front, back.first, back.count > 1 ? back[1] : nil)
+        let start = closedStart(rest: rest, count: count)
+        return (start, start + 1 < count ? start + 1 : nil, start + 2 < count ? start + 2 : nil)
+    }
+
+    /// The closed slot (0 to 2) that title `index` is in, nil when it is not in the closed row.
+    static func closedSlot(index: Int, rest: Int, count: Int) -> Int? {
+        let slot = index - closedStart(rest: rest, count: count)
+        return (0 ... 2).contains(slot) && index < count ? slot : nil
+    }
+
+    /// The title that closed slot `slot` holds.
+    static func closedIndex(slot: Int, rest: Int, count: Int) -> Int {
+        closedStart(rest: rest, count: count) + slot
     }
 
     static func fanRole(index: Int, rest: Int, count: Int) -> FanRole {
-        let slots = fanSlots(rest: rest, count: count)
-        if index == slots.front { return .front }
-        if index == slots.second { return .second }
-        if index == slots.third { return .third }
-        return .hidden
+        switch closedSlot(index: index, rest: rest, count: count) {
+        case 0: .front
+        case 1: .second
+        case 2: .third
+        default: .hidden
+        }
     }
 
     /// Poster `index` in the strip of tile `tile` resting on `rest`: the `HomeDesign.Metric.fan` frame as a scale, a

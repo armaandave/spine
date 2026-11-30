@@ -36,9 +36,9 @@ enum HomeTileID: String, CaseIterable, Hashable {
 /// Focus is an item id, not a position, so it survives the rail reloading under an open tile: the tile follows the
 /// title, and when the title is gone the focus moves to its nearest surviving neighbor.
 ///
-/// A tile can keep a rest place: the title the closed row builds around and the tile opens on. It too is an id, so a
-/// reload keeps it on the same title. Plastinate's closed row always shows a list's first three titles, so a closing tile
-/// clears it and every tile rests on its first.
+/// A tile can keep a rest place: the title the closed row builds around (it is in the middle slot) and that a tap on the
+/// middle poster opens on. It too is an id, so a reload keeps it on the same title. Closing a tile rests it on the title that
+/// was centered, so it stays there after the tile closes.
 @MainActor
 @Observable
 final class HomeTilesState {
@@ -211,10 +211,11 @@ final class HomeTilesState {
         withAnimation(animation) { close() }
     }
 
-    /// Starts closing. The closed row always shows a list's first three titles, so the tile rests on its first again
-    /// (and opens there). The focus and the mounted posters stay until `finishClosing()`, so the posters can fly home.
+    /// Starts closing. The tile rests on the title that was in the middle of its carousel, as it was left: its closed group
+    /// shows that title in the middle slot (`TileGeometry.closedStart`) and the posters fly home to those slots. The focus
+    /// and the mounted posters stay until `finishClosing()`, so the posters can fly home.
     func close() {
-        if let open { rests[open] = nil }
+        if let open, let focusID, let index = focusIndex { rests[open] = Rest(id: focusID, index: index) }
         open = nil
     }
 

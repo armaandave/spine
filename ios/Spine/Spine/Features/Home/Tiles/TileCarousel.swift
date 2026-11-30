@@ -302,10 +302,8 @@ private struct TilePosterCell: View {
         )
         let art = TilePosterArt.size(for: media)
         // The poster's top center in its frame: the pull shrinks the poster toward it, where its strand is tied.
-        let fanRest = TileGeometry.fanPose(tile: tile.index, index: index, rest: 0, count: count, contentWidth: contentWidth)
-        let fanHeight = HomeDesign.Metric.fan(
-            index: index, side: TileGeometry.side(tile: tile.index), contentWidth: contentWidth
-        ).height
+        let fanRest = TileGeometry.fanPose(tile: tile.index, index: index, rest: rest, count: count, contentWidth: contentWidth)
+        let fanHeight = fan.height
         let pullAnchor = UnitPoint(
             x: 0.5 + fanRest.offsetX / TileGeometry.posterSize.width,
             y: 0.5 + (fanRest.offsetY - fanHeight / 2) / TileGeometry.posterSize.height
@@ -339,7 +337,7 @@ private struct TilePosterCell: View {
             artSize: art
         ))
         .modifier(PosterPull(
-            gain: anyOpen || reduceMotion || index > 2 ? 0 : 1, glow: glow, tile: tile.index, slot: index,
+            gain: anyOpen || reduceMotion || role == .hidden ? 0 : 1, glow: glow, tile: tile.index, slot: role.slot,
             contentWidth: contentWidth, anchor: pullAnchor
         ))
         .modifier(PosterOpenFold(gain: isOpen ? 1 : 0, glow: glow))

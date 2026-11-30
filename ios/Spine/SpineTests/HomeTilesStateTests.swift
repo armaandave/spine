@@ -105,22 +105,29 @@ final class HomeTilesStateTests: XCTestCase {
         XCTAssertEqual(state.focusID, id("a"))
     }
 
-    func testReopeningStartsOnTheFirstTitleBecauseTheClosedRowAlwaysShowsTheFirstThree() {
+    func testClosingRestsTheTileOnTheTitleThatWasCenteredAndReopeningStartsThere() {
         let state = state(["a", "b", "c"])
         state.openTile(.inProgress)
         state.focus(id("b"))
         state.close()
         state.finishClosing()
-        XCTAssertEqual(state.restIndex(.inProgress), 0)
-        XCTAssertEqual(state.restID(.inProgress), id("a"))
+        XCTAssertEqual(state.restIndex(.inProgress), 1)
+        XCTAssertEqual(state.restID(.inProgress), id("b"))
         state.openTile(.inProgress)
-        XCTAssertEqual(state.focusID, id("a"))
-        XCTAssertEqual(state.focusIndex, 0)
+        XCTAssertEqual(state.focusID, id("b"))
+        XCTAssertEqual(state.focusIndex, 1)
+    }
+
+    func testAnOpenOnATappedTitleStartsThereWhateverTheRest() {
+        let state = state(["a", "b", "c", "d"])
+        state.openTile(.inProgress, focusing: 2)
+        XCTAssertEqual(state.focusID, id("c"))
+        XCTAssertEqual(state.restIndex(.inProgress), 0, "the rest only moves when the tile closes")
     }
 
     // MARK: Rest
 
-    func testATileRestsOnItsFirstTitleBeforeAndAfterBeingOpened() {
+    func testATileRestsOnItsFirstTitleUntilItIsClosedOnAnother() {
         let state = state(["a", "b", "c"])
         XCTAssertEqual(state.restIndex(.inProgress), 0)
         XCTAssertEqual(state.restID(.inProgress), id("a"))
@@ -130,17 +137,17 @@ final class HomeTilesStateTests: XCTestCase {
         state.focus(id("c"))
         XCTAssertEqual(state.restIndex(.inProgress), 0, "swiping does not move the rest place")
         state.close()
-        XCTAssertEqual(state.restIndex(.inProgress), 0, "neither does closing")
+        XCTAssertEqual(state.restIndex(.inProgress), 2, "closing rests it on the centered title")
     }
 
-    func testAReloadKeepsTheTileRestingOnItsFirstTitle() {
+    func testAReloadKeepsTheTileRestingOnItsTitle() {
         let state = state(["a", "b", "c"])
         state.openTile(.inProgress)
         state.focus(id("c"))
         state.close()
         state.sync([id("c"), id("a"), id("b")], for: .inProgress)
         XCTAssertEqual(state.restIndex(.inProgress), 0)
-        XCTAssertEqual(state.restID(.inProgress), id("c"), "the first of the new list")
+        XCTAssertEqual(state.restID(.inProgress), id("c"), "the title it rested on, now first")
     }
 
     func testTheGlowAtRestFollowsTheInProgressTilesFrontPoster() {
@@ -158,18 +165,22 @@ final class HomeTilesStateTests: XCTestCase {
 
         state.openTile(.inProgress)
         state.focus(id("c"))
+        state.syncGlow(glow, model: model)
         state.close()
         state.syncGlow(glow, model: model)
-        XCTAssertEqual(glow.restLeft, media("a"), "the glow rests on In progress's first poster")
-        XCTAssertEqual(glow.active, media("a"))
-        XCTAssertNil(glow.focused)
+        XCTAssertEqual(glow.restLeft, media("c"), "the glow rests on the title In progress was left on")
+        XCTAssertEqual(glow.active, media("c"))
+        XCTAssertEqual(glow.focused, media("c"), "held while the posters fly home")
 
         state.finishClosing()
+        state.syncGlow(glow, model: model)
+        XCTAssertNil(glow.focused)
         state.openTile(.trending)
         state.focus(model.trending[1].id)
         state.close()
+        state.finishClosing()
         state.syncGlow(glow, model: model)
-        XCTAssertEqual(glow.restLeft, media("a"), "Trending's front poster does not move the glow at rest")
+        XCTAssertEqual(glow.restLeft, media("c"), "Trending's rest title does not move the glow at rest")
         XCTAssertNil(glow.focused)
     }
 
@@ -622,9 +633,9 @@ final class HomeTilesStateTests: XCTestCase {
 
     func testARevealWaitsForTheStripsPosters() throws {
         let posters = ["a", "b", "c", "d", "e"].map { TilePoster(id: id($0), media: media($0)) }
-        // Resting on the third: it is beside the seam, the second and fourth after it.
+        // Resting on the third: it is in the middle slot, the second and the fourth beside it.
         let requests = TileReveal.requests(for: posters, rest: 2)
-        let strip = [posters[2], posters[1], posters[3]].map { TilePosterArt.request(for: $0.media)?.url }
+        let strip = [posters[1], posters[2], posters[3]].map { TilePosterArt.request(for: $0.media)?.url }
         XCTAssertEqual(requests.map(\.url), strip)
         XCTAssertTrue(TileReveal.requests(for: [], rest: 0).isEmpty)
     }

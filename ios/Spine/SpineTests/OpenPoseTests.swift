@@ -8,34 +8,29 @@ final class OpenPoseTests: XCTestCase {
 
     // MARK: Header
 
-    func testTheHeaderIsAtRestAtZeroAndGoesToTheTopLeftAtOne() {
+    func testTheHeaderIsAtRestAtZeroAndRisesCenteredAtOne() {
         let rest = OpenPose.header(p: 0, layout: layout)
         XCTAssertEqual(rest.scale, 1)
-        XCTAssertEqual(rest.wordLeft, layout.hLeft, accuracy: accuracy)
         XCTAssertEqual(rest.wordTop, layout.wordTop, accuracy: accuracy)
         XCTAssertEqual(rest.dateTop, layout.dateTop, accuracy: accuracy)
         XCTAssertEqual(rest.height, layout.restHeight, accuracy: accuracy)
 
         let open = OpenPose.header(p: 1, layout: layout)
         XCTAssertEqual(open.scale, 0.42, accuracy: accuracy)
-        // The word's ink starts at the page's margin.
-        XCTAssertEqual(open.wordLeft + HomeHeaderLayout.hInk.minX * 0.42, 16, accuracy: accuracy)
-        // The design's screen places, turned into the page's by the status bar's height: the date well under the island.
-        XCTAssertEqual(open.dateTop + 62, 76, accuracy: accuracy)
-        XCTAssertEqual(open.wordTop + 62, 96, accuracy: accuracy)
-        XCTAssertGreaterThan(open.dateTop + 62, 62 + 8, "clear of the status bar and the Dynamic Island")
-        XCTAssertEqual(open.height + 62, 128, accuracy: accuracy, "the open tile starts 128 pt down the screen")
+        // The design's screen places, turned into the page's by the status bar's height: the date well under the island,
+        // lower than the first Word-rises version's 56, and the word right under it.
+        XCTAssertEqual(open.dateTop + 62, 84, accuracy: accuracy)
+        XCTAssertEqual(open.wordTop + 62, 84 + 16, accuracy: accuracy)
+        XCTAssertEqual(open.height + 62, 148, accuracy: accuracy, "the open tile starts 148 pt down the screen")
     }
 
-    func testAPointOfTheWordTravelsWithItAndTheMarkStaysInsideTheWord() {
-        let tip = layout.tail
-        XCTAssertEqual(OpenPose.mapped(tip, header: OpenPose.header(p: 0, layout: layout), layout: layout).x, tip.x, accuracy: accuracy)
-        let open = OpenPose.header(p: 1, layout: layout)
-        let mapped = OpenPose.mapped(tip, header: open, layout: layout)
-        // The tail is still under the mark, in the top-left word, clear of the date above.
-        XCTAssertGreaterThan(mapped.y, open.wordTop)
-        XCTAssertLessThan(mapped.x, 16 + HomeHeaderLayout.inkSpan * 0.42 + 1)
-        XCTAssertGreaterThan(mapped.y, open.dateTop + HomeHeaderLayout.dateLine)
+    func testTheWordStaysCenteredUnderTheDateWhileItRises() {
+        // The word's ink and the date are both centered on the page, and scaling about the page's middle keeps them so.
+        let ink = CGPoint(x: layout.centerX, y: layout.wordTop + 40)
+        for p in stride(from: CGFloat(0), through: 1, by: 0.1) {
+            let header = OpenPose.header(p: p, layout: layout)
+            XCTAssertEqual(OpenPose.mapped(ink, header: header, layout: layout).x, layout.centerX, accuracy: accuracy)
+        }
     }
 
     func testTheHeaderOnlyEverMovesOneWay() {
@@ -44,7 +39,6 @@ final class OpenPoseTests: XCTestCase {
             let now = OpenPose.header(p: p, layout: layout)
             XCTAssertLessThanOrEqual(now.scale, last.scale)
             XCTAssertLessThanOrEqual(now.wordTop, last.wordTop)
-            XCTAssertLessThanOrEqual(now.wordLeft, last.wordLeft)
             XCTAssertLessThanOrEqual(now.height, last.height)
             last = now
         }
@@ -80,11 +74,11 @@ final class OpenPoseTests: XCTestCase {
         XCTAssertEqual(OpenPose.opacity(d: 3.4), 0, accuracy: 0.0001)
     }
 
-    func testTheCenteredPostersFootIs378OnScreen() {
+    func testTheCenteredPostersFootIs398OnScreen() {
         let top = OpenPose.openTop(d: 0, layout: layout)
-        XCTAssertEqual(top.y + 62 + 180, 378, accuracy: accuracy)
+        XCTAssertEqual(top.y + 62 + 180, 398, accuracy: accuracy)
         let side = OpenPose.openTop(d: 1, layout: layout)
-        XCTAssertEqual(side.y + 62 + 180 * OpenPose.scale(d: 1), 378, accuracy: accuracy, "all feet on one line")
+        XCTAssertEqual(side.y + 62 + 180 * OpenPose.scale(d: 1), 398, accuracy: accuracy, "all feet on one line")
     }
 
     func testAPosterIsInTheClosedRowAtZeroAndInTheCarouselAtOne() {
