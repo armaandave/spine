@@ -380,7 +380,7 @@ class StatsV2ContractConformanceTests(StatsV2Base):
         self.assertTrue(data["rated_vs_everyone"]["lower"])
         self.assertTrue(data["release_years"]["rows"])
         self.assertTrue(data["genres"]["rows"])
-        self.assertEqual(data["genres"]["music"], [{"name": "shoegaze", "values": ["shoegaze"], "titles": 1}])
+        self.assertEqual(data["genres"]["music"], [{"name": "shoegaze", "values": ["shoegaze"], "titles": 1, "rated": 1, "average_stars": "4.75"}])
         self.assertTrue(data["languages"]["rows"])
         self.assertEqual([ring["id"] for ring in data["list_rings"]], [self.ring.id])
         self.assertTrue(data["most_logged"]["items"])
@@ -622,14 +622,34 @@ class StatsV2ContractConformanceTests(StatsV2Base):
         self.assertLessEqual(len(section["items"]), 12)
         self.assertGreaterEqual(section["total"], len(section["items"]))
         for item in section["items"]:
-            self.check_keys(item, {"media", "stars", "day"}, "highest_rated.items[]")
+            self.check_keys(item, {"media", "stars", "day", "liked"}, "highest_rated.items[]")
+            self.assertIsInstance(item["liked"], bool)
             self.check_media(item["media"], "highest_rated.items[].media")
             self.assertNotEqual(item["media"]["ref"]["media_type"], "episode")
             self.check_stars(item["stars"], "highest_rated.items[].stars", nullable=False)
             self.assertTrue(item["day"] is None or _is_day(item["day"]))
 
     def check_activity(self, activity, range_payload):
-        self.check_keys(activity, {"months", "weekdays", "week_starts_on", "busiest_day", "busiest_month"}, "activity")
+        self.check_keys(
+            activity,
+            {
+                "months",
+                "weekdays",
+                "weekdays_by_type",
+                "average_per_week",
+                "average_per_month",
+                "week_starts_on",
+                "busiest_day",
+                "busiest_month",
+            },
+            "activity",
+        )
+        for averages in (activity["average_per_week"], activity["average_per_month"]):
+            self.assertTrue(averages is None or _is_one_decimal(averages), averages)
+        self.assertEqual(
+            [sum(counts[day] for counts in activity["weekdays_by_type"].values()) for day in range(7)],
+            activity["weekdays"],
+        )
         for month in activity["months"]:
             self.check_keys(month, {"month", "count", "by_type"}, "activity.months[]")
             self.assertTrue(_is_month(month["month"]))
@@ -689,7 +709,8 @@ class StatsV2ContractConformanceTests(StatsV2Base):
         log_years = [row["year"] for row in section["logs_by_year"]]
         self.assertEqual(log_years, sorted(set(log_years)))
         for row in section["logs_by_year"]:
-            self.check_keys(row, {"year", "logs"}, "release_years.logs_by_year[]")
+            self.check_keys(row, {"year", "logs", "by_type"}, "release_years.logs_by_year[]")
+            self.assertEqual(sum(row["by_type"].values()), row["logs"])
             self.assertTrue(_is_int(row["year"]), "year")
             self.assertTrue(_is_int(row["logs"]), "logs")
         for row in section["rows"]:
@@ -699,7 +720,8 @@ class StatsV2ContractConformanceTests(StatsV2Base):
             self.check_stars(row["average_stars"], "release_years.rows[].average_stars")
             self.assertEqual(sum(row["by_type"].values()), row["titles"])
         self.check_coverage(section["coverage"], "release_years.coverage")
-        self.check_keys(section["new_vs_older"], {"new", "recent", "older"}, "new_vs_older")
+        self.check_keys(section["new_vs_older"], {"new", "recent", "older", "new_by_type"}, "new_vs_older")
+        self.assertEqual(sum(section["new_vs_older"]["new_by_type"].values()), section["new_vs_older"]["new"])
 
     def check_genres(self, genres, tab):
         self.check_keys(genres, {"rows", "total", "coverage", "music"}, "genres")
@@ -723,7 +745,8 @@ class StatsV2ContractConformanceTests(StatsV2Base):
         if tab is None:
             self.assertLessEqual(len(genres["music"]), 5)
             for row in genres["music"]:
-                self.check_keys(row, {"name", "values", "titles"}, "genres.music[]")
+                self.check_keys(row, {"name", "values", "titles", "rated", "average_stars"}, "genres.music[]")
+                self.check_stars(row["average_stars"], "genres.music[].average_stars")
         else:
             self.assertEqual(genres["music"], [])
 

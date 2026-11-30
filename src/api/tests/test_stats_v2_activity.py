@@ -764,6 +764,55 @@ class ActivityChartTests(ActivityBase):
         self.assertEqual(data["busiest_day"], {"date": "2025-03-02", "count": 2})
         self.assertEqual(data["busiest_month"], {"month": "2025-03", "count": 2})
 
+    def test_weekdays_are_also_split_by_type_and_add_up(self):
+        film = self.item(MediaTypes.MOVIE.value, "film")
+        self.log(film, utc_day(2025, 3, 2))
+        self.log(self.item(MediaTypes.MOVIE.value, "other"), utc_day(2025, 3, 3))
+        self.log(self.item(MediaTypes.GAME.value, "game"), utc_day(2025, 3, 2))
+
+        data = self.summary(YEAR_2025)["activity"]
+
+        # 2 March 2025 is a Sunday, the 3rd a Monday; types with no events are left out.
+        self.assertEqual(
+            data["weekdays_by_type"],
+            {"movie": [1, 0, 0, 0, 0, 0, 1], "game": [0, 0, 0, 0, 0, 0, 1]},
+        )
+        self.assertEqual(data["weekdays"], [1, 0, 0, 0, 0, 0, 2])
+
+    def test_averages_run_to_today_when_the_range_is_still_going(self):
+        # Today is 26 October 2026, so 1 January to today is 299 days.
+        for index in range(60):
+            day = date(2026, 1, 1) + timedelta(days=index * 4)
+            self.log(self.item(MediaTypes.MOVIE.value, f"m{index}"), utc_day(day.year, day.month, day.day))
+
+        in_2026 = {"schema": "2", "start_date": "2026-01-01", "end_date": "2026-12-31"}
+        data = self.summary(in_2026)["activity"]
+
+        # 60 / (299 / 7) = 1.40 and 60 / (299 / 30.4375) = 6.11.
+        self.assertEqual((data["average_per_week"], data["average_per_month"]), ("1.4", "6.1"))
+
+    def test_averages_stop_at_the_range_end_and_all_time_starts_at_the_first_event(self):
+        for index in range(73):
+            day = date(2025, 1, 1) + timedelta(days=index * 5)
+            self.log(self.item(MediaTypes.MOVIE.value, f"m{index}"), utc_day(day.year, day.month, day.day))
+
+        past = self.summary(YEAR_2025)["activity"]
+        # All 365 days of 2025: 73 / (365 / 7) = 1.40, and 73 / (365 / 30.4375) = 6.09.
+        self.assertEqual((past["average_per_week"], past["average_per_month"]), ("1.4", "6.1"))
+
+        # All Time counts from the first event (1 January 2025) to today, 664 days.
+        all_time = self.summary(ALL_TIME)["activity"]
+        self.assertEqual((all_time["average_per_week"], all_time["average_per_month"]), ("0.8", "3.3"))
+
+    def test_averages_are_null_without_events_and_a_single_day_counts_as_a_day(self):
+        empty = self.summary(YEAR_2025)["activity"]
+        self.assertEqual((empty["average_per_week"], empty["average_per_month"]), (None, None))
+
+        # One event today, All Time: one day, so 7.0 a week.
+        self.log(self.item(MediaTypes.MOVIE.value, "today"), utc_day(2026, 10, 26))
+        one_day = self.summary(ALL_TIME)["activity"]
+        self.assertEqual((one_day["average_per_week"], one_day["average_per_month"]), ("7.0", "30.4"))
+
     def test_other_ranges_span_first_to_last_month_and_ties_go_later(self):
         self.log(self.item(MediaTypes.MOVIE.value, "a"), utc_day(2024, 11, 5))
         self.log(self.item(MediaTypes.MOVIE.value, "b"), utc_day(2025, 2, 7))

@@ -1529,8 +1529,9 @@ def _artist_credits(album):
             "artist_source": Sources.APPLE_MUSIC.value,
             "artist_id": str(artist["id"]),
         }
-        # The artist's picture, for stats people rows (ItemCredit).
-        image_url = artwork_url(artist["attributes"].get("artwork"))
+        # The artist's picture, for stats people rows (ItemCredit.image_url holds 500,
+        # not Item.image's 200).
+        image_url = artwork_url(artist["attributes"].get("artwork"), max_length=None)
         if image_url:
             credit["image_url"] = image_url
         credits.append(credit)

@@ -83,6 +83,12 @@ CURRENT_METADATA_VERSION = {
     MediaTypes.GAME.value: 2,
 }
 
+# An Apple Music album stored before its artists' long picture URLs were kept sits at
+# a lower version with an Apple artist credit lacking its picture; the fill fetches
+# those once (app.metadata_fill) and stamps them with this. Every other Item is current
+# at CURRENT_METADATA_VERSION, so nothing else is revisited.
+APPLE_ARTIST_PICTURES_VERSION = 4
+
 # Types whose Items keep credits (ItemCredit), and the cast members kept per title.
 CREDIT_TYPES = (
     MediaTypes.MOVIE.value,
@@ -104,6 +110,14 @@ CREDIT_SOURCES = {source.value for source in Sources} - {Sources.MANUAL.value}
 def is_metadata_current(item):
     """Return whether the Item was filled under the current metadata rules."""
     return item.metadata_version >= CURRENT_METADATA_VERSION.get(item.media_type, 0)
+
+
+def _stamp_version(item):
+    """Return the version a filled Item gets (an Apple album: the picture one)."""
+    version = CURRENT_METADATA_VERSION.get(item.media_type, 0)
+    if item.media_type == MediaTypes.MUSIC.value and item.source == Sources.APPLE_MUSIC.value:
+        return max(version, APPLE_ARTIST_PICTURES_VERSION)
+    return version
 
 
 def store_item_metadata(item, metadata, *, complete=True, persist_series=True):
@@ -135,7 +149,7 @@ def store_item_metadata(item, metadata, *, complete=True, persist_series=True):
         item.media_type == MediaTypes.MUSIC.value and _runtime_minutes(metadata) is None
     ):
         return is_metadata_current(item)
-    version = CURRENT_METADATA_VERSION.get(item.media_type, 0)
+    version = _stamp_version(item)
     if item.metadata_version < version:
         item.metadata_version = version
         item.save(update_fields=["metadata_version"])

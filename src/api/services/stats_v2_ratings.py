@@ -42,7 +42,7 @@ from api.services.stats_scope import (
     union_ids,
 )
 from app.external_ratings import rating_source_is_exposed, source_label
-from app.models import ExternalRating, Item, MediaTypes
+from app.models import ExternalRating, Item, MediaLike, MediaTypes
 
 PREVIEW_LIMIT = 12
 VS_EVERYONE_LIMIT = 5
@@ -249,9 +249,12 @@ def _highest_rated_rows(scope, offset, limit, exclude_ids=()):
 
 
 def _serialize_highest_rated(scope, rows):
-    summaries = scope.media_summaries([item_id for item_id, _, _ in rows])
+    item_ids = [item_id for item_id, _, _ in rows]
+    summaries = scope.media_summaries(item_ids)
+    # The owner's heart (MediaLike), as on Library's Completed pill; never the viewer's.
+    liked = set(MediaLike.objects.filter(user=scope.owner, item_id__in=item_ids).values_list("item_id", flat=True))
     return [
-        {"media": summaries[item_id], "stars": stars(rating), "day": day_string(day)}
+        {"media": summaries[item_id], "stars": stars(rating), "day": day_string(day), "liked": item_id in liked}
         for item_id, rating, day in rows
         if item_id in summaries
     ]

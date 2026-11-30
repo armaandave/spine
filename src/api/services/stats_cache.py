@@ -2,7 +2,7 @@
 
 A response is cached for an hour under a key that names everything it depends on:
 
-    stats:2:{epoch}:{owner_pk}:{date_joined µs}:{ver}:{audience}:{start}:{end}:
+    stats:3:{epoch}:{owner_pk}:{date_joined µs}:{ver}:{audience}:{start}:{end}:
         {type|all}:{tz}:{today}:{host}:{kind}[:{extra}...]
 
 - ``ver`` is the owner's version. Every write the owner makes (and a collaborator's
@@ -38,7 +38,7 @@ from django.db import transaction
 
 logger = logging.getLogger(__name__)
 
-SCHEMA = 2
+SCHEMA = 3
 TTL_SECONDS = 3600
 EPOCH_KEY = "stats:epoch"
 # Owners queued for a bump in the current transaction, kept on the connection.

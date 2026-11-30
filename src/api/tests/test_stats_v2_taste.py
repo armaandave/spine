@@ -149,7 +149,10 @@ class GlobalGenreTests(TasteBase):
         self.assertEqual([row["key"] for row in genres["rows"]], ["scifi_fantasy", "action_adventure"])
         self.assertEqual(genres["total"], 2)
         self.assertNotIn("drama", [row["key"] for row in genres["rows"]])
-        self.assertEqual(genres["music"], [{"name": "drama", "values": ["drama"], "titles": 1}])
+        self.assertEqual(
+            genres["music"],
+            [{"name": "drama", "values": ["drama"], "titles": 1, "rated": 1, "average_stars": "2.0"}],
+        )
         # Coverage leaves music out.
         self.assertEqual(genres["coverage"], {"known": 4, "total": 4})
 
@@ -191,8 +194,24 @@ class GlobalGenreTests(TasteBase):
 
         self.assertEqual(genres["rows"], [])
         self.assertEqual(len(genres["music"]), 5)
-        self.assertEqual(genres["music"][0], {"name": "shoegaze", "values": ["shoegaze", "Shoegaze"], "titles": 3})
+        self.assertEqual(
+            genres["music"][0],
+            {"name": "shoegaze", "values": ["shoegaze", "Shoegaze"], "titles": 3, "rated": 0, "average_stars": None},
+        )
         self.assertEqual([row["name"] for row in genres["music"][1:]], ["folk", "jazz", "metal", "pop"])
+
+    def test_music_genres_count_their_rated_logs_and_average_stars(self):
+        first = self.item("music", "1", genres=["shoegaze"])
+        second = self.item("music", "2", genres=["shoegaze"])
+        self.log(first, rating=Decimal("8.0"))
+        self.log(first, rating=Decimal("6.0"))
+        self.log(second)
+        # A movie sharing the spelling never counts toward a music row.
+        self.log(self.item("movie", "3", genres=["shoegaze"]), rating=Decimal("10.0"))
+
+        music = taste.build_genres(self.scope())["music"]
+
+        self.assertEqual([(row["titles"], row["rated"], row["average_stars"]) for row in music], [(2, 2, "3.5")])
 
     def test_music_tab_lists_its_genres_in_rows(self):
         self.log(self.item("music", "m1", genres=["shoegaze"]))
@@ -349,7 +368,10 @@ class ReleaseYearTests(TasteBase):
         self.log(new_film)
         self.log(album)
 
-        expected = [{"year": 2024, "logs": 1}, {"year": 2025, "logs": 3}]
+        expected = [
+            {"year": 2024, "logs": 1, "by_type": {"movie": 1}},
+            {"year": 2025, "logs": 3, "by_type": {"movie": 2, "music": 1}},
+        ]
         self.assertEqual(taste.build_release_years(self.scope())["logs_by_year"], expected)
 
         # A year pill still sends every year, and its own year matches its logs.
@@ -360,7 +382,7 @@ class ReleaseYearTests(TasteBase):
         # A tab counts its own logs.
         self.assertEqual(
             taste.build_release_years(self.scope(media_type="music"))["logs_by_year"],
-            [{"year": 2025, "logs": 1}],
+            [{"year": 2025, "logs": 1, "by_type": {"music": 1}}],
         )
 
     def test_logs_by_year_uses_the_log_day_on_the_owners_calendar(self):
@@ -371,7 +393,10 @@ class ReleaseYearTests(TasteBase):
 
         self.assertEqual(
             taste.build_release_years(self.scope())["logs_by_year"],
-            [{"year": 2024, "logs": 1}, {"year": 2025, "logs": 1}],
+            [
+                {"year": 2024, "logs": 1, "by_type": {"movie": 1}},
+                {"year": 2025, "logs": 1, "by_type": {"movie": 1}},
+            ],
         )
 
     def test_logs_by_year_leaves_out_logs_the_viewer_cannot_see(self):
@@ -381,7 +406,7 @@ class ReleaseYearTests(TasteBase):
 
         self.assertEqual(
             taste.build_release_years(self.scope(viewer=self.follower))["logs_by_year"],
-            [{"year": 2025, "logs": 1}],
+            [{"year": 2025, "logs": 1, "by_type": {"tv": 1}}],
         )
 
     def test_new_vs_older_by_age_when_first_seen_in_the_range(self):
@@ -402,10 +427,22 @@ class ReleaseYearTests(TasteBase):
         in_2025 = taste.build_release_years(self.scope(dates=YEAR_2025))
         all_time = taste.build_release_years(self.scope())
 
-        self.assertEqual(in_2025["new_vs_older"], {"new": 2, "recent": 1, "older": 1})
-        self.assertEqual(all_time["new_vs_older"], {"new": 2, "recent": 1, "older": 1})
+        expected = {"new": 2, "recent": 1, "older": 1, "new_by_type": {"movie": 2}}
+        self.assertEqual(in_2025["new_vs_older"], expected)
+        self.assertEqual(all_time["new_vs_older"], expected)
         self.assertEqual(all_time["coverage"], {"known": 5, "total": 5})
         self.assertEqual(in_2025["coverage"], {"known": 4, "total": 4})
+
+    def test_new_titles_are_split_by_type(self):
+        self.log(self.item("movie", "1", year=2025))
+        self.log(self.item("movie", "2", year=2025))
+        self.log(self.item("game", "3", year=2025))
+        # Not new, so in no bucket.
+        self.log(self.item("music", "4", year=2010))
+
+        split = taste.build_release_years(self.scope(dates=YEAR_2025))["new_vs_older"]["new_by_type"]
+
+        self.assertEqual(split, {"movie": 2, "game": 1})
 
     def test_a_title_is_new_when_its_earliest_day_in_the_range_is(self):
         film = self.item("movie", "1", year=2010)
@@ -415,8 +452,8 @@ class ReleaseYearTests(TasteBase):
         all_time = taste.build_release_years(self.scope())
         in_2025 = taste.build_release_years(self.scope(dates=YEAR_2025))
 
-        self.assertEqual(all_time["new_vs_older"], {"new": 1, "recent": 0, "older": 0})
-        self.assertEqual(in_2025["new_vs_older"], {"new": 0, "recent": 0, "older": 1})
+        self.assertEqual(all_time["new_vs_older"], {"new": 1, "recent": 0, "older": 0, "new_by_type": {"movie": 1}})
+        self.assertEqual(in_2025["new_vs_older"], {"new": 0, "recent": 0, "older": 1, "new_by_type": {}})
 
     def test_dated_viewings_count_their_show(self):
         show, (season_item,) = self.show("2", year=2024)
@@ -434,7 +471,7 @@ class ReleaseYearTests(TasteBase):
         self.assertEqual(section["rows"], [
             {"year": 2024, "titles": 1, "logs": 0, "rated": 0, "average_stars": None, "by_type": {"tv": 1}},
         ])
-        self.assertEqual(section["new_vs_older"], {"new": 0, "recent": 1, "older": 0})
+        self.assertEqual(section["new_vs_older"], {"new": 0, "recent": 1, "older": 0, "new_by_type": {}})
 
     def test_log_days_follow_the_owner_calendar(self):
         # A real moment: 23:30 on 31 Dec 2025 in Los Angeles is 1 Jan 2026 in Auckland.
