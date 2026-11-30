@@ -123,9 +123,10 @@ nonisolated enum HomeLineGeometry {
     /// The cord's four lanes' offsets from its middle, in points.
     static let lanes: [CGFloat] = [-2.4, -0.8, 0.8, 2.4]
     /// The S-bend's control reaches, as shares of its height: longer at the top, so it keeps to the middle while it passes
-    /// In progress's heading, shorter at the bottom.
-    static let bendTopReach: CGFloat = 0.62
-    static let bendBottomReach: CGFloat = 0.46
+    /// In progress's heading and its small caps (even "Find something" on a 375 pt phone, with 6 pt to spare), shorter at
+    /// the bottom. Its turns are about 28 pt round at the top and 13 pt at the bottom at 430 pt.
+    static let bendTopReach: CGFloat = 0.66
+    static let bendBottomReach: CGFloat = 0.44
 
     /// How far inside the mark a strand starts, so it comes out from under the prong with no visible start.
     static let insideMark: CGFloat = 2.5
