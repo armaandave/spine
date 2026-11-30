@@ -168,13 +168,6 @@ nonisolated enum UpNextPresentation {
         return "\(calendar.standaloneMonthSymbols[calendar.component(.month, from: day) - 1]) \(calendar.component(.day, from: day))"
     }
 
-    /// "11/27": the air date's month and day, the way the plate says it under a poster.
-    static func shortDate(_ airDate: String) -> String {
-        let parts = airDate.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3 else { return "" }
-        return "\(parts[1])/\(parts[2])"
-    }
-
     /// "S2 E7" for a show, "E20" for an anime episode, "S5" for a season with no episode list yet; a premiere with no
     /// numbers says so.
     static func episodeCode(for item: UpNextItem) -> String {

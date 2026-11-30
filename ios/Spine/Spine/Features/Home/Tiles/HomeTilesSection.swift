@@ -252,7 +252,7 @@ private struct HomeTile: View {
                 yielding: state.open == .trending && tile == .inProgress,
                 contentWidth: contentWidth
             )
-            // Pulled up with the posters: the heading fades out with its group's first one.
+            // Pulled up with the posters: the heading fades out with its group's last one.
             .modifier(HeadingPull(gain: isOpen || reduceMotion ? 0 : 1, glow: glow, tile: tile.index))
             if isOpen {
                 TileDetailPanel(tile: tile, model: model, state: state, actions: actions)

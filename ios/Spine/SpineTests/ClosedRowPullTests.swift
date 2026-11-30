@@ -13,10 +13,13 @@ final class ClosedRowPullTests: XCTestCase {
         ClosedRowPull.poster(tile: tile, slot: slot, progress: p, layout: layout, contentWidth: contentWidth)
     }
 
-    func testThePullFinishesAsTheWordLeavesTheScreen() {
-        // The prongs reach the top of the screen: the span is their height on the screen at rest.
-        XCTAssertEqual(ClosedRowPull.span(layout: layout), layout.leftWing.y + layout.topInset, accuracy: accuracy)
-        XCTAssertGreaterThan(ClosedRowPull.span(layout: layout), 1.4 * (layout.leftWing.y - 40), "longer than the 40 pt version")
+    func testThePullFinishesAsTheClosedRowLeavesTheScreen() {
+        // The row's bottom reaches the top of Home's content, under the status bar: no empty band is left above what
+        // comes next.
+        XCTAssertEqual(ClosedRowPull.span(layout: layout), layout.rowTop + TileGeometry.closedHeight, accuracy: accuracy)
+        XCTAssertGreaterThan(
+            ClosedRowPull.span(layout: layout), layout.leftWing.y + layout.topInset, "longer than the word leaving the screen"
+        )
         XCTAssertEqual(ClosedRowPull.progress(scroll: 0, layout: layout), 0)
         XCTAssertEqual(ClosedRowPull.progress(scroll: ClosedRowPull.span(layout: layout), layout: layout), 1)
         XCTAssertEqual(ClosedRowPull.progress(scroll: ClosedRowPull.span(layout: layout) / 2, layout: layout), 0.5, accuracy: accuracy)
@@ -164,18 +167,22 @@ final class ClosedRowPullTests: XCTestCase {
         XCTAssertLessThan(bow(poster(0, 0, 0.6)), bow(poster(0, 0, 0.3)))
     }
 
-    func testAGroupsHeadingFadesWithItsFirstPosterAndComesBack() {
+    func testAGroupsHeadingFadesWithItsLastPosterAndComesBack() {
         for tile in 0 ... 1 {
+            // The last poster to go is the group's outer one.
+            let last = tile == 0 ? 0 : 2
+            XCTAssertEqual(ClosedRowPull.lastSlot(tile: tile), last)
+            for p in stride(from: CGFloat(0), through: 1, by: 0.05) {
+                XCTAssertEqual(ClosedRowPull.headingOpacity(progress: p, tile: tile), poster(tile, last, p).opacity, accuracy: 0.0001)
+            }
             XCTAssertEqual(ClosedRowPull.headingOpacity(progress: 0, tile: tile), 1)
             XCTAssertEqual(ClosedRowPull.headingOpacity(progress: 1, tile: tile), 0, accuracy: accuracy)
-            XCTAssertEqual(
-                ClosedRowPull.headingOpacity(progress: 0.4, tile: tile),
-                1 - Double(ClosedRowPull.local(0.4, tile: tile, slot: 0)), accuracy: 0.0001
-            )
+            // Still all there while the group's first poster is all but gone.
+            XCTAssertEqual(ClosedRowPull.headingOpacity(progress: 0.66, tile: tile), 1)
         }
-        // The right group's first poster is its inner one, so its heading goes before the left group's.
-        XCTAssertLessThan(
-            ClosedRowPull.headingOpacity(progress: 0.3, tile: 1), ClosedRowPull.headingOpacity(progress: 0.3, tile: 0)
+        // The right group's outer poster is the very last to go, so its heading outlasts the left group's.
+        XCTAssertGreaterThan(
+            ClosedRowPull.headingOpacity(progress: 0.9, tile: 1), ClosedRowPull.headingOpacity(progress: 0.9, tile: 0)
         )
     }
 }

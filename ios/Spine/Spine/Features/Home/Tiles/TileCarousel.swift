@@ -157,7 +157,7 @@ struct PosterPull: ViewModifier, Animatable {
     }
 }
 
-/// A closed tile's heading and count fade out with the tile's first poster as the row is pulled up, and come back on the
+/// A closed tile's heading and count fade out with the tile's last poster as the row is pulled up, and come back on the
 /// way down (`ClosedRowPull.headingOpacity`). Its `gain` is 1 while the tile is closed and 0 while one is open or under
 /// Reduce Motion.
 struct HeadingPull: ViewModifier, Animatable {

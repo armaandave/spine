@@ -5,8 +5,10 @@ import Foundation
 /// strands, one after another in a ripple from the cord outward, alternating sides. Everything about it is one pure
 /// function of the scroll progress, so a poster's pose and its strand's trim are computed together and cannot drift apart.
 ///
-/// - Progress `p` runs 0 to 1 over the scroll that takes the word's prongs to the top of the screen, so
-///   the whole pull is done as the word leaves the screen.
+/// - Progress `p` runs 0 to 1 over the scroll that takes the closed row's bottom (the small caps under its headings) to
+///   the top of Home's content, just under the status bar. The posters keep the top of the screen filled until the row
+///   itself has gone: the first goes into its prong as the word reaches the top of the screen, the last as the row
+///   leaves, and by then Up next is near the top, so the pull never leaves an empty band there.
 /// - Each poster starts after its own delay (the inner one of the left group at 0, then the inner one of the right group
 ///   at 0.07, the left group's middle at 0.14, and so on out to the right group's outer one at 0.35) and takes 0.65 of
 ///   `p`, eased in and out: no springs, no overshoot.
@@ -23,10 +25,10 @@ nonisolated enum ClosedRowPull {
     static let endScale: CGFloat = 0.2
     /// A poster is fully there until this share of its pull, and gone at the end of it.
     static let fadeFrom: CGFloat = 0.75
-    /// How far the page scrolls (points) for the pull to finish: until the word's prongs reach the top of the screen
-    /// (their height on the screen at rest), so the last poster disappears into the word just as the word leaves.
+    /// How far the page scrolls (points) for the pull to finish: until the closed row's bottom reaches the top of Home's
+    /// content (the status bar's bottom), so the last poster goes just as the row leaves the screen.
     static func span(layout: HomeHeaderLayout) -> CGFloat {
-        max(layout.leftWing.y + layout.topInset, 1)
+        max(layout.rowTop + TileGeometry.closedHeight, 1)
     }
 
     static func progress(scroll: CGFloat, layout: HomeHeaderLayout) -> CGFloat {
@@ -95,11 +97,15 @@ nonisolated enum ClosedRowPull {
         )
         let along = 1 - (1 - endAlong) * t
         let strand = trimmed(full, to: along)
-        let fade = t <= fadeFrom ? 1 : max(0, 1 - (t - fadeFrom) / (1 - fadeFrom))
         return Poster(
-            t: t, along: along, top: strand.end, scale: 1 - (1 - endScale) * t, opacity: Double(fade),
+            t: t, along: along, top: strand.end, scale: 1 - (1 - endScale) * t, opacity: Double(fade(t)),
             strand: strand, full: full, rest: rest
         )
+    }
+
+    /// How much of a poster is left at its own progress `t`: all of it until `fadeFrom`, nothing at the end.
+    static func fade(_ t: CGFloat) -> CGFloat {
+        t <= fadeFrom ? 1 : max(0, 1 - (t - fadeFrom) / (1 - fadeFrom))
     }
 
     /// The part of `line`'s cubic from its start to the point `s` of the way along it (de Casteljau).
@@ -120,8 +126,14 @@ nonisolated enum ClosedRowPull {
         return cut
     }
 
-    /// How much of a tile's heading and count is left: it fades out with the tile's first poster.
+    /// The slot of a group's last poster to go: its outer one (the left group's left, the right group's right).
+    static func lastSlot(tile: Int) -> Int {
+        tile == 0 ? 0 : 2
+    }
+
+    /// How much of a tile's heading and count is left: they go with the group's last poster, fading as it fades, so the
+    /// heading stays under its posters until they are all but gone.
     static func headingOpacity(progress p: CGFloat, tile: Int) -> Double {
-        Double(1 - local(p, tile: tile, slot: 0))
+        Double(fade(local(p, tile: tile, slot: lastSlot(tile: tile))))
     }
 }

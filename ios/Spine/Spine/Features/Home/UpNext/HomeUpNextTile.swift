@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Home's Up next, under the closed row: one small glass plate (the app's glass, radius 20, no art inside). A heading row
-/// ("Up next ›" and, at the right, how many are coming up in small caps), and under it the next posters, soonest first,
-/// each with its date under it. Its left edge is a little right of the cord and its words start where
-/// Friends' and the posts' do. The whole plate opens the Up next page. It shows only once something is coming up.
+/// Home's Up next, under the closed row: one small glass plate (the app's glass, radius 20, no art inside) with "Up next ›"
+/// and under it the next posters, soonest first, and nothing else. It hangs off the cord like a post's rail: its left edge
+/// where the rails' is, with a branch of two or three hairlines from the cord to it. Its words start where Friends' do.
+/// The whole plate opens the Up next page. It shows only once something is coming up.
 struct HomeUpNextBlock: View {
     let model: HomeUpNextModel
     // A closure the page rebuilds every time it runs: it says nothing new (`StableInput`).
@@ -30,6 +30,7 @@ struct HomeUpNextBlock: View {
                 .accessibilityIdentifier("home.upNext")
                 .padding(.leading, UpNextPlateSpec.left)
                 .padding(.trailing, HomeDesign.Metric.pageMargin)
+                .background(alignment: .topLeading) { UpNextBranch() }
                 .padding(.top, HomeSectionSpec.rowToNext)
                 .transition(.opacity)
             } else if model.holdsPlace {
@@ -40,6 +41,7 @@ struct HomeUpNextBlock: View {
                     .accessibilityLabel("Loading Up next")
                     .padding(.leading, UpNextPlateSpec.left)
                     .padding(.trailing, HomeDesign.Metric.pageMargin)
+                    .background(alignment: .topLeading) { UpNextBranch() }
                     .padding(.top, HomeSectionSpec.rowToNext)
                     .transition(.opacity)
             }
@@ -51,25 +53,45 @@ struct HomeUpNextBlock: View {
     }
 }
 
-/// The numbers of the plate, from the round 5 board's "Glass plate" at 60 % of its size.
+/// The numbers of the plate, from the round 5 board's "Glass plate" at 60 % of its size, with only its heading and
+/// posters left.
 private enum UpNextPlateSpec {
     static let height = HomeSectionSpec.upNextHeight
     static let radius: CGFloat = 20
-    /// 10 pt right of the cord.
-    static let left = HomeSectionSpec.cordX + HomeSectionSpec.capsuleFromCord
+    /// Where the posts' rails start, 16 pt right of the cord.
+    static let left = HomeFeedSpec.railLeft
     /// The words start where Friends' do.
     static let textInset = HomeSectionSpec.contentLeft - left
     static let verticalPadding: CGFloat = 10
-    static let headingHeight: CGFloat = 16
+    static let headingSize: CGFloat = 18
+    static let chevronSize: CGFloat = 11
+    static let headingHeight: CGFloat = 20
     static let headingToPosters: CGFloat = 6
-    /// The count's right edge is this far from the plate's right edge.
-    static let countInset: CGFloat = 16
     static let maxPosters = 5
-    static let poster = CGSize(width: 28, height: 42)
-    static let posterGap: CGFloat = 14
-    static let radiusPoster: CGFloat = 3
-    static let posterToDate: CGFloat = 2
-    static let dateLine: CGFloat = 11
+    /// As tall as the posters and the dates under them were.
+    static let poster = CGSize(width: 36, height: 54)
+    static let posterGap: CGFloat = 12
+    static let radiusPoster: CGFloat = 4
+    /// The branch's landings spread as a rail's do: it is only 14 pt from the cord.
+    static let branchSpread: CGFloat = 30
+}
+
+/// The plate's branch: two or three hairlines from the cord to the plate's left edge at its middle, drawn as a post's
+/// are (`FeedBranch`), always the same ones. The cord itself runs past behind it (`HomeTopLines`).
+private struct UpNextBranch: View {
+    var body: some View {
+        let branch = FeedBranch.lines(
+            id: 0, title: "Up next", centerY: UpNextPlateSpec.height / 2, posterHeight: UpNextPlateSpec.branchSpread,
+            startX: FeedBranch.startX, endX: UpNextPlateSpec.left
+        )
+        Canvas { context, _ in
+            for line in branch {
+                context.stroke(line.path, with: .color(HomePlastinate.Ink.ivory.opacity(line.opacity)), lineWidth: line.width)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
 }
 
 private struct UpNextPlateFace: View {
@@ -78,23 +100,14 @@ private struct UpNextPlateFace: View {
     var body: some View {
         let shown = Array(items.prefix(UpNextPlateSpec.maxPosters))
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 0) {
-                HStack(spacing: 3) {
-                    Text("Up next")
-                        .font(HomePlastinate.Display.font(size: 15, weight: 800))
-                        .tracking(-0.3)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .heavy))
-                }
-                .foregroundStyle(HomePlastinate.Ink.bone)
-                Spacer(minLength: 8)
-                Text(UpNextPresentation.countLine(items.count).uppercased())
-                    .font(.system(size: 9, weight: .semibold))
-                    .tracking(9 * 0.1)
-                    .foregroundStyle(HomePlastinate.Ink.ink2)
-                    .opacity(items.isEmpty ? 0 : 1)
-                    .padding(.trailing, UpNextPlateSpec.countInset)
+            HStack(spacing: 4) {
+                Text("Up next")
+                    .font(HomePlastinate.Display.font(size: UpNextPlateSpec.headingSize, weight: 800))
+                    .tracking(-0.3)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: UpNextPlateSpec.chevronSize, weight: .heavy))
             }
+            .foregroundStyle(HomePlastinate.Ink.bone)
             .lineLimit(1)
             .frame(height: UpNextPlateSpec.headingHeight)
 
@@ -107,18 +120,7 @@ private struct UpNextPlateFace: View {
                     }
                 } else {
                     ForEach(shown) { item in
-                        VStack(spacing: 0) {
-                            UpNextPlatePoster(item: item)
-                            Text(UpNextPresentation.shortDate(item.airing.airDate))
-                                .font(.system(size: 9.5, weight: .bold))
-                                .monospacedDigit()
-                                .foregroundStyle(HomePlastinate.Ink.bone)
-                                .frame(height: UpNextPlateSpec.dateLine)
-                                .padding(.top, UpNextPlateSpec.posterToDate)
-                        }
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .frame(width: UpNextPlateSpec.poster.width)
+                        UpNextPlatePoster(item: item)
                     }
                 }
             }

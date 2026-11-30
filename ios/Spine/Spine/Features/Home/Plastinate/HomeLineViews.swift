@@ -40,9 +40,8 @@ struct HomeTopLines: View {
         let hidden = launch?.hidesHeaderLogo ?? false
         let progress: CGFloat = open || reduceMotion ? 0 : ClosedRowPull.progress(scroll: glow.scrollOffset, layout: layout)
         let wings = Self.wingStrands(layout: layout, model: model, contentWidth: contentWidth, progress: progress)
-        let rowBottom = layout.rowTop + TileGeometry.closedHeight
-        let bendStart = HomeSectionSpec.bendStart(rowBottom: rowBottom)
-        let bendEnd = HomeSectionSpec.bendEnd(rowBottom: rowBottom)
+        let bendStart = HomeSectionSpec.bendStart(rowTop: layout.rowTop)
+        let bendEnd = HomeSectionSpec.bendEnd(rowTop: layout.rowTop)
         let markColor = tint.color
         Canvas { context, size in
             for strand in wings {

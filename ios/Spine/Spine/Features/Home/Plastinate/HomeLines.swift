@@ -53,9 +53,9 @@ nonisolated struct FiberRandom {
     }
 }
 
-/// The hairlines from the cord to one post's poster: two or three cubics, each leaving the cord and landing on the
-/// poster's left edge, drawn from the post's id and title. A pure port of the design's `branch()`; nothing branches
-/// anywhere else.
+/// The hairlines from the cord to one post's rail (or Up next's plate): two or three cubics, each leaving the cord and
+/// landing on the rail's left edge, drawn from the post's id and title. A pure port of the design's `branch()`; nothing
+/// else branches.
 nonisolated enum FeedBranch {
     /// Where the lines start (just right of the cord) and end (just left of the poster), in the page's x.
     static let startX: CGFloat = HomeSectionSpec.cordX + 2
@@ -122,8 +122,10 @@ nonisolated enum HomeLineGeometry {
 
     /// The cord's four lanes' offsets from its middle, in points.
     static let lanes: [CGFloat] = [-2.4, -0.8, 0.8, 2.4]
-    /// The soft bend's control reach, above and below its ends.
-    static let bendReach: CGFloat = 56
+    /// The S-bend's control reaches, as shares of its height: longer at the top, so it keeps to the middle while it passes
+    /// In progress's heading, shorter at the bottom.
+    static let bendTopReach: CGFloat = 0.62
+    static let bendBottomReach: CGFloat = 0.46
 
     /// How far inside the mark a strand starts, so it comes out from under the prong with no visible start.
     static let insideMark: CGFloat = 2.5
@@ -160,8 +162,8 @@ nonisolated enum HomeLineGeometry {
     }
 
     /// One lane of the cord as a path: out of the tail (from `insideMark` inside it) in one gentle S into the page's middle
-    /// lane, straight down between the two groups of posters to `bendStart`, one soft S-bend to the left edge (vertical at
-    /// both ends), then straight down to `endY`.
+    /// lane, straight down between the two groups of posters to `bendStart`, one long soft S-bend to the left edge
+    /// (vertical at both ends), then straight down to `endY`.
     static func cordPath(lane index: Int, tail: CGPoint, centerX: CGFloat, bendStart: CGFloat, bendEnd: CGFloat, endY: CGFloat)
         -> Path {
         let lane = lanes[index]
@@ -169,8 +171,11 @@ nonisolated enum HomeLineGeometry {
         let edge = HomeSectionSpec.cordX + lane
         let start = CGPoint(x: tail.x, y: tail.y - insideMark)
         let settled = tail.y + settleLength
-        // A bend shorter than the design's 104 pt gets shorter reach, so it stays one smooth S and never doubles back.
-        let reach = min(bendReach, max(bendEnd - bendStart, 0) * 0.54)
+        // The reaches are shares of the bend's height, so the S keeps its shape at any height; with these two it only
+        // ever runs down, never back up.
+        let height = max(bendEnd - bendStart, 0)
+        let topReach = height * bendTopReach
+        let bottomReach = height * bendBottomReach
         return Path { path in
             path.move(to: start)
             path.addCurve(
@@ -181,8 +186,8 @@ nonisolated enum HomeLineGeometry {
             path.addLine(to: CGPoint(x: x, y: bendStart))
             path.addCurve(
                 to: CGPoint(x: edge, y: bendEnd),
-                control1: CGPoint(x: x, y: bendStart + reach),
-                control2: CGPoint(x: edge, y: bendEnd - reach)
+                control1: CGPoint(x: x, y: bendStart + topReach),
+                control2: CGPoint(x: edge, y: bendEnd - bottomReach)
             )
             path.addLine(to: CGPoint(x: edge, y: endY))
         }

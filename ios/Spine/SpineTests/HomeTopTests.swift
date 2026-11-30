@@ -420,12 +420,6 @@ final class HomeTopTests: XCTestCase {
         }
     }
 
-    func testTheUpNextPlatesWordsAreTheDesignsShortDateAndEpisodeCode() {
-        XCTAssertEqual(UpNextPresentation.shortDate("2026-11-27"), "11/27")
-        XCTAssertEqual(UpNextPresentation.shortDate("2026-12-05"), "12/5")
-        XCTAssertEqual(UpNextPresentation.shortDate("later"), "")
-    }
-
     func testTheGapsUnderTheClosedRowAreTightened() {
         XCTAssertEqual(HomeSectionSpec.rowToNext, 44)
         XCTAssertEqual(HomeSectionSpec.upNextToFriends, 28)
@@ -435,8 +429,8 @@ final class HomeTopTests: XCTestCase {
         // A day's last rail to the next day's label.
         XCTAssertEqual(HomeFeedSpec.postGap + HomeFeedSpec.dayEndGap, 22)
         XCTAssertEqual(HomeFeedSpec.railLeft, 44)
-        // The plate: 10 + 16 + 6 + 42 + 2 + 11 + 10.
-        XCTAssertEqual(HomeSectionSpec.upNextHeight, 97)
+        // The plate: 10 + 20 + 6 + 54 + 10.
+        XCTAssertEqual(HomeSectionSpec.upNextHeight, 100)
     }
 }
 

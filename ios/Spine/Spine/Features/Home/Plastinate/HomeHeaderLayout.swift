@@ -117,29 +117,26 @@ nonisolated struct HomeHeaderLayout: Equatable {
 nonisolated enum HomeSectionSpec {
     /// From the closed row's bottom to whatever comes next: Up next's glass plate, or the Friends heading with no Up next.
     static let rowToNext: CGFloat = 44
-    /// Up next's glass plate: 10 pt of padding, a 16 pt heading row, 6 pt, the 42 pt posters, 2 pt and the date line (11 pt),
-    /// 10 pt of padding.
-    static let upNextHeight: CGFloat = 97
+    /// Up next's glass plate: 10 pt of padding, a 20 pt heading row, 6 pt, the 54 pt posters, 10 pt of padding.
+    static let upNextHeight: CGFloat = 100
     /// From the plate's bottom to the Friends heading.
     static let upNextToFriends: CGFloat = 28
-    /// The cord arrives at the left edge this far above the next section.
-    static let bendAbove: CGFloat = 12
-    /// Where the S-bend starts: just under the closed row's small caps, so it never crosses a heading.
-    static let bendStartBelowRow: CGFloat = 2
+    /// The S-bend starts this far above the closed row's headings, just under the posters.
+    static let bendAboveHeadings: CGFloat = 4
     /// Everything left of this is the cord's; headings, posters and words start at `contentLeft`.
     static let cordX: CGFloat = 28
     static let contentLeft: CGFloat = 54
     static let rightInset: CGFloat = 20
-    /// The plate's left edge is this far right of the cord.
-    static let capsuleFromCord: CGFloat = 10
 
-    /// Where the cord reaches the left edge, in the page's y, for a closed row that ends at `rowBottom`.
-    static func bendEnd(rowBottom: CGFloat) -> CGFloat {
-        rowBottom + rowToNext - bendAbove
+    /// Where the S-bend starts, in the page's y, for a closed row whose top (where the lines land) is `rowTop`: just under
+    /// the posters. From there it passes between the two headings and under In progress's small caps.
+    static func bendStart(rowTop: CGFloat) -> CGFloat {
+        rowTop + TileGeometry.titleClosedTop - bendAboveHeadings
     }
 
-    /// Where the S-bend starts, for a closed row that ends at `rowBottom`.
-    static func bendStart(rowBottom: CGFloat) -> CGFloat {
-        rowBottom + bendStartBelowRow
+    /// Where the cord reaches the left edge, heading straight down: level with the top of whatever comes after the closed
+    /// row (Up next's plate, or the Friends heading).
+    static func bendEnd(rowTop: CGFloat) -> CGFloat {
+        rowTop + TileGeometry.closedHeight + rowToNext
     }
 }
