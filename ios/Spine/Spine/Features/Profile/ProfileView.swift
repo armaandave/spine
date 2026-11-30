@@ -1496,6 +1496,7 @@ struct ProfileView: View {
     private func profileDiaryView(_ profile: UserProfile) -> some View {
         ProfileLogsView(
             username: profile.username,
+            mediaTypes: Self.mediaBarTypes(of: profile),
             diaryRepository: diaryRepository,
             mediaRepository: mediaRepository,
             trackingRepository: trackingRepository,
@@ -1636,6 +1637,7 @@ struct ProfileView: View {
             NavigationLink {
                 ActivityListView(
                     username: profile.username,
+                    mediaTypes: Self.mediaBarTypes(of: profile),
                     activityRepository: activityRepository,
                     diaryRepository: diaryRepository,
                     mediaRepository: mediaRepository,
@@ -1660,6 +1662,7 @@ struct ProfileView: View {
             NavigationLink {
                 ProfileReviewsView(
                     username: username,
+                    mediaTypes: Self.mediaBarTypes(of: profile),
                     diaryRepository: diaryRepository,
                     mediaRepository: mediaRepository,
                     trackingRepository: trackingRepository,
@@ -1690,6 +1693,7 @@ struct ProfileView: View {
             NavigationLink {
                 ProfileLikesView(
                     username: username,
+                    mediaTypes: Self.mediaBarTypes(of: profile),
                     profileRepository: profileRepository,
                     diaryRepository: diaryRepository,
                     mediaRepository: mediaRepository,
@@ -1723,6 +1727,11 @@ struct ProfileView: View {
     }
 
     /// The Stats page: All Time from the menu, or a year and type from the This Year section.
+    /// The media bar on the profile's pages offers the owner's types: on someone else's pages their switches decide.
+    private static func mediaBarTypes(of profile: UserProfile) -> [String] {
+        APIConstants.pickerMediaTypes(enabled: profile.preferences.enabledMediaTypes)
+    }
+
     private func statsView(_ profile: UserProfile, period: StatsPeriod = .allTime, mediaType: String? = nil) -> some View {
         StatsView(
             profileRepository: profileRepository,

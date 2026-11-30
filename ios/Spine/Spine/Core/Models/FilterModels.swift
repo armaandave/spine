@@ -253,6 +253,15 @@ struct MediaFilterState: Equatable {
         }
     }
 
+    /// What a list of diary logs asks the server for. TV-702: the TV filter lists logs of shows, seasons and episodes.
+    var diaryRequest: MediaFilterState {
+        guard mediaType == "tv" else { return self }
+        var request = self
+        request.mediaType = nil
+        request.mediaTypes = ["tv", "season", "episode"]
+        return request
+    }
+
     mutating func cycleFacet(
         _ value: String,
         include includeKeyPath: WritableKeyPath<MediaFilterState, [String]>,

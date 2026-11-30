@@ -1,12 +1,16 @@
 import SwiftUI
 
 /// A person's Activity: months newest first, one row per title per day, in the Diary's look. The profile's Activity
-/// row opens it plain; a Stats number opens it filtered, with the number in words on top and what it includes with no
-/// date under that. A row opens the log or the day's progress it is.
+/// row opens it plain, under a media bar; a Stats number opens it filtered, with the number in words on top and what it
+/// includes with no date under that. A row opens the log or the day's progress it is.
 struct ActivityListView: View {
     @State private var viewModel: ActivityFeedViewModel
+    /// The media bar's type, "" for every type.
+    @State private var pickedType = ""
 
     private let title: String
+    /// The media bar's types; none for a list opened from a number, which has no bar.
+    private let mediaTypes: [String]
     private let activityRepository: ActivityRepository
     private let diaryRepository: DiaryRepository
     private let mediaRepository: MediaRepository
@@ -21,6 +25,7 @@ struct ActivityListView: View {
         username: String,
         filter: ActivityListFilter = .everything,
         title: String = "Activity",
+        mediaTypes: [String] = [],
         activityRepository: ActivityRepository,
         diaryRepository: DiaryRepository,
         mediaRepository: MediaRepository,
@@ -31,6 +36,7 @@ struct ActivityListView: View {
         onUnauthorized: @escaping () -> Void = {}
     ) {
         self.title = title
+        self.mediaTypes = mediaTypes
         self.activityRepository = activityRepository
         self.diaryRepository = diaryRepository
         self.mediaRepository = mediaRepository
@@ -51,6 +57,12 @@ struct ActivityListView: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                if !mediaTypes.isEmpty {
+                    MediaTypeBar(selectedType: $pickedType, availableTypes: mediaTypes, allowsEmptySelection: true) { type in
+                        Task { await viewModel.select(mediaType: type.isEmpty ? nil : type) }
+                    }
+                    .padding(.bottom, 14)
+                }
                 content
                     .spineContentTransition(value: contentPhase)
             }

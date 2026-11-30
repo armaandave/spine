@@ -20,12 +20,12 @@ struct ActivityListFilter: Hashable {
     var startDate: String?
     var endDate: String?
     var counts: ActivityListCounts?
+    /// Only the profile's own list holds Planning rows, of the type its media bar picks when it picks one. A list
+    /// opened from a Stats number never does: it adds up to its number.
+    var asksForPlanning = false
 
     /// The profile's own Activity row: every type, every day.
-    static let everything = ActivityListFilter()
-
-    /// A plain list (no type, dates or number) is the one that can hold Planning rows.
-    var asksForPlanning: Bool { self == .everything }
+    static let everything = ActivityListFilter(asksForPlanning: true)
 
     /// The list's request. `view=list` makes even a plain request read as the Diary does, with no review text.
     var queryItems: [URLQueryItem] {

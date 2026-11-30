@@ -584,6 +584,33 @@ final class ActivityListTests: XCTestCase {
         XCTAssertEqual(repository.requests.count, 2, "Reloading clears the mark")
     }
 
+    func testTheMediaBarStartsTheListOverOnTheTypeItPicks() async throws {
+        let repository = HeldTypeRepository(heldType: "book", pages: [
+            "": ActivityCursorResponse(nextCursor: "https://example.com/next", previousCursor: nil, results: [try item(row(id: -1))]),
+            "book": ActivityCursorResponse(nextCursor: nil, previousCursor: nil, results: [try item(row(id: -2))]),
+            "movie": ActivityCursorResponse(nextCursor: nil, previousCursor: nil, results: [try item(row(id: -3, mediaType: "movie"))]),
+        ])
+        let viewModel = ActivityFeedViewModel(username: "reader", filter: .everything, activityRepository: repository, onUnauthorized: {})
+        await viewModel.load()
+        XCTAssertTrue(viewModel.hasMorePages)
+
+        let book = Task { await viewModel.select(mediaType: "book") }
+        while !repository.isHolding { await Task.yield() }
+        XCTAssertTrue(viewModel.items.isEmpty, "The list empties while the type loads")
+        XCTAssertFalse(viewModel.hasMorePages, "The last type's next page is dropped")
+
+        await viewModel.select(mediaType: "movie")
+        XCTAssertEqual(viewModel.items.map(\.id), [-3])
+        repository.release()
+        await book.value
+        XCTAssertEqual(viewModel.items.map(\.id), [-3], "A page for the type picked before lands late and is dropped")
+        XCTAssertFalse(viewModel.isLoadingInitial)
+
+        XCTAssertEqual(repository.requests.map(\.mediaType), [nil, "book", "movie"])
+        XCTAssertTrue(repository.requests.allSatisfy(\.asksForPlanning), "The profile's list keeps its Planning rows")
+        XCTAssertTrue(repository.cursorLinks.allSatisfy { $0 == nil }, "Every type starts on its first page")
+    }
+
     func testARepositoryWithNoListEndpointFallsBackToThePlainPage() async throws {
         let repository = PlainOnlyRepository()
         let response = try await repository.userActivityList(
@@ -632,6 +659,50 @@ private final class ScriptedListRepository: ActivityRepository {
     ) async throws -> ActivityCursorResponse {
         requests.append(ListRequest(username: username, filter: filter, cursorLink: cursorLink))
         return pages.removeFirst()
+    }
+
+    func feedPage(pageSize _: Int, cursorLink _: String?) async throws -> ActivityCursorResponse {
+        fatalError("Not the feed")
+    }
+}
+
+/// Answers each type's first page, holding `heldType`'s until `release()` so a type picked after it lands first.
+@MainActor
+private final class HeldTypeRepository: ActivityRepository {
+    private let heldType: String
+    private let pages: [String: ActivityCursorResponse]
+    private var held: CheckedContinuation<Void, Never>?
+    private(set) var requests: [ActivityListFilter] = []
+    private(set) var cursorLinks: [String?] = []
+
+    init(heldType: String, pages: [String: ActivityCursorResponse]) {
+        self.heldType = heldType
+        self.pages = pages
+    }
+
+    var isHolding: Bool { held != nil }
+
+    func release() {
+        held?.resume()
+        held = nil
+    }
+
+    func userActivity(username _: String, limit _: Int) async throws -> [ActivityItem] {
+        fatalError("The list uses userActivityList")
+    }
+
+    func userActivityList(
+        username _: String,
+        filter: ActivityListFilter,
+        pageSize _: Int,
+        cursorLink: String?
+    ) async throws -> ActivityCursorResponse {
+        requests.append(filter)
+        cursorLinks.append(cursorLink)
+        if filter.mediaType == heldType {
+            await withCheckedContinuation { held = $0 }
+        }
+        return pages[filter.mediaType ?? ""]!
     }
 
     func feedPage(pageSize _: Int, cursorLink _: String?) async throws -> ActivityCursorResponse {
