@@ -7,8 +7,9 @@ from django.test import override_settings
 from rest_framework import status
 
 from api.services import notifications
-from api.tests.test_post_comments import PostTestCase
+from api.tests.test_post_comments import PostTestCase, at
 from api.tests.test_social_v1 import PUSH_KEY
+from app.models import DiaryEntry, Item, MediaTypes, Sources
 from social.models import Block, Comment, Follow, Notification
 
 PAGE = "/api/v1/me/notifications/"
@@ -148,6 +149,21 @@ class NotificationPageTests(NotificationTestCase):
         self.assertEqual(self.page(self.owner), [])
         self.assertEqual(self.as_user(self.owner).get(UNSEEN).data, {"count": 0})
 
+    @override_settings(MUSIC_ENABLED=False)
+    def test_the_count_leaves_out_a_line_the_page_cannot_draw(self):
+        album = Item.objects.create(
+            source=Sources.MUSICBRAINZ.value,
+            media_type=MediaTypes.MUSIC.value,
+            media_id="album-1",
+            title="Blonde",
+        )
+        entry = DiaryEntry.objects.create(user=self.owner, item=album, consumed_at=at(24))
+        self.like(self.friend, entry)
+        self.assertTrue(Notification.objects.filter(recipient=self.owner, seen=False).exists())
+
+        self.assertEqual(self.page(self.owner), [])
+        self.assertEqual(self.as_user(self.owner).get(UNSEEN).data, {"count": 0})
+
     def test_someone_across_a_block_leaves_the_page_and_the_count(self):
         entry = self.log()
         self.like(self.stranger, entry)
@@ -243,6 +259,15 @@ class LikePushTests(NotificationTestCase):
         self.run_scheduled(schedule)
 
         send.assert_not_called()
+
+    def test_liking_the_same_post_again_pushes_nothing_new(self, schedule, send):
+        entry = self.log()
+        self.like_and_schedule(self.friend, entry)
+        self.unlike(self.friend, entry)
+
+        self.like_and_schedule(self.friend, entry)
+
+        self.assertEqual(schedule.call_count, 1)
 
     def test_the_likes_switch_stops_the_push(self, schedule, send):
         self.owner.push_likes = False

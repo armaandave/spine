@@ -15,7 +15,7 @@ from django.conf import settings
 from django.db import transaction
 from django.views.decorators.debug import sensitive_variables
 
-from social.models import Notification, PushDevice
+from social.models import PushDevice
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +97,10 @@ def send(user_id, body, route):
     if token is None:
         return 0
     # The app's badge: what the notifications page hasn't shown yet.
-    badge = Notification.objects.visible_to(user_id).filter(seen=False).count()
+    # Imported here: the notifications service imports this module.
+    from api.services.notifications import unseen_count  # noqa: PLC0415
+
+    badge = unseen_count(user_id)
     payload = {
         "aps": {"alert": {"body": body}, "sound": "default", "badge": badge},
         "route": route,

@@ -41,7 +41,11 @@ final class NotificationsViewModel {
         errorMessage = nil
         defer { isLoading = false }
         do {
-            let loaded = try await repository.notifications(page: nil)
+            var loaded = try await repository.notifications(page: nil)
+            // A page can come back empty when the server left out lines it can't draw; read on.
+            while loaded.results.isEmpty, let next = loaded.next {
+                loaded = try await repository.notifications(page: next)
+            }
             lines = loaded.results
             nextPage = loaded.next
             if lines.contains(where: { !$0.seen }) {
@@ -64,7 +68,10 @@ final class NotificationsViewModel {
         isLoadingNextPage = true
         defer { isLoadingNextPage = false }
         do {
-            let loaded = try await repository.notifications(page: nextPage)
+            var loaded = try await repository.notifications(page: nextPage)
+            while loaded.results.isEmpty, let next = loaded.next {
+                loaded = try await repository.notifications(page: next)
+            }
             var seen = Set(lines.map(\.id))
             lines += loaded.results.filter { seen.insert($0.id).inserted }
             self.nextPage = loaded.next

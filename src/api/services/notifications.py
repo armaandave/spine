@@ -17,12 +17,14 @@ from app.curation import prime_curated_artwork
 from app.models import DiaryEntry, Item, MediaTypes
 from lists.models import CustomList
 from social import push
-from social.models import ContentLike, Notification, ProgressPost
+from social.models import ContentLike, Notification, ProgressPost, SocialAuditLog
 
 # How long a like waits before it pushes.
 LIKE_PUSH_DELAY = 60
 # How much of a comment a line or a push quotes.
 QUOTE_LENGTH = 140
+# The most unseen lines the count reads; the profile row shows at most this.
+UNSEEN_LIMIT = 99
 
 
 # Writing lines and sending pushes.
@@ -89,7 +91,14 @@ def liked(like, owner):
         line.created_at = like.created_at
         line.seen = False
         line.save(update_fields=["actor", "created_at", "seen"])
-    if owner.push_likes and push.is_configured():
+    # Liking the same post again (after taking a like back) pushes nothing new.
+    liked_before = SocialAuditLog.objects.filter(
+        actor=like.user,
+        action="like",
+        target_type=like.target_type,
+        target_id=like.target_id,
+    ).exists()
+    if owner.push_likes and push.is_configured() and not liked_before:
         # Imported here: the task module imports this one.
         from social.tasks import send_like_push
 
@@ -190,8 +199,19 @@ def page_response(request):
 
 
 def unseen_count(user):
-    """Return how many lines the person hasn't seen: the profile row's number."""
-    return Notification.objects.visible_to(user).filter(seen=False).count()
+    """Return how many unseen lines the page would draw: the profile row's number.
+
+    Read through the page's own rows, so a line the page leaves out (a like whose
+    likers are all blocked, say) never counts. Takes a user or a user id.
+    """
+    lines = list(
+        Notification.objects.visible_to(user)
+        .filter(seen=False)
+        .select_related("actor", "comment")[:UNSEEN_LIMIT],
+    )
+    targets = _targets(lines)
+    likers = _likers(lines, user)
+    return sum(_row(line, targets, likers, None) is not None for line in lines)
 
 
 def mark_seen(user):
