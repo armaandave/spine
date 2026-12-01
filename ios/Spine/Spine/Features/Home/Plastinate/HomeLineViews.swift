@@ -151,6 +151,7 @@ private struct OpenLines: View, Animatable {
         let openBendStart = OpenPose.bendStart(p: p, tile: active, layout: layout)
         let openBendEnd = max(bendEnd + shift, openBendStart + 24)
         let above = OpenPose.cordAbove(p: p)
+        let openShare = OpenPose.headerProgress(p)
         let markColor = markColor
         Canvas { context, size in
             for strand in drawn {
@@ -158,30 +159,21 @@ private struct OpenLines: View, Animatable {
                     strand.line, fadeTo: strand.fadeTo, tint: markColor, restTint: strand.restTint, in: &context
                 )
             }
-            for lane in HomeLineGeometry.lanes.indices {
-                let look = HomeLineStyle.look(lane)
-                let opacity = look.opacity
-                let start = CGPoint(x: tail.x, y: tail.y - inside)
-                let end = CGPoint(x: start.x, y: start.y + HomeStrand.cordFadeLength)
-                if p == 0 {
-                    // At rest it is one path, as it always was.
-                    let path = HomeLineGeometry.cordPath(
-                        lane: lane, tail: layout.tail, centerX: layout.centerX,
-                        bendStart: bendStart, bendEnd: bendEnd, endY: size.height
-                    )
-                    HomeStrand.stroke(path, from: start, to: end, tint: markColor, width: look.width, opacity: opacity, in: &context)
-                    continue
-                }
-                // Opening or closing it is still one path from the mark to the bend (so the line never breaks, whatever the
-                // moment), but the part above the bend fades out as the tile opens, and the bend itself starts at the bottom
-                // edge of the tile's glass, so no line shows through the rail or the buttons.
-                let path = HomeLineGeometry.cordPath(
-                    lane: lane, tail: tail, centerX: layout.centerX, bendStart: openBendStart, bendEnd: openBendEnd,
-                    endY: max(size.height, openBendEnd), inside: inside
-                )
+            // The cord: nine fibres down one centre line from the tail to the bend and on down the left edge to the page top's
+            // bottom edge, where the feed's rows (`FeedRowLines`) take it on. Opening or closing it is still one bundle from
+            // the mark to the bend (so it never breaks), the part above the bend fades out as the tile opens, and the bend
+            // starts at the bottom edge of the tile's glass, so no fibre shows through the rail or the buttons.
+            let start = CGPoint(x: tail.x, y: tail.y - inside)
+            let line = CordBundle.line(
+                start: start, tailY: tail.y, centerX: layout.centerX, edgeX: HomeSectionSpec.cordX,
+                bendStart: openBendStart, bendEnd: openBendEnd, endY: size.height
+            )
+            let band = CordBundle.Band(bendStart: line.bendStart, bendEnd: line.bendEnd, open: openShare)
+            for (index, path) in CordBundle.paths(line: line, band: band).enumerated() {
+                let fibre = CordBundle.fibres[index]
                 HomeStrand.strokeCord(
-                    path, start: start, cutY: openBendStart, above: above, tint: markColor, width: look.width,
-                    opacity: opacity, in: &context
+                    path, start: start, cutY: openBendStart, above: above, tint: markColor, width: fibre.width,
+                    opacity: fibre.opacity, in: &context
                 )
             }
         }
@@ -313,7 +305,7 @@ enum HomeStrand {
         context.stroke(
             path,
             with: .linearGradient(Gradient(stops: stops), startPoint: start, endPoint: CGPoint(x: start.x, y: cutY)),
-            lineWidth: width
+            style: StrokeStyle(lineWidth: width, lineCap: .round)
         )
     }
 
@@ -341,26 +333,30 @@ enum HomeStrand {
     }
 }
 
-/// The cord's four lanes down the left edge through one feed row, and that row's post's branch to its poster: a tiny
-/// `Canvas` per row. The rows carry their own spacing, so the lanes of one row meet the next one's with no gap, and
-/// the cord runs on to the last row's end, where the lines simply stop.
+/// The cord's nine fibres down the left edge through one feed row, and that row's post's branch to its poster: a tiny
+/// `Canvas` per row. `top` is where the row starts under the page top's bottom edge: the fibres are worked out from that
+/// distance (`CordBundle.rowPaths`), so they carry on from the page top and from row to row with no seam, their slow waves
+/// and swaps running on down the whole feed. The rows carry their own spacing, and the cord runs on to the last row's end,
+/// where it simply stops.
 struct FeedRowLines: View {
+    let top: CGFloat
     let branch: [HomeLine]
 
-    init(branch: [HomeLine] = []) {
+    init(top: CGFloat = 0, branch: [HomeLine] = []) {
+        self.top = top
         self.branch = branch
     }
 
     var body: some View {
         let branch = branch
+        let top = top
         Canvas { context, size in
-            for lane in HomeLineGeometry.lanes.indices {
-                let look = HomeLineStyle.look(lane)
-                let x = HomeLineGeometry.laneX(lane)
-                var path = Path()
-                path.move(to: CGPoint(x: x, y: 0))
-                path.addLine(to: CGPoint(x: x, y: size.height))
-                context.stroke(path, with: .color(HomePlastinate.Ink.ivory.opacity(look.opacity)), lineWidth: look.width)
+            for (index, path) in CordBundle.rowPaths(top: top, height: size.height).enumerated() {
+                let fibre = CordBundle.fibres[index]
+                context.stroke(
+                    path, with: .color(HomePlastinate.Ink.ivory.opacity(fibre.opacity)),
+                    style: StrokeStyle(lineWidth: fibre.width, lineCap: .round)
+                )
             }
             for line in branch {
                 context.stroke(line.path, with: .color(HomePlastinate.Ink.ivory.opacity(line.opacity)), lineWidth: line.width)

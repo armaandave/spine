@@ -141,18 +141,27 @@ final class FeedBranchTests: XCTestCase {
 
     func testTheCordBendsOnceFromBetweenThePostersToTheLeftEdge() {
         let layout = HomeHeaderLayout(width: 430, topInset: 0)
-        for lane in HomeLineGeometry.lanes.indices {
-            let path = HomeLineGeometry.cordPath(
-                lane: lane, tail: layout.tail, centerX: layout.centerX, bendStart: 544, bendEnd: 638, endY: 1500
-            )
-            let box = path.boundingRect
-            XCTAssertEqual(box.minX, min(HomeLineGeometry.laneX(lane), layout.tail.x), accuracy: 0.01)
-            XCTAssertEqual(
-                box.maxX, max(layout.tail.x, layout.centerX + HomeLineGeometry.lanes[lane]), accuracy: 0.01
-            )
-            XCTAssertEqual(box.maxY, 1500, accuracy: 0.01)
-            XCTAssertEqual(path.currentPoint?.x ?? 0, HomeLineGeometry.laneX(lane), accuracy: 0.01)
+        let start = CGPoint(x: layout.tail.x, y: layout.tail.y - 2.5)
+        let line = CordBundle.line(
+            start: start, tailY: layout.tail.y, centerX: layout.centerX, edgeX: HomeSectionSpec.cordX,
+            bendStart: 587, bendEnd: 681, endY: 1500
+        )
+        XCTAssertEqual(line.points[0], start)
+        let xs = line.points.map(\.x)
+        XCTAssertEqual(xs.min() ?? 0, min(HomeSectionSpec.cordX, layout.tail.x), accuracy: 0.01)
+        XCTAssertEqual(xs.max() ?? 0, max(layout.tail.x, layout.centerX), accuracy: 0.01)
+        XCTAssertGreaterThanOrEqual(line.points.last?.y ?? 0, 1500)
+        XCTAssertEqual(line.points.last?.x ?? 0, HomeSectionSpec.cordX, accuracy: 0.01)
+        // It is straight down the middle at the bend's start, and straight down the left edge at its end.
+        func point(atArc arc: CGFloat) -> CGPoint {
+            line.points[Int((arc / CordBundle.step).rounded())]
         }
+        XCTAssertEqual(point(atArc: line.bendStart).x, layout.centerX, accuracy: 0.5)
+        XCTAssertEqual(point(atArc: line.bendStart).y, 587, accuracy: 4)
+        XCTAssertEqual(point(atArc: line.bendEnd).x, HomeSectionSpec.cordX, accuracy: 0.5)
+        XCTAssertEqual(point(atArc: line.bendEnd).y, 681, accuracy: 4)
+        // It never runs back up.
+        for (a, b) in zip(line.points, line.points.dropFirst()) { XCTAssertGreaterThanOrEqual(b.y, a.y) }
         // It leaves the middle just under the posters, 4 pt above the headings (137 pt under the row's top), and reaches the
         // left edge level with the next section's top (the row is 183 pt tall, then 44 pt).
         XCTAssertEqual(HomeSectionSpec.bendStart(rowTop: 454), 587)

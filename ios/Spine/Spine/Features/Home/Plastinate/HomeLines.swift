@@ -120,8 +120,6 @@ nonisolated enum HomeLineGeometry {
     static let rightAngles: [Double] = [0.80, 0.92, 1.04]
     static let controlShare: CGFloat = 0.42
 
-    /// The cord's four lanes' offsets from its middle, in points.
-    static let lanes: [CGFloat] = [-2.4, -0.8, 0.8, 2.4]
     /// The S-bend's control reaches, as shares of its height: longer at the top, so it keeps to the middle while it passes
     /// In progress's heading and its small caps (even "Find something" on a 375 pt phone, with 6 pt to spare), shorter at
     /// the bottom. Its turns are about 28 pt round at the top and 13 pt at the bottom at 430 pt.
@@ -164,45 +162,6 @@ nonisolated enum HomeLineGeometry {
         }
     }
 
-    /// One lane of the cord as a path: out of the tail (from `insideMark` inside it) in one gentle S into the page's middle
-    /// lane, straight down between the two groups of posters to `bendStart`, one long soft S-bend to the left edge
-    /// (vertical at both ends), then straight down to `endY`.
-    static func cordPath(
-        lane index: Int, tail: CGPoint, centerX: CGFloat, bendStart: CGFloat, bendEnd: CGFloat, endY: CGFloat,
-        inside: CGFloat = insideMark
-    ) -> Path {
-        let lane = lanes[index]
-        let x = centerX + lane
-        let edge = HomeSectionSpec.cordX + lane
-        let start = CGPoint(x: tail.x, y: tail.y - inside)
-        let settled = tail.y + settleLength
-        // The reaches are shares of the bend's height, so the S keeps its shape at any height; with these two it only
-        // ever runs down, never back up.
-        let height = max(bendEnd - bendStart, 0)
-        let topReach = height * bendTopReach
-        let bottomReach = height * bendBottomReach
-        return Path { path in
-            path.move(to: start)
-            path.addCurve(
-                to: CGPoint(x: x, y: settled),
-                control1: CGPoint(x: start.x, y: start.y + (settled - start.y) * 0.5),
-                control2: CGPoint(x: x, y: settled - (settled - start.y) * 0.5)
-            )
-            path.addLine(to: CGPoint(x: x, y: bendStart))
-            path.addCurve(
-                to: CGPoint(x: edge, y: bendEnd),
-                control1: CGPoint(x: x, y: bendStart + topReach),
-                control2: CGPoint(x: edge, y: bendEnd - bottomReach)
-            )
-            path.addLine(to: CGPoint(x: edge, y: endY))
-        }
-    }
-
     /// How far below the tail's tip the cord has settled into the page's middle.
     static let settleLength: CGFloat = 70
-
-    /// The cord's lanes through the feed: straight down the left edge over `height`.
-    static func laneX(_ index: Int) -> CGFloat {
-        HomeSectionSpec.cordX + lanes[index]
-    }
 }

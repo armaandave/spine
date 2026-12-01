@@ -18,10 +18,10 @@ struct HomeFeedRows: View {
         ForEach(rows) { row in
             switch row.kind {
             case let .day(label):
-                FeedDayWord(label: label)
+                FeedDayWord(label: label, cordTop: row.top)
                     .frame(height: row.height, alignment: .top)
             case let .post(card, layout, cardIndex, _):
-                FeedPostRow(model: card, layout: layout, rowHeight: row.height, onOpen: onOpen)
+                FeedPostRow(model: card, layout: layout, rowHeight: row.height, cordTop: row.top, onOpen: onOpen)
                     .equatable()
                     .frame(height: row.height, alignment: .top)
                     .prefetchingFeedCards(at: cardIndex, in: entries)

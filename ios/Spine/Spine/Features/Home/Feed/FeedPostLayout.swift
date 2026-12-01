@@ -193,6 +193,9 @@ nonisolated struct FeedRowModel: Identifiable, Equatable {
     /// The row's whole height, the spacing under it included, so rows meet with no gap and the lines through them are
     /// continuous.
     let height: CGFloat
+    /// Where the row starts under the first row's top (the page top's bottom edge), so the cord's fibres in it carry on from
+    /// the row before.
+    var top: CGFloat = 0
 }
 
 nonisolated enum FeedRows {
@@ -201,16 +204,23 @@ nonisolated enum FeedRows {
     static func make(entries: [FeedCardModel], width: CGFloat) -> [FeedRowModel] {
         var rows: [FeedRowModel] = []
         rows.reserveCapacity(entries.count * 2)
+        var top: CGFloat = 0
+        func append(_ row: FeedRowModel) {
+            var row = row
+            row.top = top
+            top += row.height
+            rows.append(row)
+        }
         for (index, card) in entries.enumerated() {
             let previous = index > 0 ? entries[index - 1] : nil
             if let label = card.dayLabel, label != previous?.dayLabel {
-                rows.append(FeedRowModel(id: "day|\(card.id)", kind: .day(label), height: HomeFeedSpec.dayRowHeight))
+                append(FeedRowModel(id: "day|\(card.id)", kind: .day(label), height: HomeFeedSpec.dayRowHeight))
             }
             let next = index + 1 < entries.count ? entries[index + 1] : nil
             // A day ends where the next post's day word begins (never after the last post).
             let endsDay = next.map { $0.dayLabel != nil && $0.dayLabel != card.dayLabel } ?? false
             let layout = FeedPostLayout.make(for: card, width: width)
-            rows.append(FeedRowModel(
+            append(FeedRowModel(
                 id: "post|\(card.id)",
                 kind: .post(card, layout, cardIndex: index, endsDay: endsDay),
                 height: layout.height + HomeFeedSpec.postGap + (endsDay ? HomeFeedSpec.dayEndGap : 0)

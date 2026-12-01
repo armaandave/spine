@@ -4,10 +4,12 @@ import SwiftUI
 /// alone: no rule and no line to it, only the cord running past on the left.
 struct FeedDayWord: View {
     let label: String
+    /// Where the row starts under the page top's bottom edge (the cord's fibres run on from it).
+    var cordTop: CGFloat = 0
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            FeedRowLines()
+            FeedRowLines(top: cordTop)
             Text(label)
                 .font(HomePlastinate.Text.caps)
                 .tracking(HomePlastinate.Text.capsTracking)
