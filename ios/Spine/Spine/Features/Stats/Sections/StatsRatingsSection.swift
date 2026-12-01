@@ -99,7 +99,7 @@ enum StatsRatingsChartData {
         let count = StatsChartCopy.count(bucket.count, "rating", "ratings")
         let types = stacked ? StatsChartStyle.orderedTypes(bucket.byType) : []
         let detail = types.count > 1
-            ? "\(count) · " + types.map { "\($0.count.formatted()) \(StatsChartCopy.typeNoun($0.mediaType))" }.joined(separator: ", ")
+            ? "\(count) · " + types.map { StatsChartCopy.typeCount($0.count, $0.mediaType) }.joined(separator: ", ")
             : count
         let parts = types.map { (mediaType: $0.mediaType, drillDown: StatsDrillDown.rating(bucket, mediaType: $0.mediaType)) }
         return StatsChartSelection(

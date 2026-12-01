@@ -102,11 +102,24 @@ enum StatsChartCopy {
         }
     }
 
+    /// A count of one type inside a sentence: "1 book", "3 books", "5 TV", "2 albums".
+    static func typeCount(_ value: Int, _ mediaType: String) -> String {
+        let (singular, plural): (String, String) = switch mediaType {
+        case "movie": ("movie", "movies")
+        case "game": ("game", "games")
+        case "book": ("book", "books")
+        case "comic": ("comic", "comics")
+        case "music": ("album", "albums")
+        default: (typeNoun(mediaType), typeNoun(mediaType))
+        }
+        return count(value, singular, plural)
+    }
+
     /// "9 movies, 5 TV" when two or more types share a bar; nil for one type or none.
     static func typeSplit(_ byType: [String: Int]) -> String? {
         let types = StatsChartStyle.orderedTypes(byType)
         guard types.count > 1 else { return nil }
-        return types.map { "\($0.count.formatted()) \(typeNoun($0.mediaType))" }.joined(separator: ", ")
+        return types.map { typeCount($0.count, $0.mediaType) }.joined(separator: ", ")
     }
 
     /// "a", "a and b", "a, b and c".
