@@ -106,6 +106,9 @@ struct StatsTopSection: View {
         if let stars = item.stars?.value {
             parts.append(StatsStars.accessibilityLabel(for: stars))
         }
+        if item.liked == true {
+            parts.append("liked")
+        }
         return parts.joined(separator: ", ")
     }
 }

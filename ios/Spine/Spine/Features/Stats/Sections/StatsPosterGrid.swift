@@ -69,11 +69,13 @@ struct StatsPosterGridRowView<Item: Identifiable, Cell: View>: View {
     }
 }
 
-/// A poster in a fixed cell with the artwork on the cell's bottom edge, and a caption under it.
+/// A poster in a fixed cell with the artwork on the cell's bottom edge, and a caption under it. `marks`, when there are
+/// any, are Library's pill at the poster's foot.
 struct StatsPosterCell<Caption: View>: View {
     let media: MediaSummary
     let accessibilityText: String
     let action: () -> Void
+    var marks: LibraryPosterMarks? = nil
     @ViewBuilder let caption: () -> Caption
 
     var body: some View {
@@ -88,6 +90,7 @@ struct StatsPosterCell<Caption: View>: View {
                 )
                 .posterHoldMenu(media)
                 .shadow(color: .black.opacity(0.28), radius: 8, y: 4)
+                .posterMarksPill(marks)
                 .frame(
                     width: StatsPosterGridLayout.cellSize.width,
                     height: StatsPosterGridLayout.slot.artworkSize(mediaType: media.ref.mediaType, orientation: media.posterOrientation).height,
