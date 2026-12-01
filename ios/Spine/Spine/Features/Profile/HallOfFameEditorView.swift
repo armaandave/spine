@@ -44,9 +44,9 @@ final class HallOfFameEditorModel {
         return picks.filter { !shown.contains($0.id) }
     }
 
-    /// The list under the crown: the card above the photo first when there is one, then the row left to right.
+    /// The list under the crown: the crown left to right.
     var listRows: [MediaSummary] {
-        HallOfFameOrder.listOrder(visible)
+        visible
     }
 
     var canAdd: Bool {
@@ -69,7 +69,7 @@ final class HallOfFameEditorModel {
               rows.indices.contains(destination),
               source != destination else { return }
         rows.insert(rows.remove(at: source), at: destination)
-        picks = HallOfFameOrder.crownOrder(rows) + hidden
+        picks = rows + hidden
     }
 
     func endReorder() {
@@ -272,8 +272,7 @@ struct HallOfFameEditorView: View {
         guard !model.visible.isEmpty else {
             return "Pick up to \(HallOfFameOrder.limit) favorites from any of your media types."
         }
-        return "Top to bottom here is left to right on your crown. With an even number of favorites, "
-            + "the first one sits above your photo and the rest fill the row."
+        return "Top to bottom here is left to right on your crown."
     }
 
     /// The crown exactly as your profile draws it, always fully open, so a reorder shows where every card lands.
@@ -286,8 +285,7 @@ struct HallOfFameEditorView: View {
                 .padding(.vertical, 20)
                 .frame(maxWidth: .infinity)
         } else {
-            // Room for a poster above the photo, which is taller than the album card the profile leaves room for.
-            let clearance = HallOfFameCrownLayout.posterTopClearance
+            let clearance: CGFloat = 20
 
             ZStack(alignment: .top) {
                 HallOfFameCrownView(slots: slots) { slot in

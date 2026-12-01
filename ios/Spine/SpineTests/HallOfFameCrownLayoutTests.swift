@@ -73,6 +73,23 @@ final class HallOfFameCrownLayoutTests: XCTestCase {
         XCTAssertEqual(placements.count, 8)
     }
 
+    func testEightCardsCloseUpToTheFullCrownsSpread() {
+        let full = HallOfFameCrownLayout.placements(count: 7, avatarDiameter: 128, position: .belowAvatar)
+        let eight = HallOfFameCrownLayout.placements(count: 8, avatarDiameter: 128, position: .belowAvatar)
+
+        // The outer cards land where the full crown's do; the six between share its spread evenly.
+        for (card, fullCard) in [(eight[0], full[0]), (eight[7], full[6])] {
+            XCTAssertEqual(card.x, fullCard.x, accuracy: 0.001)
+            XCTAssertEqual(card.y, fullCard.y, accuracy: 0.001)
+            XCTAssertEqual(card.rotation.degrees, fullCard.rotation.degrees, accuracy: 0.001)
+            XCTAssertEqual(card.scale, fullCard.scale, accuracy: 0.001)
+        }
+        let steps = zip(eight, eight.dropFirst()).map { $1.rotation.degrees - $0.rotation.degrees }
+        for step in steps {
+            XCTAssertEqual(step, steps[0], accuracy: 0.001)
+        }
+    }
+
     func testFavoriteSlotsKeepCrownOrderAndHideTurnedOffTypes() {
         let book = media(index: 1, mediaType: "book")
         let movie = media(index: 2, mediaType: "movie")
@@ -192,76 +209,11 @@ final class HallOfFameCrownLayoutTests: XCTestCase {
         XCTAssertEqual(midpoint[0].scale, (expanded[0].scale + 0.28) / 2, accuracy: 0.001)
     }
 
-    func testCrownArrangementLiftsTheMiddleCardOfAnEvenCount() {
-        for ids in [["movie"], ["movie", "tv", "music"], ["movie", "tv", "anime", "manga", "book"]] {
-            let arrangement = HallOfFameCrownLayout.arrangement(for: slots(ids))
-            XCTAssertNil(arrangement.above)
-            XCTAssertEqual(arrangement.below.map(\.id), ids)
-        }
-
-        let two = HallOfFameCrownLayout.arrangement(for: slots(["movie", "tv"]))
-        XCTAssertEqual(two.above?.id, "tv")
-        XCTAssertEqual(two.below.map(\.id), ["movie"])
-
-        let eight = HallOfFameCrownLayout.arrangement(for: slots(["movie", "tv", "anime", "manga", "music", "game", "book", "comic"]))
-        XCTAssertEqual(eight.above?.id, "music")
-        XCTAssertEqual(eight.below.map(\.id), ["movie", "tv", "anime", "manga", "game", "book", "comic"])
-    }
-
     func testMusicCardsAreSquare() {
         let cardSize = CGSize(width: 70, height: 105)
 
         XCTAssertEqual(HallOfFameCrownLayout.visualSize(for: slots(["music"])[0], cardSize: cardSize), CGSize(width: 70, height: 70))
         XCTAssertEqual(HallOfFameCrownLayout.visualSize(for: slots(["movie"])[0], cardSize: cardSize), cardSize)
-    }
-
-    func testMusicPlacementMirrorsExistingCollapse() {
-        let expanded = HallOfFameCrownLayout.aboveMusicPlacement(
-            cardSize: CGSize(width: 60, height: 60),
-            lowerCount: 3,
-            avatarDiameter: 128,
-            collapseProgress: 0
-        )
-        let halfway = HallOfFameCrownLayout.aboveMusicPlacement(
-            cardSize: CGSize(width: 60, height: 60),
-            lowerCount: 3,
-            avatarDiameter: 128,
-            collapseProgress: 0.5
-        )
-        let collapsed = HallOfFameCrownLayout.aboveMusicPlacement(
-            cardSize: CGSize(width: 60, height: 60),
-            lowerCount: 3,
-            avatarDiameter: 128,
-            collapseProgress: 1
-        )
-
-        XCTAssertEqual(expanded.x, 0)
-        XCTAssertEqual(expanded.y, -110.3, accuracy: 0.001)
-        XCTAssertEqual(expanded.rotation, .zero)
-        XCTAssertEqual(expanded.scale, 1.04, accuracy: 0.001)
-        XCTAssertEqual(halfway.y, -55.15, accuracy: 0.001)
-        XCTAssertEqual(collapsed.y, 0, accuracy: 0.001)
-        XCTAssertEqual(collapsed.scale, 0.28, accuracy: 0.001)
-    }
-
-    func testAboveMusicGapMatchesCenteredLowerCard() {
-        let cardSize = HallOfFameCrownLayout.cardSize
-        for lowerCount in [1, 3, 5, 7] {
-            let lower = HallOfFameCrownLayout.placements(
-                count: lowerCount,
-                avatarDiameter: 128,
-                position: .belowAvatar
-            )[lowerCount / 2]
-            let music = HallOfFameCrownLayout.aboveMusicPlacement(
-                cardSize: CGSize(width: cardSize.width, height: cardSize.width),
-                lowerCount: lowerCount,
-                avatarDiameter: 128
-            )
-            let lowerGap = HallOfFameCrownLayout.crownHeight / 2 + lower.y - cardSize.height / 2 - 128
-            let musicGap = -(128 / 2 + music.y + cardSize.width / 2)
-
-            XCTAssertEqual(musicGap, lowerGap, accuracy: 0.001)
-        }
     }
 
     func testAvatarTopClearanceIsTheSameForEveryArrangement() {
@@ -292,8 +244,8 @@ final class HallOfFameCrownLayoutTests: XCTestCase {
     }
 
     func testNameKeepsTheSameDistanceFromTheLowestCard() {
-        let fullCrown = slots(["movie", "tv", "anime", "manga", "game", "book", "comic", "music"])
-        let threeBelow = slots(["movie", "tv", "book", "music"])
+        let fullCrown = slots(["movie", "tv", "anime", "manga", "game", "book", "comic"])
+        let threeBelow = slots(["movie", "tv", "book"])
         let twoBelow = slots(["movie", "tv"])
 
         // A full crown is the baseline, and its name stays where it was.

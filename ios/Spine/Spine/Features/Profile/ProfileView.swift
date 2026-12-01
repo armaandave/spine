@@ -1846,25 +1846,9 @@ enum ProfileFavorites {
     }
 }
 
-/// The Hall of Fame editor's list against the crown's order. The list reads left to right across the crown, and
-/// an even count has one card above the photo, listed first. That card is the one at `count / 2` in crown order,
-/// so adding or removing a pick drops it into the middle of the row, or lifts the middle card, by itself.
+/// The Hall of Fame editor's list reads left to right across the crown.
 enum HallOfFameOrder {
     static let limit = 8
-
-    static func listOrder<Element>(_ crown: [Element]) -> [Element] {
-        guard !crown.isEmpty, crown.count.isMultiple(of: 2) else { return crown }
-        var row = crown
-        let top = row.remove(at: crown.count / 2)
-        return [top] + row
-    }
-
-    static func crownOrder<Element>(_ list: [Element]) -> [Element] {
-        guard !list.isEmpty, list.count.isMultiple(of: 2) else { return list }
-        var row = Array(list.dropFirst())
-        row.insert(list[0], at: list.count / 2)
-        return row
-    }
 }
 
 struct FavoriteSlot: Identifiable {

@@ -3,17 +3,7 @@ import XCTest
 
 @MainActor
 final class HallOfFameEditorTests: XCTestCase {
-    func testListOrderPutsTheCardAbovePhotoFirstAndRoundTrips() {
-        XCTAssertEqual(HallOfFameOrder.listOrder(["a", "b", "c"]), ["a", "b", "c"])
-        XCTAssertEqual(HallOfFameOrder.listOrder(["a", "b", "c", "d"]), ["c", "a", "b", "d"])
-
-        for count in 0...HallOfFameOrder.limit {
-            let crown = (0..<count).map(String.init)
-            XCTAssertEqual(HallOfFameOrder.crownOrder(HallOfFameOrder.listOrder(crown)), crown)
-        }
-    }
-
-    func testDraggingARowToTheTopPutsItAboveThePhotoAndSavesOnceOnRelease() async {
+    func testDraggingARowToTheTopPutsItOnTheLeftEndAndSavesOnceOnRelease() async {
         let picks = (1...4).map { media($0, "movie") }
         let repository = EditorRepository(catalog: picks)
         let model = editor(picks: picks, repository: repository)
@@ -23,7 +13,7 @@ final class HallOfFameEditorTests: XCTestCase {
         model.moveRow(picks[3], to: 0)
 
         XCTAssertEqual(model.listRows.first?.id, picks[3].id)
-        XCTAssertEqual(slotArrangement(model.visible).above?.id, picks[3].id)
+        XCTAssertEqual(model.visible.first?.id, picks[3].id)
         XCTAssertTrue(repository.savedRefs.isEmpty)
 
         model.endReorder()
@@ -53,7 +43,7 @@ final class HallOfFameEditorTests: XCTestCase {
 
         model.add(extra[0])
 
-        XCTAssertEqual(slotArrangement(model.visible).below.last?.id, extra[0].id)
+        XCTAssertEqual(model.visible.last?.id, extra[0].id)
 
         extra.dropFirst().forEach(model.add)
 
@@ -126,10 +116,6 @@ final class HallOfFameEditorTests: XCTestCase {
             onSaved: { _ in },
             onUnauthorized: {}
         )
-    }
-
-    private func slotArrangement(_ picks: [MediaSummary]) -> HallOfFameCrownArrangement {
-        HallOfFameCrownLayout.arrangement(for: ProfileFavorites.slots(from: picks))
     }
 
     private func media(_ index: Int, _ mediaType: String) -> MediaSummary {
