@@ -1043,7 +1043,8 @@ class AppleMusicTests(FillTestCase):
         fetch.assert_not_called()
         self.assertEqual(totals["stamp_only"], 1)
         self.refresh(album)
-        self.assertEqual(album.metadata_version, ALBUM)
+        # Every stamped Apple album takes the picture version, so none is fetched again for it.
+        self.assertEqual(album.metadata_version, APPLE_ARTIST_PICTURES_VERSION)
 
     def test_a_track_without_a_length_leaves_the_album_unstamped(self):
         album = self.apple_item()
@@ -1065,7 +1066,7 @@ class AppleMusicTests(FillTestCase):
 
         self.assertEqual(totals["not_found"], 1)
         self.refresh(album)
-        self.assertEqual(album.metadata_version, ALBUM)
+        self.assertEqual(album.metadata_version, APPLE_ARTIST_PICTURES_VERSION)
 
     def test_without_the_key_apple_waits_unmarked_and_musicbrainz_carries_on(self):
         self.configured.return_value = False
@@ -1140,6 +1141,18 @@ class AppleMusicTests(FillTestCase):
         fetch.assert_called_once()
         self.refresh(album)
         self.assertEqual(album.credits.get().image_url, "")
+        self.assertEqual(list(metadata_fill.pending_items()), [])
+
+    def test_an_album_stored_without_its_artist_picture_that_apple_no_longer_lists_is_tried_once(self):
+        album = self.stored_album()
+        fetch = self.patch_album(provider_error(404, Sources.APPLE_MUSIC.value))
+
+        metadata_fill.fill_in_process()
+        metadata_fill.fill_in_process()
+
+        fetch.assert_called_once()
+        self.refresh(album)
+        self.assertEqual(album.metadata_version, APPLE_ARTIST_PICTURES_VERSION)
         self.assertEqual(list(metadata_fill.pending_items()), [])
 
     def test_albums_that_have_their_pictures_or_have_none_to_get_are_left_alone(self):

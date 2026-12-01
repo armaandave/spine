@@ -69,6 +69,7 @@ from api.services.item_metadata import (
     APPLE_ARTIST_PICTURES_VERSION,
     CREDIT_TYPES,
     CURRENT_METADATA_VERSION,
+    stamp_version,
     store_item_metadata,
 )
 from app import tv_listing
@@ -429,13 +430,13 @@ def _rate_limited(error):
 
 
 def _stamp(items):
-    by_type = {}
+    # An Apple album gets the picture version too, or one Apple can't fill would stay
+    # pending (_outdated_q) and be fetched again on every run.
+    by_version = {}
     for item in items:
-        by_type.setdefault(item.media_type, []).append(item.pk)
-    for media_type, ids in by_type.items():
-        Item.objects.filter(pk__in=ids).update(
-            metadata_version=CURRENT_METADATA_VERSION.get(media_type, 0),
-        )
+        by_version.setdefault(stamp_version(item), []).append(item.pk)
+    for version, ids in by_version.items():
+        Item.objects.filter(pk__in=ids).update(metadata_version=version)
 
 
 def _mark_attempted(items):

@@ -112,8 +112,8 @@ def is_metadata_current(item):
     return item.metadata_version >= CURRENT_METADATA_VERSION.get(item.media_type, 0)
 
 
-def _stamp_version(item):
-    """Return the version a filled Item gets (an Apple album: the picture one)."""
+def stamp_version(item):
+    """Return the version a filled or stamped Item gets (an Apple album's is higher)."""
     version = CURRENT_METADATA_VERSION.get(item.media_type, 0)
     if item.media_type == MediaTypes.MUSIC.value and item.source == Sources.APPLE_MUSIC.value:
         return max(version, APPLE_ARTIST_PICTURES_VERSION)
@@ -149,7 +149,7 @@ def store_item_metadata(item, metadata, *, complete=True, persist_series=True):
         item.media_type == MediaTypes.MUSIC.value and _runtime_minutes(metadata) is None
     ):
         return is_metadata_current(item)
-    version = _stamp_version(item)
+    version = stamp_version(item)
     if item.metadata_version < version:
         item.metadata_version = version
         item.save(update_fields=["metadata_version"])

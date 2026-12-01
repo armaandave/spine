@@ -543,7 +543,10 @@ def _averages(scope, by_day):
         return None, None
     start = scope.start_date or min(by_day)
     end = min(scope.end_date, scope.today) if scope.end_date else scope.today
-    days = max((end - start).days + 1, 1)
+    if start > end:
+        # A range that hasn't begun (only future-dated events in it) has no pace yet.
+        return None, None
+    days = (end - start).days + 1
     total = sum(by_day.values())
     return one_decimal(total / (days / 7)), one_decimal(total / (days / AVERAGE_DAYS_PER_MONTH))
 

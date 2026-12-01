@@ -813,6 +813,14 @@ class ActivityChartTests(ActivityBase):
         one_day = self.summary(ALL_TIME)["activity"]
         self.assertEqual((one_day["average_per_week"], one_day["average_per_month"]), ("7.0", "30.4"))
 
+    def test_averages_are_null_for_a_range_that_has_not_begun(self):
+        # Today is 26 October 2026; the range's only event is dated next year.
+        self.log(self.item(MediaTypes.MOVIE.value, "future"), utc_day(2027, 3, 1))
+
+        data = self.summary({"schema": "2", "start_date": "2027-01-01", "end_date": "2027-12-31"})["activity"]
+
+        self.assertEqual((data["average_per_week"], data["average_per_month"]), (None, None))
+
     def test_other_ranges_span_first_to_last_month_and_ties_go_later(self):
         self.log(self.item(MediaTypes.MOVIE.value, "a"), utc_day(2024, 11, 5))
         self.log(self.item(MediaTypes.MOVIE.value, "b"), utc_day(2025, 2, 7))
