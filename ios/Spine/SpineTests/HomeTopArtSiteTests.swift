@@ -219,9 +219,9 @@ final class HomeTopArtSiteTests: XCTestCase {
         XCTAssertNil(fresh.art)
     }
 
-    func testTheLongPressRegionStopsAboveTheProfilePicture() {
-        // The avatar is 66 pt above the word, whose top is 231 pt down a 430 pt phone.
-        XCTAssertEqual(HomeTopArtSpec.longPressHeight(width: 430, topInset: 59), 231 - 66 - 59, accuracy: 0.001)
+    func testTheLongPressRegionStopsAboveTheWord() {
+        // The word's top is 231 pt down a 430 pt phone.
+        XCTAssertEqual(HomeTopArtSpec.longPressHeight(width: 430, topInset: 59), 231 - 59, accuracy: 0.001)
         XCTAssertEqual(HomeTopArtSpec.longPressHeight(width: 390, topInset: 1000), 0)
     }
 }

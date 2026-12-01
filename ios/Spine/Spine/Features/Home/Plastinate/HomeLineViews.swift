@@ -141,7 +141,7 @@ private struct OpenLines: View, Animatable {
         let active = state.open ?? state.mounted
         let position = CGFloat(state.scrollPosition ?? Double(state.focusIndex ?? 0))
         let drawn = strands(
-            layout: layout, contentWidth: contentWidth, pull: pull, header: header, wings: (leftWing, rightWing),
+            layout: layout, contentWidth: contentWidth, pull: pull, tail: tail, wings: (leftWing, rightWing),
             inside: inside, active: active, position: position
         )
         let bendStart = HomeSectionSpec.bendStart(rowTop: layout.rowTop)
@@ -190,7 +190,7 @@ private struct OpenLines: View, Animatable {
     // MARK: Strands
 
     private func strands(
-        layout: HomeHeaderLayout, contentWidth: CGFloat, pull: CGFloat, header: OpenPose.Header,
+        layout: HomeHeaderLayout, contentWidth: CGFloat, pull: CGFloat, tail: CGPoint,
         wings: (left: CGPoint, right: CGPoint), inside: CGFloat, active: HomeTileID?, position: CGFloat
     ) -> [Drawn] {
         var out: [Drawn] = []
@@ -235,7 +235,7 @@ private struct OpenLines: View, Animatable {
                     end.y += (OpenPose.posterFrame.height - artHeight) / 2 * OpenPose.scale(d: clamped)
                     let line = OpenPose.carouselStrand(
                         d: d, along: along, closed: closed, closedOpacity: closedOpacity, end: end,
-                        header: header, inside: inside
+                        tail: tail, leftWing: wings.left, rightWing: wings.right, inside: inside
                     )
                     let fadeTo = OpenPose.mix(
                         fadePoint(from: ride.full.start, to: ride.full.end), fadePoint(from: line.start, to: line.end), along

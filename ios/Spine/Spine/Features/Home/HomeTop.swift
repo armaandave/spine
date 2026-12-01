@@ -12,7 +12,6 @@ struct HomeTop: View {
     let viewModel: HomeViewModel
     // Closures the page rebuilds every time it runs: they say nothing new (`StableInput`).
     @StableInput var actions: HomeTilesActions
-    @StableInput var onOpenProfile: () -> Void
     @StableInput var onFindPeople: () -> Void
     @StableInput var onOpenUpNext: () -> Void
 
@@ -21,7 +20,7 @@ struct HomeTop: View {
     var body: some View {
         let phase = Phase.resolve(hasProfile: viewModel.profile != nil, error: viewModel.profileErrorMessage)
         VStack(alignment: .leading, spacing: 0) {
-            HomeTopHeader(viewModel: viewModel, onOpenProfile: onOpenProfile)
+            HomeTopHeader(viewModel: viewModel)
 
             switch phase {
             case let .failed(message):
@@ -110,31 +109,20 @@ private struct HomeFriendsRow: View {
 
 /// The numbers of the header that the layout does not hold.
 private enum HomeTopSpec {
-    static let dateFont = Font.system(size: 13, weight: .semibold)
     /// The title's glow, in the title's color: a tight layer and a wide one.
     static let titleGlowTightOpacity: Double = 0.45
     static let titleGlowWideOpacity: Double = 0.3
-    /// The date's glow, the same strength, its reach scaled to the smaller text.
-    static let dateGlowTightRadius: CGFloat = 3
-    static let dateGlowWideRadius: CGFloat = 8
-    /// The mock's placeholder for an avatar with no picture.
-    static let avatarDisc = Color(red: 0xED / 255, green: 0xED / 255, blue: 0xED / 255)
 }
 
 // MARK: - Header
 
-/// Your picture and the day's date over the word "Home" with the Spine mark in it, all in the picture's colors. The
-/// profile picture is 10 pt above the date and opens your profile. While a tile is open the header is only the mark, risen,
-/// grown and centered: "H", "me", the date and the picture fade out and leave it with the tile's Close button alone at the
-/// right (`OpenPose`); they all come back as the tile closes. It reads the profile, the picture and whether a tile is open, and
-/// nothing else.
+/// The word "Home" with the Spine mark in it, in the picture's colors. While a tile is open the header is only the mark, risen,
+/// grown and centered: "H" and "me" fade out and leave it with the tile's Close button alone at the right (`OpenPose`);
+/// they come back as the tile closes. It reads the picture and whether a tile is open, and nothing else.
 private struct HomeTopHeader: View {
     let viewModel: HomeViewModel
-    let onOpenProfile: () -> Void
 
-    /// The date line is worked out when the header appears and again when the day changes under it.
-    @State private var today = Date()
-    /// The title's and the date's colors from the picture; nil (as before, no glow) until the picture's colors are known.
+    /// The title's color from the picture; nil (as before, no glow) until the picture's colors are known.
     @State private var tints = HeaderTints(launch: LaunchPalette.saved())
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(LaunchHandoff.self) private var launch: LaunchHandoff?
@@ -149,35 +137,6 @@ private struct HomeTopHeader: View {
         let p: CGFloat = open ? 1 : 0
         let wordColor = launch?.heldWordColor ?? titleColor
         ZStack(alignment: .topLeading) {
-            Button(action: onOpenProfile) {
-                HomeAvatar(profile: viewModel.profile, size: HomeHeaderLayout.avatarSize)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Profile")
-            .allowsHitTesting(!open)
-            .accessibilityHidden(open)
-            .modifier(HeaderPose(p: p, layout: layout, piece: .avatar))
-
-            Text(today.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()))
-                .font(HomeTopSpec.dateFont)
-                .foregroundStyle(tints.date?.color ?? .white.opacity(0.84))
-                // The same glow as the title's, in the date's own color (the picture's second one).
-                .shadow(
-                    color: (tints.date?.color ?? .white).opacity(HomeTopSpec.titleGlowTightOpacity),
-                    radius: HomeTopSpec.dateGlowTightRadius
-                )
-                .shadow(
-                    color: (tints.date?.color ?? .white).opacity(HomeTopSpec.titleGlowWideOpacity),
-                    radius: HomeTopSpec.dateGlowWideRadius
-                )
-                .lineLimit(1)
-                .fixedSize()
-                .frame(width: layout.width, height: HomeHeaderLayout.dateLine, alignment: .center)
-                .animation(SpineMotion.animation(reduceMotion: reduceMotion), value: tints)
-                .modifier(HeaderPose(p: p, layout: layout, piece: .date))
-                .dynamicTypeSize(...HomeDesign.Text.maxCategory)
-                .accessibilityHidden(true)
-
             // "H", the mark, "me": the word is laid out with a gap where the mark goes, and the mark (the Spine logo, its
             // opening a plain cut-out) is drawn in it, so it reads as the word's "o". At launch the launch screen's
             // logo flies into the mark's place and "H me" slides in beside it (`LaunchHandoff`); until they land the
@@ -214,9 +173,6 @@ private struct HomeTopHeader: View {
         // While a tile is open the header keeps only the room of its top row, and the open tile starts under it.
         .modifier(HeaderHeight(p: p, layout: layout))
         .animation(TileMotion.openProgress(reduceMotion: reduceMotion), value: open)
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
-            today = Date()
-        }
         // Restarts when the picture changes (and drops the old count). The colors are counted once per picture, off
         // the main thread; the title is white until the new color is known, then fades to it.
         .task(id: tintSource) {
@@ -269,11 +225,11 @@ private struct HomeTopHeader: View {
     }
 }
 
-/// Where a piece of the header is at open progress `p` (`OpenPose.header`): the mark rises, grows and centers, and "H",
-/// "me", the date and the picture only fade out, each in its own place (and come back as the letters return around the
-/// mark). Its animated data is `p`, so the pieces move together on the one animation of an open or a close.
+/// Where a piece of the header is at open progress `p` (`OpenPose.header`): the mark rises, grows and centers, and "H" and
+/// "me" only fade out, each in its own place (and come back as the letters return around the mark). Its animated data is
+/// `p`, so the pieces move together on the one animation of an open or a close.
 private struct HeaderPose: ViewModifier, Animatable {
-    enum Piece { case avatar, date, word, mark }
+    enum Piece { case word, mark }
 
     var p: CGFloat
     let layout: HomeHeaderLayout
@@ -294,14 +250,6 @@ private struct HeaderPose: ViewModifier, Animatable {
             scale = header.scale
             origin = header.markRect.origin
             opacity = 1
-        case .avatar:
-            scale = 1
-            origin = CGPoint(x: layout.avatarLeft, y: layout.avatarTop)
-            opacity = OpenPose.headingOpacity(p)
-        case .date:
-            scale = 1
-            origin = CGPoint(x: 0, y: layout.dateTop)
-            opacity = OpenPose.headingOpacity(p)
         case .word:
             scale = 1
             origin = CGPoint(x: layout.hLeft, y: layout.wordTop)
@@ -403,51 +351,19 @@ private struct TintSource: Hashable {
     let isPicture: Bool
 }
 
-/// The header's colors from the picture: the title takes its most common real color, the date the next one.
+/// The header's color from the picture: the title takes its most common real color.
 private struct HeaderTints: Equatable {
     var title: MeterTint.RGB?
-    var date: MeterTint.RGB?
 
     init() {}
 
-    /// The title's color from the last launch's palette, before this launch's count; no date color until it lands.
+    /// The title's color from the last launch's palette, before this launch's count.
     init(launch: LaunchPalette?) {
         title = launch?.headerGlow
     }
 
     init(swatches: [PosterSwatch], glow: [PosterSwatch]? = nil) {
         title = HomeTitleTint.color(from: swatches, against: glow)
-        date = HomeTitleTint.dateColor(from: swatches, against: glow)
-    }
-}
-
-/// The signed-in person's picture (44 pt unless told otherwise), decoded at that size; their initial on a light disc without one.
-struct HomeAvatar: View {
-    let profile: UserProfile?
-    var size: CGFloat = 44
-
-    var body: some View {
-        SpineAsyncImage(
-            url: URL(string: profile?.avatarUrl ?? ""),
-            thumbnailSize: CGSize(width: size, height: size)
-        ) { phase in
-            if case let .success(image) = phase {
-                image
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                ZStack {
-                    HomeTopSpec.avatarDisc
-                    Text(FeedAvatar.initial(of: profile?.username ?? ""))
-                        .font(.system(size: 18, weight: .heavy))
-                        .foregroundStyle(HomeDesign.Palette.avatarInk)
-                }
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(Circle())
-        .shadow(color: .black.opacity(0.3), radius: 9, y: 6)
-        .accessibilityHidden(true)
     }
 }
 

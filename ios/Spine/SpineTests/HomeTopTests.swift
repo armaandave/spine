@@ -341,17 +341,14 @@ final class HomeTopTests: XCTestCase {
         XCTAssertEqual(layout.wordTop, 231, accuracy: 0.001)
         XCTAssertEqual(layout.baseline, 299.8, accuracy: 0.001)
         XCTAssertEqual(layout.unit, 43.2 / 528, accuracy: 0.00001)
-        XCTAssertEqual(layout.dateTop, 211, accuracy: 0.001)
-        XCTAssertEqual(layout.avatarTop, 165, accuracy: 0.001)
         XCTAssertEqual(layout.rowTop, layout.tail.y + 72, accuracy: 0.001, "the posters sit 72 pt under the prongs")
         XCTAssertEqual(layout.rowTop, 391.3, accuracy: 0.1)
         // The word's ink, from the "H"'s left edge to the "e"'s right edge, is centered on the page.
         let inkLeft = layout.hLeft + HomeHeaderLayout.hInk.minX
         let inkRight = layout.meLeft + HomeHeaderLayout.meInk.maxX
         XCTAssertEqual((inkLeft + inkRight) / 2, 215, accuracy: 0.01)
-        // So the mark sits left of the middle, by how much the word needs, and the avatar and date are on the middle.
+        // So the mark sits left of the middle, by how much the word needs.
         XCTAssertLessThan(layout.markRect.midX, 215)
-        XCTAssertEqual(layout.avatarLeft + HomeHeaderLayout.avatarSize / 2, 215, accuracy: 0.001)
         // "H" ends a point before the mark and "me" starts a point after it.
         XCTAssertEqual(layout.hLeft + HomeHeaderLayout.hBoxWidth, layout.markRect.minX - 1, accuracy: 0.001)
         XCTAssertEqual(layout.meLeft, layout.markRect.maxX + 1, accuracy: 0.001)
@@ -370,7 +367,6 @@ final class HomeTopTests: XCTestCase {
             let inkRight = layout.meLeft + HomeHeaderLayout.meInk.maxX
             XCTAssertEqual((inkLeft + inkRight) / 2, width / 2, accuracy: 0.01, "\(width)")
             XCTAssertEqual(layout.wordTop + 59, 231 * width / 430, accuracy: 0.001, "\(width)")
-            XCTAssertGreaterThan(layout.avatarTop, 0, "\(width)")
             XCTAssertEqual(layout.restHeight, layout.rowTop)
         }
     }

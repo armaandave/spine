@@ -8,7 +8,7 @@ import SwiftUI
 ///
 /// The header is only the mark while a tile is open: "H", "me", the date and the profile picture fade out in place and the
 /// mark rises, grows and centers (it never fades), with Close alone at the right, level with it. The posters ride from their
-/// closed-row places into a carousel that hangs on strands from the mark's own outline, the other tile's posters are reeled
+/// closed-row places into a carousel that hangs on strands from the mark's prongs, the other tile's posters are reeled
 /// into their own wing prong, and everything runs backwards on close.
 ///
 /// Every place is in the page's coordinates (x across the screen, y down from the top of Home's content). The design's
@@ -16,9 +16,9 @@ import SwiftUI
 nonisolated enum OpenPose {
     // MARK: Numbers of the design
 
-    /// The mark's size when open, as a share of its size in the word (about 50 pt tall at 430 pt, where it is 66 in the
+    /// The mark's size when open, as a share of its size in the word (about 62 pt tall at 430 pt, where it is 66 in the
     /// word), and where its top sits on screen: well under the status bar and the Dynamic Island.
-    static let markScale: CGFloat = 0.76
+    static let markScale: CGFloat = 0.95
     static let markTopScreen: CGFloat = 80
     /// The top of the Close button, on screen: level with the middle of the open mark.
     static var chromeTopScreen: CGFloat {
@@ -43,9 +43,10 @@ nonisolated enum OpenPose {
     /// Poses are worked out for at most this far from the center.
     static let reach: CGFloat = 3.6
 
-    /// How far from the center (in places) a poster's strand has gone all the way round the mark's contour to a wing's tip:
-    /// the neighbors leave from the tail's shoulders, the ones two places out from the wings' undersides.
-    static let originReach: CGFloat = 3
+    /// How far from the center (in places) a strand has slid all the way to a wing prong, and how far its first stretch
+    /// leans out from straight down at that point (radians).
+    static let originReach: CGFloat = 0.8
+    static let lean: Double = 0.78
 
     /// A poster of the other tile, reeled into its wing prong, shrinks to this.
     static let reeledScale: CGFloat = 0.1
@@ -117,12 +118,6 @@ nonisolated enum OpenPose {
             x: header.markRect.minX + (point.x - layout.markRect.minX) * header.scale,
             y: header.markRect.minY + (point.y - layout.markRect.minY) * header.scale
         )
-    }
-
-    /// A point of the mark in its logo's own units, on the page.
-    static func markPoint(_ logo: CGPoint, header: Header) -> CGPoint {
-        let k = header.markRect.width / MarkContour.box.width
-        return CGPoint(x: header.markRect.midX + logo.x * k, y: header.markRect.minY + (logo.y - MarkContour.box.minY) * k)
     }
 
     /// The section's height as the tile opens: 140 closed, 410 open.
@@ -207,13 +202,12 @@ nonisolated enum OpenPose {
 
     // MARK: Strands
 
-    /// Where a strand leaves the mark for a poster `d` places from the center: a point of the mark's own lower contour
-    /// (`MarkContour`), from the tail's tip for the centered one round toward the left or right wing's tip as the poster goes
-    /// to one side, and the direction of the outline's normal there, which the strand leaves along.
-    static func origin(d: CGFloat, header: Header) -> (point: CGPoint, angle: Double) {
-        let share = 0.5 + 0.5 * clamp(d / originReach, -1, 1)
-        let contour = MarkContour.at(share)
-        return (markPoint(contour.point, header: header), contour.angle)
+    /// Where a strand leaves the mark for a poster `d` places from the center: from the tail for the centered one, sliding
+    /// along the prongs toward the left or right wing as the poster goes to one side.
+    static func origin(d: CGFloat, tail: CGPoint, leftWing: CGPoint, rightWing: CGPoint) -> (point: CGPoint, angle: Double) {
+        let t = clamp(d / originReach, -1, 1)
+        let point = t < 0 ? mix(tail, leftWing, -t) : mix(tail, rightWing, t)
+        return (point, Double.pi / 2 - Double(t) * lean)
     }
 
     /// The cubic from `from`, leaving at `angle`, to `to`, arriving straight down; control lengths 0.42 of the distance. The
@@ -235,10 +229,10 @@ nonisolated enum OpenPose {
     /// `closed` (the strand it hangs on in the closed row, drawn with its own look) to the open one, which ends at `end`.
     static func carouselStrand(
         d: CGFloat, along e: CGFloat, closed: HomeLine, closedOpacity: Double, end: CGPoint,
-        header: Header, inside: CGFloat
+        tail: CGPoint, leftWing: CGPoint, rightWing: CGPoint, inside: CGFloat
     ) -> HomeLine {
         let clamped = clamp(d, -reach, reach)
-        let origin = origin(d: clamped, header: header)
+        let origin = origin(d: clamped, tail: tail, leftWing: leftWing, rightWing: rightWing)
         let open = cubic(from: origin.point, angle: origin.angle, to: end, inside: inside)
         let centered = max(0, 1 - abs(clamped)) * e
         let openOpacity = (0.4 + 0.45 * Double(max(0, 1 - abs(clamped) / 1.6))) * opacity(d: clamped)

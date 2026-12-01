@@ -228,9 +228,9 @@ enum HomeTopArtSpec {
     static let bandTop: CGFloat = 160
     static let bandHeight: CGFloat = 300
 
-    /// How tall the owner's long-press region is in the scrolling content: from its top to the profile picture.
+    /// How tall the owner's long-press region is in the scrolling content: from its top to the word.
     static func longPressHeight(width: CGFloat, topInset: CGFloat) -> CGFloat {
-        max(0, HomeHeaderLayout(width: width, topInset: topInset).avatarTop)
+        max(0, HomeHeaderLayout(width: width, topInset: topInset).wordTop)
     }
 }
 

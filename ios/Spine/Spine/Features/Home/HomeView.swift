@@ -759,7 +759,6 @@ struct HomeView: View {
                         HomeTop(
                             viewModel: viewModel,
                             actions: tileActions,
-                            onOpenProfile: { onSelectTab(.profile) },
                             onFindPeople: onFindPeople,
                             onOpenUpNext: { showsUpNext = true }
                         )

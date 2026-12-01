@@ -21,12 +21,6 @@ nonisolated struct HomeHeaderLayout: Equatable {
     static let logoBaseline: CGFloat = 600
     static let logoBottom: CGFloat = 875
     static let logoHalfWidth: CGFloat = 355
-    /// The date sits this far above the word's top, the avatar its own height and 10 pt above the date.
-    static let dateAboveWord: CGFloat = 20
-    static let avatarSize: CGFloat = 36
-    static let avatarAboveDate: CGFloat = 10
-    /// The date's line.
-    static let dateLine: CGFloat = 16
     /// "H" ends this far before the mark and "me" starts this far after it.
     static let wordGap: CGFloat = 1
     /// From the tail's tip (the lowest prong) to the closed row's top, where the lines land; the posters are 2 pt below.
@@ -68,7 +62,7 @@ nonisolated struct HomeHeaderLayout: Equatable {
 
     var unit: CGFloat { Self.unit }
 
-    /// The page's middle: the word's ink, the profile picture and the date are all centered on it, so the mark sits
+    /// The page's middle: the word's ink is centered on it, so the mark sits
     /// left of it by however much the word needs.
     var centerX: CGFloat { width / 2 }
 
@@ -86,11 +80,6 @@ nonisolated struct HomeHeaderLayout: Equatable {
     /// from the "H"'s left to the "e"'s right is centered on the page.
     var hLeft: CGFloat { centerX - Self.inkSpan / 2 - Self.hInk.minX }
     var meLeft: CGFloat { markRect.maxX + Self.wordGap }
-
-    /// The profile picture is centered above the date, and the date above the word.
-    var avatarLeft: CGFloat { centerX - Self.avatarSize / 2 }
-    var dateTop: CGFloat { wordTop - Self.dateAboveWord }
-    var avatarTop: CGFloat { dateTop - Self.avatarAboveDate - Self.avatarSize }
 
     // MARK: The mark's prongs
 
