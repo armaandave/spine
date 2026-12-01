@@ -96,7 +96,7 @@ final class FeedCardArtTests: XCTestCase {
         let expected = [
             SpineImagePipeline.request(url: url, thumbnailSize: CGSize(width: 60, height: 90)),
             RailWhisper.request(url: url),
-            SpineImagePipeline.request(url: URL(string: "https://p/av.jpg"), thumbnailSize: CGSize(width: 20, height: 20)),
+            SpineImagePipeline.request(url: URL(string: "https://p/av.jpg"), thumbnailSize: CGSize(width: 16, height: 16)),
         ]
         XCTAssertEqual(try requests.map { try key($0) }, try expected.map { try key($0) })
     }
