@@ -1,4 +1,5 @@
 import logging
+import time
 from urllib.parse import urlencode
 
 import requests
@@ -13,7 +14,7 @@ base_url = "https://api.mdblist.com"
 MAX_LIST_PAGES = 50  # 50,000 items at 1,000 a page
 # One batch request covers up to 200 titles.
 AUDIENCE_BATCH_SIZE = 200
-# A person page waits on these, so they give up quickly and the page keeps TMDB's order.
+# A person page waits on these, so each gives up quickly and the page keeps TMDB's order.
 AUDIENCE_TIMEOUT_SECONDS = 5
 
 
@@ -81,12 +82,13 @@ def get_media_ratings(tmdb_id, media_type):
     return data
 
 
-def get_audience(media_type, tmdb_ids):
+def get_audience(media_type, tmdb_ids, deadline=None):
     """Return how widely seen TMDB movies or shows are, by TMDB id.
 
     Each value has ``imdb`` (IMDb votes), ``letterboxd`` (Letterboxd ratings) and
     ``episodes`` (a show's episodes aired so far, specials left out). One request
-    per 200 titles; any failure raises.
+    per 200 titles; any failure raises, as does reaching ``deadline`` (a
+    ``time.monotonic()`` value shared by every request).
     """
     mdblist_media_type = "show" if media_type == "tv" else media_type
     # The batch call takes its key in the query and the ids in its body.
@@ -95,13 +97,19 @@ def get_audience(media_type, tmdb_ids):
     today = timezone.localdate().isoformat()
     audience = {}
     for start in range(0, len(ids), AUDIENCE_BATCH_SIZE):
+        timeout = AUDIENCE_TIMEOUT_SECONDS
+        if deadline is not None:
+            timeout = min(timeout, deadline - time.monotonic())
+            if timeout <= 0:
+                msg = "MDBList's batches ran past their deadline"
+                raise TimeoutError(msg)
         try:
             items = services.api_request(
                 "mdblist",
                 "POST",
                 url,
                 params={"ids": ids[start : start + AUDIENCE_BATCH_SIZE]},
-                timeout=AUDIENCE_TIMEOUT_SECONDS,
+                timeout=timeout,
                 retry_rate_limits=False,
             )
         except requests.exceptions.HTTPError as error:

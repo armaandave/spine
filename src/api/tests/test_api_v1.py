@@ -4341,15 +4341,17 @@ class ApiV1FoundationTests(TestCase):
         )
 
     @patch("api.services.media.provider_services.get_person_page")
-    def test_tmdb_person_popularity_sort_is_the_ranked_order(self, person_mock):
-        def credit(media_id, title, rank, vote_count):
+    def test_tmdb_person_keeps_the_ranked_order_for_popularity_and_filters(self, person_mock):
+        def credit(media_id, title, rank, vote_count, rating):
             return {
                 "media_type": MediaTypes.MOVIE.value,
                 "source": Sources.TMDB.value,
                 "media_id": media_id,
                 "title": title,
+                "genres": ["Drama"],
                 "credit_roles": ["Actor"],
                 "vote_count": vote_count,
+                "vote_average": rating,
                 "popularity_rank": rank,
             }
 
@@ -4359,20 +4361,19 @@ class ApiV1FoundationTests(TestCase):
             "name": "Leonardo DiCaprio",
             "known_for_department": "Acting",
             "credits": [
-                credit("2", "Ranked First", 0, 4_607),
-                credit("1", "Ranked Second", 1, 4_912),
+                credit("2", "Ranked First", 0, 4_607, 6.0),
+                credit("1", "Ranked Second", 1, 4_912, 8.0),
             ],
         }
 
-        for direction, expected in (
-            ("desc", ["Ranked First", "Ranked Second"]),
-            ("asc", ["Ranked Second", "Ranked First"]),
+        for params, expected in (
+            ({"sort": "popularity", "direction": "desc"}, ["Ranked First", "Ranked Second"]),
+            ({"sort": "popularity", "direction": "asc"}, ["Ranked Second", "Ranked First"]),
+            # A filter with no sort picked keeps the ranked order.
+            ({"genre": "Drama"}, ["Ranked First", "Ranked Second"]),
         ):
-            with self.subTest(direction=direction):
-                response = self.client.get(
-                    "/api/v1/people/tmdb/6193/",
-                    {"sort": "popularity", "direction": direction},
-                )
+            with self.subTest(params=params):
+                response = self.client.get("/api/v1/people/tmdb/6193/", params)
                 self.assertEqual(response.status_code, status.HTTP_200_OK)
                 self.assertEqual([item["title"] for item in response.data["credits"]["cast"]], expected)
 

@@ -1,5 +1,6 @@
 import logging
 import math
+import time
 from datetime import timedelta
 
 import requests
@@ -1492,16 +1493,19 @@ PERSON_FULL_BILLING = 4
 PERSON_FULL_EPISODES = 40
 # A page ordered without MDBList's counts (MDBList failed) is fetched again soon.
 PERSON_UNRANKED_CACHE_SECONDS = 60 * 10
+# All of one person's MDBList requests together give up after this long.
+PERSON_AUDIENCE_SECONDS = 5
 
 
 def _person_audience_counts(credits):
     """MDBList's counts by (media type, TMDB id), or None when MDBList failed."""
     counts = {}
+    deadline = time.monotonic() + PERSON_AUDIENCE_SECONDS
     try:
         for media_type in (MediaTypes.MOVIE.value, MediaTypes.TV.value):
             ids = [credit["media_id"] for credit in credits if credit["media_type"] == media_type]
             if ids:
-                audience = mdblist.get_audience(media_type, ids)
+                audience = mdblist.get_audience(media_type, ids, deadline=deadline)
                 counts.update({(media_type, tmdb_id): value for tmdb_id, value in audience.items()})
     except Exception as error:  # noqa: BLE001 - the order falls back to TMDB's votes
         # Only the type: a connection error's text carries the URL, key included.

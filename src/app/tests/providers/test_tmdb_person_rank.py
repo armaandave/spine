@@ -1,3 +1,4 @@
+import time
 from unittest.mock import patch
 
 import requests
@@ -31,7 +32,7 @@ def _tmdb_reply(person):
 
 
 def _audience(counts_by_type):
-    def reply(media_type, ids):
+    def reply(media_type, ids, **_kwargs):
         counts = counts_by_type.get(media_type, {})
         return {tmdb_id: counts[tmdb_id] for tmdb_id in ids if tmdb_id in counts}
 
@@ -139,3 +140,9 @@ class MDBListAudienceTests(TestCase):
         self.assertEqual(len(first.kwargs["params"]["ids"]), 200)
         self.assertEqual(second.kwargs["params"]["ids"], ["201"])
         self.assertFalse(first.kwargs["retry_rate_limits"])
+
+    @patch("app.providers.mdblist.services.api_request")
+    def test_gives_up_once_the_shared_deadline_has_passed(self, api_request):
+        with self.assertRaises(TimeoutError):
+            mdblist.get_audience("movie", ["1"], deadline=time.monotonic() - 1)
+        api_request.assert_not_called()
