@@ -409,13 +409,6 @@ final class HomeTopTests: XCTestCase {
         XCTAssertEqual(HomeStripProcessor.light(at: 1), 0.6, accuracy: 0.0001)
     }
 
-    func testTheClosedRowGroupsAreAsWideAsTheDesignSaysAtEveryWidth() {
-        for (screen, poster) in [(430.0, 55.67), (393, 49.5)] {
-            let content = screen - 32
-            XCTAssertEqual(HomeDesign.Metric.stripPosterWidth(contentWidth: content), poster, accuracy: 0.01, "\(screen)")
-        }
-    }
-
     func testTheGapsUnderTheClosedRowAreTightened() {
         XCTAssertEqual(HomeSectionSpec.rowToNext, 44)
         XCTAssertEqual(HomeSectionSpec.upNextToFriends, 28)

@@ -53,7 +53,7 @@ final class ClosedRowPullTests: XCTestCase {
 
     func testThePostersLeaveInARippleFromTheCordOutwardAlternatingSides() {
         // left-inner, right-inner, left-middle, right-middle, left-outer, right-outer
-        let order: [(tile: Int, slot: Int)] = [(0, 2), (1, 0), (0, 1), (1, 1), (0, 0), (1, 2)]
+        let order: [(tile: Int, slot: Int)] = [(0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2)]
         let delays = order.map { ClosedRowPull.delay(tile: $0.tile, slot: $0.slot) }
         for (got, want) in zip(delays, [0, 0.07, 0.14, 0.21, 0.28, 0.35]) { XCTAssertEqual(got, CGFloat(want), accuracy: 0.00001) }
         // The last one's window ends exactly at the end of the scroll.
@@ -73,7 +73,7 @@ final class ClosedRowPullTests: XCTestCase {
             XCTAssertGreaterThan(ClosedRowPull.local(delay + 0.585, tile: tile, slot: slot), 1 - 0.065 / 0.65)
         }
         // At a third of the way the inner posters are well under way and the outer right one has not started.
-        XCTAssertGreaterThan(ClosedRowPull.local(0.33, tile: 0, slot: 2), 0.3)
+        XCTAssertGreaterThan(ClosedRowPull.local(0.33, tile: 0, slot: 0), 0.3)
         XCTAssertEqual(ClosedRowPull.local(0.33, tile: 1, slot: 2), 0)
     }
 

@@ -10,7 +10,7 @@ nonisolated enum HomeDesign {
         static let tileOpenHeight: CGFloat = 410
         /// The closed row: two groups of three posters with their headings under them, from where the lines land to the
         /// bottom of the small caps under each heading.
-        static let tileClosedHeight: CGFloat = 140
+        static let tileClosedHeight: CGFloat = 183
         static let tileCorner: CGFloat = 30
 
         /// 30% shorter than the mock's 164.
@@ -46,7 +46,7 @@ nonisolated enum HomeDesign {
         static let carouselRestBrightness: Double = 0.5
         static let posterRadius: CGFloat = 12
 
-        /// One of the posters in the closed row: the three on each side of the seam. `x` and `y` are the poster's
+        /// One of the posters in the closed row: the three on each side of the middle. `x` and `y` are the poster's
         /// top-left in the row (the page's content width wide, the page margins left out), `degrees` its rotation,
         /// `brightness` what the black overlay leaves of it (1 is untouched).
         nonisolated struct Fan: Equatable {
@@ -60,39 +60,33 @@ nonisolated enum HomeDesign {
             let opacity: Double
         }
 
-        /// The closed row: three posters in a group on each side of the middle, left to right, the In progress group
-        /// against the left margin and the Trending group against the right one.
-        static let stripGap: CGFloat = 10
-        /// Between the two groups.
-        static let stripGroupGap: CGFloat = 24
+        /// The closed row's posters are 84 x 126, centered round the page's middle (as in production).
+        static let stripPoster = CGSize(width: 84, height: 126)
         /// The posters' top, below the row's top (where the lines land).
         static let stripTop: CGFloat = 2
-        static let stripCorner: CGFloat = 4
-        /// A poster's height over its width.
-        static let stripRatio: CGFloat = 1.5
+        /// From the middle to the center of the poster beside it (so the two inner posters are 24 pt apart and the cord
+        /// passes between them), and from one poster's center to the next (8 pt apart; the outer ones run off the screen's
+        /// edges).
+        static let stripInner: CGFloat = 54
+        static let stripStep: CGFloat = 92
+        static let stripCorner: CGFloat = 10
+        /// The black laid over the poster at each place from the middle outward.
+        static let stripDim: [Double] = [0, 0.12, 0.34]
 
-        /// A strip poster's width: what is left of the page's content after the middle gap and four poster gaps, in
-        /// six (56 at 430 pt, about 49.5 at 393 pt).
-        static func stripPosterWidth(contentWidth: CGFloat) -> CGFloat {
-            ((contentWidth - stripGroupGap) / 2 - 2 * stripGap) / 3
-        }
-
-        /// The poster at `index` (0 to 2 from the group's left; anything else waits hidden at the last place) in the
-        /// group on the side `side` of the middle: -1 for In progress, which sits on the left, and 1 for Trending.
+        /// The poster at `index` (0 beside the middle, 1 and 2 outward, anything else waiting hidden at the last place) on
+        /// the side `side` of the middle: -1 for In progress, which sits left of it, and 1 for Trending.
         static func fan(index: Int, side: CGFloat, contentWidth: CGFloat) -> Fan {
             let role = min(max(index, 0), 2)
-            let width = stripPosterWidth(contentWidth: contentWidth)
-            let group = 3 * width + 2 * stripGap
-            let left = side < 0 ? 0 : contentWidth - group
+            let center = contentWidth / 2 + side * (stripInner + stripStep * CGFloat(role))
             let shown = index <= 2
             return Fan(
-                x: left + CGFloat(role) * (width + stripGap),
+                x: center - stripPoster.width / 2,
                 y: stripTop,
-                width: width,
-                height: width * stripRatio,
+                width: stripPoster.width,
+                height: stripPoster.height,
                 degrees: 0,
-                brightness: 1,
-                z: shown ? (role == 1 ? 5 : 4) : 1,
+                brightness: 1 - stripDim[role],
+                z: shown ? Double(5 - role) : 1,
                 opacity: shown ? 1 : 0
             )
         }

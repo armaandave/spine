@@ -141,7 +141,7 @@ private struct OpenLines: View, Animatable {
         let active = state.open ?? state.mounted
         let position = CGFloat(state.scrollPosition ?? Double(state.focusIndex ?? 0))
         let drawn = strands(
-            layout: layout, contentWidth: contentWidth, pull: pull, tail: tail, wings: (leftWing, rightWing),
+            layout: layout, contentWidth: contentWidth, pull: pull, header: header, wings: (leftWing, rightWing),
             inside: inside, active: active, position: position
         )
         let bendStart = HomeSectionSpec.bendStart(rowTop: layout.rowTop)
@@ -190,7 +190,7 @@ private struct OpenLines: View, Animatable {
     // MARK: Strands
 
     private func strands(
-        layout: HomeHeaderLayout, contentWidth: CGFloat, pull: CGFloat, tail: CGPoint,
+        layout: HomeHeaderLayout, contentWidth: CGFloat, pull: CGFloat, header: OpenPose.Header,
         wings: (left: CGPoint, right: CGPoint), inside: CGFloat, active: HomeTileID?, position: CGFloat
     ) -> [Drawn] {
         var out: [Drawn] = []
@@ -215,10 +215,10 @@ private struct OpenLines: View, Animatable {
             let order = Array(0 ..< count).sorted { abs(CGFloat($0) - position) > abs(CGFloat($1) - position) }
             let rest = state.restIndex(tile)
             for slot in order {
-                // The slot of the closed row this title is in (the open tile's titles beyond the row share the nearest).
-                let closedSlot = isActive
-                    ? min(max(slot - TileGeometry.closedStart(rest: rest, count: posters.count), 0), 2) : min(slot, 2)
-                let inRow = !isActive || TileGeometry.closedSlot(index: slot, rest: rest, count: posters.count) != nil
+                // The place of the closed row this title is in (the open tile's titles beyond the row share the outermost).
+                let role = isActive ? TileGeometry.fanRole(index: slot, rest: rest, count: posters.count) : nil
+                let closedSlot = min(role?.slot ?? slot, 2)
+                let inRow = role.map { $0 != .hidden } ?? true
                 let ride = ClosedRowPull.poster(
                     tile: tile.index, slot: closedSlot, progress: pulled ? pull : 0, layout: layout,
                     contentWidth: contentWidth, wings: wings, inside: inside
@@ -235,7 +235,7 @@ private struct OpenLines: View, Animatable {
                     end.y += (OpenPose.posterFrame.height - artHeight) / 2 * OpenPose.scale(d: clamped)
                     let line = OpenPose.carouselStrand(
                         d: d, along: along, closed: closed, closedOpacity: closedOpacity, end: end,
-                        tail: tail, leftWing: wings.left, rightWing: wings.right, inside: inside
+                        header: header, inside: inside
                     )
                     let fadeTo = OpenPose.mix(
                         fadePoint(from: ride.full.start, to: ride.full.end), fadePoint(from: line.start, to: line.end), along

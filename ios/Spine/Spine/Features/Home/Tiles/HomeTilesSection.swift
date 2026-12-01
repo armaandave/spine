@@ -274,26 +274,25 @@ private struct HomeTile: View {
     private func tapTarget(face: TileFace) -> some View {
         switch face {
         case .items:
-            // Each of the three posters of the closed row is its own button: it opens the tile on the title in that slot.
+            // Each of the three posters of the closed row is its own button: it opens the tile on that title.
             let posters = model.posters(for: tile)
-            let slots = min(posters.count, TileGeometry.fanMountedCount)
-            let rest = state.restIndex(tile)
-            ForEach(0 ..< slots, id: \.self) { slot in
-                let title = TileGeometry.closedIndex(slot: slot, rest: rest, count: posters.count)
+            let shown = TileGeometry.fanSlots(rest: state.restIndex(tile), count: posters.count)
+            let titles = [shown.front, shown.second, shown.third].compactMap { $0 }.filter { posters.indices.contains($0) }
+            ForEach(Array(titles.enumerated()), id: \.offset) { role, title in
                 Button(action: { onOpen(title) }) {
                     TileTapArea()
                 }
                 .buttonStyle(TileTapStyle())
-                .modifier(TileSlice(tile: tile, slot: slot, slots: slots, contentWidth: contentWidth))
+                .modifier(TileSlice(tile: tile, role: role, roles: titles.count, contentWidth: contentWidth))
                 .allowsHitTesting(state.open == nil)
                 .accessibilityHidden(state.open != nil)
                 .accessibilityLabel(
-                    slot == 0
+                    role == 0
                         ? model.openLabel(for: tile)
                         : "Open \(tile.title) at \(posters[title].media.displayTitle)"
                 )
-                // The first keeps the tile's own identifier, which the perf harness taps.
-                .accessibilityIdentifier(slot == 0 ? tile.identifier : "\(tile.identifier).\(slot + 1)")
+                // The one beside the middle keeps the tile's own identifier, which the perf harness taps.
+                .accessibilityIdentifier(role == 0 ? tile.identifier : "\(tile.identifier).\(role + 1)")
             }
         case let .offer(words):
             Button(action: offerTapped) {
@@ -583,12 +582,13 @@ private struct TileHalf: ViewModifier {
     }
 }
 
-/// Puts the tap target of the closed row's poster `slot` (of `slots`) in its place: the row's height, the width up to the
-/// middle between it and its neighbors; the first reaches the screen's edge and the last the middle of the page.
+/// Puts the tap target of the closed row's poster at place `role` (0 beside the middle, of `roles`) in its place: the row's
+/// height, the width up to the middle between it and its neighbors; the one beside the middle reaches the middle of the
+/// page and the outermost the screen's edge.
 private struct TileSlice: ViewModifier {
     let tile: HomeTileID
-    let slot: Int
-    let slots: Int
+    let role: Int
+    let roles: Int
     let contentWidth: CGFloat
 
     func body(content: Content) -> some View {
@@ -598,13 +598,12 @@ private struct TileSlice: ViewModifier {
             let fan = HomeDesign.Metric.fan(index: index, side: side, contentWidth: contentWidth)
             return fan.x + fan.width / 2
         }
-        let low = side < 0 ? -margin : contentWidth / 2
-        let high = side < 0 ? contentWidth / 2 : contentWidth + margin
-        let left = slot == 0 ? low : (center(slot - 1) + center(slot)) / 2
-        let right = slot == slots - 1 ? high : (center(slot) + center(slot + 1)) / 2
+        let inner = role == 0 ? contentWidth / 2 : (center(role - 1) + center(role)) / 2
+        let outer = role == roles - 1
+            ? (side < 0 ? -margin : contentWidth + margin) : (center(role) + center(role + 1)) / 2
         return content
-            .frame(width: right - left, height: TileGeometry.closedHeight)
-            .offset(x: left)
+            .frame(width: abs(inner - outer), height: TileGeometry.closedHeight)
+            .offset(x: min(inner, outer))
     }
 }
 

@@ -211,9 +211,9 @@ final class HomeTilesState {
         withAnimation(animation) { close() }
     }
 
-    /// Starts closing. The tile rests on the title that was in the middle of its carousel, as it was left: its closed group
-    /// shows that title in the middle slot (`TileGeometry.closedStart`) and the posters fly home to those slots. The focus
-    /// and the mounted posters stay until `finishClosing()`, so the posters can fly home.
+    /// Starts closing. The tile rests on the title that was centered in its carousel, as it was left: its closed group shows
+    /// that title beside the middle (`TileGeometry.fanSlots`) and the posters fly home to those places. The focus and the
+    /// mounted posters stay until `finishClosing()`, so the posters can fly home.
     func close() {
         if let open, let focusID, let index = focusIndex { rests[open] = Rest(id: focusID, index: index) }
         open = nil

@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Spine
 
@@ -48,7 +49,7 @@ final class OpenPoseTests: XCTestCase {
     }
 
     func testTheSectionGrowsFromTheClosedRowToTheOpenTile() {
-        XCTAssertEqual(OpenPose.sectionHeight(p: 0), 140)
+        XCTAssertEqual(OpenPose.sectionHeight(p: 0), 183)
         XCTAssertEqual(OpenPose.sectionHeight(p: 1), 410)
         XCTAssertEqual(OpenPose.pageShift(p: 0, layout: layout), 0, accuracy: accuracy)
     }
@@ -124,17 +125,54 @@ final class OpenPoseTests: XCTestCase {
     // MARK: Strands
 
     func testAStrandLeavesTheTailForTheCenteredPosterAndSlidesToAWingForTheOthers() {
-        let tail = CGPoint(x: 200, y: 100), left = CGPoint(x: 150, y: 80), right = CGPoint(x: 250, y: 80)
-        let center = OpenPose.origin(d: 0, tail: tail, leftWing: left, rightWing: right)
-        XCTAssertEqual(center.point, tail)
-        XCTAssertEqual(center.angle, Double.pi / 2, accuracy: 0.0001)
-        let farRight = OpenPose.origin(d: 3, tail: tail, leftWing: left, rightWing: right)
-        XCTAssertEqual(farRight.point, right)
-        XCTAssertEqual(farRight.angle, Double.pi / 2 - 0.78, accuracy: 0.0001)
-        let farLeft = OpenPose.origin(d: -3, tail: tail, leftWing: left, rightWing: right)
-        XCTAssertEqual(farLeft.point, left)
-        let half = OpenPose.origin(d: 0.4, tail: tail, leftWing: left, rightWing: right)
-        XCTAssertEqual(half.point.x, 225, accuracy: accuracy)
+        for p: CGFloat in [0, 1] {
+            let header = OpenPose.header(p: p, layout: layout)
+            let center = OpenPose.origin(d: 0, header: header)
+            let tail = OpenPose.mapped(layout.tail, header: header, layout: layout)
+            XCTAssertEqual(center.point.x, tail.x, accuracy: 0.01, "the tail, p \(p)")
+            XCTAssertEqual(center.point.y, tail.y, accuracy: 0.01, "the tail, p \(p)")
+            XCTAssertEqual(center.angle, Double.pi / 2, accuracy: 0.0001)
+            let farRight = OpenPose.origin(d: 3, header: header)
+            XCTAssertEqual(
+                farRight.point.x, OpenPose.mapped(layout.rightWing, header: header, layout: layout).x, accuracy: 0.01
+            )
+            XCTAssertEqual(
+                farRight.point.y, OpenPose.mapped(layout.rightWing, header: header, layout: layout).y, accuracy: 0.01
+            )
+            XCTAssertEqual(farRight.angle, Double.pi / 2 - 0.78, accuracy: 0.0001)
+            let farLeft = OpenPose.origin(d: -3, header: header)
+            XCTAssertEqual(
+                farLeft.point.x, OpenPose.mapped(layout.leftWing, header: header, layout: layout).x, accuracy: 0.01
+            )
+            XCTAssertEqual(farLeft.angle, Double.pi / 2 + 0.78, accuracy: 0.0001)
+        }
+    }
+
+    func testAStrandsStartIsAlwaysOnOrUnderTheMarkWhateverThePostersOffset() {
+        // The strands are drawn behind the mark, so a start inside its fill never shows: the line always comes out of the
+        // mark's edge. Checked in the mark's own units, across a whole swipe, and mirrored.
+        let outline = HomeMarkShape().path(in: OpenPose.logoBox)
+        var last = OpenPose.originLogo(share: -1)
+        for step in -100 ... 100 {
+            let share = CGFloat(step) / 100
+            let point = OpenPose.originLogo(share: share)
+            XCTAssertTrue(outline.contains(point, eoFill: true), "share \(share) is under the mark's fill: \(point)")
+            // A hundredth of the way moves it a short step along the path: no jump between prongs.
+            XCTAssertLessThan(hypot(point.x - last.x, point.y - last.y), 12, "share \(share)")
+            last = point
+        }
+        XCTAssertEqual(OpenPose.originLogo(share: 0), OpenPose.originPath[0])
+        XCTAssertEqual(OpenPose.originLogo(share: 1).x, -OpenPose.originLogo(share: -1).x, accuracy: 0.001)
+    }
+
+    func testTheStartTravelsOutwardFromTheTailAsThePosterGoesToASide() {
+        var lastDistance: CGFloat = -1
+        for step in 0 ... 20 {
+            let point = OpenPose.originLogo(share: CGFloat(step) / 20)
+            let travelled = hypot(point.x, point.y - OpenPose.originPath[0].y)
+            XCTAssertGreaterThanOrEqual(travelled, lastDistance - 0.001)
+            lastDistance = travelled
+        }
     }
 
     func testAnOpenStrandLandsOnItsPostersTopAndArrivesStraightDown() {
@@ -151,15 +189,14 @@ final class OpenPoseTests: XCTestCase {
             end: CGPoint(x: 7, y: 8), width: 0.6, opacity: 0.6
         )
         let end = CGPoint(x: 215, y: 136)
-        let tail = CGPoint(x: 200, y: 40), wings = (CGPoint(x: 150, y: 30), CGPoint(x: 250, y: 30))
+        let header = OpenPose.header(p: 1, layout: layout)
+        let wings = (CGPoint(x: 150, y: 30), CGPoint(x: 250, y: 30))
         let atZero = OpenPose.carouselStrand(
-            d: 0, along: 0, closed: closed, closedOpacity: 0.6, end: end,
-            tail: tail, leftWing: wings.0, rightWing: wings.1, inside: 2.5
+            d: 0, along: 0, closed: closed, closedOpacity: 0.6, end: end, header: header, inside: 2.5
         )
         XCTAssertEqual(atZero, closed)
         let atOne = OpenPose.carouselStrand(
-            d: 0, along: 1, closed: closed, closedOpacity: 0.6, end: end,
-            tail: tail, leftWing: wings.0, rightWing: wings.1, inside: 2.5
+            d: 0, along: 1, closed: closed, closedOpacity: 0.6, end: end, header: header, inside: 2.5
         )
         XCTAssertEqual(atOne.end, end)
         XCTAssertEqual(atOne.opacity, 0.85, accuracy: 0.0001)

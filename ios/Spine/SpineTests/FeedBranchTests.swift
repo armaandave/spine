@@ -153,9 +153,9 @@ final class FeedBranchTests: XCTestCase {
             XCTAssertEqual(box.maxY, 1500, accuracy: 0.01)
             XCTAssertEqual(path.currentPoint?.x ?? 0, HomeLineGeometry.laneX(lane), accuracy: 0.01)
         }
-        // It leaves the middle just under the posters, 4 pt above the headings (94 pt under the row's top), and reaches the
-        // left edge level with the next section's top (the row is 140 pt tall, then 44 pt).
-        XCTAssertEqual(HomeSectionSpec.bendStart(rowTop: 454), 544)
-        XCTAssertEqual(HomeSectionSpec.bendEnd(rowTop: 454), 638)
+        // It leaves the middle just under the posters, 4 pt above the headings (137 pt under the row's top), and reaches the
+        // left edge level with the next section's top (the row is 183 pt tall, then 44 pt).
+        XCTAssertEqual(HomeSectionSpec.bendStart(rowTop: 454), 587)
+        XCTAssertEqual(HomeSectionSpec.bendEnd(rowTop: 454), 681)
     }
 }

@@ -39,11 +39,11 @@ nonisolated enum ClosedRowPull {
         pow(min(max(scroll / span(layout: layout), 0), 1), easeIn)
     }
 
-    /// When the poster at `slot` (0 to 2, left to right) of `tile` (0 left, 1 right) starts: the ripple goes from the
-    /// cord outward and alternates sides, so the left group's inner poster is first and the right group's outer last.
+    /// When the poster at `slot` (its place from the middle outward: 0 to 2) of `tile` (0 left, 1 right) starts: the ripple
+    /// goes from the cord outward and alternates sides, so the left group's inner poster is first and the right group's outer
+    /// last.
     static func delay(tile: Int, slot: Int) -> CGFloat {
-        let fromCord = tile == 0 ? 2 - slot : slot
-        return (CGFloat(fromCord) * 2 + CGFloat(tile)) * step
+        (CGFloat(slot) * 2 + CGFloat(tile)) * step
     }
 
     /// The poster's own progress, 0 to 1, from the scroll's `p`.
@@ -97,7 +97,8 @@ nonisolated enum ClosedRowPull {
         let left = tile == 0
         let full = HomeLineGeometry.wingLine(
             from: left ? (wings?.left ?? layout.leftWing) : (wings?.right ?? layout.rightWing),
-            angle: (left ? HomeLineGeometry.leftAngles : HomeLineGeometry.rightAngles)[slot],
+            // The angles run from the group's outer edge in: the left group's inner poster is its last.
+            angle: (left ? HomeLineGeometry.leftAngles : HomeLineGeometry.rightAngles)[left ? 2 - slot : slot],
             to: rest,
             index: slot,
             taut: t,

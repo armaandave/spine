@@ -298,7 +298,8 @@ private struct TilePosterCell: View {
         let closed = OpenPose.Closed(
             top: CGPoint(x: HomeDesign.Metric.pageMargin + fan.x + fan.width / 2, y: layout.rowTop + fan.y),
             scale: fan.width / TileGeometry.posterSize.width,
-            opacity: fan.opacity
+            opacity: fan.opacity,
+            dim: 1 - fan.brightness
         )
         let art = TilePosterArt.size(for: media)
         // The poster's top center in its frame: the pull shrinks the poster toward it, where its strand is tied.

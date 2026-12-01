@@ -48,7 +48,7 @@ final class HomeDesignTests: XCTestCase {
         XCTAssertEqual(M.tileGap, 12)
         XCTAssertEqual(M.tileOpenHeight, 410)
         XCTAssertEqual(M.tileCorner, 30)
-        XCTAssertEqual(M.tileClosedHeight, 140)
+        XCTAssertEqual(M.tileClosedHeight, 183)
         XCTAssertEqual(M.cardHeight, 115)
         XCTAssertEqual(M.cardCorner, 20)
         XCTAssertEqual(M.cardInset, 12)
@@ -65,46 +65,43 @@ final class HomeDesignTests: XCTestCase {
         XCTAssertEqual(M.carouselRestScale, 0.84)
         XCTAssertEqual(M.carouselRestBrightness, 0.5)
         XCTAssertEqual(M.posterRadius, 12)
-        XCTAssertEqual(M.stripGap, 10)
-        XCTAssertEqual(M.stripGroupGap, 24)
+        XCTAssertEqual(M.stripPoster, CGSize(width: 84, height: 126))
         XCTAssertEqual(M.stripTop, 2)
-        XCTAssertEqual(M.stripCorner, 4)
-        XCTAssertEqual(M.stripRatio, 1.5)
-        XCTAssertEqual(M.tileClosedHeight, 140)
+        XCTAssertEqual(M.stripInner, 54)
+        XCTAssertEqual(M.stripStep, 92)
+        XCTAssertEqual(M.stripCorner, 10)
+        XCTAssertEqual(M.stripDim, [0, 0.12, 0.34])
     }
 
     func testFanTable() {
-        // A 430 pt phone: 398 of content, two groups of three posters 24 pt apart, 10 pt between posters.
-        let width: CGFloat = 398
-        func fan(_ index: Int, _ side: CGFloat, _ content: CGFloat = width) -> HomeDesign.Metric.Fan {
+        // A 430 pt phone: 398 of content. Production's strip: 84 x 126 posters, the inner ones' centers 54 pt from the middle (24 pt
+        // apart), then 92 pt from center to center (8 pt apart); the outer ones run off the screen's edges.
+        func fan(_ index: Int, _ side: CGFloat, _ content: CGFloat = 398) -> HomeDesign.Metric.Fan {
             HomeDesign.Metric.fan(index: index, side: side, contentWidth: content)
         }
-        let poster = HomeDesign.Metric.stripPosterWidth(contentWidth: width)
-        XCTAssertEqual(poster, (374.0 / 2 - 20) / 3, accuracy: 0.0001)
-        XCTAssertEqual(poster, 56, accuracy: 0.4, "56 at 430")
-        // In progress runs left to right from the left margin, the first title leftmost.
-        for index in 0 ... 2 {
-            let left = fan(index, -1)
-            XCTAssertEqual(left.x, CGFloat(index) * (poster + 10), accuracy: 0.0001, "index \(index)")
-            XCTAssertEqual([left.y, left.width], [2, poster])
-            XCTAssertEqual(left.height, poster * 1.5, accuracy: 0.0001)
-            XCTAssertEqual([left.degrees, left.brightness, left.opacity, left.z], [0, 1, 1, index == 1 ? 5 : 4])
+        for content: CGFloat in [343, 358, 370, 398] {
+            let middle = content / 2
+            for (index, side) in [(0, CGFloat(-1)), (1, -1), (2, -1), (0, 1), (1, 1), (2, 1)] {
+                let place = fan(index, side, content)
+                XCTAssertEqual(place.x + place.width / 2, middle + side * (54 + 92 * CGFloat(index)), accuracy: 0.0001)
+                XCTAssertEqual([place.y, place.width, place.height], [2, 84, 126])
+                XCTAssertEqual(place.degrees, 0)
+                XCTAssertEqual(place.brightness, 1 - [0, 0.12, 0.34][index], accuracy: 0.0001)
+                XCTAssertEqual([place.opacity, place.z], [1, Double(5 - index)])
+            }
+            XCTAssertEqual(fan(0, 1, content).x - (fan(0, -1, content).x + 84), 24, accuracy: 0.0001, "the cord passes between")
+            XCTAssertEqual(fan(1, 1, content).x - (fan(0, 1, content).x + 84), 8, accuracy: 0.0001)
+            XCTAssertEqual(fan(2, 1, content).x - (fan(1, 1, content).x + 84), 8, accuracy: 0.0001)
         }
-        // Trending is a group that ends at the right margin, rank 1 leftmost.
-        XCTAssertEqual(fan(2, 1).x + poster, width, accuracy: 0.0001)
-        XCTAssertEqual(fan(1, 1).x - fan(0, 1).x, poster + 10, accuracy: 0.0001)
-        // The two groups are 24 pt apart.
-        XCTAssertEqual(fan(0, 1).x - (fan(2, -1).x + poster), 24, accuracy: 0.0001)
-        // The rest wait hidden at the third place.
+        // The outer posters run off the edge of a 402 pt screen (370 of content).
+        XCTAssertLessThan(fan(2, -1, 370).x + 16, 0)
+        // The rest wait hidden at the last place.
         for index in [3, 4] {
             let hidden = fan(index, -1)
             XCTAssertEqual(hidden.x, fan(2, -1).x, "index \(index)")
             XCTAssertEqual(hidden.opacity, 0)
             XCTAssertEqual(hidden.z, 1)
         }
-        // At 393 pt (361 of content) the posters are about 49.5 wide and the groups still do not touch.
-        XCTAssertEqual(HomeDesign.Metric.stripPosterWidth(contentWidth: 361), 49.5, accuracy: 0.0001)
-        XCTAssertEqual(fan(0, 1, 361).x - (fan(2, -1, 361).x + 49.5), 24, accuracy: 0.0001)
     }
 
     // MARK: Palette and text

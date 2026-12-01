@@ -156,10 +156,12 @@ nonisolated enum OpenPose {
 
     /// Where a poster of the closed row is.
     struct Closed: Equatable {
-        /// The poster's top center, and its scale (of its 120 x 180 frame) and opacity.
+        /// The poster's top center, and its scale (of its 120 x 180 frame), opacity and the black laid over it (the closed
+        /// row's outer places are darker).
         var top: CGPoint
         var scale: CGFloat
         var opacity: Double
+        var dim: Double = 0
     }
 
     /// A poster of a tile at progress `p`.
@@ -187,7 +189,7 @@ nonisolated enum OpenPose {
                 top: mix(closed.top, open, e),
                 scale: lerp(closed.scale, scale(d: clamped), e),
                 opacity: closed.opacity + (opacity(d: clamped) - closed.opacity) * Double(e),
-                dim: dim(d: clamped) * Double(e)
+                dim: closed.dim + (dim(d: clamped) - closed.dim) * Double(e)
             )
         }
         let e = posterProgress(p, delay: reelDelay)
@@ -196,18 +198,57 @@ nonisolated enum OpenPose {
             top: mix(closed.top, wing, e),
             scale: lerp(closed.scale, reeledScale, e),
             opacity: closed.opacity * Double(1 - clamp(e * 1.6)),
-            dim: 0
+            dim: closed.dim * Double(1 - e)
         )
     }
 
     // MARK: Strands
 
+    /// The path a strand's start travels, inside the mark's fill (in the logo's own units, the right half; the left is its
+    /// mirror): up the tail from its tip, across the body under the opening, and out along the wing to the prong. The strands
+    /// are drawn behind the mark, so a start on this path is always under it and the line comes out of the mark's edge, never
+    /// out of the empty space between the tail and a wing.
+    /// It starts where the tail's strands start (3 pt above its tip) and ends where the wings' do (2 pt above theirs).
+    static let originPath: [CGPoint] = [
+        CGPoint(x: 0, y: HomeHeaderLayout.logoBottom - 3 / HomeHeaderLayout.unit),
+        CGPoint(x: 0, y: 760),
+        CGPoint(x: 100, y: 610),
+        CGPoint(x: 318, y: 640 - 2 / HomeHeaderLayout.unit),
+    ]
+
+    /// The mark's own box in its logo's units, for mapping a point of it onto the page.
+    static let logoBox = CGRect(x: -355, y: 72, width: 710, height: 803)
+
+    /// The start of the strand for a poster `share` (-1 to 1, left to right) of the way from the tail to a wing, in the logo's
+    /// units: that share of the path's length from the tail along `originPath`, to the left or the right.
+    static func originLogo(share: CGFloat) -> CGPoint {
+        let side: CGFloat = share < 0 ? -1 : 1
+        let points = originPath
+        let lengths = zip(points, points.dropFirst()).map { hypot($1.x - $0.x, $1.y - $0.y) }
+        var along = min(abs(share), 1) * lengths.reduce(0, +)
+        for (index, length) in lengths.enumerated() {
+            if along <= length || index == lengths.count - 1 {
+                let t = length > 0 ? min(along / length, 1) : 0
+                let a = points[index], b = points[index + 1]
+                return CGPoint(x: side * (a.x + (b.x - a.x) * t), y: a.y + (b.y - a.y) * t)
+            }
+            along -= length
+        }
+        return points[0]
+    }
+
+    /// A point of the mark in its logo's own units, on the page.
+    static func markPoint(_ logo: CGPoint, header: Header) -> CGPoint {
+        let k = header.markRect.width / logoBox.width
+        return CGPoint(x: header.markRect.midX + logo.x * k, y: header.markRect.minY + (logo.y - logoBox.minY) * k)
+    }
+
     /// Where a strand leaves the mark for a poster `d` places from the center: from the tail for the centered one, sliding
-    /// along the prongs toward the left or right wing as the poster goes to one side.
-    static func origin(d: CGFloat, tail: CGPoint, leftWing: CGPoint, rightWing: CGPoint) -> (point: CGPoint, angle: Double) {
+    /// toward the left or right wing as the poster goes to one side (always under the mark's fill, along `originPath`), and
+    /// the direction it leaves in: straight down for the centered one, leaning out as it goes.
+    static func origin(d: CGFloat, header: Header) -> (point: CGPoint, angle: Double) {
         let t = clamp(d / originReach, -1, 1)
-        let point = t < 0 ? mix(tail, leftWing, -t) : mix(tail, rightWing, t)
-        return (point, Double.pi / 2 - Double(t) * lean)
+        return (markPoint(originLogo(share: t), header: header), Double.pi / 2 - Double(t) * lean)
     }
 
     /// The cubic from `from`, leaving at `angle`, to `to`, arriving straight down; control lengths 0.42 of the distance. The
@@ -229,10 +270,10 @@ nonisolated enum OpenPose {
     /// `closed` (the strand it hangs on in the closed row, drawn with its own look) to the open one, which ends at `end`.
     static func carouselStrand(
         d: CGFloat, along e: CGFloat, closed: HomeLine, closedOpacity: Double, end: CGPoint,
-        tail: CGPoint, leftWing: CGPoint, rightWing: CGPoint, inside: CGFloat
+        header: Header, inside: CGFloat
     ) -> HomeLine {
         let clamped = clamp(d, -reach, reach)
-        let origin = origin(d: clamped, tail: tail, leftWing: leftWing, rightWing: rightWing)
+        let origin = origin(d: clamped, header: header)
         let open = cubic(from: origin.point, angle: origin.angle, to: end, inside: inside)
         let centered = max(0, 1 - abs(clamped)) * e
         let openOpacity = (0.4 + 0.45 * Double(max(0, 1 - abs(clamped) / 1.6))) * opacity(d: clamped)

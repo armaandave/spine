@@ -633,9 +633,9 @@ final class HomeTilesStateTests: XCTestCase {
 
     func testARevealWaitsForTheStripsPosters() throws {
         let posters = ["a", "b", "c", "d", "e"].map { TilePoster(id: id($0), media: media($0)) }
-        // Resting on the third: it is in the middle slot, the second and the fourth beside it.
+        // Resting on the third: it is beside the middle, the second and the fourth outward.
         let requests = TileReveal.requests(for: posters, rest: 2)
-        let strip = [posters[1], posters[2], posters[3]].map { TilePosterArt.request(for: $0.media)?.url }
+        let strip = [posters[2], posters[1], posters[3]].map { TilePosterArt.request(for: $0.media)?.url }
         XCTAssertEqual(requests.map(\.url), strip)
         XCTAssertTrue(TileReveal.requests(for: [], rest: 0).isEmpty)
     }
