@@ -158,25 +158,11 @@ nonisolated enum HomeDesign {
         static let closeCurve = (c1x: 0.33, c1y: 0.55, c2x: 0.2, c2y: 1.0)
 
         // A tile opens and closes over these lengths, both ways. Everything that moves does so on `closeCurve`
-        // and together: the tile's frame, the page below it, the front poster and its two neighbors share one
-        // duration and start at the same moment (no stagger), so they travel in step.
+        // and together: the tile's frame and the page below it share one duration and start at the same moment.
         static let closeFrameDuration = 0.548
         /// The other tile going out and coming back in: its slide and shrink and its fade.
         static let closeSlideDuration = 0.446
         static let closeTileFadeDuration = 0.289
-        static let closeNeighborDelay = 0.0
-        static let closeNeighborDuration = 0.548
-        /// The posters that end hidden behind the front one draw in while they fade.
-        static let closeRestDuration = 0.383
-        static let closeFadeDuration = 0.191
-
-        // Opening is the close played backwards in time, on the same curve and over the same lengths: the front
-        // poster and its two neighbors travel together for `closeNeighborDuration`, and the posters that were
-        // hidden behind the front one start late so that each ends exactly with the others. They stay invisible
-        // until they have landed, off the screen's edges: the row is not clipped, so a fade in flight showed them.
-        static let openFrontDelay = closeNeighborDelay
-        static let openRestDelay = closeNeighborDuration - closeRestDuration
-        static let openFadeDelay = closeNeighborDuration
 
         static func soft(duration: Double, reduceMotion: Bool) -> Animation {
             guard !reduceMotion else { return reduced }

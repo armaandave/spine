@@ -137,17 +137,6 @@ final class HomeDesignTests: XCTestCase {
         XCTAssertEqual(M.closeFrameDuration, 0.548)
         XCTAssertEqual(M.closeSlideDuration, 0.446)
         XCTAssertEqual(M.closeTileFadeDuration, 0.289)
-        XCTAssertEqual(M.closeNeighborDelay, 0)
-        XCTAssertEqual(M.closeNeighborDuration, 0.548)
-        XCTAssertEqual(M.closeRestDuration, 0.383)
-        XCTAssertEqual(M.closeFadeDuration, 0.191)
-    }
-
-    func testOpeningMirrorsTheCloseSoEveryPosterEndsTogether() {
-        typealias M = HomeDesign.Motion
-        XCTAssertEqual(M.openFrontDelay + M.closeFrameDuration, M.closeNeighborDelay + M.closeNeighborDuration)
-        XCTAssertEqual(M.openRestDelay + M.closeRestDuration, M.closeNeighborDuration, accuracy: 0.0001)
-        XCTAssertEqual(M.openFadeDelay, M.closeNeighborDuration, accuracy: 0.0001)
     }
 
     func testOpeningAndClosingAreQuickerThanTheFirstCutAndNeverWhip() {
@@ -155,9 +144,6 @@ final class HomeDesignTests: XCTestCase {
         // The first cut ran the tile over 0.86 s and the other tile's slide over 0.7 s; then 25% faster, then 15%.
         XCTAssertEqual(M.closeFrameDuration, 0.86 * 0.75 * 0.85, accuracy: 0.001)
         XCTAssertEqual(M.closeSlideDuration, 0.7 * 0.75 * 0.85, accuracy: 0.001)
-        // The three posters that stay visible start together and take as long as the tile.
-        XCTAssertEqual(M.closeNeighborDelay, 0, "no stagger between the posters")
-        XCTAssertEqual(M.closeNeighborDuration, M.closeFrameDuration)
         // No control point leaves 0...1, so the curve cannot overshoot the fan's places.
         let curve = M.closeCurve
         for value in [curve.c1x, curve.c1y, curve.c2x, curve.c2y] {

@@ -224,15 +224,6 @@ nonisolated enum TileGeometry {
         CGFloat(index) * step
     }
 
-    // MARK: Motion
-
-    /// The opacity a poster is drawn with. A poster that is not part of the fan fades in as the tile opens, so one
-    /// that is drawn for the first time with its tile already open (mounted too late to have a closed pose to leave)
-    /// starts clear and not at its carousel place at full strength.
-    static func cellOpacity(pose: PosterPose, role: FanRole, isOpen: Bool, entered: Bool) -> Double {
-        isOpen && role == .hidden && !entered ? 0 : pose.opacity
-    }
-
     // MARK: Mounting
 
     /// A closed tile mounts only the fan's three posters; a tile that is opening, open or closing mounts all.
@@ -452,80 +443,6 @@ enum TileMotion {
     /// The baked art's fade: 0.5 s.
     static func art(reduceMotion: Bool) -> Animation {
         reduceMotion ? HomeDesign.Motion.reduced : ease(0.5)
-    }
-
-    /// How a poster moves as its tile opens, by the place it starts in: the close played backwards in time. The front
-    /// poster zooms out of its fan spot and the two beside it fly from their places in the row, together; the posters
-    /// that were hidden behind them start late and end with them.
-    static func open(role: TileGeometry.FanRole, reduceMotion: Bool) -> Animation {
-        guard !reduceMotion else { return HomeDesign.Motion.reduced }
-        switch role {
-        case .front:
-            return HomeDesign.Motion.closing(duration: HomeDesign.Motion.closeFrameDuration, reduceMotion: false)
-                .delay(HomeDesign.Motion.openFrontDelay)
-        case .second, .third:
-            return HomeDesign.Motion.closing(duration: HomeDesign.Motion.closeNeighborDuration, reduceMotion: false)
-        case .hidden:
-            return HomeDesign.Motion.closing(duration: HomeDesign.Motion.closeRestDuration, reduceMotion: false)
-                .delay(HomeDesign.Motion.openRestDelay)
-        }
-    }
-
-    /// A poster's opacity as the tile opens: the posters from behind the fan appear once they have landed, off the
-    /// screen's edges (the others do not change opacity). Nothing clips the row, so a fade that started in flight showed
-    /// one of them crossing the right edge as In progress opened on a later title.
-    static func openFade(reduceMotion: Bool) -> Animation {
-        guard !reduceMotion else { return HomeDesign.Motion.reduced }
-        return .easeIn(duration: HomeDesign.Motion.closeFadeDuration).delay(HomeDesign.Motion.openFadeDelay)
-    }
-
-    /// The poster the tile closes on, zooming out into the fan's front place: the tile's own close animation, so it
-    /// shrinks with the tile and lands as the tile does. The close curve never overshoots the place.
-    static func closeFront(reduceMotion: Bool) -> Animation {
-        frame(closing: true, reduceMotion: reduceMotion)
-    }
-
-    /// The posters beside it flying into their places in the row: the same curve and length as the front one and no
-    /// stagger, so the three travel in step and each path can be followed.
-    static func closeNeighbor(reduceMotion: Bool) -> Animation {
-        guard !reduceMotion else { return HomeDesign.Motion.reduced }
-        return HomeDesign.Motion.closing(duration: HomeDesign.Motion.closeNeighborDuration, reduceMotion: false)
-            .delay(HomeDesign.Motion.closeNeighborDelay)
-    }
-
-    /// The rest drawing in towards the fan while they fade.
-    static func closeRest(reduceMotion: Bool) -> Animation {
-        HomeDesign.Motion.closing(duration: HomeDesign.Motion.closeRestDuration, reduceMotion: reduceMotion)
-    }
-
-    /// A poster's opacity while the tile closes: the rest are gone at once. They wait off screen in the carousel and
-    /// the row is no longer clipped, so a slower fade would show them crossing the other half as dark shapes.
-    static func closeFade(reduceMotion: Bool) -> Animation {
-        reduceMotion ? HomeDesign.Motion.reduced : .easeOut(duration: 0.04)
-    }
-
-    /// The count and "Swipe to browse" trading places under the title: the line that leaves is gone in the first half,
-    /// the one that arrives fades in the second, so the two are never printed on top of each other.
-    static func labelSwap(appearing: Bool, reduceMotion: Bool) -> Animation {
-        guard !reduceMotion else { return HomeDesign.Motion.reduced }
-        return appearing ? .easeOut(duration: 0.06).delay(0.06) : .easeOut(duration: 0.06)
-    }
-
-    /// The label of the tile that is not open: it is gone before the open tile's label sets out across the row. It
-    /// comes back at once, unanimated, as the tile closes: its tile is still invisible then, so the tile's own fade
-    /// brings it in with its posters, already in its place, as Trending's label comes back.
-    static func labelYield(yielding: Bool, reduceMotion: Bool) -> Animation? {
-        guard yielding else { return nil }
-        return reduceMotion ? HomeDesign.Motion.reduced : .easeOut(duration: 0.12)
-    }
-
-    /// How a poster moves as its tile closes, by the place it ends in.
-    static func close(role: TileGeometry.FanRole, reduceMotion: Bool) -> Animation {
-        switch role {
-        case .front: closeFront(reduceMotion: reduceMotion)
-        case .second, .third: closeNeighbor(reduceMotion: reduceMotion)
-        case .hidden: closeRest(reduceMotion: reduceMotion)
-        }
     }
 
     /// A tile's first posters and art fading in together, and Up next's place opening or closing: 0.4 s.

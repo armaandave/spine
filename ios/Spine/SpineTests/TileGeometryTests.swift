@@ -443,25 +443,6 @@ final class TileGeometryTests: XCTestCase {
         XCTAssertEqual(TileGeometry.openPose(index: 1, focus: 0).radius, 12)
     }
 
-    // MARK: Opacity
-
-    func testAPosterFromBehindTheFanStaysClearUntilItHasBeenDrawnOnce() {
-        let width = TileGeometry.referenceContentWidth
-        for rest in [0, 4, 9] {
-            for index in 0 ..< 10 {
-                let role = TileGeometry.fanRole(index: index, rest: rest, count: 10)
-                let open = TileGeometry.openPose(index: index, focus: rest)
-                let fan = TileGeometry.fanPose(tile: 0, index: index, rest: rest, count: 10, contentWidth: width)
-                let fresh = TileGeometry.cellOpacity(pose: open, role: role, isOpen: true, entered: false)
-                XCTAssertEqual(fresh, role == .hidden ? 0 : 1, "index \(index), rest \(rest)")
-                XCTAssertEqual(TileGeometry.cellOpacity(pose: open, role: role, isOpen: true, entered: true), 1)
-                XCTAssertEqual(
-                    TileGeometry.cellOpacity(pose: fan, role: role, isOpen: false, entered: false), fan.opacity
-                )
-            }
-        }
-    }
-
     // MARK: Mounting
 
     func testAClosedTileMountsOnlyTheFan() {
@@ -558,18 +539,10 @@ final class TileGeometryTests: XCTestCase {
         XCTAssertEqual(TileMotion.slide(reduceMotion: true), reduced)
         XCTAssertEqual(TileMotion.fade(reduceMotion: true), reduced)
         XCTAssertEqual(TileMotion.art(reduceMotion: true), reduced)
-        for role in [TileGeometry.FanRole.front, .second, .third, .hidden] {
-            XCTAssertEqual(TileMotion.open(role: role, reduceMotion: true), reduced)
-        }
         XCTAssertEqual(TileMotion.focus(reduceMotion: true), reduced)
-        XCTAssertEqual(TileMotion.openFade(reduceMotion: true), reduced)
         XCTAssertEqual(TileMotion.dim(reduceMotion: true), reduced)
         XCTAssertEqual(TileMotion.panelRise(reduceMotion: true), reduced)
         XCTAssertEqual(TileMotion.closePop(reduceMotion: true), reduced)
-        for role in [TileGeometry.FanRole.front, .second, .third, .hidden] {
-            XCTAssertEqual(TileMotion.close(role: role, reduceMotion: true), reduced)
-        }
-        XCTAssertEqual(TileMotion.closeFade(reduceMotion: true), reduced)
         XCTAssertEqual(TileMotion.frame(closing: true, reduceMotion: true), reduced)
         XCTAssertEqual(TileMotion.slide(closing: true, reduceMotion: true), reduced)
         XCTAssertEqual(TileMotion.fade(closing: true, reduceMotion: true), reduced)
@@ -596,15 +569,6 @@ final class TileGeometryTests: XCTestCase {
         let curve = HomeDesign.Motion.closeCurve
         let closeFrame = Animation.timingCurve(curve.c1x, curve.c1y, curve.c2x, curve.c2y, duration: 0.548)
         XCTAssertEqual(TileMotion.frame(closing: true, reduceMotion: false), closeFrame)
-        // The poster the tile closes on lands with the tile, and its neighbors travel with it, with no delay.
-        XCTAssertEqual(TileMotion.close(role: .front, reduceMotion: false), closeFrame)
-        XCTAssertEqual(TileMotion.close(role: .second, reduceMotion: false), closeFrame.delay(0))
-        XCTAssertEqual(TileMotion.close(role: .third, reduceMotion: false), closeFrame.delay(0))
-        XCTAssertEqual(
-            TileMotion.close(role: .hidden, reduceMotion: false),
-            .timingCurve(curve.c1x, curve.c1y, curve.c2x, curve.c2y, duration: 0.383)
-        )
-        XCTAssertEqual(TileMotion.closeFade(reduceMotion: false), .easeOut(duration: 0.04))
         // The mounted posters are kept until the longest close is over.
         XCTAssertGreaterThan(TileMotion.unmountDelay, .seconds(0.548))
     }
@@ -614,29 +578,6 @@ final class TileGeometryTests: XCTestCase {
         XCTAssertEqual(TileMotion.frame(reduceMotion: false), .timingCurve(0.25, 1, 0.35, 1, duration: 0.62))
         XCTAssertEqual(TileMotion.slide(reduceMotion: false), .timingCurve(0.25, 1, 0.35, 1, duration: 0.5))
         XCTAssertEqual(TileMotion.focus(reduceMotion: false), .timingCurve(0.25, 1, 0.35, 1, duration: 0.45))
-    }
-
-    @MainActor
-    func testOpeningIsTheClosePlayedBackwardsOnTheSameCurve() {
-        let curve = HomeDesign.Motion.closeCurve
-        func timing(_ duration: Double) -> Animation {
-            .timingCurve(curve.c1x, curve.c1y, curve.c2x, curve.c2y, duration: duration)
-        }
-        // The front poster and its neighbors travel together over the close's whole length.
-        XCTAssertEqual(TileMotion.open(role: .front, reduceMotion: false), timing(0.548).delay(0))
-        XCTAssertEqual(TileMotion.open(role: .second, reduceMotion: false), timing(0.548))
-        XCTAssertEqual(TileMotion.open(role: .third, reduceMotion: false), timing(0.548))
-        // The rest start late, so they end with them, and appear only once they have landed.
-        XCTAssertEqual(
-            TileMotion.open(role: .hidden, reduceMotion: false),
-            timing(0.383).delay(HomeDesign.Motion.openRestDelay)
-        )
-        XCTAssertEqual(HomeDesign.Motion.openRestDelay, 0.165, accuracy: 0.0001)
-        XCTAssertEqual(
-            TileMotion.openFade(reduceMotion: false),
-            Animation.easeIn(duration: 0.191).delay(HomeDesign.Motion.openFadeDelay)
-        )
-        XCTAssertEqual(HomeDesign.Motion.openFadeDelay, 0.548, accuracy: 0.0001)
     }
 
     @MainActor
