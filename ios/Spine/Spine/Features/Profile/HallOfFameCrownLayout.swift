@@ -33,7 +33,7 @@ struct HallOfFameCrownLayout {
     static let crownHeight: CGFloat = 210
     /// Every crown is drawn as a slice of the full one (seven cards below the avatar):
     /// the same card size and the same angle between neighbors, centered, whatever the count.
-    /// Eight cards close up to fit the full crown's spread, so the outer ones don't climb beside the avatar.
+    /// Eight cards close up and shrink to fit the full crown's spread, so the outer ones don't climb beside the avatar.
     static let cardSize = CGSize(width: 54, height: 81)
     private static let fullCrownCount = 7
     private static let angleStep: Double = 26
@@ -63,13 +63,15 @@ struct HallOfFameCrownLayout {
         let radiusY = avatarDiameter * 0.95
         let baseY = avatarDiameter * 0.10 + avatarLift(forCount: count)
         let step = count > fullCrownCount ? 2 * maxAngle / Double(count - 1) : angleStep
+        // Cards shrink with the closer angle, so neighbors keep the full crown's spacing.
+        let fit = CGFloat(step / angleStep)
 
         return (0..<count).map { index in
             let offsetFromCenter = Double(index) - Double(count - 1) / 2
             let degrees = offsetFromCenter * step
             let radians = degrees * .pi / 180
             let normalizedDistance = abs(degrees) / maxAngle
-            let scale = 1.04 - CGFloat(normalizedDistance) * 0.10
+            let scale = (1.04 - CGFloat(normalizedDistance) * 0.10) * fit
             let x = sin(radians) * radiusX
             let aboveY = baseY - cos(radians) * radiusY
             let y = position == .aboveAvatar ? aboveY : -aboveY

@@ -77,12 +77,13 @@ final class HallOfFameCrownLayoutTests: XCTestCase {
         let full = HallOfFameCrownLayout.placements(count: 7, avatarDiameter: 128, position: .belowAvatar)
         let eight = HallOfFameCrownLayout.placements(count: 8, avatarDiameter: 128, position: .belowAvatar)
 
-        // The outer cards land where the full crown's do; the six between share its spread evenly.
+        // The outer cards land where the full crown's do; the six between share its spread evenly,
+        // and every card shrinks by how much closer the angle is (6/7), so the spacing looks the same.
         for (card, fullCard) in [(eight[0], full[0]), (eight[7], full[6])] {
             XCTAssertEqual(card.x, fullCard.x, accuracy: 0.001)
             XCTAssertEqual(card.y, fullCard.y, accuracy: 0.001)
             XCTAssertEqual(card.rotation.degrees, fullCard.rotation.degrees, accuracy: 0.001)
-            XCTAssertEqual(card.scale, fullCard.scale, accuracy: 0.001)
+            XCTAssertEqual(card.scale, fullCard.scale * 6 / 7, accuracy: 0.001)
         }
         let steps = zip(eight, eight.dropFirst()).map { $1.rotation.degrees - $0.rotation.degrees }
         for step in steps {
