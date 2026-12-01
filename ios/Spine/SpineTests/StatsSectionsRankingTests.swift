@@ -353,6 +353,27 @@ final class StatsSectionsRankingTests: XCTestCase {
         XCTAssertEqual(items.map(\.rank), [1, 2, 3])
     }
 
+    func testTopAndMilestonePostersReadTheirStarsAndHeart() throws {
+        let top = try Self.decode(StatsTopItem.self, """
+        {"rank": 1, "media": \(Self.mediaJSON(id: 1, title: "A")), "stars": "4.5", "liked": true}
+        """)
+        XCTAssertEqual(StatsTopGridCell.marks(for: top)?.stars, [.star, .star, .star, .star, .halfStar])
+        XCTAssertEqual(StatsTopGridCell.marks(for: top)?.liked, true)
+
+        let milestone = try Self.decode(StatsMilestone.self, """
+        {"number": 100, "day": "2025-03-02", "entry_id": 11, "media_type": "movie",
+         "media": \(Self.mediaJSON(id: 2, title: "B")), "stars": null, "liked": true}
+        """)
+        XCTAssertEqual(StatsMilestonesSection.marks(for: milestone)?.stars, [])
+        XCTAssertEqual(StatsMilestonesSection.marks(for: milestone)?.liked, true)
+
+        // Servers that don't send them leave the posters bare.
+        let older = try Self.decode(StatsTopItem.self, """
+        {"rank": 2, "media": \(Self.mediaJSON(id: 3, title: "C")), "stars": null}
+        """)
+        XCTAssertNil(StatsTopGridCell.marks(for: older))
+    }
+
     func testPrivateListTellsTheOwnerOnlyTheyCanSeeIt() throws {
         let top = try Self.decode(StatsTop.self, Self.topJSON(source: "list", count: 2, list: true, hintPrivate: true))
         let rows = StatsTopSection.rows(for: top)

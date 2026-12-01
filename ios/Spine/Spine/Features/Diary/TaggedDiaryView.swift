@@ -262,6 +262,8 @@ struct TaggedDiaryView: View {
     private var mediaGrid: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 10) {
             ForEach(viewModel.media) { item in
+                // The poster stands for the title's first log on the page: that log's own stars and heart.
+                let marks = LibraryPosterMarks.marks(rating: item.entry.rating, liked: item.entry.liked)
                 NavigationLink {
                     MediaDetailView(
                         ref: item.media.ref,
@@ -286,9 +288,10 @@ struct TaggedDiaryView: View {
                     )
                     .posterHoldMenu(item.media.summary)
                     .shadow(color: .black.opacity(0.28), radius: 10, y: 5)
+                    .posterMarksPill(marks)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("View \(item.media.title)")
+                .accessibilityLabel(LibraryPosterMarks.spoken("View \(item.media.title)", with: marks))
                 .prefetchingArtwork(after: item, in: viewModel.media) {
                     MediaArtwork.imageRequest(
                         url: $0.media.displayPosterURL,

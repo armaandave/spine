@@ -175,8 +175,9 @@ enum StreamingFilterRules {
         return ["movie", "tv", "season", "episode"].contains(mediaType)
     }
 
-    /// The Service section appears for movie and TV Library shelves, lists, and the Diary, once the server says
-    /// the scope can hold movie or TV items. Person filmographies and company catalogs don't support it.
+    /// The Service section appears for movie and TV Library shelves, lists, the Diary, and movie and TV genre and
+    /// year pages, once the scope can hold movie or TV items. Person filmographies and company catalogs don't
+    /// support it.
     /// `mediaType` is the draft's media type for list and Diary scopes.
     static func showsServiceSection(
         scope: MediaFilterScope,
@@ -189,6 +190,8 @@ enum StreamingFilterRules {
             return supportsService(mediaType: libraryMediaType)
         case .diary, .list:
             return supportsService(mediaType: mediaType)
+        case let .discover(discoverMediaType):
+            return supportsService(mediaType: discoverMediaType)
         case .person, .company:
             return false
         }

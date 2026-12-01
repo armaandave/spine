@@ -13,8 +13,11 @@ final class HomeGlowModel {
     var idle: MediaSummary?
     /// The poster in front of the In progress tile's fan, set by the tiles: it takes over from `idle` while there is one.
     var restLeft: MediaSummary?
-    /// The poster a tile's carousel is on. Set by the tiles; nil puts the glow back to rest.
+    /// The poster a tile's carousel is on. Set by the tiles; nil puts the glow back to rest. It stays on its poster while the
+    /// tile closes (until the posters have flown home), so the glow is still there as the picture fades back in over it.
     var focused: MediaSummary?
+    /// A tile is open (not closing): the picture and the header's colors cross over on this, on the open's own sweep.
+    var isOpen = false
     /// Points the page has scrolled down; negative while it is pulled past the top.
     var scrollOffset: CGFloat = 0
     /// Whether today's picture covers the top of the page at rest. Without one the page is plain black there and the

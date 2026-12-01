@@ -48,7 +48,7 @@ final class HomeDesignTests: XCTestCase {
         XCTAssertEqual(M.tileGap, 12)
         XCTAssertEqual(M.tileOpenHeight, 410)
         XCTAssertEqual(M.tileCorner, 30)
-        XCTAssertEqual(M.tileClosedHeight, 196)
+        XCTAssertEqual(M.tileClosedHeight, 183)
         XCTAssertEqual(M.cardHeight, 115)
         XCTAssertEqual(M.cardCorner, 20)
         XCTAssertEqual(M.cardInset, 12)
@@ -66,7 +66,7 @@ final class HomeDesignTests: XCTestCase {
         XCTAssertEqual(M.carouselRestBrightness, 0.5)
         XCTAssertEqual(M.posterRadius, 12)
         XCTAssertEqual(M.stripPoster, CGSize(width: 84, height: 126))
-        XCTAssertEqual(M.stripCenterY, 81)
+        XCTAssertEqual(M.stripTop, 2)
         XCTAssertEqual(M.stripInner, 54)
         XCTAssertEqual(M.stripStep, 92)
         XCTAssertEqual(M.stripCorner, 10)
@@ -74,36 +74,34 @@ final class HomeDesignTests: XCTestCase {
     }
 
     func testFanTable() {
-        // A 430 pt phone: 398 of content, the seam at 199 in the section (215 on the screen).
-        let width: CGFloat = 398
-        func fan(_ index: Int, _ side: CGFloat) -> HomeDesign.Metric.Fan {
-            HomeDesign.Metric.fan(index: index, side: side, contentWidth: width)
+        // A 430 pt phone: 398 of content. Production's strip: 84 x 126 posters, the inner ones' centers 54 pt from the middle (24 pt
+        // apart), then 92 pt from center to center (8 pt apart); the outer ones run off the screen's edges.
+        func fan(_ index: Int, _ side: CGFloat, _ content: CGFloat = 398) -> HomeDesign.Metric.Fan {
+            HomeDesign.Metric.fan(index: index, side: side, contentWidth: content)
         }
-        // In progress, left of the seam: 161, 69 and -23 on the screen, 16 less in the section.
-        for (index, left, brightness, z) in [(0, 103.0, 1.0, 5.0), (1, 11.0, 0.88, 4.0), (2, -81.0, 0.66, 3.0)] {
-            let poster = fan(index, -1)
-            XCTAssertEqual(poster.x, left, accuracy: 0.0001, "index \(index)")
-            XCTAssertEqual(poster.brightness, brightness, accuracy: 0.0001)
-            XCTAssertEqual(poster.z, z)
-            XCTAssertEqual([poster.y, poster.width, poster.height], [18, 84, 126])
-            XCTAssertEqual(poster.degrees, 0)
-            XCTAssertEqual(poster.opacity, 1)
+        for content: CGFloat in [343, 358, 370, 398] {
+            let middle = content / 2
+            for (index, side) in [(0, CGFloat(-1)), (1, -1), (2, -1), (0, 1), (1, 1), (2, 1)] {
+                let place = fan(index, side, content)
+                XCTAssertEqual(place.x + place.width / 2, middle + side * (54 + 92 * CGFloat(index)), accuracy: 0.0001)
+                XCTAssertEqual([place.y, place.width, place.height], [2, 84, 126])
+                XCTAssertEqual(place.degrees, 0)
+                XCTAssertEqual(place.brightness, 1 - [0, 0.12, 0.34][index], accuracy: 0.0001)
+                XCTAssertEqual([place.opacity, place.z], [1, Double(5 - index)])
+            }
+            XCTAssertEqual(fan(0, 1, content).x - (fan(0, -1, content).x + 84), 24, accuracy: 0.0001, "the cord passes between")
+            XCTAssertEqual(fan(1, 1, content).x - (fan(0, 1, content).x + 84), 8, accuracy: 0.0001)
+            XCTAssertEqual(fan(2, 1, content).x - (fan(1, 1, content).x + 84), 8, accuracy: 0.0001)
         }
-        // Trending is the mirror image: 269, 361 and 453.
-        XCTAssertEqual([fan(0, 1).x, fan(1, 1).x, fan(2, 1).x], [211, 303, 395])
-        // The two inner posters are 24 pt apart, the others 8.
-        XCTAssertEqual(fan(0, 1).x - (fan(0, -1).x + 84), 24)
-        XCTAssertEqual(fan(0, -1).x - (fan(1, -1).x + 84), 8)
-        // The rest wait hidden at the third place.
+        // The outer posters run off the edge of a 402 pt screen (370 of content).
+        XCTAssertLessThan(fan(2, -1, 370).x + 16, 0)
+        // The rest wait hidden at the last place.
         for index in [3, 4] {
             let hidden = fan(index, -1)
             XCTAssertEqual(hidden.x, fan(2, -1).x, "index \(index)")
             XCTAssertEqual(hidden.opacity, 0)
             XCTAssertEqual(hidden.z, 1)
-            XCTAssertEqual(hidden.brightness, 0.66, accuracy: 0.0001)
         }
-        // The strip follows the page's width.
-        XCTAssertEqual(HomeDesign.Metric.fan(index: 0, side: -1, contentWidth: 358).x, 179 - 54 - 42)
     }
 
     // MARK: Palette and text
@@ -139,17 +137,6 @@ final class HomeDesignTests: XCTestCase {
         XCTAssertEqual(M.closeFrameDuration, 0.548)
         XCTAssertEqual(M.closeSlideDuration, 0.446)
         XCTAssertEqual(M.closeTileFadeDuration, 0.289)
-        XCTAssertEqual(M.closeNeighborDelay, 0)
-        XCTAssertEqual(M.closeNeighborDuration, 0.548)
-        XCTAssertEqual(M.closeRestDuration, 0.383)
-        XCTAssertEqual(M.closeFadeDuration, 0.191)
-    }
-
-    func testOpeningMirrorsTheCloseSoEveryPosterEndsTogether() {
-        typealias M = HomeDesign.Motion
-        XCTAssertEqual(M.openFrontDelay + M.closeFrameDuration, M.closeNeighborDelay + M.closeNeighborDuration)
-        XCTAssertEqual(M.openRestDelay + M.closeRestDuration, M.closeNeighborDuration, accuracy: 0.0001)
-        XCTAssertEqual(M.openFadeDelay, M.closeNeighborDuration, accuracy: 0.0001)
     }
 
     func testOpeningAndClosingAreQuickerThanTheFirstCutAndNeverWhip() {
@@ -157,9 +144,6 @@ final class HomeDesignTests: XCTestCase {
         // The first cut ran the tile over 0.86 s and the other tile's slide over 0.7 s; then 25% faster, then 15%.
         XCTAssertEqual(M.closeFrameDuration, 0.86 * 0.75 * 0.85, accuracy: 0.001)
         XCTAssertEqual(M.closeSlideDuration, 0.7 * 0.75 * 0.85, accuracy: 0.001)
-        // The three posters that stay visible start together and take as long as the tile.
-        XCTAssertEqual(M.closeNeighborDelay, 0, "no stagger between the posters")
-        XCTAssertEqual(M.closeNeighborDuration, M.closeFrameDuration)
         // No control point leaves 0...1, so the curve cannot overshoot the fan's places.
         let curve = M.closeCurve
         for value in [curve.c1x, curve.c1y, curve.c2x, curve.c2y] {

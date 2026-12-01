@@ -73,70 +73,133 @@ private final class RevealGate {
     }
 }
 
-/// A poster's place in the strip or the carousel as one animatable value. The poster view never changes its frame: it
-/// moves by offset, scale and rotation, and the corner radius (10 in the strip, 12 in the carousel, animated with the
-/// rest) is divided by the scale on every frame so the poster reads that size at every size. The hairline and the
-/// baked shadow come with it, so nothing is a live effect.
-struct PosterPoseEffect: ViewModifier, Animatable {
+/// What a poster looks like at its size, apart from where it is: its rounded corners, its hairline ring and its baked shadow.
+/// The corner radius is divided by the scale on every frame so the poster reads that size at every size, and the ring is
+/// drawn as the bone ring of the closed row or the carousel's white one by how far the radius is from the closed row's. The
+/// shadow comes with it, so nothing is a live effect.
+struct PosterLook: ViewModifier {
+    /// The poster's scale (a nominal one while it is in flight: the radius and the ring only need it roughly).
     var scale: CGFloat
-    var offsetX: CGFloat
-    var offsetY: CGFloat
-    var degrees: Double
     /// The corner radius it reads as on screen.
     var onScreenRadius: CGFloat
     /// The poster's art, which may be smaller than its 120 x 180 slot (a square album).
     let artSize: CGSize
 
-    var animatableData: AnimatablePair<
-        AnimatablePair<CGFloat, CGFloat>, AnimatablePair<AnimatablePair<CGFloat, Double>, CGFloat>
-    > {
-        get {
-            AnimatablePair(
-                AnimatablePair(scale, offsetX), AnimatablePair(AnimatablePair(offsetY, degrees), onScreenRadius)
-            )
-        }
-        set {
-            scale = newValue.first.first
-            offsetX = newValue.first.second
-            offsetY = newValue.second.first.first
-            degrees = newValue.second.first.second
-            onScreenRadius = newValue.second.second
-        }
-    }
-
     func body(content: Content) -> some View {
         let radius = TileGeometry.cornerRadius(onScreenRadius, forScale: scale)
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let closedShare = Double(min(max((HomeDesign.Metric.posterRadius - onScreenRadius)
+            / (HomeDesign.Metric.posterRadius - HomeDesign.Metric.stripCorner), 0), 1))
         content
             .clipShape(shape)
             .overlay {
-                shape.strokeBorder(TileStyle.posterHairline, lineWidth: 0.5 / max(scale, 0.01))
+                shape.strokeBorder(TileStyle.posterRing(closedShare: closedShare), lineWidth: 0.5 / max(scale, 0.01))
             }
             .background {
                 BakedShadowView(size: artSize)
             }
-            .scaleEffect(scale)
-            .rotationEffect(.degrees(degrees))
-            .offset(x: offsetX, y: offsetY)
     }
 }
 
-/// Folds a closed tile's two back posters in behind the front one as the page scrolls: they slide in under it, shrink
-/// and darken, one to one with how far the tile has scrolled off the top (`TileGeometry.foldProgress`), and unfold as
-/// you scroll back. Only transforms and one brightness: nothing is laid out again, and no view is added.
+/// Where a poster is, at open progress `p` (`OpenPose.poster`): in the closed row, riding to its place in the open
+/// carousel, or (the other tile's) reeled into its wing prong. The carousel is the real scroll view, so how far the
+/// poster is from the middle is read in the render pass (`visualEffect`'s proxy, which lays nothing out and invalidates
+/// no body), and the poster is moved from its natural place in the scroll content to the place the design gives it for
+/// that distance: a swipe moves the posters continuously, with no state in between. Its animated data is `p`.
+struct PosterOpenPose: ViewModifier, Animatable {
+    var p: CGFloat
+    /// What the render pass needs, all plain numbers.
+    nonisolated struct Spec: Sendable {
+        var tile: HomeTileID
+        /// Its place from the focused title, until the scroll view can say where it is.
+        var fallback: CGFloat
+        /// Its tile is the open one (or is closing).
+        var active: Bool
+        var contentWidth: CGFloat
+        var layout: HomeHeaderLayout
+        var closed: OpenPose.Closed
+        /// How much of its 120 x 180 frame the art leaves above itself: a square album sits in the middle.
+        var lift: CGFloat
+
+        /// The poster `d` places from the middle at progress `p`, and where in the tile it is (its top center), in the
+        /// tile's own coordinates.
+        func pose(p: CGFloat, d: CGFloat) -> (poster: OpenPose.Poster, local: CGPoint) {
+            let header = OpenPose.header(p: p, layout: layout)
+            let wing = OpenPose.mapped(
+                tile == .inProgress ? layout.leftWing : layout.rightWing, header: header, layout: layout
+            )
+            let poster = OpenPose.poster(p: p, d: d, active: active, closed: closed, wing: wing, layout: layout)
+            let local = CGPoint(x: poster.top.x - HomeDesign.Metric.pageMargin, y: poster.top.y - header.height)
+            return (poster, local)
+        }
+    }
+
+    let spec: Spec
+    /// The art's size, for the look.
+    let artSize: CGSize
+
+    var animatableData: CGFloat {
+        get { p }
+        set { p = newValue }
+    }
+
+    /// How many places from the middle of what the carousel shows this view's center is: the carousel's visible bounds in
+    /// the poster's own space. Fallback until it is measured.
+    nonisolated static func distance(_ proxy: GeometryProxy, fallback: CGFloat) -> CGFloat {
+        guard let visible = proxy.bounds(of: .scrollView(axis: .horizontal)) else { return fallback }
+        return (proxy.size.width / 2 - visible.midX) / TileGeometry.step
+    }
+
+    func body(content: Content) -> some View {
+        let spec = spec
+        let p = p
+        let share = OpenPose.posterProgress(p, delay: 0)
+        content
+            .overlay {
+                // The dark of a poster that is not the middle one: a plain black layer, drawn clear until it is needed.
+                Color.black
+                    .visualEffect { layer, proxy in
+                        let d = Self.distance(proxy, fallback: spec.fallback)
+                        return layer.opacity(spec.pose(p: p, d: d).poster.dim)
+                    }
+                    .allowsHitTesting(false)
+            }
+            .modifier(PosterLook(
+                scale: OpenPose.lerp(spec.closed.scale, 1, share),
+                onScreenRadius: OpenPose.lerp(HomeDesign.Metric.stripCorner, HomeDesign.Metric.posterRadius, share),
+                artSize: artSize
+            ))
+            .frame(width: TileGeometry.posterSize.width, height: TileGeometry.posterSize.height)
+            .visualEffect { view, proxy in
+                let d = Self.distance(proxy, fallback: spec.fallback)
+                let (poster, local) = spec.pose(p: p, d: d)
+                let naturalX = spec.contentWidth / 2 + d * TileGeometry.step
+                // Square art is top-aligned with its neighbors in the closed row, and in its own place in the middle of
+                // its frame once open.
+                let lift = spec.lift * poster.scale * (1 - poster.along)
+                return view
+                    .scaleEffect(max(poster.scale, 0.01), anchor: .top)
+                    .offset(x: local.x - naturalX, y: local.y - TileGeometry.top - lift)
+                    .opacity(poster.opacity)
+            }
+    }
+}
+
+/// Reels a closed tile's posters up into the word's prongs along their own strands as the page scrolls
+/// (`ClosedRowPull`): each moves along its strand toward the prong, shrinking toward its top center (where its strand is
+/// tied) and fading out over the last of its way, starting after its own delay in a ripple from the cord outward. The
+/// strands are drawn from the same function (`HomeTopLines`). Only transforms and an opacity: nothing is laid out again.
 ///
-/// A modifier of its own, so a scroll re-evaluates these few lines for each back poster and not the poster or the
-/// tile. Its `gain` is 1 on a closed tile and 0 on an open one (and on the posters that do not fold), and animates
-/// with the pose, so a tile that closes onto a scrolled page folds in as it lands. At 0 it reads no scroll.
-struct PosterFold: ViewModifier, Animatable {
+/// Its `gain` is 1 on a closed tile and 0 on an open one (and under Reduce Motion), and animates with the pose, so a
+/// tile that closes onto a scrolled page reels back out as it lands. At 0 it reads no scroll.
+struct PosterPull: ViewModifier, Animatable {
     var gain: CGFloat
     let glow: HomeGlowModel
-    /// The back poster's tilt, which the fold takes out.
-    let degrees: Double
-    /// Where the back poster sits in the poster's frame (as a fraction of it), so it turns and shrinks about itself.
+    let tile: Int
+    let slot: Int
+    let contentWidth: CGFloat
+    /// Where the poster's top center sits in its 120 x 180 frame, as a fraction of it.
     let anchor: UnitPoint
-    /// How far its center moves to sit behind the front poster.
-    let slide: CGSize
 
     var animatableData: CGFloat {
         get { gain }
@@ -144,14 +207,13 @@ struct PosterFold: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        let progress = gain == 0
-            ? 0
-            : gain * TileGeometry.foldProgress(scroll: glow.scrollOffset, tilesBottom: glow.tilesBottom)
+        let layout = HomeHeaderLayout(width: glow.screenWidth, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
+        let progress = gain == 0 ? 0 : gain * ClosedRowPull.progress(scroll: glow.scrollOffset, layout: layout)
+        let pull = ClosedRowPull.poster(tile: tile, slot: slot, progress: progress, layout: layout, contentWidth: contentWidth)
         content
-            .brightness(Double(-TileGeometry.foldDim * progress))
-            .scaleEffect(1 - (1 - TileGeometry.foldScale) * progress, anchor: anchor)
-            .rotationEffect(.degrees(-degrees * progress), anchor: anchor)
-            .offset(x: slide.width * progress, y: slide.height * progress)
+            .scaleEffect(pull.scale, anchor: anchor)
+            .offset(x: pull.offset.width, y: pull.offset.height)
+            .opacity(pull.opacity)
     }
 }
 
@@ -219,28 +281,33 @@ private struct TilePosterCell: View {
     let onTap: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Whether this poster has been drawn once. One drawn for the first time with its tile already open stays clear
-    /// until this is set (see `TileGeometry.cellOpacity`).
-    @State private var entered = false
 
     var body: some View {
+        let anyOpen = state.open != nil
         let isOpen = state.open == tile
         let focus = state.focusIndex ?? 0
         let rest = state.restIndex(tile)
         let role = TileGeometry.fanRole(index: index, rest: rest, count: count)
         let isFocused = isOpen && focus == index
-        let pose = TileGeometry.pose(
-            tile: tile.index, index: index, focus: focus, isOpen: isOpen, rest: rest, count: count,
-            contentWidth: contentWidth
-        )
         let media = poster.media
-        // Where the poster sits in its 120 x 180 frame, as a fraction of it: the point its fold turns and shrinks about.
-        let fanPose = TileGeometry.fanPose(
-            tile: tile.index, index: index, rest: rest, count: count, contentWidth: contentWidth
+        let layout = HomeHeaderLayout(width: glow.screenWidth, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
+        // Where it is in the closed row, in the page's coordinates: the fan's place for its role.
+        let fan = HomeDesign.Metric.fan(
+            index: role.slot, side: TileGeometry.side(tile: tile.index), contentWidth: contentWidth
         )
-        let foldAnchor = UnitPoint(
-            x: 0.5 + fanPose.offsetX / TileGeometry.posterSize.width,
-            y: 0.5 + fanPose.offsetY / TileGeometry.posterSize.height
+        let closed = OpenPose.Closed(
+            top: CGPoint(x: HomeDesign.Metric.pageMargin + fan.x + fan.width / 2, y: layout.rowTop + fan.y),
+            scale: fan.width / TileGeometry.posterSize.width,
+            opacity: fan.opacity,
+            dim: 1 - fan.brightness
+        )
+        let art = TilePosterArt.size(for: media)
+        // The poster's top center in its frame: the pull shrinks the poster toward it, where its strand is tied.
+        let fanRest = TileGeometry.fanPose(tile: tile.index, index: index, rest: rest, count: count, contentWidth: contentWidth)
+        let fanHeight = fan.height
+        let pullAnchor = UnitPoint(
+            x: 0.5 + fanRest.offsetX / TileGeometry.posterSize.width,
+            y: 0.5 + (fanRest.offsetY - fanHeight / 2) / TileGeometry.posterSize.height
         )
         let hold: UserMediaState?? = isFocused ? holdState() : nil
         Button(action: onTap) {
@@ -255,49 +322,30 @@ private struct TilePosterCell: View {
             )
             // Only the middle poster of an open tile: tapping a side poster slides it to the middle.
             .posterHoldMenu(media, viewer: hold ?? nil, isEnabled: hold != nil)
-            .overlay {
-                Color.black.opacity(pose.dim)
-                    .allowsHitTesting(false)
-            }
-            .animation(TileMotion.dim(reduceMotion: reduceMotion), value: pose.dim)
         }
         .buttonStyle(PosterButtonStyle())
-        .modifier(PosterPoseEffect(
-            scale: pose.scale,
-            offsetX: pose.offsetX,
-            offsetY: pose.offsetY,
-            degrees: pose.degrees,
-            onScreenRadius: pose.radius,
-            artSize: TilePosterArt.size(for: media)
+        .modifier(PosterOpenPose(
+            p: anyOpen ? 1 : 0,
+            spec: PosterOpenPose.Spec(
+                tile: tile,
+                fallback: CGFloat(index - focus),
+                active: isOpen || (!anyOpen && state.isFullyMounted(tile)),
+                contentWidth: contentWidth,
+                layout: layout,
+                closed: closed,
+                lift: (TileGeometry.posterSize.height - art.height) / 2
+            ),
+            artSize: art
         ))
-        .frame(width: TileGeometry.posterSize.width, height: TileGeometry.posterSize.height)
-        .modifier(PosterFold(
-            gain: !isOpen && role.folds ? 1 : 0,
-            glow: glow,
-            degrees: fanPose.degrees,
-            anchor: foldAnchor,
-            slide: TileGeometry.foldSlide(tile: tile.index, role: role, contentWidth: contentWidth)
+        .modifier(PosterPull(
+            gain: anyOpen || reduceMotion || role == .hidden ? 0 : 1, glow: glow, tile: tile.index, slot: role.slot,
+            contentWidth: contentWidth, anchor: pullAnchor
         ))
         .modifier(PosterOpenFold(gain: isOpen ? 1 : 0, glow: glow))
-        // The innermost of these two that applies wins, so an open or a close (a flight) beats a change of focus
-        // that happens in the same update. Opening zooms out of the fan and closing zooms back into it, on the same curve.
-        .transaction(value: isOpen) { transaction in
-            transaction.animation = isOpen
-                ? TileMotion.open(role: role, reduceMotion: reduceMotion)
-                : TileMotion.close(role: role, reduceMotion: reduceMotion)
-        }
-        .transaction(value: isFocused) { transaction in
-            transaction.animation = TileMotion.focus(reduceMotion: reduceMotion)
-        }
-        .opacity(TileGeometry.cellOpacity(pose: pose, role: role, isOpen: isOpen, entered: entered))
-        .animation(
-            isOpen
-                ? TileMotion.openFade(reduceMotion: reduceMotion)
-                : TileMotion.closeFade(reduceMotion: reduceMotion),
-            value: TileGeometry.cellOpacity(pose: pose, role: role, isOpen: isOpen, entered: entered)
-        )
-        .onAppear { entered = true }
-        .zIndex(pose.z)
+        // Everything that moves as a tile opens or closes runs on the one sweep of progress, so the poster, its strand and
+        // the header always agree.
+        .animation(TileMotion.openProgress(reduceMotion: reduceMotion), value: anyOpen)
+        .zIndex(isOpen ? 20 - Double(abs(index - focus)) : fan.z)
         .accessibilityHidden(true)
     }
 }
@@ -395,10 +443,13 @@ struct TileCarousel: View {
             .onAppear {
                 if rest > 0 { placeAtRest(proxy: proxy) }
             }
-            .onChange(of: isOpen) { _, _ in
-                // The carousel stays on the title the tile rests on, open or closed: closing does not scroll it, so
-                // the focused poster zooms out of where it is. A swipe still gliding when the tile closes is settled.
-                placeAtRest(proxy: proxy)
+            .onChange(of: isOpen) { _, nowOpen in
+                // An open starts on the title that was tapped (the focus). Closing does not scroll it: the posters fly home
+                // from where they are, and the carousel goes back to the rest title once they have landed.
+                if nowOpen { placeAtFocus(proxy: proxy) }
+            }
+            .onChange(of: state.isFullyMounted(tile)) { _, mounted in
+                if !mounted { placeAtRest(proxy: proxy) }
             }
             .onChange(of: state.focusID) { _, _ in
                 syncScroll(proxy: proxy)
@@ -461,9 +512,22 @@ struct TileCarousel: View {
     /// about to open starts there. At once, and not at all when it is already so.
     private func placeAtRest(proxy: ScrollViewProxy) {
         guard let id = state.restID(tile) else { return }
-        // While open, the focus rules; the rest place only matters again once the tile has closed.
+        // While open, the focus rules; the rest place only matters again once the tile has closed and its posters have
+        // flown home.
         if state.open == tile, state.focusID != id { return }
+        if state.open == nil, state.isFullyMounted(tile) { return }
         resting.value = state.restIndex(tile)
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            proxy.scrollTo(id, anchor: .center)
+        }
+    }
+
+    /// An open starts on the focused title, at once: the posters are in the closed row then, so nothing is seen to move.
+    private func placeAtFocus(proxy: ScrollViewProxy) {
+        guard let id = state.focusID, let index = state.focusIndex else { return placeAtRest(proxy: proxy) }
+        resting.value = index
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {

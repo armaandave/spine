@@ -130,7 +130,9 @@ final class HomeSourceGuardrailTests: XCTestCase {
             let name = file.lastPathComponent
             // TitleDissolve.swift holds `SwipeTitle`, the Trending panel's title: a view of its own that reads the
             // position, so a scroll frame redraws that title and not the panel around it.
-            guard !["InProgressMorphPanel.swift", "TileCarousel.swift", "HomeTilesState.swift", "TitleDissolve.swift"]
+            // HomeLineViews.swift holds `OpenLines`, the strands' Canvas: a view of its own that reads the position, so
+            // the carousel's continuous place re-ties the strands as it scrolls and nothing else is redrawn.
+            guard !["InProgressMorphPanel.swift", "TileCarousel.swift", "HomeTilesState.swift", "TitleDissolve.swift", "HomeLineViews.swift"]
                 .contains(name) else {
                 continue
             }
@@ -214,7 +216,7 @@ final class HomeSourceGuardrailTests: XCTestCase {
         XCTAssertFalse(rows.contains("pinnedViews"), "Nothing in the feed is pinned")
         XCTAssertTrue(rows.contains(".equatable()"), "A card skips drawing when its model is equal")
         XCTAssertTrue(rows.contains(".prefetchingFeedCards("), "Cards prefetch the art that follows them")
-        XCTAssertTrue(rows.contains("frame(height: Self.cardRowHeight"), "Rows have fixed heights")
+        XCTAssertTrue(rows.contains("frame(height: row.height"), "Rows have fixed heights")
         let home = code(try read("Features/Home/HomeView.swift"))
         XCTAssertFalse(home.contains("pinnedViews"))
     }

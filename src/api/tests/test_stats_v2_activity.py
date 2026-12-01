@@ -7,6 +7,7 @@ York, Los Angeles and Auckland.
 """
 
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
@@ -901,6 +902,13 @@ class ActivityChartTests(ActivityBase):
 
 class MilestoneTests(ActivityBase):
     """The 1st, 100th, 250th, ... log (STAT-216)."""
+
+    def test_a_milestone_carries_its_logs_stars_and_heart(self):
+        film = self.item(MediaTypes.MOVIE.value, "first")
+        entry = self.log(film, datetime(2025, 3, 1, tzinfo=UTC), rating=Decimal("9.0"))
+        DiaryEntry.objects.filter(id=entry.id).update(liked=True)
+        first = self.summary(ALL_TIME)["milestones"][0]
+        self.assertEqual((first["entry_id"], first["stars"], first["liked"]), (entry.id, "4.5", True))
 
     def test_milestone_numbers(self):
         self.assertEqual(activity.milestone_numbers(0), [])

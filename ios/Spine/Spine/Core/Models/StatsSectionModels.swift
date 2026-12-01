@@ -444,6 +444,8 @@ struct StatsTopItem: Decodable, Hashable, Identifiable {
     let media: MediaSummary
     /// The title rating, or nil.
     let stars: StatsDecimal?
+    /// The owner's heart on the title, as on Highest rated; nil from servers that don't send it.
+    var liked: Bool? = nil
 
     var id: String { media.id }
 }
@@ -802,6 +804,9 @@ struct StatsMilestone: Decodable, Hashable, Identifiable {
     let mediaType: String
     /// Its title, TV as its show.
     let media: MediaSummary
+    /// The milestone log's own stars and heart; nil from servers that don't send them.
+    var stars: StatsDecimal? = nil
+    var liked: Bool? = nil
 
     var id: Int { number }
 }
@@ -965,13 +970,14 @@ extension StatsTopList {
 }
 
 extension StatsTopItem {
-    private enum CodingKeys: String, CodingKey { case rank, media, stars }
+    private enum CodingKeys: String, CodingKey { case rank, media, stars, liked }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         rank = c.statsInt(forKey: .rank)
         media = try c.decode(MediaSummary.self, forKey: .media)
         stars = c.statsValue(StatsDecimal.self, forKey: .stars)
+        liked = c.statsValue(Bool.self, forKey: .liked)
     }
 }
 
@@ -1329,7 +1335,7 @@ extension StatsMostLoggedTitle {
 }
 
 extension StatsMilestone {
-    private enum CodingKeys: String, CodingKey { case number, day, entryId, mediaType, media }
+    private enum CodingKeys: String, CodingKey { case number, day, entryId, mediaType, media, stars, liked }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -1338,6 +1344,8 @@ extension StatsMilestone {
         entryId = c.statsValue(Int.self, forKey: .entryId)
         media = try c.decode(MediaSummary.self, forKey: .media)
         mediaType = c.statsValue(String.self, forKey: .mediaType) ?? media.ref.mediaType
+        stars = c.statsValue(StatsDecimal.self, forKey: .stars)
+        liked = c.statsValue(Bool.self, forKey: .liked)
     }
 }
 

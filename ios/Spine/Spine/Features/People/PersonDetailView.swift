@@ -1248,14 +1248,16 @@ private struct PersonCreditPosterRow: View {
         let isSquare = section.isSquare
         HStack(alignment: .top, spacing: PersonCreditsLayout.columnGap) {
             ForEach(items) { item in
+                let marks = LibraryPosterMarks.marks(ifLogged: item.userState)
                 Button {
                     onSelect(item)
                 } label: {
                     PersonCreditPoster(item: item, isSquare: isSquare)
+                        .posterMarksPill(marks)
                 }
                 .buttonStyle(.plain)
                 .posterHoldMenu(item)
-                .accessibilityLabel("View \(item.title)")
+                .accessibilityLabel(LibraryPosterMarks.spoken("View \(item.title)", with: marks))
                 .prefetchingArtwork(after: item, in: media) { PersonCreditPoster.request(for: $0, isSquare: isSquare) }
             }
             ForEach(items.count..<PersonCreditsLayout.columns, id: \.self) { _ in
@@ -1292,7 +1294,7 @@ private struct PersonSeriesRow: View {
     }
 }
 
-/// A plain poster that fills its column: no marks, no badges. Square for music.
+/// A poster that fills its column, square for music. Its row adds your stars-and-heart pill on a title you've logged.
 private struct PersonCreditPoster: View {
     let item: MediaSummary
     let isSquare: Bool

@@ -2748,8 +2748,12 @@ def person_detail(
         rating_source=rating_source,
         default_sort=(
             "popularity"
-            if source == "anilist"
-            and any(credit.get("vote_count") is not None for credit in raw_credits)
+            if (
+                source == "anilist"
+                and any(credit.get("vote_count") is not None for credit in raw_credits)
+            )
+            # A TMDB person's credits come ranked; a filter keeps that order.
+            or any(credit.get("popularity_rank") is not None for credit in raw_credits)
             else None
         ),
     )

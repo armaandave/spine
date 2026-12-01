@@ -1,29 +1,33 @@
 import SwiftUI
 
-/// The feed's rows under the page top: one card per entry. The body is a single `ForEach`, which the lazy stack
-/// flattens, so each card is its own lazy child with a stable id (the item's) and a fixed height. This view reads
-/// `HomeFeedModel.entries` and nothing else, so a feed that changes redraws these rows and never the page.
+/// The feed's rows under the page top: a day word before each day's first post, then one post per entry. The body is a
+/// single `ForEach`, which the lazy stack flattens, so each row is its own lazy child with a stable id and a fixed
+/// height (the post's, the spacing under it included, so the cord through the left edge is continuous). This view reads
+/// `HomeFeedModel.entries` and the phone's width and nothing else, so a feed that changes redraws these rows and never
+/// the page.
 struct HomeFeedRows: View {
     let model: HomeFeedModel
-    /// The card's item id: the page looks the current row up when the tap lands. Rebuilt every time the page runs, and
+    let glow: HomeGlowModel
+    /// The post's item id: the page looks the current row up when the tap lands. Rebuilt every time the page runs, and
     /// no different for it (`StableInput`).
     @StableInput var onOpen: (Int) -> Void
 
-    /// A card and the gap under it: the lazy stack only ever moves known sizes, each card's own.
-    static func cardRowHeight(_ card: FeedCardModel) -> CGFloat {
-        card.height + HomeDesign.Metric.cardGap
-    }
-
     var body: some View {
         let entries = model.entries
-        ForEach(Array(entries.enumerated()), id: \.element.id) { index, card in
-            FeedCardView(model: card, onOpen: onOpen)
-                .equatable()
-                .padding(.horizontal, HomeDesign.Metric.pageMargin)
-                .frame(height: Self.cardRowHeight(card), alignment: .top)
-                .prefetchingFeedCards(at: index, in: entries)
-                .onAppear { model.cardAppeared(card) }
-                .task { await model.loadNextPageIfNeeded(cardID: card.id) }
+        let rows = FeedRows.make(entries: entries, width: glow.screenWidth)
+        ForEach(rows) { row in
+            switch row.kind {
+            case let .day(label):
+                FeedDayWord(label: label, cordTop: row.top)
+                    .frame(height: row.height, alignment: .top)
+            case let .post(card, layout, cardIndex, _):
+                FeedPostRow(model: card, layout: layout, rowHeight: row.height, cordTop: row.top, onOpen: onOpen)
+                    .equatable()
+                    .frame(height: row.height, alignment: .top)
+                    .prefetchingFeedCards(at: cardIndex, in: entries)
+                    .onAppear { model.cardAppeared(card) }
+                    .task { await model.loadNextPageIfNeeded(cardID: card.id) }
+            }
         }
     }
 }

@@ -1,0 +1,539 @@
+import SwiftUI
+
+/// One post of Home's feed, in the Plastinate look: no card and no blurred art. A poster at the content's left, and beside
+/// it a text column under a one-point rule: the friend's picture, name and day in small caps, the title (and its tag), the
+/// marks line (stars, heart, rewatch, a day's amount, status pills), the review or the spoiler chip or a quiet line, the
+/// meter, and the like and comment counts. Two or three hairlines run from the cord on the left edge to the poster
+/// (`FeedBranch`).
+///
+/// Everything it draws is decided by `FeedCardModel` and the row's layout, so a row is cheap to re-evaluate and skips
+/// drawing when they are equal (`.equatable()` at the call site). Positions are paddings from the design's numbers, never
+/// measured. No row uses a live shadow, blur or material.
+struct FeedPostRow: View, Equatable {
+    let model: FeedCardModel
+    let layout: FeedPostLayout
+    /// The row's whole height, the spacing under it included: the cord's fibres run through all of it.
+    let rowHeight: CGFloat
+    /// Where the row starts under the page top's bottom edge, which the fibres carry on from.
+    let cordTop: CGFloat
+    /// Takes the item's id, so the tap resolves the current row at tap time and never opens stale data.
+    let onOpen: (Int) -> Void
+
+    /// The poster colors counted on this phone, with the poster they belong to. It starts as what the shared store
+    /// already knows, so a row scrolled back in has its bar's colors on its first frame; a count that finishes later
+    /// fades them in.
+    @State private var counted: CountedColors?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    /// Colors counted for one poster.
+    private struct CountedColors {
+        let url: URL
+        let swatches: [PosterSwatch]
+    }
+
+    private let ink = ArtInk.dark
+
+    init(
+        model: FeedCardModel, layout: FeedPostLayout, rowHeight: CGFloat, cordTop: CGFloat = 0,
+        onOpen: @escaping (Int) -> Void
+    ) {
+        self.model = model
+        self.layout = layout
+        self.rowHeight = rowHeight
+        self.cordTop = cordTop
+        self.onOpen = onOpen
+        _counted = State(initialValue: Self.knownColors(for: model))
+    }
+
+    static func == (lhs: FeedPostRow, rhs: FeedPostRow) -> Bool {
+        lhs.model == rhs.model && lhs.layout == rhs.layout && lhs.rowHeight == rhs.rowHeight && lhs.cordTop == rhs.cordTop
+    }
+
+    var body: some View {
+        let _ = PerfCounters.bump(.feedCardBody)
+        let pad = HomeFeedSpec.railPadding
+        // The branch runs from the cord to the rail's left edge at the poster's vertical middle. With only about 14 pt to
+        // travel, the lines' landing spread is based on 30 pt, not the poster's height, so they don't read as an "x".
+        let startX = FeedBranch.startX
+        let endX = HomeFeedSpec.railLeft
+        let branch = FeedBranch.lines(
+            id: model.id, title: model.title, centerY: pad + layout.posterSize.height / 2,
+            posterHeight: endX - startX < 20 ? 30 : layout.posterSize.height, startX: startX, endX: endX
+        )
+        ZStack(alignment: .topLeading) {
+            // The cord's fibres through this row, and the post's branch to its rail.
+            FeedRowLines(top: cordTop, branch: branch)
+            rail
+            FeedPostAuthor(username: model.username, avatarURL: model.avatarURL, dayLabel: model.dayLabel)
+                .padding(.top, pad)
+                .padding(.leading, layout.textLeft)
+                .padding(.trailing, HomeFeedSpec.railRightInset + pad)
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: rowHeight, alignment: .top)
+        .dynamicTypeSize(...HomeDesign.Text.maxCategory)
+        .onAppear { PerfCounters.bump(.feedCardAppear) }
+        // Counts the poster's colors for the bar once, off the main thread, at low priority, and only for a row that
+        // has a bar. The shared store counts a poster once however many rows ask, and the prefetcher usually has.
+        .task(id: FeedMeterColors.countURL(for: model), priority: .utility) { await countColors() }
+    }
+
+    // MARK: Rail
+
+    /// The post's glass rail, everything but the author line: one button that opens the post.
+    private var rail: some View {
+        let pad = HomeFeedSpec.railPadding
+        return Button { onOpen(model.id) } label: {
+            ZStack(alignment: .topLeading) {
+                FeedPostPoster(art: model.art, title: model.title, holdMedia: model.holdMedia, size: layout.posterSize)
+                    .padding(.leading, pad)
+                    .padding(.top, pad)
+                textColumn
+                    .padding(.leading, layout.textLeft - HomeFeedSpec.railLeft)
+                    .padding(.top, pad)
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(height: layout.height, alignment: .top)
+            // A whisper of the poster's colours on the glass, as the round 6 board draws it.
+            .background {
+                ZStack {
+                    GlassRailSurface()
+                    GlassRailWhisper(art: model.art)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: HomeFeedSpec.railRadius, style: .continuous))
+        }
+        .buttonStyle(GlassRailPressStyle())
+        .padding(.leading, HomeFeedSpec.railLeft)
+        .padding(.trailing, HomeFeedSpec.railRightInset)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.accessibilityText(for: model))
+        .accessibilityHint(model.accessibilityHint)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    /// The presenter's words, then where the meter stands.
+    static func accessibilityText(for model: FeedCardModel) -> String {
+        [model.accessibilityLabel, model.meter?.accessibilityLabel]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: ", ")
+    }
+
+    private var textColumn: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // The author line is drawn above, as its own link; this keeps its place.
+            Color.clear.frame(height: HomeFeedSpec.authorHeight)
+            titleText
+                .padding(.top, HomeFeedSpec.titleTop)
+            if layout.hasMarks, let headline = model.headline {
+                marksRow(headline)
+                    .padding(.top, HomeFeedSpec.marksTop)
+            }
+            ForEach(Array(layout.details.enumerated()), id: \.offset) { index, detail in
+                detailRow(detail)
+                    .padding(.top, index == 0 ? HomeFeedSpec.detailsTop : HomeFeedSpec.detailsGap)
+            }
+            if let meter = model.meter {
+                meterView(meter)
+                    .padding(.top, HomeFeedSpec.meterTop)
+            }
+            if let engagement = model.engagement {
+                FeedPostCounts(engagement: engagement)
+                    .padding(.top, HomeFeedSpec.countsTop)
+            }
+        }
+        .frame(width: layout.textWidth, alignment: .topLeading)
+    }
+
+    // MARK: Title
+
+    /// The title, up to two lines, with its tag after it (lighter, and not cut off before the title is).
+    private var titleText: some View {
+        var text = Text(model.title).font(.system(size: 15, weight: .bold)).foregroundColor(HomePlastinate.Ink.bone)
+        if let tag = model.tag ?? model.seasonTag {
+            text = text + Text(" " + tag).font(.system(size: 15, weight: .semibold)).foregroundColor(HomePlastinate.Ink.ink2)
+        }
+        return text
+            .lineLimit(2)
+            .lineSpacing(HomeFeedSpec.titleLine - HomeFeedSpec.titleFont.lineHeight)
+            .frame(width: layout.textWidth, height: CGFloat(layout.titleLines) * HomeFeedSpec.titleLine, alignment: .topLeading)
+    }
+
+    // MARK: Marks
+
+    private func accent() -> Color {
+        ink.accent(posterAccentHex: model.art.accentHex)
+    }
+
+    private func marksRow(_ headline: FeedHeadline) -> some View {
+        HStack(spacing: 7) {
+            switch headline {
+            case let .marks(starSymbols, liked, rewatch, _, amount, check):
+                if !starSymbols.isEmpty {
+                    HStack(spacing: HomeDesign.FeedDepth.markStarSpacing) {
+                        ForEach(Array(starSymbols.enumerated()), id: \.offset) { _, symbol in
+                            if let mark = FeedMark(starSymbol: symbol) {
+                                FeedMarkView(mark: mark, ink: ink, size: 14)
+                            } else {
+                                Image(systemName: symbol)
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(ink.star)
+                            }
+                        }
+                    }
+                }
+                if liked { FeedMarkView(mark: .heart, ink: ink, size: 14) }
+                if rewatch { FeedMarkView(mark: .rewatch, ink: ink, size: 14) }
+                if let amount {
+                    Text(amount)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                        .foregroundStyle(HomePlastinate.Ink.ink2)
+                    if let pages = model.amountPages { pagesText(pages) }
+                }
+                if check { LogCheckMark(color: accent()) }
+            case let .progress(amount, _, pills):
+                Text(amount)
+                    .fontWeight(.heavy)
+                    .lineLimit(1)
+                    .foregroundStyle(accent())
+                    .layoutPriority(2)
+                if let pages = model.amountPages { pagesText(pages) }
+                ForEach(pills, id: \.self) { statusPill($0) }
+            case let .moves(pills, _):
+                ForEach(pills, id: \.self) { statusPill($0) }
+            case let .status(words, tail):
+                Text(words)
+                    .fontWeight(.bold)
+                    .lineLimit(1)
+                    .foregroundStyle(HomePlastinate.Ink.bone)
+                    .layoutPriority(2)
+                if let tail {
+                    Text(tail)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                        .foregroundStyle(HomePlastinate.Ink.ink2)
+                }
+            case .started:
+                Text("Started")
+                    .fontWeight(.heavy)
+                    .lineLimit(1)
+                    .foregroundStyle(accent())
+            }
+        }
+        .font(.system(size: 14))
+        .monospacedDigit()
+        .frame(width: layout.textWidth, height: HomeFeedSpec.marksHeight, alignment: .leading)
+    }
+
+    /// "(37 p.)" after a book's percent, in the muted words' look. When the line is full it gives way first.
+    private func pagesText(_ pages: Int) -> some View {
+        Text(PercentPages.text(pages))
+            .fontWeight(.medium)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .foregroundStyle(HomePlastinate.Ink.ink2)
+            .layoutPriority(-1)
+    }
+
+    /// "Paused", "Resumed", "Dropped": an outlined capsule, 19 pt tall.
+    private func statusPill(_ word: String) -> some View {
+        Text(word)
+            .font(.system(size: 11.5, weight: .bold))
+            .foregroundStyle(HomePlastinate.Ink.bone)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .frame(height: 19)
+            .overlay { Capsule().strokeBorder(HomePlastinate.Ink.ink3, lineWidth: 0.75) }
+    }
+
+    // MARK: Words under the marks
+
+    @ViewBuilder
+    private func detailRow(_ detail: FeedPostLayout.Detail) -> some View {
+        let spacing = HomeFeedSpec.textLine - HomeFeedSpec.reviewFont.lineHeight
+        switch detail.row {
+        case .spoilers:
+            HStack(spacing: 5) {
+                Image(systemName: "eye.slash")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("Contains spoilers")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(HomePlastinate.Ink.bone)
+            .padding(.horizontal, 9)
+            .frame(height: HomeFeedSpec.chipHeight)
+            .overlay { Capsule().strokeBorder(HomePlastinate.Ink.ink3, lineWidth: 0.75) }
+            .frame(width: layout.textWidth, height: detail.height, alignment: .leading)
+        case let .review(text, _):
+            Text(text)
+                .font(.system(size: 13))
+                .lineLimit(detail.lines)
+                .lineSpacing(spacing)
+                .foregroundStyle(HomePlastinate.Ink.text)
+                .frame(width: layout.textWidth, height: detail.height, alignment: .topLeading)
+        case let .favorite(glyph, text):
+            HStack(spacing: 6) {
+                Text(glyph)
+                Text(text)
+                    .lineLimit(1)
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(HomePlastinate.Ink.text)
+            .frame(width: layout.textWidth, height: detail.height, alignment: .topLeading)
+        case let .quiet(text, _):
+            Text(text)
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(detail.lines)
+                .lineSpacing(spacing)
+                .foregroundStyle(HomePlastinate.Ink.text)
+                .frame(width: layout.textWidth, height: detail.height, alignment: .topLeading)
+        }
+    }
+
+    // MARK: Meter
+
+    /// What the store already knows for this row's bar, without any work.
+    private static func knownColors(for model: FeedCardModel) -> CountedColors? {
+        guard let url = FeedMeterColors.countURL(for: model),
+              let swatches = PosterPaletteStore.shared.known(server: nil, url: url)
+        else { return nil }
+        return CountedColors(url: url, swatches: swatches)
+    }
+
+    private func countColors() async {
+        guard let url = FeedMeterColors.countURL(for: model), counted?.url != url else { return }
+        if let known = Self.knownColors(for: model) {
+            counted = known
+            return
+        }
+        guard let swatches = await PosterPaletteStore.shared.swatches(server: nil, url: url), !Task.isCancelled else {
+            return
+        }
+        counted = CountedColors(url: url, swatches: swatches)
+    }
+
+    /// The poster's colors for the bar, from the server's palette, else the count made here; nil keeps the plain bar.
+    private func meterTint() -> MeterTint? {
+        let current = counted.flatMap { $0.url == FeedMeterColors.countURL(for: model) ? $0.swatches : nil }
+        return FeedMeterColors.tint(
+            server: model.art.posterPalette, counted: current, highContrast: contrast == .increased, ink: ink
+        )
+    }
+
+    /// The bar, today's rules exactly: earlier days along the poster's ramp, today in its brightest color, the rest white
+    /// at 16 %, and a log's bar ends in its check. The plain one is always there and the poster-colored one fades in over
+    /// it, so colors that arrive late never pop.
+    private func meterView(_ meter: ProgressMeterModel) -> some View {
+        let accent = accent()
+        let tint = meterTint()
+        let palette = FeedMeterColors.palette(ink: ink, accent: accent, tint: tint)
+        return HStack(alignment: .top, spacing: HomeDesign.Metric.checkGap) {
+            ZStack(alignment: .topLeading) {
+                ProgressMeterView(model: meter, palette: FeedMeterColors.palette(ink: ink, accent: accent, tint: nil))
+                    .opacity(tint == nil ? 1 : 0)
+                if let tint {
+                    ProgressMeterView(model: meter, palette: FeedMeterColors.palette(ink: ink, accent: accent, tint: tint))
+                        .transition(.opacity)
+                }
+            }
+            if model.meterCheck {
+                // Centered on the 8 pt ticks or bar, whatever the meter's kind.
+                LogCheckMark(color: palette.todayColor)
+                    .offset(y: (ProgressMeterMetrics.tickHeight - HomeDesign.Metric.checkSize) / 2)
+            }
+        }
+        .frame(width: layout.textWidth, alignment: .leading)
+        .animation(SpineMotion.animation(reduceMotion: reduceMotion), value: tint != nil)
+    }
+}
+
+// MARK: - Pieces
+
+/// The post's poster: one poster (or square art), or the Planning day's fan of up to three, with a half-point bone ring.
+/// No live shadow: a row that repeats draws none.
+struct FeedPostPoster: View {
+    let art: FeedCardArtSpec
+    let title: String
+    /// The title, for the poster's hold menu: a tap opens the post, holding the poster is about the title.
+    var holdMedia: MediaSummary?
+    let size: CGSize
+
+    private static let radius = HomeFeedSpec.posterRadius
+    /// Black laid over the fan's posters behind the first.
+    private static let fanDim: [Double] = [0, 0.25, 0.45]
+
+    var body: some View {
+        if size == HomeFeedSpec.fanSize {
+            fan
+        } else {
+            let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+            SpineAsyncImage(
+                url: FeedCardArt.url(from: art.posterURL),
+                thumbnailSize: FeedCardArt.posterSize(isSquare: art.isSquare)
+            ) { phase in
+                if case let .success(image) = phase {
+                    image
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Color.white.opacity(0.08)
+                }
+            }
+            .frame(width: size.width, height: size.height)
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(HomePlastinate.Ink.ring, lineWidth: 0.5) }
+            .contentShape(shape)
+            .posterHoldMenu(ifAny: holdMedia)
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// Back to front: the last poster is drawn first, so the first is on top. Each one after the first sits 14 pt
+    /// further right and turns 3.5 degrees more, and is darker.
+    private var fan: some View {
+        let urls = Array(art.planningPosterURLs.prefix(3))
+        let count = max(urls.count, 1)
+        return ZStack(alignment: .topLeading) {
+            ForEach(Array((0 ..< count).reversed()), id: \.self) { index in
+                let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+                SpineAsyncImage(
+                    url: index < urls.count ? FeedCardArt.url(from: urls[index]) : nil,
+                    thumbnailSize: FeedCardArt.posterSize(isSquare: false)
+                ) { phase in
+                    if case let .success(image) = phase {
+                        image
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        Color.white.opacity(0.08)
+                    }
+                }
+                .frame(width: HomeFeedSpec.fanPoster.width, height: HomeFeedSpec.fanPoster.height)
+                .overlay { Color.black.opacity(Self.fanDim[min(index, 2)]) }
+                .clipShape(shape)
+                .overlay { shape.strokeBorder(HomePlastinate.Ink.ring, lineWidth: 0.5) }
+                .rotationEffect(.degrees(3.5 * Double(index)))
+                .offset(x: HomeFeedSpec.fanStep * CGFloat(index))
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A post's author line: a 16 pt picture, the name in small caps and the day after it. Tapping it opens the person's
+/// profile. It is its own accessibility element (it reads the day too), so the post's tap and VoiceOver action leave it
+/// alone. The link is only as wide as the picture, name and day; the rest of the line opens the post.
+struct FeedPostAuthor: View {
+    let username: String
+    let avatarURL: String?
+    let dayLabel: String?
+
+    static let avatar: CGFloat = FeedCardArt.avatarSize.width
+
+    var body: some View {
+        HStack(spacing: 0) {
+            NavigationLink {
+                UserProfileDestination(username: username)
+            } label: {
+                HStack(spacing: 6) {
+                    face
+                    Text(username)
+                        .font(.system(size: 10.5, weight: .bold))
+                        .tracking(10.5 * 0.1)
+                        .textCase(.uppercase)
+                        .lineLimit(1)
+                        .foregroundStyle(HomePlastinate.Ink.bone)
+                    if let dayLabel {
+                        Text(dayLabel)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .tracking(10.5 * 0.1)
+                            .textCase(.uppercase)
+                            .lineLimit(1)
+                            .foregroundStyle(HomePlastinate.Ink.ink2)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+                .frame(height: HomeFeedSpec.authorHeight)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel([username, dayLabel].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityHint("Opens \(username)'s profile")
+
+            Spacer(minLength: 0)
+        }
+        .frame(height: HomeFeedSpec.authorHeight)
+    }
+
+    private var face: some View {
+        SpineAsyncImage(
+            url: FeedCardArt.url(from: avatarURL),
+            thumbnailSize: FeedCardArt.avatarSize
+        ) { phase in
+            if case let .success(image) = phase {
+                image
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ZStack {
+                    FeedAvatar.discColor(for: username)
+                    Text(FeedAvatar.initial(of: username))
+                        .font(.system(size: 8, weight: .heavy))
+                        .foregroundStyle(HomeDesign.Palette.avatarInk)
+                }
+            }
+        }
+        .frame(width: Self.avatar, height: Self.avatar)
+        .clipShape(Circle())
+        .overlay { Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 0.5) }
+        .accessibilityHidden(true)
+    }
+}
+
+/// The like and comment counts under a post: a heart and a bubble, 12 pt, each with its number, 12 pt apart.
+struct FeedPostCounts: View {
+    let engagement: PostEngagement
+
+    private static let icon: CGFloat = 12
+    private static let rim: CGFloat = 1.2
+
+    var body: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 4) {
+                heart
+                    .padding(Self.rim / 2)
+                    .frame(width: Self.icon, height: Self.icon)
+                Text(FeedCountsPill.countText(engagement.likeCount))
+            }
+            HStack(spacing: 4) {
+                CommentBubbleShape()
+                    .stroke(HomePlastinate.Ink.ink2, style: StrokeStyle(lineWidth: Self.rim, lineJoin: .round))
+                    .padding(Self.rim / 2)
+                    .frame(width: Self.icon, height: Self.icon)
+                Text(FeedCountsPill.countText(engagement.commentCount))
+            }
+        }
+        .font(.system(size: 11.5, weight: .semibold))
+        .monospacedDigit()
+        .foregroundStyle(HomePlastinate.Ink.ink2)
+        .frame(height: HomeFeedSpec.countsHeight)
+    }
+
+    /// A liked heart is filled; an unliked one is its outline.
+    private var heart: some View {
+        ZStack {
+            if engagement.hasLiked {
+                HeartShape().fill(HomeDesign.Palette.heart)
+            }
+            HeartShape().stroke(
+                engagement.hasLiked ? HomeDesign.Palette.heart : HomePlastinate.Ink.ink2,
+                style: StrokeStyle(lineWidth: Self.rim, lineJoin: .round)
+            )
+        }
+    }
+}

@@ -44,6 +44,19 @@ final class LibraryPosterMarksTests: XCTestCase {
         }
     }
 
+    // Grids that aren't your Library (a genre's, a list's, a person's...) mark only what you've logged.
+    func testOnlyATitleYouveLoggedShowsYourStarsAndHeartOnOtherGrids() {
+        let logged = UserMediaState(isTracked: true, rating: "4.5", diaryCount: 2, hasLiked: true)
+        let marks = LibraryPosterMarks.marks(ifLogged: logged)
+        XCTAssertEqual(marks?.stars, [.star, .star, .star, .star, .halfStar])
+        XCTAssertEqual(marks?.liked, true)
+
+        let ratedNotLogged = UserMediaState(isTracked: true, status: "Completed", rating: "4.5", diaryCount: 0, hasLiked: true)
+        XCTAssertNil(LibraryPosterMarks.marks(ifLogged: ratedNotLogged))
+        XCTAssertNil(LibraryPosterMarks.marks(ifLogged: UserMediaState(isTracked: true, diaryCount: 1)))
+        XCTAssertNil(LibraryPosterMarks.marks(ifLogged: nil))
+    }
+
     private func item(
         _ mediaType: String,
         status: String,

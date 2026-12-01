@@ -1,8 +1,6 @@
 import Foundation
 
-/// The color of Home's big title, taken from the picture above it: the most common real color in the picture. The date
-/// above it takes the most common color that is clearly a different color (`dateColor`), else a lighter shade of the
-/// title's.
+/// The color of Home's big title, taken from the picture above it: the most common real color in the picture.
 ///
 /// The picture is mostly shadow, so its biggest swatch is often black or close to it. Those are skipped and the next
 /// most common color is used instead. A color that is dark but still a color (a deep red, a navy) is kept and, since
@@ -41,29 +39,6 @@ nonisolated enum HomeTitleTint {
     /// `background` (the glow's swatches), the same color, brightened until it reads on the glow.
     static func color(from swatches: [PosterSwatch], against background: [PosterSwatch]? = nil) -> MeterTint.RGB? {
         standingOut(colors(from: swatches).first, against: background)
-    }
-
-    /// The date's color: the most common of the picture's other real colors that is clearly a different color from the
-    /// title's (`dateHueGap` round the wheel, `dateMinimumChroma` of color), compared as they are shown, after being made
-    /// readable. With none, a lighter shade of the title's color. Nil only when the title has no color (all dark). With
-    /// `background`, the same color, brightened until it reads on the glow.
-    static func dateColor(from swatches: [PosterSwatch], against background: [PosterSwatch]? = nil) -> MeterTint.RGB? {
-        standingOut(pickedDateColor(from: swatches), against: background)
-    }
-
-    private static func pickedDateColor(from swatches: [PosterSwatch]) -> MeterTint.RGB? {
-        let found = colors(from: swatches)
-        guard let title = found.first else { return nil }
-        let titleTone = lab(of: title)
-        for candidate in found.dropFirst() {
-            let tone = lab(of: candidate)
-            guard chroma(tone) >= dateMinimumChroma else { continue }
-            // A title with almost no color has no hue to stay away from: any real color is different from it.
-            if chroma(titleTone) < dateMinimumChroma || hueGap(titleTone, tone) >= dateHueGap {
-                return candidate
-            }
-        }
-        return title.mixed(toward: .white, by: dateFallbackMix)
     }
 
     /// `color` as it is when it already stands out from the glow; else brightened first (full brightness keeps all its

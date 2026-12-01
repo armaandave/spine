@@ -31,6 +31,7 @@ from api.services.stats_scope import (
 from api.views import featured
 from app import exposure
 from app.models import (
+    MediaLike,
     MediaSeries,
     MediaSeriesItem,
     MediaTypes,
@@ -228,12 +229,19 @@ def build_top(scope):
             "hint_private": False,
             "list": None,
             "items": [
-                {"rank": rank, "media": row["media"], "stars": row["stars"]}
+                {"rank": rank, "media": row["media"], "stars": row["stars"], "liked": row["liked"]}
                 for rank, row in enumerate(fallback, start=1)
             ],
         }
     rated = title_ratings(scope, items)
     summaries = scope.media_summaries([item.id for item in items])
+    # The owner's heart, as Highest rated sends it; never the viewer's.
+    liked = set(
+        MediaLike.objects.filter(user=scope.owner, item_id__in=[item.id for item in items]).values_list(
+            "item_id",
+            flat=True,
+        ),
+    )
     return {
         "source": "list",
         "tag": scope.top_tag,
@@ -241,7 +249,12 @@ def build_top(scope):
         "hint_private": scope.is_owner and winner.visibility != CustomList.Visibility.PUBLIC,
         "list": {"id": winner.id, "name": winner.name, "total": winner.stats_total},
         "items": [
-            {"rank": rank, "media": summaries.get(item.id), "stars": stars(rated.get(item.id))}
+            {
+                "rank": rank,
+                "media": summaries.get(item.id),
+                "stars": stars(rated.get(item.id)),
+                "liked": item.id in liked,
+            }
             for rank, item in enumerate(items, start=1)
         ],
     }

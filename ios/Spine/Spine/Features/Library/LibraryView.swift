@@ -1072,6 +1072,21 @@ struct PosterMarksPill: View {
     }
 }
 
+extension View {
+    /// Library's stars-and-heart pill at a grid poster's foot, 5 pt in; nothing without marks. It takes no touches, so a
+    /// tap or a hold on it reaches the poster, and the poster's own label speaks the marks.
+    func posterMarksPill(_ marks: LibraryPosterMarks?, scale: CGFloat = 1) -> some View {
+        overlay(alignment: .bottom) {
+            if let marks {
+                PosterMarksPill(marks: marks, scale: scale)
+                    .padding(5)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
 /// What a finished title's Library grid poster shows: the title's own stars (a show's are the show's, TV-500) and your
 /// heart, gold and pink on every poster. A title that isn't finished, or is finished with no stars and no heart, has
 /// none.
@@ -1095,6 +1110,20 @@ struct LibraryPosterMarks {
         let stars = PostPageStyle.starSymbols(rating: rating).compactMap(FeedMark.init(starSymbol:))
         guard !stars.isEmpty || liked else { return nil }
         return LibraryPosterMarks(stars: stars, liked: liked, rating: Double(rating.ratingHalfSteps) / 2)
+    }
+
+    /// On a grid of titles that isn't your Library (a genre's, a list's, your likes, a person's, a studio's, a
+    /// series'): your stars and heart on a title you've logged. A title you haven't logged has none, and neither does
+    /// one you logged with no stars and no heart.
+    static func marks(ifLogged state: UserMediaState?) -> LibraryPosterMarks? {
+        guard let state, (state.diaryCount ?? 0) > 0 else { return nil }
+        return marks(rating: state.rating, liked: state.hasLiked)
+    }
+
+    /// A poster's spoken name with its marks: "View Dune, 4.5 stars, liked".
+    static func spoken(_ label: String, with marks: LibraryPosterMarks?) -> String {
+        guard let marks else { return label }
+        return "\(label), \(marks.spokenText)"
     }
 
     /// What VoiceOver adds to the poster's name: "4.5 stars, liked".

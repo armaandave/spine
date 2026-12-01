@@ -37,6 +37,7 @@ from api.services.stats_scope import (
     day_string,
     media_type_bucket,
     one_decimal,
+    stars,
     union_ids,
 )
 from app import exposure
@@ -575,7 +576,8 @@ def build_milestones(scope):
 
     STAT-216: the scope's visible logs (the tab's, in the range) are numbered by log
     day, then ID. All Time numbers every log; a dated range starts again at its own
-    first log, so its milestones are the range's 1st, 100th and so on.
+    first log, so its milestones are the range's 1st, 100th and so on. Each carries
+    its log's own stars and heart.
     """
     logs = scope.entries
     numbers = milestone_numbers(logs.count())
@@ -589,7 +591,7 @@ def build_milestones(scope):
             stats_bucket=media_type_bucket("item__media_type"),
         )
         .filter(stats_number__in=numbers)
-        .values_list("stats_number", "stats_day", "id", "stats_bucket", "stats_title")
+        .values_list("stats_number", "stats_day", "id", "stats_bucket", "stats_title", "rating", "liked")
         .order_by("stats_number"),
     )
     summaries = scope.media_summaries([row[4] for row in rows])
@@ -600,7 +602,9 @@ def build_milestones(scope):
             "entry_id": entry_id,
             "media_type": bucket,
             "media": summaries.get(title_id),
+            "stars": stars(rating),
+            "liked": liked,
         }
-        for number, day, entry_id, bucket, title_id in rows
+        for number, day, entry_id, bucket, title_id, rating, liked in rows
     ]
 

@@ -43,26 +43,16 @@ final class HomeFriendsModel {
     }
 }
 
-/// The Friends heading and the faces beside it. The faces are a quarter taller than the heading's capital letters,
-/// centered on the heading, with the spacing grown by the same quarter.
+/// The faces beside the Friends heading: 22 pt circles 5 pt apart with a 1 pt ring, starting just after the heading.
 enum HomeFriendsSpec {
-    static let headingSize: CGFloat = 22
-    /// How much bigger a face is than the heading's capital letters (and the spacing than it was at their height).
-    static let faceScale: CGFloat = 1.25
-    /// Between the heading and the first face.
-    static let headingGap: CGFloat = 12 * faceScale
+    static let faceSide: CGFloat = 22
     /// Between faces.
-    static let gap: CGFloat = 6 * faceScale
+    static let gap: CGFloat = 5
+    static let ring: CGFloat = 1
     /// A face is easy to hit without being any taller to look at.
     static let touchPadding: CGFloat = 10
     /// How far a soft edge reaches into the strip where more faces lie beyond it.
     static let fade: CGFloat = 18
-
-    /// The height of the heading's capital letters (about 15.5 pt at 22 pt heavy), to the half point.
-    static let capHeight: CGFloat = (UIFont.systemFont(ofSize: headingSize, weight: .heavy).capHeight * 2).rounded() / 2
-
-    /// A face's width and height: the capital letters' height and a quarter more (about 19.5 pt), to the half point.
-    static let faceSide: CGFloat = (capHeight * faceScale * 2).rounded() / 2
 }
 
 /// The faces of the people you follow in a sideways strip. Nothing shows until there are some, so the heading does not
@@ -77,6 +67,8 @@ struct HomeFriendsStrip: View {
     }
 
     @State private var overflow = Overflow()
+    /// The strip's own width, so the faces sit against its left edge (by the heading) until they fill it.
+    @State private var stripWidth: CGFloat = 0
 
     var body: some View {
         let faces = model.faces
@@ -102,7 +94,9 @@ struct HomeFriendsStrip: View {
                     .accessibilityHint("Opens profile")
                 }
             }
+            .frame(minWidth: stripWidth, alignment: .leading)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stripWidth = $0 }
         // Scrolls only when the faces run past the strip's edge; when they all fit it stays still.
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .onScrollGeometryChange(for: Overflow.self) { geometry in
@@ -149,13 +143,14 @@ private struct HomeFriendAvatar: View {
                 ZStack {
                     FeedAvatar.discColor(for: face.username)
                     Text(FeedAvatar.initial(of: face.username))
-                        .font(.system(size: 8 * HomeFriendsSpec.faceScale, weight: .heavy))
+                        .font(.system(size: 11, weight: .heavy))
                         .foregroundStyle(HomeDesign.Palette.avatarInk)
                 }
             }
         }
         .frame(width: side, height: side)
         .clipShape(Circle())
+        .overlay { Circle().strokeBorder(HomePlastinate.Ink.ink3, lineWidth: HomeFriendsSpec.ring) }
         .accessibilityHidden(true)
     }
 }

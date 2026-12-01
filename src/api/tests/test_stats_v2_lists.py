@@ -31,6 +31,7 @@ from app.models import (
     DiaryEntry,
     Game,
     Item,
+    MediaLike,
     MediaSeries,
     MediaSeriesItem,
     MediaTypes,
@@ -239,6 +240,16 @@ class TopTests(ListsBase):
         # All Time adds the current rating for Items with no rated log.
         self.assertEqual([row["stars"] for row in all_time["items"][:4]], ["4.5", "5.0", None, "4.0"])
 
+    def test_items_carry_the_owners_heart_for_every_viewer(self):
+        films = self.movies(2)
+        self.make_list("Hearts", films)
+        MediaLike.objects.create(user=self.owner, item=films[0])
+        MediaLike.objects.create(user=self.stranger, item=films[1])
+        for viewer in (self.owner, self.stranger):
+            with self.subTest(viewer=viewer.username):
+                top = self.top(viewer, YEAR_2025, "movie")
+                self.assertEqual([row["liked"] for row in top["items"]], [True, False])
+
     def test_unexposed_items_are_left_out(self):
         films = self.movies(2)
         album = self.item(MediaTypes.MUSIC.value, "album")
@@ -273,14 +284,14 @@ class TopTests(ListsBase):
         self.assertEqual(response.data["highest_rated"]["total"], 12)
 
     def test_fallback_ranks_highest_rated_rows(self):
-        rows = [{"media": {"title": f"T{index}"}, "stars": "4.0", "day": None} for index in range(12)]
+        rows = [{"media": {"title": f"T{index}"}, "stars": "4.0", "day": None, "liked": index == 0} for index in range(12)]
         with patch.object(stats_v2_lists.ratings, "highest_rated_items", return_value=rows):
             top = stats_v2_lists.build_top(self.scope(start=date(2024, 1, 1), end=date(2024, 12, 31),
                                                       media_type="anime"))
         self.assertEqual(top["source"], "highest_rated")
         self.assertEqual(top["tag_hint"], "Tag a ranked anime list top2024")
         self.assertEqual([row["rank"] for row in top["items"]], list(range(1, 11)))
-        self.assertEqual(top["items"][0], {"rank": 1, "media": {"title": "T0"}, "stars": "4.0"})
+        self.assertEqual(top["items"][0], {"rank": 1, "media": {"title": "T0"}, "stars": "4.0", "liked": True})
 
     def test_query_count_is_flat(self):
         def count_queries():

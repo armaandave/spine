@@ -53,25 +53,30 @@ struct MediaFilterSheet: View {
                         }
                     }
                 }
-                sortSection
-                contextSection
-                serviceSection
-                yearSection
-                releaseSection
-                choiceSection("Genre", choices: options.genres, include: \.genres, exclude: \.excludedGenres)
-                if showsPlatformFilter {
-                    choiceSection(
-                        "Platform",
-                        choices: options.platforms,
-                        include: \.platforms,
-                        exclude: \.excludedPlatforms
-                    )
+                if case .discover = scope {
+                    // A genre, year or platform page narrows only by service; its order is the provider's (ST-302).
+                    serviceSection
+                } else {
+                    sortSection
+                    contextSection
+                    serviceSection
+                    yearSection
+                    releaseSection
+                    choiceSection("Genre", choices: options.genres, include: \.genres, exclude: \.excludedGenres)
+                    if showsPlatformFilter {
+                        choiceSection(
+                            "Platform",
+                            choices: options.platforms,
+                            include: \.platforms,
+                            exclude: \.excludedPlatforms
+                        )
+                    }
+                    if showsLanguageFilter {
+                        choiceSection("Language", choices: options.languages, include: \.languages, exclude: \.excludedLanguages)
+                    }
+                    ratingSection
+                    diarySection
                 }
-                if showsLanguageFilter {
-                    choiceSection("Language", choices: options.languages, include: \.languages, exclude: \.excludedLanguages)
-                }
-                ratingSection
-                diarySection
             }
             .navigationTitle("Filters")
             .navigationBarTitleDisplayMode(.inline)
@@ -358,6 +363,8 @@ struct MediaFilterSheet: View {
                     MediaFilterSort.averageRating.rawValue,
                     MediaFilterSort.title.rawValue,
                 ].contains(choice.value)
+            case .discover:
+                return false
             }
         }
     }
@@ -374,6 +381,8 @@ struct MediaFilterSheet: View {
             [.title, .releaseDate, .averageRating]
         case .company:
             [.popularity, .releaseDate, .averageRating, .title]
+        case .discover:
+            []
         }
         return sorts.map { FilterChoice(value: $0.rawValue, label: $0.label) }
     }
@@ -390,6 +399,8 @@ struct MediaFilterSheet: View {
             return MediaFilterState()
         case .company:
             return MediaFilterState()
+        case .discover:
+            return MediaFilterState()
         }
     }
 
@@ -399,7 +410,7 @@ struct MediaFilterSheet: View {
             false
         case .diary, .list, .person:
             true
-        case .company:
+        case .company, .discover:
             false
         }
     }
@@ -408,7 +419,7 @@ struct MediaFilterSheet: View {
         switch scope {
         case .tracking, .list:
             true
-        case .diary, .person, .company:
+        case .diary, .person, .company, .discover:
             false
         }
     }
@@ -460,7 +471,7 @@ struct MediaFilterSheet: View {
                 return ("Minimum MAL rating (0–10)", "Maximum MAL rating (0–10)")
             }
             return ("Minimum IGDB rating (0–100)", "Maximum IGDB rating (0–100)")
-        case .tracking, .diary, .list:
+        case .tracking, .diary, .list, .discover:
             return ("Minimum", "Maximum")
         }
     }
@@ -469,7 +480,7 @@ struct MediaFilterSheet: View {
         switch scope {
         case .tracking, .diary, .list:
             "Your Rating"
-        case .person, .company:
+        case .person, .company, .discover:
             "Rating"
         }
     }
