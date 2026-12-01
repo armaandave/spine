@@ -29,37 +29,23 @@ struct HallOfFameCrownView: View {
         }
     }
 
-    /// Every card with its place, in one list, so a card moving between the row and the top keeps its identity.
+    /// Every card with its place in the arc under the avatar, left to right.
     private var cards: [HallOfFameCrownCardPlacement] {
-        let arrangement = HallOfFameCrownLayout.arrangement(for: slots)
-        let belowPlacements = HallOfFameCrownLayout.placements(
-            count: arrangement.below.count,
+        let placements = HallOfFameCrownLayout.placements(
+            count: slots.count,
             avatarDiameter: HallOfFameCrownLayout.avatarDiameter,
             collapseProgress: collapseProgress,
             position: .belowAvatar
         )
-        var cards = zip(arrangement.below, belowPlacements).map { slot, placement in
-            HallOfFameCrownCardPlacement(slot: slot, placement: placement, position: .belowAvatar)
+        return zip(slots, placements).map { slot, placement in
+            HallOfFameCrownCardPlacement(slot: slot, placement: placement)
         }
-        if let above = arrangement.above {
-            cards.append(HallOfFameCrownCardPlacement(
-                slot: above,
-                placement: HallOfFameCrownLayout.aboveMusicPlacement(
-                    cardSize: HallOfFameCrownLayout.visualSize(for: above, cardSize: HallOfFameCrownLayout.cardSize),
-                    lowerCount: arrangement.below.count,
-                    avatarDiameter: HallOfFameCrownLayout.avatarDiameter,
-                    collapseProgress: collapseProgress
-                ),
-                position: .aboveAvatar
-            ))
-        }
-        return cards
     }
 
     private func crownCard(_ card: HallOfFameCrownCardPlacement) -> some View {
         let slot = card.slot
         let placement = card.placement
-        let position = card.position
+        let position = HallOfFameCrownPosition.belowAvatar
         let visualSize = HallOfFameCrownLayout.visualSize(for: slot, cardSize: HallOfFameCrownLayout.cardSize)
         let revealIndex = slots.firstIndex(where: { $0.id == slot.id }) ?? placement.index
         let rotation = crownRevealed ? placement.rotation : .zero
@@ -83,12 +69,7 @@ struct HallOfFameCrownView: View {
             ),
             menu: menu
         ))
-        .position(
-            x: crownWidth / 2,
-            y: position == .belowAvatar
-                ? HallOfFameCrownLayout.crownHeight / 2
-                : HallOfFameCrownLayout.avatarDiameter / 2
-        )
+        .position(x: crownWidth / 2, y: HallOfFameCrownLayout.crownHeight / 2)
         .offset(
             x: placement.x,
             y: crownRevealed ? placement.y : placement.y + position.revealYOffset
@@ -203,7 +184,6 @@ private extension EdgeInsets {
 private struct HallOfFameCrownCardPlacement {
     let slot: FavoriteSlot
     let placement: HallOfFameCrownPlacement
-    let position: HallOfFameCrownPosition
 }
 
 private struct HallOfFameCrownCard: View {
@@ -254,11 +234,11 @@ private struct HallOfFameCrownFilledCard: View {
     HallOfFameCrownPreview(slots: HallOfFameCrownPreview.slots(keys: ["music"]))
 }
 
-#Preview("Even count, middle pick above") {
+#Preview("Even count") {
     HallOfFameCrownPreview(slots: HallOfFameCrownPreview.slots(keys: ["movie", "book", "music", "tv"]))
 }
 
-#Preview("Odd count, all in the row") {
+#Preview("Odd count") {
     HallOfFameCrownPreview(slots: HallOfFameCrownPreview.slots(keys: ["movie", "tv", "music"]))
 }
 

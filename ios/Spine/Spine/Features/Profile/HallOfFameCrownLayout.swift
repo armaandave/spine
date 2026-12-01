@@ -9,11 +9,6 @@ struct HallOfFameCrownPlacement: Equatable {
     let zIndex: Double
 }
 
-struct HallOfFameCrownArrangement {
-    let above: FavoriteSlot?
-    let below: [FavoriteSlot]
-}
-
 enum HallOfFameCrownPosition {
     case aboveAvatar
     case belowAvatar
@@ -38,9 +33,11 @@ struct HallOfFameCrownLayout {
     static let crownHeight: CGFloat = 210
     /// Every crown is drawn as a slice of the full one (seven cards below the avatar):
     /// the same card size and the same angle between neighbors, centered, whatever the count.
+    /// Eight cards close up and shrink to fit the full crown's spread, so the outer ones don't climb beside the avatar.
     static let cardSize = CGSize(width: 54, height: 81)
     private static let fullCrownCount = 7
     private static let angleStep: Double = 26
+    private static let maxAngle = angleStep * Double(fullCrownCount - 1) / 2
     /// Three cards or fewer sit this much closer to the avatar than a full crown's middle card;
     /// four to six step back down to where the full crown sits.
     private static let smallCrownLift: CGFloat = 29
@@ -48,18 +45,6 @@ struct HallOfFameCrownLayout {
     static func avatarLift(forCount count: Int) -> CGFloat {
         let count = min(max(count, 3), fullCrownCount)
         return smallCrownLift * CGFloat(fullCrownCount - count) / CGFloat(fullCrownCount - 3)
-    }
-
-    /// The row under the avatar always has an odd number of cards, so it has a middle one: an odd count is all
-    /// row, left to right, and an even count lifts the card at `count / 2` above the avatar.
-    static func arrangement(for slots: [FavoriteSlot]) -> HallOfFameCrownArrangement {
-        guard !slots.isEmpty, slots.count.isMultiple(of: 2) else {
-            return HallOfFameCrownArrangement(above: nil, below: slots)
-        }
-
-        var below = slots
-        let above = below.remove(at: slots.count / 2)
-        return HallOfFameCrownArrangement(above: above, below: below)
     }
 
     static func placements(
@@ -77,13 +62,16 @@ struct HallOfFameCrownLayout {
         let radiusX = avatarDiameter * 1.12
         let radiusY = avatarDiameter * 0.95
         let baseY = avatarDiameter * 0.10 + avatarLift(forCount: count)
+        let step = count > fullCrownCount ? 2 * maxAngle / Double(count - 1) : angleStep
+        // Cards shrink with the closer angle, so neighbors keep the full crown's spacing.
+        let fit = CGFloat(step / angleStep)
 
         return (0..<count).map { index in
             let offsetFromCenter = Double(index) - Double(count - 1) / 2
-            let degrees = offsetFromCenter * angleStep
+            let degrees = offsetFromCenter * step
             let radians = degrees * .pi / 180
-            let normalizedDistance = abs(offsetFromCenter) / (Double(fullCrownCount - 1) / 2)
-            let scale = 1.04 - CGFloat(normalizedDistance) * 0.10
+            let normalizedDistance = abs(degrees) / maxAngle
+            let scale = (1.04 - CGFloat(normalizedDistance) * 0.10) * fit
             let x = sin(radians) * radiusX
             let aboveY = baseY - cos(radians) * radiusY
             let y = position == .aboveAvatar ? aboveY : -aboveY
@@ -101,53 +89,26 @@ struct HallOfFameCrownLayout {
         }
     }
 
-    static func aboveMusicPlacement(
-        cardSize: CGSize,
-        lowerCount: Int,
-        avatarDiameter: CGFloat,
-        collapseProgress: CGFloat = 0
-    ) -> HallOfFameCrownPlacement {
-        let collapseProgress = clampedCollapseProgress(collapseProgress)
-        let expandedScale: CGFloat = 1.04
-        let collapsedScale: CGFloat = 0.28
-        let expandedY = -(avatarDiameter / 2 + musicAvatarGap(forLowerCount: lowerCount) + cardSize.height / 2)
-
-        return HallOfFameCrownPlacement(
-            index: 0,
-            x: 0,
-            y: expandedY * (1 - collapseProgress),
-            rotation: .zero,
-            scale: expandedScale + (collapsedScale - expandedScale) * collapseProgress,
-            zIndex: 10 * Double(1 - collapseProgress)
-        )
-    }
-
     static func visualSize(for slot: FavoriteSlot, cardSize: CGSize) -> CGSize {
         let isSquare = slot.item?.ref.mediaType == "music"
             || slot.item?.posterOrientation == .square
         return isSquare ? CGSize(width: cardSize.width, height: cardSize.width) : cardSize
     }
 
-    /// Room kept above the avatar on every profile for the music card at its highest
-    /// (a full crown below), so the avatar sits in the same place whatever the favorites.
+    /// Room kept above the avatar on every profile (an album card's height at a full crown's gap), so the avatar
+    /// sits in the same place whatever the favorites.
     static func avatarTopClearance(collapseProgress: CGFloat) -> CGFloat {
-        (cardSize.width + musicAvatarGap(forLowerCount: fullCrownCount))
-            * (1 - clampedCollapseProgress(collapseProgress))
-    }
-
-    /// Room above the avatar for the tallest card that can sit there: a poster at a full crown's gap, scaled up
-    /// from its bottom edge. `avatarTopClearance` only fits a square album card.
-    static var posterTopClearance: CGFloat {
-        cardSize.height * 1.04 + musicAvatarGap(forLowerCount: fullCrownCount)
+        let center = placements(count: fullCrownCount, avatarDiameter: avatarDiameter, position: .belowAvatar)[fullCrownCount / 2]
+        let gap = crownHeight / 2 + center.y - cardSize.height / 2 - avatarDiameter
+        return (cardSize.width + gap) * (1 - clampedCollapseProgress(collapseProgress))
     }
 
     /// How far below the crown's top the lowest card reaches, counting its scale and tilt.
     /// Cards are placed without taking up layout space, so the header has to ask.
     static func lowestCardEdge(for slots: [FavoriteSlot]) -> CGFloat {
-        let below = arrangement(for: slots).below
-        let placements = placements(count: below.count, avatarDiameter: avatarDiameter, position: .belowAvatar)
+        let placements = placements(count: slots.count, avatarDiameter: avatarDiameter, position: .belowAvatar)
 
-        return zip(below, placements).map { slot, placement in
+        return zip(slots, placements).map { slot, placement in
             let size = visualSize(for: slot, cardSize: cardSize)
             let top = crownHeight / 2 + placement.y - size.height / 2
             let tilt = abs(placement.rotation.radians)
@@ -165,12 +126,6 @@ struct HallOfFameCrownLayout {
     private static let fullCrownCardEdge = lowestCardEdge(
         for: Array(repeating: FavoriteSlot(id: "movie", title: "", item: nil), count: fullCrownCount)
     )
-
-    /// Gap between the avatar and the upright middle card below it, kept for the music card above.
-    static func musicAvatarGap(forLowerCount count: Int) -> CGFloat {
-        let center = placements(count: count, avatarDiameter: avatarDiameter, position: .belowAvatar)[count / 2]
-        return crownHeight / 2 + center.y - cardSize.height / 2 - avatarDiameter
-    }
 
     private static func clampedCollapseProgress(_ collapseProgress: CGFloat) -> CGFloat {
         min(1, max(0, collapseProgress))
