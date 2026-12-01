@@ -124,8 +124,8 @@ private enum HomeTopSpec {
 // MARK: - Header
 
 /// Your picture and the day's date over the word "Home" with the Spine mark in it, all in the picture's colors. The
-/// profile picture is 10 pt above the date and opens your profile. While a tile is open the word rises and shrinks about the
-/// page's middle with the date centered above it, and the picture fades out, leaving the tile's Close button alone at the
+/// profile picture is 10 pt above the date and opens your profile. While a tile is open the header is only the mark, risen,
+/// grown and centered: "H", "me", the date and the picture fade out and leave it with the tile's Close button alone at the
 /// right (`OpenPose`); they all come back as the tile closes. It reads the profile, the picture and whether a tile is open, and
 /// nothing else.
 private struct HomeTopHeader: View {
@@ -269,9 +269,9 @@ private struct HomeTopHeader: View {
     }
 }
 
-/// Where a piece of the header is at open progress `p` (`OpenPose.header`): the word and the mark scale about the page's
-/// middle and rise with the word's top, the date rises with them, and the picture only fades out, in place. Its animated data is `p`, so the pieces move together on the one animation of an
-/// open or a close.
+/// Where a piece of the header is at open progress `p` (`OpenPose.header`): the mark rises, grows and centers, and "H",
+/// "me", the date and the picture only fade out, each in its own place (and come back as the letters return around the
+/// mark). Its animated data is `p`, so the pieces move together on the one animation of an open or a close.
 private struct HeaderPose: ViewModifier, Animatable {
     enum Piece { case avatar, date, word, mark }
 
@@ -285,24 +285,27 @@ private struct HeaderPose: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        let header = OpenPose.header(p: p, layout: layout)
         let scale: CGFloat
         let origin: CGPoint
-        var opacity = 1.0
+        let opacity: Double
         switch piece {
+        case .mark:
+            let header = OpenPose.header(p: p, layout: layout)
+            scale = header.scale
+            origin = header.markRect.origin
+            opacity = 1
         case .avatar:
             scale = 1
             origin = CGPoint(x: layout.avatarLeft, y: layout.avatarTop)
             opacity = OpenPose.headingOpacity(p)
         case .date:
             scale = 1
-            origin = CGPoint(x: 0, y: header.dateTop)
+            origin = CGPoint(x: 0, y: layout.dateTop)
+            opacity = OpenPose.headingOpacity(p)
         case .word:
-            scale = header.scale
-            origin = OpenPose.mapped(CGPoint(x: layout.hLeft, y: layout.wordTop), header: header, layout: layout)
-        case .mark:
-            scale = header.scale
-            origin = OpenPose.mapped(layout.markRect.origin, header: header, layout: layout)
+            scale = 1
+            origin = CGPoint(x: layout.hLeft, y: layout.wordTop)
+            opacity = OpenPose.headingOpacity(p)
         }
         return content
             .scaleEffect(scale, anchor: .topLeading)

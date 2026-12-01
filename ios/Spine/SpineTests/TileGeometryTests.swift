@@ -526,7 +526,7 @@ final class TileGeometryTests: XCTestCase {
         XCTAssertEqual(TileGeometry.titleClosedTop, 94)
         XCTAssertEqual(TileGeometry.subtitleClosedTop, 126, accuracy: 0.0001)
         // The open tile has no title of its own: Close sits level with the compact word, above the section.
-        XCTAssertEqual(OpenPose.chromeTopLocal, -48)
+        XCTAssertEqual(OpenPose.chromeTopLocal, 87 - 148, accuracy: 0.1)
     }
 
     // MARK: Panel

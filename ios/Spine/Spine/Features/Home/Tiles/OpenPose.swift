@@ -2,29 +2,30 @@ import CoreGraphics
 import Foundation
 import SwiftUI
 
-/// "Word rises" (round 6): how Home's top looks at every moment of a tile opening, as pure functions of one open
-/// progress `p` (0 closed, 1 open) and, for the carousel, one continuous position `c` (an integer is a title centered).
-/// The header, the posters, the strands and the cord are all drawn from these, so they cannot drift apart.
+/// "Word rises" (round 6, then the logo alone): how Home's top looks at every moment of a tile opening, as pure functions of
+/// one open progress `p` (0 closed, 1 open) and, for the carousel, one continuous position `c` (an integer is a title
+/// centered). The header, the posters, the strands and the cord are all drawn from these, so they cannot drift apart.
 ///
-/// The word rises and shrinks (it never fades) about the page's middle, with the date centered above it, the profile
-/// picture moves beside the Close button and the tile's title goes to the left of the same row. The posters ride from
-/// their closed-row places into a carousel that hangs on strands from the mark's three prongs, the other tile's posters are
-/// reeled into their own wing prong, and everything runs backwards on close.
+/// The header is only the mark while a tile is open: "H", "me", the date and the profile picture fade out in place and the
+/// mark rises, grows and centers (it never fades), with Close alone at the right, level with it. The posters ride from their
+/// closed-row places into a carousel that hangs on strands from the mark's own outline, the other tile's posters are reeled
+/// into their own wing prong, and everything runs backwards on close.
 ///
 /// Every place is in the page's coordinates (x across the screen, y down from the top of Home's content). The design's
 /// own numbers are screen coordinates at 430 pt, so they are turned into page y by the status bar's height (`topInset`).
 nonisolated enum OpenPose {
     // MARK: Numbers of the design
 
-/// The word's size when open, as a share of its size at rest, and where its top and the date's top sit on screen: the
-    /// date well below the status bar and the Dynamic Island, the word right under its line.
-    static let wordScale: CGFloat = 0.42
-    static let dateTopScreen: CGFloat = 84
-    static let wordTopScreen: CGFloat = dateTopScreen + HomeHeaderLayout.dateLine
-    /// The top of the Close button, on screen: level with the compact word.
-    static let chromeTopScreen: CGFloat = wordTopScreen
+    /// The mark's size when open, as a share of its size in the word (about 50 pt tall at 430 pt, where it is 66 in the
+    /// word), and where its top sits on screen: well under the status bar and the Dynamic Island.
+    static let markScale: CGFloat = 0.76
+    static let markTopScreen: CGFloat = 80
+    /// The top of the Close button, on screen: level with the middle of the open mark.
+    static var chromeTopScreen: CGFloat {
+        markTopScreen + (HomeHeaderLayout.markHeight * markScale - TileGeometry.closeSize) / 2
+    }
     /// Where the open tile starts on screen: its posters are 70 pt below it, so the centered one's top is at 218 and its foot
-    /// at 398, with room for the strands between the compact word and the posters.
+    /// at 398, with room for the strands between the mark and the posters.
     static let sectionTopScreen: CGFloat = 148
     /// The Close button sits this far above the open tile's own top (the section's local y).
     static var chromeTopLocal: CGFloat { chromeTopScreen - sectionTopScreen }
@@ -42,10 +43,9 @@ nonisolated enum OpenPose {
     /// Poses are worked out for at most this far from the center.
     static let reach: CGFloat = 3.6
 
-    /// How far from the center (in places) a strand has slid all the way to a wing prong, and how far its first stretch
-    /// leans out from straight down at that point (radians).
-    static let originReach: CGFloat = 0.8
-    static let lean: Double = 0.78
+    /// How far from the center (in places) a poster's strand has gone all the way round the mark's contour to a wing's tip:
+    /// the neighbors leave from the tail's shoulders, the ones two places out from the wings' undersides.
+    static let originReach: CGFloat = 3
 
     /// A poster of the other tile, reeled into its wing prong, shrinks to this.
     static let reeledScale: CGFloat = 0.1
@@ -87,34 +87,42 @@ nonisolated enum OpenPose {
 
     // MARK: The header
 
-    /// The header at progress `p`: where the word and the date are, and how tall the header is.
+    /// The header at progress `p`: where the mark is (the word and the date only fade, in place), and how tall the header is.
     struct Header: Equatable {
-        /// The word's scale about the page's middle, and its top.
+        /// The mark's box (its logo's own 710 x 803 units, scaled).
+        var markRect: CGRect
+        /// The mark's size as a share of its size in the word.
         var scale: CGFloat
-        var wordTop: CGFloat
-        var dateTop: CGFloat
         /// The header's height, which is the room above the tile.
         var height: CGFloat
     }
 
     static func header(p: CGFloat, layout: HomeHeaderLayout) -> Header {
         let e = headerProgress(p)
-        let inset = layout.topInset
+        let rest = layout.markRect
+        let scale = lerp(1, markScale, e)
+        let size = CGSize(width: rest.width * scale, height: rest.height * scale)
+        let top = lerp(rest.minY, markTopScreen - layout.topInset, e)
+        let left = lerp(rest.minX, layout.centerX - rest.width * markScale / 2, e)
         return Header(
-            scale: lerp(1, wordScale, e),
-            wordTop: lerp(layout.wordTop, wordTopScreen - inset, e),
-            dateTop: lerp(layout.dateTop, dateTopScreen - inset, e),
+            markRect: CGRect(origin: CGPoint(x: left, y: top), size: size),
+            scale: scale,
             height: lerp(layout.restHeight, layout.openHeight, e)
         )
     }
 
-    /// A point of the closed word (a prong's tip) where the header has taken it: scaled about the page's middle and moved
-    /// with the word's top.
+    /// A point of the closed header's mark (a prong's tip) where the header has taken it.
     static func mapped(_ point: CGPoint, header: Header, layout: HomeHeaderLayout) -> CGPoint {
         CGPoint(
-            x: layout.centerX + (point.x - layout.centerX) * header.scale,
-            y: header.wordTop + (point.y - layout.wordTop) * header.scale
+            x: header.markRect.minX + (point.x - layout.markRect.minX) * header.scale,
+            y: header.markRect.minY + (point.y - layout.markRect.minY) * header.scale
         )
+    }
+
+    /// A point of the mark in its logo's own units, on the page.
+    static func markPoint(_ logo: CGPoint, header: Header) -> CGPoint {
+        let k = header.markRect.width / MarkContour.box.width
+        return CGPoint(x: header.markRect.midX + logo.x * k, y: header.markRect.minY + (logo.y - MarkContour.box.minY) * k)
     }
 
     /// The section's height as the tile opens: 140 closed, 410 open.
@@ -199,12 +207,13 @@ nonisolated enum OpenPose {
 
     // MARK: Strands
 
-    /// Where a strand leaves the mark for a poster `d` places from the center: from the tail for the centered one, sliding
-    /// along the prongs toward the left or right wing as the poster goes to one side.
-    static func origin(d: CGFloat, tail: CGPoint, leftWing: CGPoint, rightWing: CGPoint) -> (point: CGPoint, angle: Double) {
-        let t = clamp(d / originReach, -1, 1)
-        let point = t < 0 ? mix(tail, leftWing, -t) : mix(tail, rightWing, t)
-        return (point, Double.pi / 2 - Double(t) * lean)
+    /// Where a strand leaves the mark for a poster `d` places from the center: a point of the mark's own lower contour
+    /// (`MarkContour`), from the tail's tip for the centered one round toward the left or right wing's tip as the poster goes
+    /// to one side, and the direction of the outline's normal there, which the strand leaves along.
+    static func origin(d: CGFloat, header: Header) -> (point: CGPoint, angle: Double) {
+        let share = 0.5 + 0.5 * clamp(d / originReach, -1, 1)
+        let contour = MarkContour.at(share)
+        return (markPoint(contour.point, header: header), contour.angle)
     }
 
     /// The cubic from `from`, leaving at `angle`, to `to`, arriving straight down; control lengths 0.42 of the distance. The
@@ -226,10 +235,10 @@ nonisolated enum OpenPose {
     /// `closed` (the strand it hangs on in the closed row, drawn with its own look) to the open one, which ends at `end`.
     static func carouselStrand(
         d: CGFloat, along e: CGFloat, closed: HomeLine, closedOpacity: Double, end: CGPoint,
-        tail: CGPoint, leftWing: CGPoint, rightWing: CGPoint, inside: CGFloat
+        header: Header, inside: CGFloat
     ) -> HomeLine {
         let clamped = clamp(d, -reach, reach)
-        let origin = origin(d: clamped, tail: tail, leftWing: leftWing, rightWing: rightWing)
+        let origin = origin(d: clamped, header: header)
         let open = cubic(from: origin.point, angle: origin.angle, to: end, inside: inside)
         let centered = max(0, 1 - abs(clamped)) * e
         let openOpacity = (0.4 + 0.45 * Double(max(0, 1 - abs(clamped) / 1.6))) * opacity(d: clamped)
@@ -257,11 +266,28 @@ nonisolated enum OpenPose {
 
     // MARK: The cord
 
-    /// Where the cord's upper stretch ends: at the closed row's bend with the tile closed, at the centered poster's top
-    /// once it is open.
-    static func cordEnd(p: CGFloat, bendStart: CGFloat, layout: HomeHeaderLayout) -> CGFloat {
-        lerp(bendStart, openTop(d: 0, layout: layout).y, headerProgress(p))
+    /// The bottom edge of an open tile's glass (Trending's rail, In progress's buttons), in the tile's own coordinates.
+    static func panelBottomLocal(tile: HomeTileID) -> CGFloat {
+        switch tile {
+        case .inProgress:
+            TileGeometry.panelTop + CGFloat(InProgressPanelMetrics.buttonsTop + InProgressPanelMetrics.buttonHeight)
+        case .trending:
+            HomeDesign.Metric.tileOpenHeight - HomeDesign.Metric.trendingRailBottom
+        }
     }
+
+    /// Where the cord's S-bend starts in the page: under the closed row's posters with the tile closed (moved with the page
+    /// as the tile opens), and, as the tile opens, down to the bottom edge of its glass, so the line comes out from under
+    /// the rail and never shows through it.
+    static func bendStart(p: CGFloat, tile: HomeTileID?, layout: HomeHeaderLayout) -> CGFloat {
+        let base = HomeSectionSpec.bendStart(rowTop: layout.rowTop) + pageShift(p: p, layout: layout)
+        guard let tile else { return base }
+        let glass = header(p: p, layout: layout).height + panelBottomLocal(tile: tile)
+        return base + max(0, glass - base) * headerProgress(p)
+    }
+
+    /// How much of the cord above the S-bend is still there: all of it with the tile closed, none once it has opened.
+    static func cordAbove(p: CGFloat) -> Double { Double(1 - clamp(headerProgress(p) * 3)) }
 }
 
 /// How long an open or a close takes, and its curve: one linear sweep of `p`, whose parts (`OpenPose`) ease themselves. The

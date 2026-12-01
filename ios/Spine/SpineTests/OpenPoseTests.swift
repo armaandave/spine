@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Spine
 
@@ -8,37 +9,39 @@ final class OpenPoseTests: XCTestCase {
 
     // MARK: Header
 
-    func testTheHeaderIsAtRestAtZeroAndRisesCenteredAtOne() {
+    func testTheMarkIsAtRestAtZeroAndRisesGrownAndCenteredAtOne() {
         let rest = OpenPose.header(p: 0, layout: layout)
+        XCTAssertEqual(rest.markRect, layout.markRect)
         XCTAssertEqual(rest.scale, 1)
-        XCTAssertEqual(rest.wordTop, layout.wordTop, accuracy: accuracy)
-        XCTAssertEqual(rest.dateTop, layout.dateTop, accuracy: accuracy)
         XCTAssertEqual(rest.height, layout.restHeight, accuracy: accuracy)
 
         let open = OpenPose.header(p: 1, layout: layout)
-        XCTAssertEqual(open.scale, 0.42, accuracy: accuracy)
-        // The design's screen places, turned into the page's by the status bar's height: the date well under the island,
-        // lower than the first Word-rises version's 56, and the word right under it.
-        XCTAssertEqual(open.dateTop + 62, 84, accuracy: accuracy)
-        XCTAssertEqual(open.wordTop + 62, 84 + 16, accuracy: accuracy)
+        XCTAssertEqual(open.scale, 0.76, accuracy: accuracy)
+        XCTAssertEqual(open.markRect.midX, layout.centerX, accuracy: accuracy, "centered on the page")
+        XCTAssertEqual(open.markRect.height, 50, accuracy: 1, "about 50 pt tall at 430, where it is 66 in the word")
+        // The design's screen places, turned into the page's by the status bar's height: well under the island.
+        XCTAssertEqual(open.markRect.minY + 62, 80, accuracy: accuracy)
         XCTAssertEqual(open.height + 62, 148, accuracy: accuracy, "the open tile starts 148 pt down the screen")
+        XCTAssertLessThan(open.markRect.maxY + 62, 148 - 10, "room for the strands above the posters")
     }
 
-    func testTheWordStaysCenteredUnderTheDateWhileItRises() {
-        // The word's ink and the date are both centered on the page, and scaling about the page's middle keeps them so.
-        let ink = CGPoint(x: layout.centerX, y: layout.wordTop + 40)
-        for p in stride(from: CGFloat(0), through: 1, by: 0.1) {
-            let header = OpenPose.header(p: p, layout: layout)
-            XCTAssertEqual(OpenPose.mapped(ink, header: header, layout: layout).x, layout.centerX, accuracy: accuracy)
-        }
+    func testThePointsOfTheWordTravelWithTheMark() {
+        let tip = layout.tail
+        XCTAssertEqual(OpenPose.mapped(tip, header: OpenPose.header(p: 0, layout: layout), layout: layout).x, tip.x, accuracy: accuracy)
+        let open = OpenPose.header(p: 1, layout: layout)
+        let mapped = OpenPose.mapped(tip, header: open, layout: layout)
+        XCTAssertEqual(mapped.x, layout.centerX, accuracy: accuracy, "the tail is the middle of the mark")
+        XCTAssertEqual(
+            mapped.y, open.markRect.minY + (tip.y - layout.markRect.minY) * 0.76, accuracy: accuracy
+        )
     }
 
     func testTheHeaderOnlyEverMovesOneWay() {
         var last = OpenPose.header(p: 0, layout: layout)
         for p in stride(from: CGFloat(0.05), through: 1, by: 0.05) {
             let now = OpenPose.header(p: p, layout: layout)
-            XCTAssertLessThanOrEqual(now.scale, last.scale)
-            XCTAssertLessThanOrEqual(now.wordTop, last.wordTop)
+            XCTAssertGreaterThanOrEqual(now.scale, 0)
+            XCTAssertLessThanOrEqual(now.markRect.minY, last.markRect.minY)
             XCTAssertLessThanOrEqual(now.height, last.height)
             last = now
         }
@@ -118,18 +121,50 @@ final class OpenPoseTests: XCTestCase {
 
     // MARK: Strands
 
-    func testAStrandLeavesTheTailForTheCenteredPosterAndSlidesToAWingForTheOthers() {
-        let tail = CGPoint(x: 200, y: 100), left = CGPoint(x: 150, y: 80), right = CGPoint(x: 250, y: 80)
-        let center = OpenPose.origin(d: 0, tail: tail, leftWing: left, rightWing: right)
-        XCTAssertEqual(center.point, tail)
-        XCTAssertEqual(center.angle, Double.pi / 2, accuracy: 0.0001)
-        let farRight = OpenPose.origin(d: 3, tail: tail, leftWing: left, rightWing: right)
-        XCTAssertEqual(farRight.point, right)
-        XCTAssertEqual(farRight.angle, Double.pi / 2 - 0.78, accuracy: 0.0001)
-        let farLeft = OpenPose.origin(d: -3, tail: tail, leftWing: left, rightWing: right)
-        XCTAssertEqual(farLeft.point, left)
-        let half = OpenPose.origin(d: 0.4, tail: tail, leftWing: left, rightWing: right)
-        XCTAssertEqual(half.point.x, 225, accuracy: accuracy)
+    // MARK: Strands
+
+    func testStrandsLeaveFromThePointsOfTheMarksOwnOutline() {
+        // The contour comes from the mark's real path: a start nudged into the mark is inside it, and one nudged out is not.
+        let outline = HomeMarkShape().path(in: MarkContour.box)
+        for step in 2 ... 98 {
+            let share = CGFloat(step) / 100
+            let contour = MarkContour.at(share)
+            let normal = CGPoint(x: CGFloat(cos(contour.angle)), y: CGFloat(sin(contour.angle)))
+            let inside = CGPoint(x: contour.point.x - 0.6 * normal.x, y: contour.point.y - 0.6 * normal.y)
+            let outside = CGPoint(x: contour.point.x + 0.6 * normal.x, y: contour.point.y + 0.6 * normal.y)
+            XCTAssertTrue(outline.contains(inside, eoFill: true), "share \(share) is on the outline, its normal pointing out")
+            XCTAssertFalse(outline.contains(outside, eoFill: true), "share \(share)")
+        }
+    }
+
+    func testTheCenteredPostersStrandLeavesFromTheTailsTipAndTheOthersGoRoundTowardTheWings() {
+        let header = OpenPose.header(p: 1, layout: layout)
+        let center = OpenPose.origin(d: 0, header: header)
+        XCTAssertEqual(center.point.x, layout.centerX, accuracy: 0.5)
+        XCTAssertEqual(center.angle, Double.pi / 2, accuracy: 0.05, "straight down from the tail's tip")
+        XCTAssertEqual(center.point.y, OpenPose.markPoint(CGPoint(x: 0, y: 875), header: header).y, accuracy: 0.5)
+        let tipLeft = OpenPose.origin(d: -3, header: header)
+        let tipRight = OpenPose.origin(d: 3, header: header)
+        XCTAssertEqual(tipLeft.point.x, header.markRect.midX - 349.25 * header.markRect.width / 710, accuracy: 1)
+        XCTAssertEqual(tipRight.point.x, header.markRect.midX + 349.25 * header.markRect.width / 710, accuracy: 1)
+        XCTAssertEqual(OpenPose.origin(d: 9, header: header).point, tipRight.point, "no further than the wing's tip")
+    }
+
+    func testTheStartsMoveAlongTheContourWithThePostersOffsetAndNeverJump() {
+        let header = OpenPose.header(p: 1, layout: layout)
+        var last = OpenPose.origin(d: -3, header: header).point
+        var travelled: CGFloat = 0
+        let k = header.markRect.width / 710
+        for step in -29 ... 30 {
+            let point = OpenPose.origin(d: CGFloat(step) / 10, header: header).point
+            // Left to right across the mark (a little slack: the tail's sides lean in a hair).
+            XCTAssertGreaterThanOrEqual(point.x - last.x, -1.5 * k, "d \(Double(step) / 10)")
+            // A tenth of a place moves the start a short way along the edge, never from one prong to another.
+            XCTAssertLessThan(hypot(point.x - last.x, point.y - last.y), 40 * k, "d \(Double(step) / 10)")
+            travelled += hypot(point.x - last.x, point.y - last.y)
+            last = point
+        }
+        XCTAssertGreaterThan(travelled, 600 * k, "the whole underside, wing to wing")
     }
 
     func testAnOpenStrandLandsOnItsPostersTopAndArrivesStraightDown() {
@@ -146,29 +181,52 @@ final class OpenPoseTests: XCTestCase {
             end: CGPoint(x: 7, y: 8), width: 0.6, opacity: 0.6
         )
         let end = CGPoint(x: 215, y: 136)
-        let tail = CGPoint(x: 200, y: 40), wings = (CGPoint(x: 150, y: 30), CGPoint(x: 250, y: 30))
+        let header = OpenPose.header(p: 1, layout: layout)
         let atZero = OpenPose.carouselStrand(
-            d: 0, along: 0, closed: closed, closedOpacity: 0.6, end: end,
-            tail: tail, leftWing: wings.0, rightWing: wings.1, inside: 2.5
+            d: 0, along: 0, closed: closed, closedOpacity: 0.6, end: end, header: header, inside: 2.5
         )
         XCTAssertEqual(atZero, closed)
         let atOne = OpenPose.carouselStrand(
-            d: 0, along: 1, closed: closed, closedOpacity: 0.6, end: end,
-            tail: tail, leftWing: wings.0, rightWing: wings.1, inside: 2.5
+            d: 0, along: 1, closed: closed, closedOpacity: 0.6, end: end, header: header, inside: 2.5
         )
         XCTAssertEqual(atOne.end, end)
         XCTAssertEqual(atOne.opacity, 0.85, accuracy: 0.0001)
-        let reeled = OpenPose.reeledStrand(along: 1, closed: closed, wing: wings.0)
-        XCTAssertEqual(reeled.end, wings.0)
+        let wing = CGPoint(x: 150, y: 30)
+        let reeled = OpenPose.reeledStrand(along: 1, closed: closed, wing: wing)
+        XCTAssertEqual(reeled.end, wing)
         XCTAssertEqual(reeled.opacity, 0, accuracy: 0.0001)
     }
 
-    func testTheCordEndsAtTheBendClosedAndAtTheCenteredPostersTopOpen() {
-        let bend: CGFloat = 420
-        XCTAssertEqual(OpenPose.cordEnd(p: 0, bendStart: bend, layout: layout), bend, accuracy: accuracy)
-        XCTAssertEqual(
-            OpenPose.cordEnd(p: 1, bendStart: bend, layout: layout), OpenPose.openTop(d: 0, layout: layout).y,
-            accuracy: accuracy
-        )
+    // MARK: The cord
+
+    func testTheBendStartsUnderTheRowClosedAndAtTheGlassesBottomEdgeOpen() {
+        let closed = HomeSectionSpec.bendStart(rowTop: layout.rowTop)
+        for tile in HomeTileID.allCases {
+            XCTAssertEqual(OpenPose.bendStart(p: 0, tile: tile, layout: layout), closed, accuracy: accuracy)
+            let open = OpenPose.bendStart(p: 1, tile: tile, layout: layout)
+            XCTAssertEqual(
+                open, OpenPose.header(p: 1, layout: layout).height + OpenPose.panelBottomLocal(tile: tile), accuracy: accuracy,
+                "starts exactly at the bottom edge of the rail or the buttons"
+            )
+            // And never above it, at any moment of the open.
+            for p in stride(from: CGFloat(0), through: 1, by: 0.1) {
+                let glass = OpenPose.header(p: p, layout: layout).height + OpenPose.panelBottomLocal(tile: tile)
+                let start = OpenPose.bendStart(p: p, tile: tile, layout: layout)
+                XCTAssertGreaterThanOrEqual(start, closed + OpenPose.pageShift(p: p, layout: layout) - accuracy)
+                XCTAssertLessThanOrEqual(start, max(glass, closed + OpenPose.pageShift(p: p, layout: layout)) + accuracy)
+            }
+        }
+        XCTAssertEqual(OpenPose.panelBottomLocal(tile: .inProgress), 268 + 78 + 36)
+        XCTAssertEqual(OpenPose.panelBottomLocal(tile: .trending), 410 - 16)
+    }
+
+    func testTheCordAboveTheBendFadesAsTheTileOpensAndIsAllThereClosed() {
+        XCTAssertEqual(OpenPose.cordAbove(p: 0), 1)
+        XCTAssertEqual(OpenPose.cordAbove(p: 1), 0)
+        var last = 1.0
+        for p in stride(from: CGFloat(0), through: 1, by: 0.05) {
+            XCTAssertLessThanOrEqual(OpenPose.cordAbove(p: p), last)
+            last = OpenPose.cordAbove(p: p)
+        }
     }
 }

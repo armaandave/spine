@@ -141,13 +141,16 @@ private struct OpenLines: View, Animatable {
         let active = state.open ?? state.mounted
         let position = CGFloat(state.scrollPosition ?? Double(state.focusIndex ?? 0))
         let drawn = strands(
-            layout: layout, contentWidth: contentWidth, pull: pull, tail: tail, wings: (leftWing, rightWing),
+            layout: layout, contentWidth: contentWidth, pull: pull, header: header, wings: (leftWing, rightWing),
             inside: inside, active: active, position: position
         )
         let bendStart = HomeSectionSpec.bendStart(rowTop: layout.rowTop)
         let bendEnd = HomeSectionSpec.bendEnd(rowTop: layout.rowTop)
+        // The bend as the page has moved it, and, once a tile is open, starting at the bottom edge of its glass.
         let shift = OpenPose.pageShift(p: p, layout: layout)
-        let upperEnd = OpenPose.cordEnd(p: p, bendStart: bendStart, layout: layout)
+        let openBendStart = OpenPose.bendStart(p: p, tile: active, layout: layout)
+        let openBendEnd = max(bendEnd + shift, openBendStart + 24)
+        let above = OpenPose.cordAbove(p: p)
         let markColor = markColor
         Canvas { context, size in
             for strand in drawn {
@@ -169,24 +172,17 @@ private struct OpenLines: View, Animatable {
                     HomeStrand.stroke(path, from: start, to: end, tint: markColor, width: look.width, opacity: opacity, in: &context)
                     continue
                 }
-                // Opening: the upper stretch runs down to the centered poster's top, and the lower stretch goes down
-                // with the page, so the two part company as the page makes room for the tile.
-                let upper = HomeLineGeometry.cordUpperPath(
-                    lane: lane, tail: tail, centerX: layout.centerX, endY: upperEnd, inside: inside
+                // Opening or closing it is still one path from the mark to the bend (so the line never breaks, whatever the
+                // moment), but the part above the bend fades out as the tile opens, and the bend itself starts at the bottom
+                // edge of the tile's glass, so no line shows through the rail or the buttons.
+                let path = HomeLineGeometry.cordPath(
+                    lane: lane, tail: tail, centerX: layout.centerX, bendStart: openBendStart, bendEnd: openBendEnd,
+                    endY: max(size.height, openBendEnd), inside: inside
                 )
-                // The upper stretch hangs from the mark whatever title is centered, so it fades out as the tile opens: from then
-                // on only each poster's own strand is drawn, and it comes and goes with its poster.
-                let upperOpacity = opacity * Double(1 - OpenPose.headerProgress(p))
-                if upperOpacity > 0.002 {
-                    HomeStrand.stroke(
-                        upper, from: start, to: end, tint: markColor, width: look.width, opacity: upperOpacity, in: &context
-                    )
-                }
-                let lower = HomeLineGeometry.cordLowerPath(
-                    lane: lane, centerX: layout.centerX, bendStart: bendStart + shift, bendEnd: bendEnd + shift,
-                    endY: max(size.height, bendEnd + shift)
+                HomeStrand.strokeCord(
+                    path, start: start, cutY: openBendStart, above: above, tint: markColor, width: look.width,
+                    opacity: opacity, in: &context
                 )
-                HomeStrand.stroke(lower, from: start, to: end, tint: markColor, width: look.width, opacity: opacity, in: &context)
             }
         }
     }
@@ -194,7 +190,7 @@ private struct OpenLines: View, Animatable {
     // MARK: Strands
 
     private func strands(
-        layout: HomeHeaderLayout, contentWidth: CGFloat, pull: CGFloat, tail: CGPoint,
+        layout: HomeHeaderLayout, contentWidth: CGFloat, pull: CGFloat, header: OpenPose.Header,
         wings: (left: CGPoint, right: CGPoint), inside: CGFloat, active: HomeTileID?, position: CGFloat
     ) -> [Drawn] {
         var out: [Drawn] = []
@@ -239,7 +235,7 @@ private struct OpenLines: View, Animatable {
                     end.y += (OpenPose.posterFrame.height - artHeight) / 2 * OpenPose.scale(d: clamped)
                     let line = OpenPose.carouselStrand(
                         d: d, along: along, closed: closed, closedOpacity: closedOpacity, end: end,
-                        tail: tail, leftWing: wings.left, rightWing: wings.right, inside: inside
+                        header: header, inside: inside
                     )
                     let fadeTo = OpenPose.mix(
                         fadePoint(from: ride.full.start, to: ride.full.end), fadePoint(from: line.start, to: line.end), along
@@ -267,7 +263,7 @@ enum HomeStrand {
 
     /// The gradient's stops from `tint` (nearly opaque, as the mark is) to ivory at `opacity`, eased. `restTint` is how much
     /// of the tint the far end keeps (0 to 1): the centered poster's strand ends halfway between ivory and the mark's color.
-    static func gradient(tint: Color, opacity: Double, restTint: CGFloat = 0) -> Gradient {
+    static func gradient(tint: Color, opacity: Double, restTint: CGFloat = 0, alphaScale: Double = 1) -> Gradient {
         let steps = 6
         let from = rgb(tint)
         let ivory = rgb(HomePlastinate.Ink.ivory)
@@ -283,7 +279,7 @@ enum HomeStrand {
                 red: from.0 + (to.0 - from.0) * eased,
                 green: from.1 + (to.1 - from.1) * eased,
                 blue: from.2 + (to.2 - from.2) * eased,
-                opacity: startOpacity + (opacity - startOpacity) * eased
+                opacity: (startOpacity + (opacity - startOpacity) * eased) * alphaScale
             )
             return Gradient.Stop(color: color, location: t)
         }
@@ -294,6 +290,31 @@ enum HomeStrand {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a)
         return (Double(r), Double(g), Double(b))
+    }
+
+    /// The cord while a tile opens or closes: one path from the mark to the bend, drawn in the mark's color easing to ivory
+    /// as ever, with the part above `cutY` (where the bend starts) `above` as bright as the rest: it fades out as a tile
+    /// opens, with a hard edge at `cutY` so the line starts exactly there.
+    static func strokeCord(
+        _ path: Path, start: CGPoint, cutY: CGFloat, above: Double, tint: Color, width: CGFloat, opacity: Double,
+        in context: inout GraphicsContext
+    ) {
+        let total = max(cutY - start.y, 1)
+        var stops = gradient(tint: tint, opacity: opacity, alphaScale: above).stops.map {
+            Gradient.Stop(color: $0.color, location: min($0.location * cordFadeLength / total, 1))
+        }
+        // The line comes up to full strength over a short way above `cutY` while the stretch above is still fading (no
+        // step of brightness where it splits off), and over one point once that stretch is gone, so it starts exactly at
+        // the glass's edge.
+        let soft = max(1, 60 * CGFloat(above))
+        let edge = max(stops.last?.location ?? 0, 1 - soft / total)
+        stops.append(Gradient.Stop(color: HomePlastinate.Ink.ivory.opacity(opacity * above), location: edge))
+        stops.append(Gradient.Stop(color: HomePlastinate.Ink.ivory.opacity(opacity), location: 1))
+        context.stroke(
+            path,
+            with: .linearGradient(Gradient(stops: stops), startPoint: start, endPoint: CGPoint(x: start.x, y: cutY)),
+            lineWidth: width
+        )
     }
 
     static func stroke(
