@@ -346,7 +346,7 @@ The app always shows the Highest rated section when it has rows, just above Most
 
 When several candidates fit a tab, the one with the newest `updated_at` wins, then the one with the highest ID.
 Top shows the winner's first 10 exposed items in list order (position, nulls last, then date added, then ID), the order of `api.views.featured.preview_items`.
-Each item carries its rank from 1 to 10 and its title rating in the scope (STAT-109), or none.
+Each item carries its rank from 1 to 10, its title rating in the scope (STAT-109), or none, and the owner's heart on it (`MediaLike`), which every viewer sees, as on Highest rated (STAT-205). The poster draws them in Library's pill.
 `list.total` is the number of exposed items in the list, for "See full list".
 When the winner isn't public, the owner gets `hint_private: true`, shown as "Only you can see this list."
 
@@ -503,6 +503,7 @@ Visible logs are numbered in log-day order, then by ID: all of them on Global, t
 All Time numbers every log the viewer can see. A dated range numbers only its own logs, starting again at 1 with its first log, so a year pill shows that year's 1st, 100th and so on.
 The milestones are numbers 1, 100, 250, 500, 750 and 1,000, then 1,500, 2,000 and every 500 after.
 Each milestone shows the title's poster (TV as its show), the number and the day, for example "100th log · 12 Mar 2024", or in a year "100th log of 2025".
+Its poster carries the milestone log's own stars and heart in Library's pill, and no pill when the log has neither.
 Each viewer sees milestones numbered over the logs they can see (STAT-003).
 
 ### STAT-217: Rated higher than most compares your stars with everyone's
@@ -825,8 +826,8 @@ From a list:
   "hint_private": false,
   "list": { "id": 81, "name": "My 2025", "total": 24 },
   "items": [
-    { "rank": 1, "media": {…}, "stars": "5.0" },
-    { "rank": 2, "media": {…}, "stars": null }
+    { "rank": 1, "media": {…}, "stars": "5.0", "liked": true },
+    { "rank": 2, "media": {…}, "stars": null, "liked": false }
   ]
 }
 ```
@@ -840,7 +841,7 @@ The fallback, as the owner sees it:
   "tag_hint": "Tag a ranked movie list top2024",
   "hint_private": false,
   "list": null,
-  "items": [ { "rank": 1, "media": {…}, "stars": "5.0" } ]
+  "items": [ { "rank": 1, "media": {…}, "stars": "5.0", "liked": false } ]
 }
 ```
 
@@ -851,7 +852,7 @@ The fallback, as the owner sees it:
 | `tag_hint` | string or null | Owner only, fallback only (STAT-208). |
 | `hint_private` | bool | Owner only: the winning list isn't public (STAT-207). |
 | `list` | object or null | `{id, name, total}` of the winning list; null in the fallback. |
-| `items[]` | array, at most 10 | `rank` (1–10), `media`, `stars` (the title rating, or null). |
+| `items[]` | array, at most 10 | `rank` (1–10), `media`, `stars` (the title rating, or null), `liked` (the owner's heart). |
 
 #### `highest_rated`
 
@@ -1073,12 +1074,13 @@ Each row is a media series summary, the shape the legacy `series_progress` rows 
 
 ```json
 "milestones": [
-  { "number": 1, "day": "2014-03-02", "entry_id": 11, "media_type": "movie", "media": {…} },
-  { "number": 100, "day": "2024-03-12", "entry_id": 9312, "media_type": "tv", "media": {…} }
+  { "number": 1, "day": "2014-03-02", "entry_id": 11, "media_type": "movie", "media": {…}, "stars": "4.5", "liked": true },
+  { "number": 100, "day": "2024-03-12", "entry_id": 9312, "media_type": "tv", "media": {…}, "stars": null, "liked": false }
 ]
 ```
 
 Sorted by `number`. `entry_id` is the milestone log, which the viewer may open; `media_type` is its type bucket; `media` is its title, TV as its show (STAT-216).
+`stars` and `liked` are that log's own stars (null when it has none) and heart, for the poster's pill.
 In a dated range, `number` counts that range's logs only.
 
 ### STAT-310: Show-all endpoints page through long sections

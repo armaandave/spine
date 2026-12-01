@@ -612,7 +612,8 @@ class StatsV2ContractConformanceTests(StatsV2Base):
         self.assertLessEqual(len(top["items"]), 10)
         self.assertEqual([item["rank"] for item in top["items"]], list(range(1, len(top["items"]) + 1)))
         for item in top["items"]:
-            self.check_keys(item, {"rank", "media", "stars"}, "top.items[]")
+            self.check_keys(item, {"rank", "media", "stars", "liked"}, "top.items[]")
+            self.assertIsInstance(item["liked"], bool)
             self.check_media(item["media"], "top.items[].media")
             self.check_stars(item["stars"], "top.items[].stars")
 
@@ -822,9 +823,15 @@ class StatsV2ContractConformanceTests(StatsV2Base):
     def check_milestones(self, milestones, tab):
         self.assertEqual([row["number"] for row in milestones], sorted(row["number"] for row in milestones))
         for row in milestones:
-            self.check_keys(row, {"number", "day", "entry_id", "media_type", "media"}, "milestones[]")
+            self.check_keys(
+                row,
+                {"number", "day", "entry_id", "media_type", "media", "stars", "liked"},
+                "milestones[]",
+            )
             self.assertTrue(_is_day(row["day"]))
             self.assertTrue(_is_int(row["entry_id"]))
             self.check_media(row["media"], "milestones[].media")
+            self.check_stars(row["stars"], "milestones[].stars")
+            self.assertIsInstance(row["liked"], bool)
             if tab is not None:
                 self.assertEqual(row["media_type"], tab)

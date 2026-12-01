@@ -181,6 +181,7 @@ struct SeriesDetailView: View {
                     spacing: 10
                 ) {
                     ForEach(detail.items) { item in
+                        let marks = LibraryPosterMarks.marks(ifLogged: item.userState)
                         Button {
                             selectedMedia = viewModel.selection(for: item)
                         } label: {
@@ -194,6 +195,7 @@ struct SeriesDetailView: View {
                                 )
                                 .posterHoldMenu(item)
                                 .shadow(color: .black.opacity(0.28), radius: 10, y: 5)
+                                .posterMarksPill(marks)
                                 if detail.mediaType == "anime" {
                                     Text(item.displayTitle)
                                         .font(.system(size: 11, weight: .bold))
@@ -203,7 +205,7 @@ struct SeriesDetailView: View {
                             }
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("View \(item.displayTitle)")
+                        .accessibilityLabel(LibraryPosterMarks.spoken("View \(item.displayTitle)", with: marks))
                         .prefetchingArtwork(after: item, in: detail.items) { $0.artworkRequest(slot: .tagGrid) }
                     }
                 }

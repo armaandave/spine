@@ -38,7 +38,7 @@ from django.db import transaction
 
 logger = logging.getLogger(__name__)
 
-SCHEMA = 3
+SCHEMA = 4
 TTL_SECONDS = 3600
 EPOCH_KEY = "stats:epoch"
 # Owners queued for a bump in the current transaction, kept on the connection.

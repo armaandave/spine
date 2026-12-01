@@ -280,6 +280,7 @@ struct ProfileLikesView: View {
     private func mediaGrid(_ media: [MediaSummary]) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 10) {
             ForEach(media) { item in
+                let marks = LibraryPosterMarks.marks(ifLogged: item.userState)
                 NavigationLink {
                     MediaDetailView(
                         ref: item.ref,
@@ -305,9 +306,10 @@ struct ProfileLikesView: View {
                     )
                     .posterHoldMenu(item)
                     .shadow(color: .black.opacity(0.28), radius: 10, y: 5)
+                    .posterMarksPill(marks)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("View \(item.title)")
+                .accessibilityLabel(LibraryPosterMarks.spoken("View \(item.title)", with: marks))
                 .prefetchingArtwork(after: item, in: media) { $0.artworkRequest(slot: .tagGrid) }
             }
         }
@@ -2251,6 +2253,7 @@ struct ProfileListDetailView: View {
             // By index, not id: a featured list can hold the same title more than once (an award won in three
             // years is three rows).
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                let marks = LibraryPosterMarks.marks(ifLogged: item.userState)
                 Button {
                     selectedMedia = MediaBrowsingSelection(ref: item.ref, within: items.map(\.ref))
                 } label: {
@@ -2270,6 +2273,7 @@ struct ProfileListDetailView: View {
                             }
                         }
                         .shadow(color: .black.opacity(0.28), radius: 10, y: 5)
+                        .posterMarksPill(marks)
                         // The rank says the list is ranked; quiet, under its poster.
                         PosterLines(
                             number: viewModel.list?.isRanked == true ? item.shownRank ?? item.position : nil,
@@ -2280,6 +2284,7 @@ struct ProfileListDetailView: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .accessibilityValue(marks?.spokenText ?? "")
                 .prefetchingArtwork(at: index, in: items) { $0.artworkRequest(slot: .tagGrid) }
                 // Keyed by the item too, so a cell that a filter change gives another item checks again.
                 .task(id: item.id) {

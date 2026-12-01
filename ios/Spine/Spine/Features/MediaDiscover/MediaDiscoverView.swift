@@ -424,6 +424,7 @@ struct MediaDiscoverView: View {
     private var grid: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 10) {
             ForEach(viewModel.results) { media in
+                let marks = LibraryPosterMarks.marks(ifLogged: media.userState)
                 Button {
                     selectedMedia = MediaBrowsingSelection(
                         ref: media.ref,
@@ -439,9 +440,10 @@ struct MediaDiscoverView: View {
                     )
                     .posterHoldMenu(media)
                     .shadow(color: .black.opacity(0.28), radius: 10, y: 5)
+                    .posterMarksPill(marks)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("View \(media.title)")
+                .accessibilityLabel(LibraryPosterMarks.spoken("View \(media.title)", with: marks))
                 .prefetchingArtwork(after: media, in: viewModel.results) { $0.artworkRequest(slot: .tagGrid) }
                 .task {
                     await viewModel.loadNextPageIfNeeded(currentItem: media)

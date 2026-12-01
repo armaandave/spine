@@ -32,7 +32,8 @@ struct StatsMilestonesSection: View {
                     StatsPosterCell(
                         media: milestone.media,
                         accessibilityText: Self.accessibilityText(for: milestone, period: period),
-                        action: { onOpenMilestone(milestone) }
+                        action: { onOpenMilestone(milestone) },
+                        marks: Self.marks(for: milestone)
                     ) {
                         VStack(alignment: .leading, spacing: 1) {
                             // A year's label takes two lines ("100th log", "of 2025"), so
@@ -85,6 +86,12 @@ struct StatsMilestonesSection: View {
 
     static func accessibilityText(for milestone: StatsMilestone, period: StatsPeriod = .allTime, locale: Locale = .current) -> String {
         let day = StatsTitleFormat.day(milestone.day, locale: locale) ?? milestone.day
-        return "\(numberLabel(milestone.number, period: period)), \(milestone.media.displayTitle), \(day)"
+        let label = "\(numberLabel(milestone.number, period: period)), \(milestone.media.displayTitle), \(day)"
+        return LibraryPosterMarks.spoken(label, with: marks(for: milestone))
+    }
+
+    /// The milestone log's own stars and heart; none when it has neither.
+    static func marks(for milestone: StatsMilestone) -> LibraryPosterMarks? {
+        LibraryPosterMarks.marks(rating: milestone.stars?.text, liked: milestone.liked ?? false)
     }
 }

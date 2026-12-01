@@ -584,6 +584,7 @@ struct CompanyDetailView: View {
             } else {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 10) {
                     ForEach(media) { item in
+                        let marks = LibraryPosterMarks.marks(ifLogged: item.userState)
                         Button {
                             selectedMedia = MediaBrowsingSelection(
                                 ref: item.ref,
@@ -599,12 +600,16 @@ struct CompanyDetailView: View {
                             )
                             .posterHoldMenu(item)
                             .shadow(color: .black.opacity(0.28), radius: 10, y: 5)
+                            .posterMarksPill(marks)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(
-                            role == .studio
-                                ? "View anime \(item.displayTitle)"
-                                : "View \(item.displayTitle)"
+                            LibraryPosterMarks.spoken(
+                                role == .studio
+                                    ? "View anime \(item.displayTitle)"
+                                    : "View \(item.displayTitle)",
+                                with: marks
+                            )
                         )
                         .prefetchingArtwork(after: item, in: media) { $0.artworkRequest(slot: .tagGrid) }
                     }

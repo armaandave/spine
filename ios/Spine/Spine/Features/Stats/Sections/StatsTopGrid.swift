@@ -83,8 +83,9 @@ struct StatsTopGridView: View {
     }
 }
 
-/// A grid poster with its rank in the corner (and "S2" for a season, which can share its
-/// show's artwork). It fills the cell it is given; square art sits on the cell's bottom.
+/// A grid poster with its rank in the corner, the owner's stars and heart at its foot (and "S2"
+/// for a season, which can share its show's artwork). It fills the cell it is given; square art
+/// sits on the cell's bottom.
 struct StatsTopGridCell: View {
     let item: StatsTopItem
     let action: () -> Void
@@ -109,12 +110,18 @@ struct StatsTopGridCell: View {
                 .overlay(alignment: .topLeading) {
                     StatsTopRankBadge(rank: item.rank)
                 }
-                .overlay(alignment: .bottomLeading) {
+                // Top-trailing: the pill owns the bottom.
+                .overlay(alignment: .topTrailing) {
                     if let season = StatsRatedPosterCell.seasonTag(for: item.media.ref) {
                         StatsPosterSeasonTag(text: season)
                     }
                 }
                 .shadow(color: .black.opacity(0.28), radius: 6, y: 3)
+                // Library's pill, smaller by as much as the poster is narrower than Library's.
+                .posterMarksPill(
+                    Self.marks(for: item),
+                    scale: min(1, width / PosterSlot.tagGrid.size.width)
+                )
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
                 .contentShape(Rectangle())
             }
@@ -123,6 +130,11 @@ struct StatsTopGridCell: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(StatsTopSection.accessibilityLabel(for: item))
         .accessibilityAddTraits(.isButton)
+    }
+
+    /// The owner's stars and heart on the title, as Highest rated's posters show them.
+    static func marks(for item: StatsTopItem) -> LibraryPosterMarks? {
+        LibraryPosterMarks.marks(rating: item.stars?.text, liked: item.liked ?? false)
     }
 }
 
@@ -145,7 +157,7 @@ private struct StatsTopRankBadge: View {
     }
 }
 
-/// A season's "S2" or "Specials" on its poster's bottom-leading corner, in the same clear glass as the rank.
+/// A season's "S2" or "Specials" on a top corner of its poster, in the same clear glass as the rank.
 struct StatsPosterSeasonTag: View {
     let text: String
 
