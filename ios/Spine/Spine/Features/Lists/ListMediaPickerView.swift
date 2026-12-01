@@ -32,12 +32,10 @@ struct ListMediaPickerView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            SpinePageBackground()
-
+        // A sheet over the editor (half height first, so the list stays in view and each pick lands where you
+        // can see it): the Search tab's own field, type bar and result rows.
+        NavigationStack {
             VStack(spacing: 0) {
-                header
-
                 MediaSearchBar(
                     text: $searchText,
                     selectedMediaType: selectedMediaTypeBinding,
@@ -55,16 +53,25 @@ struct ListMediaPickerView: View {
 
                 ScrollView(showsIndicators: false) {
                     resultsContent
-                        .frame(maxWidth: .infinity, minHeight: 420, alignment: .top)
+                        .frame(maxWidth: .infinity, alignment: .top)
                         .spineContentTransition(value: resultsPhase)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 8)
                         .padding(.bottom, 28)
                 }
                 .scrollDismissesKeyboard(.interactively)
             }
+            .navigationTitle("Add Titles")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(role: .confirm) {
+                        dismiss()
+                    } label: {
+                        Label("Done", systemImage: "checkmark")
+                    }
+                    .accessibilityLabel("Done adding titles, \(viewModel.draft.items.count) in the list")
+                }
+            }
         }
-        .mediaLensAtmosphere(theme: MediaTypeTheme.theme(for: selectedSearchType))
         .task {
             await searchViewModel.loadMeta()
             validateSelectedMediaType()
@@ -81,39 +88,15 @@ struct ListMediaPickerView: View {
         .preferredColorScheme(.dark)
     }
 
-    private var header: some View {
-        HStack {
-            Text("Add Media")
-                .font(.system(size: 22, weight: .heavy, design: .rounded))
-                .foregroundStyle(.white)
-
-            Spacer()
-
-            Button(action: dismiss.callAsFunction) {
-                Text("Done · \(viewModel.draft.items.count)")
-                    .font(.system(size: 13, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 13)
-                    .frame(height: 36)
-                    .background(.white, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Done adding media, \(viewModel.draft.items.count) selected")
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
-    }
-
     @ViewBuilder
     private var resultsContent: some View {
         if let error = searchViewModel.errorMessage {
             ContentUnavailableView("Search failed", systemImage: "exclamationmark.triangle", description: Text(error))
-                .frame(minHeight: 420)
+                .frame(minHeight: 260)
         } else if searchViewModel.isLoading && searchViewModel.results.isEmpty {
             ProgressView("Searching…")
                 .tint(.white)
-                .frame(maxWidth: .infinity, minHeight: 420)
+                .frame(maxWidth: .infinity, minHeight: 260)
         } else if !searchViewModel.results.isEmpty {
             searchRows(searchViewModel.results)
         } else if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -121,15 +104,16 @@ struct ListMediaPickerView: View {
                 ContentUnavailableView(
                     "Search Spine",
                     systemImage: "magnifyingglass",
-                    description: Text("Enter a title to add media to this list.")
+                    description: Text("Search for a film, show, book, album or game to add it.")
                 )
-                .frame(minHeight: 420)
+                .frame(minHeight: 260)
             } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Recently Opened")
-                        .font(.system(size: 12, weight: .heavy, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.48))
-                        .padding(.horizontal, 4)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Recent")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 6)
                     searchRows(recentMedia)
                 }
             }
@@ -139,7 +123,7 @@ struct ListMediaPickerView: View {
                 systemImage: "magnifyingglass",
                 description: Text("Try another title or media type.")
             )
-            .frame(minHeight: 420)
+            .frame(minHeight: 260)
         }
     }
 
@@ -167,7 +151,7 @@ struct ListMediaPickerView: View {
                     )
                     // Picking titles for a list: no hold menus.
                     .environment(\.posterHoldMenusEnabled, false)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                 }
                 .buttonStyle(.plain)
@@ -176,14 +160,9 @@ struct ListMediaPickerView: View {
                 if item.id != items.last?.id {
                     Divider()
                         .overlay(.white.opacity(0.08))
-                        .padding(.leading, 82)
+                        .padding(.leading, 84)
                 }
             }
-        }
-        .background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(.white.opacity(0.08))
         }
     }
 

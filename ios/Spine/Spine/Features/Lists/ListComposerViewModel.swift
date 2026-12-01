@@ -16,7 +16,7 @@ enum ListComposerMode: Identifiable {
 
     var title: String {
         switch self {
-        case let .create(type): type == .people ? "New People List" : "New Media List"
+        case let .create(type): type == .people ? "New People List" : "New List"
         case .edit: "Edit List"
         }
     }
@@ -314,6 +314,60 @@ final class ListComposerViewModel {
         removedItem = nil
         removedPerson = nil
         clearFailure()
+    }
+
+    /// The hold menu's Move to Top: the title becomes the list's first (and its cover).
+    func moveItemToTop(id: String) {
+        guard let index = draft.items.firstIndex(where: { $0.id == id }) else { return }
+        moveItem(from: index, to: 0)
+    }
+
+    /// The hold menu's Move to Bottom.
+    func moveItemToBottom(id: String) {
+        guard let index = draft.items.firstIndex(where: { $0.id == id }) else { return }
+        moveItem(from: index, to: draft.items.count)
+    }
+
+    func movePersonToTop(entryId: Int) {
+        guard let index = draft.people.firstIndex(where: { $0.entryId == entryId }) else { return }
+        movePerson(from: index, to: 0)
+    }
+
+    func movePersonToBottom(entryId: Int) {
+        guard let index = draft.people.firstIndex(where: { $0.entryId == entryId }) else { return }
+        movePerson(from: index, to: draft.people.count)
+    }
+
+    /// The art the editor is made of, in the list's order: the first four posters (or photos) blur together
+    /// into its background, and the first three stack beside its name. A blank or repeated picture is skipped.
+    func artURLs(limit: Int) -> [String] {
+        let urls: [String?] = draft.listType == .people
+            ? draft.people.map(\.profileUrl)
+            : draft.items.map(\.displayPosterURL)
+        var seen = Set<String>()
+        var result: [String] = []
+        for url in urls {
+            guard let url = url?.trimmingCharacters(in: .whitespacesAndNewlines), !url.isEmpty,
+                  seen.insert(url).inserted else { continue }
+            result.append(url)
+            if result.count == limit { break }
+        }
+        return result
+    }
+
+    /// "24 films · Ranked", "3 albums", "No titles yet".
+    var countLine: String {
+        let isPeople = draft.listType == .people
+        let count = isPeople ? draft.people.count : draft.items.count
+        guard count > 0 else { return isPeople ? "No people yet" : "No titles yet" }
+        var mediaTypes: [String] = []
+        for item in draft.items {
+            // Seasons and episodes count as TV, as a list's type icon counts them.
+            let type = ["season", "episode"].contains(item.ref.mediaType) ? "tv" : item.ref.mediaType
+            if !mediaTypes.contains(type) { mediaTypes.append(type) }
+        }
+        let words = ListCountWords.text(count: count, mediaTypes: mediaTypes, isPeople: isPeople)
+        return draft.isRanked ? "\(words) · Ranked" : words
     }
 
     func removePerson(entryId: Int) {
