@@ -39,6 +39,8 @@ struct LibraryPlate<Title: View, Trailing: View, Bar: View>: View {
     /// The line above the title.
     let kicker: String
     let accentHex: String?
+    /// The plate before it condenses. Library's holds the type bar; a plate with no bar is shorter.
+    let fullHeight: CGFloat
     private let title: Title
     private let trailing: Trailing
     private let bar: Bar
@@ -47,6 +49,7 @@ struct LibraryPlate<Title: View, Trailing: View, Bar: View>: View {
         scroll: LibraryScroll,
         kicker: String,
         accentHex: String?,
+        fullHeight: CGFloat = LibraryPlateLayout.fullHeight,
         @ViewBuilder title: () -> Title,
         @ViewBuilder trailing: () -> Trailing,
         @ViewBuilder bar: () -> Bar
@@ -54,6 +57,7 @@ struct LibraryPlate<Title: View, Trailing: View, Bar: View>: View {
         self.scroll = scroll
         self.kicker = kicker
         self.accentHex = accentHex
+        self.fullHeight = fullHeight
         self.title = title()
         self.trailing = trailing()
         self.bar = bar()
@@ -99,7 +103,7 @@ struct LibraryPlate<Title: View, Trailing: View, Bar: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .frame(
-            height: LibraryPlateLayout.mix(LibraryPlateLayout.fullHeight, LibraryPlateLayout.slimHeight, eased),
+            height: LibraryPlateLayout.mix(fullHeight, LibraryPlateLayout.slimHeight, eased),
             alignment: .top
         )
         .clipShape(shape)

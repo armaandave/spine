@@ -196,10 +196,11 @@ struct MediaDiscoverView: View {
     @State private var viewModel: MediaDiscoverViewModel
     @State private var selectedMedia: MediaBrowsingSelection?
     @State private var isChoosingStreamingServices = false
-    /// How far the page has scrolled: only the art at the top reads it, so scrolling redraws only that.
+    /// How far the page has scrolled: only the plate and the art at the top read it, so scrolling redraws those.
     @State private var scroll = LibraryScroll()
-    /// The first poster: the art at the top of the page.
+    /// The first poster: the art at the top of the page, and the plate's hint of color.
     @State private var headerArtURL: URL?
+    @State private var headerAccentHex: String?
 
     private let mediaRepository: MediaRepository
     private let trackingRepository: TrackingRepository
@@ -244,17 +245,18 @@ struct MediaDiscoverView: View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
 
-            // The first poster, blurred, from under the status bar down past the first row, as on Library.
+            // The first poster, blurred, from under the status bar down past the plate, as on Library.
             LibraryBlurredTop(url: headerArtURL, scroll: scroll)
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
-                    header
+                    // The page starts under the plate.
+                    Color.clear
+                        .frame(height: DiscoverPlateLayout.contentTop)
                     content
                         .spineContentTransition(value: contentPhase)
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 4)
                 .padding(.bottom, 28)
             }
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
@@ -263,7 +265,23 @@ struct MediaDiscoverView: View {
             } action: { _, offset in
                 scroll.offset = offset
             }
-            .diaryCleanTop()
+            .scrollEdgeEffectHidden(true, for: .top)
+            // Posters slide under the plate and are gone at its top edge, so none show between it and the buttons.
+            .mask {
+                GeometryReader { proxy in
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                            .frame(height: DiscoverPlateLayout.fade)
+                        Rectangle()
+                    }
+                    .padding(.top, proxy.safeAreaInsets.top + DiscoverPlateLayout.plateTop)
+                    .ignoresSafeArea(edges: .top)
+                }
+            }
+
+            plate
+                .padding(.horizontal, 16)
+                .padding(.top, DiscoverPlateLayout.plateTop)
         }
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -304,7 +322,7 @@ struct MediaDiscoverView: View {
         // Reloads empty the grid first: the art waits for the new first poster, or fades once the page ends empty.
         .onChange(of: viewModel.results.first?.displayPosterURL, initial: true) { _, poster in
             guard poster != nil || !viewModel.isLoading else { return }
-            setHeaderArt(poster)
+            setHeaderArt(viewModel.results.first)
         }
         .onChange(of: viewModel.isLoading) {
             guard !viewModel.isLoading, viewModel.results.isEmpty else { return }
@@ -334,14 +352,32 @@ struct MediaDiscoverView: View {
         .navigationPage(.exploring)
     }
 
-    /// The genre, year or platform as the page's own title, under the type it's from.
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(MediaTypeTheme.theme(for: viewModel.request.mediaType).displayName)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.62))
-            DiaryPageTitle(title: viewModel.request.title)
+    /// Library's glass plate: the media type, then the genre, year or platform as the title. As the page scrolls it
+    /// condenses to a slim bar that keeps the title. Nothing on it takes touches, so a drag that starts on it scrolls
+    /// the page.
+    private var plate: some View {
+        LibraryPlate(
+            scroll: scroll,
+            kicker: MediaTypeTheme.theme(for: viewModel.request.mediaType).displayName,
+            accentHex: headerAccentHex,
+            fullHeight: DiscoverPlateLayout.fullHeight
+        ) {
+            Text(viewModel.request.title)
+                .font(.system(size: 30, weight: .black))
+                .tracking(-0.5)
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.22), radius: 5, y: 1)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .padding(.trailing, 18)
+                .frame(height: LibraryPlateLayout.titleHeight)
+                .accessibilityAddTraits(.isHeader)
+        } trailing: {
+            EmptyView()
+        } bar: {
+            EmptyView()
         }
+        .allowsHitTesting(false)
     }
 
     @ViewBuilder
@@ -423,11 +459,24 @@ struct MediaDiscoverView: View {
         )
     }
 
-    private func setHeaderArt(_ poster: String?) {
+    private func setHeaderArt(_ first: MediaSummary?) {
         withAnimation(.smooth(duration: 0.6)) {
-            headerArtURL = poster.flatMap(URL.init(string:))
+            headerArtURL = first?.displayPosterURL.flatMap(URL.init(string:))
+            headerAccentHex = first?.posterAccentColor
         }
     }
+}
+
+/// The plate's place on the page: under the back and filter buttons, as on a list's page.
+private enum DiscoverPlateLayout {
+    /// The type and the title: Library's plate without its type bar.
+    static let fullHeight: CGFloat = 96
+    /// The plate's gap below the buttons.
+    static let plateTop: CGFloat = 8
+    /// The first row starts this far below the buttons: under the plate, after Library's gap.
+    static let contentTop: CGFloat = plateTop + fullHeight + 16
+    /// Scrolled posters fade out over this much at the plate's top edge.
+    static let fade: CGFloat = 12
 }
 
 /// Goes in a toolbar item, which draws the glass around it; the frame keeps the whole circle tappable.
