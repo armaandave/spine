@@ -28,7 +28,7 @@ struct StatsMilestonesSection: View {
             case .title:
                 StatsSectionTitle("Milestones")
             case let .posters(gridRow, isLast):
-                StatsPosterGridRowView(row: gridRow) { milestone in
+                StatsPosterGridRowView(row: gridRow, alignment: .bottom) { milestone in
                     StatsPosterCell(
                         media: milestone.media,
                         accessibilityText: Self.accessibilityText(for: milestone, period: period),

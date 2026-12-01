@@ -90,7 +90,7 @@ struct StatsPosterCell<Caption: View>: View {
                 .shadow(color: .black.opacity(0.28), radius: 8, y: 4)
                 .frame(
                     width: StatsPosterGridLayout.cellSize.width,
-                    height: StatsPosterGridLayout.cellSize.height,
+                    height: StatsPosterGridLayout.slot.artworkSize(mediaType: media.ref.mediaType, orientation: media.posterOrientation).height,
                     alignment: .bottom
                 )
 
