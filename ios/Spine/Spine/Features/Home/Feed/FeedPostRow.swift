@@ -89,11 +89,11 @@ struct FeedPostRow: View, Equatable {
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .frame(height: layout.height, alignment: .top)
-            // A whisper of the poster's colours under the glass.
+            // A whisper of the poster's colours on the glass, as the round 6 board draws it.
             .background {
                 ZStack {
-                    GlassRailWhisper(art: model.art)
                     GlassRailSurface()
+                    GlassRailWhisper(art: model.art)
                 }
             }
             .contentShape(RoundedRectangle(cornerRadius: HomeFeedSpec.railRadius, style: .continuous))

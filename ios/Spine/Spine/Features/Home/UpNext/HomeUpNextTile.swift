@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// Home's Up next, under the closed row: the heading "Up next", set like "Friends", and under it one slim glass plate
-/// (the app's glass, radius 20) holding only the next posters, soonest first. The plate hangs off the cord like a post's
+/// Home's Up next, under the closed row: one slim glass plate (the app's glass, radius 20) holding the next posters,
+/// soonest first, with "UP NEXT" in small caps in its bottom-right corner. The plate hangs off the cord like a post's
 /// rail: its left edge where the rails' is, with a branch of two or three hairlines from the cord to its middle. The
-/// heading and the posters start where Friends' words do. The heading and the plate are one button that opens the Up
-/// next page. It shows only once something is coming up.
+/// posters start where Friends' words do. The whole plate is one button that opens the Up next page. It shows only once
+/// something is coming up.
 struct HomeUpNextBlock: View {
     let model: HomeUpNextModel
     // A closure the page rebuilds every time it runs: it says nothing new (`StableInput`).
@@ -34,7 +34,7 @@ struct HomeUpNextBlock: View {
                 .padding(.top, HomeSectionSpec.rowToNext)
                 .transition(.opacity)
             } else if model.holdsPlace {
-                // Its place while the first read is on its way: the heading and the plate with quiet posters.
+                // Its place while the first read is on its way: the plate with quiet posters.
                 UpNextPlateFace(items: [])
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Loading Up next")
@@ -52,25 +52,26 @@ struct HomeUpNextBlock: View {
     }
 }
 
-/// The numbers of the block, from the round 6 board's "Heading": "Up next" set like "Friends" above a slim glass plate
-/// that holds only the posters.
+/// The numbers of the plate: the round 6 board's slim plate of posters, with its words moved into its corner.
 private enum UpNextPlateSpec {
     static let plateHeight = HomeSectionSpec.upNextHeight
     static let radius: CGFloat = 20
     /// Where the posts' rails start, 16 pt right of the cord.
     static let left = HomeFeedSpec.railLeft
-    /// The heading and the posters start where Friends' words do.
+    /// The posters start where Friends' words do.
     static let textInset = HomeSectionSpec.contentLeft - left
-    static let headingToPlate: CGFloat = 10
     static let maxPosters = 5
     /// As tall as the posters and the dates under them were.
     static let poster = CGSize(width: 36, height: 54)
     static let posterGap: CGFloat = 12
     static let radiusPoster: CGFloat = 4
+    /// "UP NEXT" sits this far in from the plate's right edge, its foot level with the posters' feet.
+    static let labelRightInset: CGFloat = 14
+    static let labelBottomInset = (plateHeight - poster.height) / 2
     /// The branch's landings spread as a rail's do: it is only 14 pt from the cord.
     static let branchSpread: CGFloat = 30
-    /// The branch lands on the plate's middle, under the heading.
-    static let branchY = HomePlastinate.Text.friendsLine + headingToPlate + plateHeight / 2
+    /// The branch lands on the plate's middle.
+    static let branchY = plateHeight / 2
 }
 
 /// The plate's branch: two or three hairlines from the cord to the plate's left edge at its middle, drawn as a post's
@@ -91,32 +92,16 @@ private struct UpNextBranch: View {
     }
 }
 
-/// "Up next" in Friends' type, and under it the glass plate with the posters. `interactive` lights the glass where
-/// it is pressed (the loaded block, which is a button); the placeholder's stays still.
+/// The glass plate with the posters and, in its bottom-right corner, "UP NEXT" in the closed row's small caps.
+/// `interactive` lights the glass where it is pressed (the loaded plate, which is a button); the placeholder's stays
+/// still.
 private struct UpNextPlateFace: View {
     let items: [UpNextItem]
     var interactive = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: UpNextPlateSpec.headingToPlate) {
-            Text("Up next")
-                .font(HomePlastinate.Display.font(size: HomePlastinate.Text.friendsSize, weight: HomePlastinate.Text.friendsWeight))
-                .tracking(HomePlastinate.Text.friendsTracking)
-                .foregroundStyle(HomePlastinate.Ink.bone)
-            .lineLimit(1)
-            .frame(height: HomePlastinate.Text.friendsLine)
-            .padding(.leading, UpNextPlateSpec.textInset)
-
-            plate
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .dynamicTypeSize(...HomeDesign.Text.maxCategory)
-    }
-
-    private var plate: some View {
         let shown = Array(items.prefix(UpNextPlateSpec.maxPosters))
-        return HStack(spacing: UpNextPlateSpec.posterGap) {
+        HStack(spacing: UpNextPlateSpec.posterGap) {
             if items.isEmpty {
                 ForEach(0 ..< UpNextPlateSpec.maxPosters, id: \.self) { _ in
                     RoundedRectangle(cornerRadius: UpNextPlateSpec.radiusPoster, style: .continuous)
@@ -132,7 +117,18 @@ private struct UpNextPlateFace: View {
         .padding(.leading, UpNextPlateSpec.textInset)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: UpNextPlateSpec.plateHeight)
+        .overlay(alignment: .bottomTrailing) {
+            Text("UP NEXT")
+                .font(HomePlastinate.Text.caps)
+                .tracking(HomePlastinate.Text.capsTracking)
+                .foregroundStyle(HomePlastinate.Ink.ink2)
+                .lineLimit(1)
+                .padding(.trailing, UpNextPlateSpec.labelRightInset)
+                .padding(.bottom, UpNextPlateSpec.labelBottomInset)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: UpNextPlateSpec.radius, style: .continuous))
         .glassEffect(interactive ? .regular.interactive() : .regular, in: .rect(cornerRadius: UpNextPlateSpec.radius))
+        .dynamicTypeSize(...HomeDesign.Text.maxCategory)
     }
 }
 
