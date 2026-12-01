@@ -24,13 +24,13 @@ final class StatsPageLayoutTests: XCTestCase {
         XCTAssertNotNil(page.time, "The tab's Time row still feeds the header's third number")
     }
 
-    func testTheTagHintStaysUnderTheNumbersAndTheRankedListLeadsOnlyWhenTagged() throws {
+    func testTheTagHintLeadsThePageWhereTheRankedListGoesAndTheListReplacesItWhenTagged() throws {
         let hint = "Tag a ranked movie list top2025"
         let untagged = try decode(Self.pageJSON(mediaType: "movie", topSource: "highest_rated", tagHint: hint))
-        XCTAssertEqual(Array(StatsPageSection.sections(for: untagged).prefix(3)), [.header, .topHint, .activity])
+        XCTAssertEqual(Array(StatsPageSection.sections(for: untagged).prefix(3)), [.topHint, .header, .activity])
 
         let untaggedGlobal = try decode(Self.pageJSON(mediaType: nil, topSource: "highest_rated", tagHint: hint))
-        XCTAssertEqual(Array(StatsPageSection.sections(for: untaggedGlobal).prefix(4)), [.header, .time, .topHint, .activity])
+        XCTAssertEqual(Array(StatsPageSection.sections(for: untaggedGlobal).prefix(3)), [.topHint, .header, .time])
 
         let tagged = try decode(Self.pageJSON(mediaType: "movie", tagHint: hint))
         XCTAssertEqual(Array(StatsPageSection.sections(for: tagged).prefix(2)), [.top, .header])

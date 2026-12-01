@@ -6,7 +6,8 @@ enum StatsPageSection: String, Hashable, Identifiable {
     case time
     /// Top from a tagged list: the ranked list, which leads the page.
     case top
-    /// The owner's "Tag a ranked list" hint, which takes Top's place under the numbers when there's no tagged list.
+    /// The owner's "Tag a ranked list" hint, at the top of the page where the ranked list goes, when there's no
+    /// tagged list.
     case topHint
     case highestRated
     case activity
@@ -23,17 +24,17 @@ enum StatsPageSection: String, Hashable, Identifiable {
 
     var id: String { rawValue }
 
-    /// Global's order (STAT-218): the ranked list when one is tagged, then the numbers and Time, the hint when
-    /// there's no list, then Activity with Breakdown beside it.
+    /// Global's order (STAT-218): the ranked list when one is tagged (or the hint to tag one), then the numbers and
+    /// Time, then Activity with Breakdown beside it.
     static let globalOrder: [StatsPageSection] = [
-        .top, .header, .time, .topHint, .activity, .breakdown, .ratings, .releaseYears,
+        .top, .topHint, .header, .time, .activity, .breakdown, .ratings, .releaseYears,
         .genres, .languages, .listProgress, .highestRated, .mostLogged, .milestones,
     ]
 
     /// A type tab's order (STAT-218). Time isn't a section here: the header's third number is
     /// the tab's measure. People (STAT-219) follows Genres and Languages.
     static let typeOrder: [StatsPageSection] = [
-        .top, .header, .topHint, .activity, .breakdown, .ratings, .releaseYears, .genres,
+        .top, .topHint, .header, .activity, .breakdown, .ratings, .releaseYears, .genres,
         .languages, .people, .collections, .listProgress, .highestRated, .mostLogged, .milestones,
     ]
 

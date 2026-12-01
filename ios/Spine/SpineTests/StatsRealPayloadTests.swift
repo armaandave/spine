@@ -34,7 +34,10 @@ final class StatsRealPayloadTests: XCTestCase {
                 "\(name): the page's sections don't match the payload"
             )
             XCTAssertFalse(page.isEmpty, "\(name): the sample library fills every fixture")
-            XCTAssertTrue([.top, .header].contains(StatsPageSection.sections(for: page).first), "\(name): the ranked list or the numbers lead")
+            XCTAssertTrue(
+                [.top, .topHint, .header].contains(StatsPageSection.sections(for: page).first),
+                "\(name): the ranked list, its tag hint or the numbers lead"
+            )
         }
     }
 
@@ -314,7 +317,7 @@ final class StatsRealPayloadTests: XCTestCase {
         let shown: [StatsPageSection: Bool] = [
             .header: number(section("header"), "titles") + number(section("header"), "logs") > 0,
             .time: count(section("time"), "rows") > 0,
-            // A tagged list's posters lead the page; the owner's tag hint without one sits under the numbers.
+            // A tagged list's posters lead the page; without one, the owner's tag hint leads it in their place.
             .top: top?["source"] as? String == "list" && count(top, "items") > 0,
             .topHint: top?["source"] as? String != "list"
                 && !((top?["tag_hint"] as? String) ?? "").trimmingCharacters(in: .whitespaces).isEmpty,
