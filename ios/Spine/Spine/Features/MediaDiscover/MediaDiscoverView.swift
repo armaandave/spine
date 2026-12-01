@@ -7,25 +7,34 @@ final class MediaDiscoverViewModel {
     var isLoading = false
     var isLoadingNextPage = false
     var errorMessage: String?
-    /// The server needs the user to choose their streaming services before On my services can work.
+    /// The server needs the user to choose their streaming services before a Service filter can work.
     var needsStreamingServices = false
     var totalCount = 0
+    /// The filter sheet's choices. A genre, year or platform page narrows only by service (ST-302).
+    var filter = MediaFilterState()
+    /// The user's services for the filter sheet; until they load, the sheet has no Service section.
+    var filterOptions: MediaFilterOptionsResponse = .empty
 
     private let mediaRepository: MediaRepository
+    private let streamingRepository: StreamingRepository
     private let onUnauthorized: () -> Void
     private(set) var request: MediaDiscoverRequest
-    /// The genre, year, or platform pill Discover opened with.
-    let pillFilter: MediaDiscoverRequest.Filter?
     private var nextPage: String?
     private var hasAttemptedInitialLoad = false
     /// Bumped by every load, so a response for earlier criteria is dropped.
     private var requestGeneration = 0
 
-    init(request: MediaDiscoverRequest, mediaRepository: MediaRepository, onUnauthorized: @escaping () -> Void) {
+    init(
+        request: MediaDiscoverRequest,
+        mediaRepository: MediaRepository,
+        streamingRepository: StreamingRepository = AppRepositories.current().streaming,
+        onUnauthorized: @escaping () -> Void
+    ) {
         self.request = request
-        self.pillFilter = request.filter
         self.mediaRepository = mediaRepository
+        self.streamingRepository = streamingRepository
         self.onUnauthorized = onUnauthorized
+        filter.service = request.service
     }
 
     var hasMorePages: Bool {
@@ -36,32 +45,57 @@ final class MediaDiscoverViewModel {
         !hasAttemptedInitialLoad || isLoading
     }
 
-    var isOnMyServices: Bool {
+    /// The results are narrowed to the user's services, or some of them.
+    var filtersByService: Bool {
         request.service.isActive
     }
 
-    var includesPillFilter: Bool {
-        request.filter != nil
+    /// The filter sheet was applied: another service starts the results over.
+    func applyFilter() async {
+        guard request.supportsServiceFilter, request.service != filter.service else { return }
+        request.service = filter.service
+        await reloadForNewCriteria()
     }
 
-    /// The pill filter can be dropped only while On my services keeps the results narrowed.
-    var canTogglePillFilter: Bool {
-        pillFilter != nil && isOnMyServices
-    }
-
-    func setOnMyServices(_ isOn: Bool) async {
-        guard request.supportsServiceFilter, isOnMyServices != isOn else { return }
-        request.service = isOn ? .mine : .any
-        if !isOn, request.filter == nil {
-            request.filter = pillFilter
+    /// The user's services, for the filter sheet's Service section. A service they no longer have leaves the filter.
+    func loadFilterOptions() async {
+        guard request.supportsServiceFilter else { return }
+        do {
+            let preferences = try await streamingRepository.preferences()
+            let services = preferences.providers.map {
+                StreamingFilterServiceOption(providerId: $0.providerId, label: $0.name, logoURL: $0.logoUrl)
+            }
+            filterOptions = MediaFilterOptionsResponse(
+                sorts: [],
+                genres: [],
+                languages: [],
+                years: [],
+                streaming: StreamingFilterOptions(
+                    available: true,
+                    region: preferences.region,
+                    regionName: preferences.regionName,
+                    services: services
+                )
+            )
+            filter.service = filter.service.pruned(toAvailable: services)
+        } catch is CancellationError {
+            return
+        } catch {
+            // The sheet keeps the services it had, or none; the results stay as they are.
+            if case APIError.unauthorized = error {
+                onUnauthorized()
+            }
         }
-        await reloadForNewCriteria()
     }
 
-    func setIncludesPillFilter(_ isOn: Bool) async {
-        guard let pillFilter, includesPillFilter != isOn, isOn || isOnMyServices else { return }
-        request.filter = isOn ? pillFilter : nil
-        await reloadForNewCriteria()
+    /// The user edited their services: one they removed leaves the filter, and My services now means the new set.
+    func streamingPreferencesDidChange() async {
+        await loadFilterOptions()
+        if request.service != filter.service {
+            await applyFilter()
+        } else if filtersByService {
+            await load()
+        }
     }
 
     func loadNextPageIfNeeded(currentItem: MediaSummary) async {
@@ -96,7 +130,7 @@ final class MediaDiscoverViewModel {
         } catch {
             guard generation == requestGeneration else { return }
             hasAttemptedInitialLoad = true
-            needsStreamingServices = isOnMyServices && StreamingFilterRules.isChooseServicesError(error)
+            needsStreamingServices = filtersByService && StreamingFilterRules.isChooseServicesError(error)
             errorMessage = error.localizedDescription
             if case APIError.unauthorized = error {
                 onUnauthorized()
@@ -162,6 +196,10 @@ struct MediaDiscoverView: View {
     @State private var viewModel: MediaDiscoverViewModel
     @State private var selectedMedia: MediaBrowsingSelection?
     @State private var isChoosingStreamingServices = false
+    /// How far the page has scrolled: only the art at the top reads it, so scrolling redraws only that.
+    @State private var scroll = LibraryScroll()
+    /// The first poster: the art at the top of the page.
+    @State private var headerArtURL: URL?
 
     private let mediaRepository: MediaRepository
     private let trackingRepository: TrackingRepository
@@ -197,84 +235,36 @@ struct MediaDiscoverView: View {
         _viewModel = State(initialValue: MediaDiscoverViewModel(
             request: request,
             mediaRepository: mediaRepository,
+            streamingRepository: streamingRepository,
             onUnauthorized: onUnauthorized
         ))
     }
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
+        ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
 
-            Group {
-                if viewModel.isLoadingInitial, viewModel.results.isEmpty {
-                    ProgressView()
-                        .tint(.white)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if viewModel.needsStreamingServices, viewModel.results.isEmpty {
-                    ContentUnavailableView {
-                        Label("Choose your streaming services", systemImage: "play.tv")
-                    } description: {
-                        Text("Pick the services you subscribe to and see what's streaming on them.")
-                    } actions: {
-                        Button("Choose Services") {
-                            isChoosingStreamingServices = true
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.white)
-                        .foregroundStyle(.black)
-                    }
-                } else if let error = viewModel.errorMessage, viewModel.results.isEmpty {
-                    ContentUnavailableView("Could not load media", systemImage: "exclamationmark.triangle", description: Text(error))
-                } else if viewModel.results.isEmpty, viewModel.isOnMyServices {
-                    ContentUnavailableView(
-                        "Nothing streaming on your services",
-                        systemImage: "play.tv",
-                        description: Text("Turn off On my services to see everything.")
-                    )
-                } else if viewModel.results.isEmpty {
-                    ContentUnavailableView("No results", systemImage: "square.grid.2x2", description: Text("Try another media detail pill."))
-                } else {
-                    ScrollView {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 10) {
-                            ForEach(viewModel.results) { media in
-                                Button {
-                                    selectedMedia = MediaBrowsingSelection(
-                                        ref: media.ref,
-                                        within: viewModel.results.map(\.ref)
-                                    )
-                                } label: {
-                                    MediaArtwork(
-                                        url: media.displayPosterURL,
-                                        title: media.title,
-                                        slot: .tagGrid,
-                                        mediaType: media.ref.mediaType,
-                                        orientation: media.posterOrientation
-                                    )
-                                    .posterHoldMenu(media)
-                                    .shadow(color: .black.opacity(0.28), radius: 10, y: 5)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("View \(media.title)")
-                                .prefetchingArtwork(after: media, in: viewModel.results) { $0.artworkRequest(slot: .tagGrid) }
-                                .task {
-                                    await viewModel.loadNextPageIfNeeded(currentItem: media)
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .padding(.top, 14)
-                    }
+            // The first poster, blurred, from under the status bar down past the first row, as on Library.
+            LibraryBlurredTop(url: headerArtURL, scroll: scroll)
+
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    content
+                        .spineContentTransition(value: contentPhase)
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 28)
             }
-            .spineContentTransition(value: contentPhase)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if viewModel.request.supportsServiceFilter {
-                    serviceFilterBar
-                }
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                // Past the art's height nothing up top changes, so the offset stops there.
+                min(geometry.contentOffset.y + geometry.contentInsets.top, LibraryPlateLayout.scrollCap)
+            } action: { _, offset in
+                scroll.offset = offset
             }
+            .diaryCleanTop()
         }
-        .navigationTitle(viewModel.request.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
@@ -285,18 +275,46 @@ struct MediaDiscoverView: View {
                     dismiss()
                 }
             }
+            if viewModel.request.supportsServiceFilter {
+                ToolbarItem(placement: .topBarTrailing) {
+                    MediaFilterButton(
+                        filter: $viewModel.filter,
+                        scope: .discover(mediaType: viewModel.request.mediaType),
+                        options: viewModel.filterOptions,
+                        mediaTypes: [],
+                        showsTagFilter: false,
+                        surface: .toolbar,
+                        onUnauthorized: onUnauthorized
+                    ) {
+                        Task { await viewModel.applyFilter() }
+                    }
+                }
+            }
         }
         .task {
             if viewModel.results.isEmpty {
                 await viewModel.load()
             }
         }
+        .task {
+            if viewModel.filterOptions.streaming == nil {
+                await viewModel.loadFilterOptions()
+            }
+        }
+        // Reloads empty the grid first: the art waits for the new first poster, or fades once the page ends empty.
+        .onChange(of: viewModel.results.first?.displayPosterURL, initial: true) { _, poster in
+            guard poster != nil || !viewModel.isLoading else { return }
+            setHeaderArt(poster)
+        }
+        .onChange(of: viewModel.isLoading) {
+            guard !viewModel.isLoading, viewModel.results.isEmpty else { return }
+            setHeaderArt(nil)
+        }
         .sheet(isPresented: $isChoosingStreamingServices) {
             StreamingServicesSheet(repository: streamingRepository, onUnauthorized: onUnauthorized)
         }
         .onReceive(NotificationCenter.default.publisher(for: .streamingPreferencesDidChange)) { _ in
-            guard viewModel.isOnMyServices else { return }
-            Task { await viewModel.load() }
+            Task { await viewModel.streamingPreferencesDidChange() }
         }
         .background(Color.black)
         .pushDestination(item: $selectedMedia) { selection in
@@ -316,6 +334,87 @@ struct MediaDiscoverView: View {
         .navigationPage(.exploring)
     }
 
+    /// The genre, year or platform as the page's own title, under the type it's from.
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(MediaTypeTheme.theme(for: viewModel.request.mediaType).displayName)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.62))
+            DiaryPageTitle(title: viewModel.request.title)
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if viewModel.isLoadingInitial, viewModel.results.isEmpty {
+            ProgressView()
+                .tint(.white)
+                .frame(maxWidth: .infinity, minHeight: 320)
+        } else if viewModel.needsStreamingServices, viewModel.results.isEmpty {
+            ContentUnavailableView {
+                Label("Choose your streaming services", systemImage: "play.tv")
+            } description: {
+                Text("Pick the services you subscribe to and see what's streaming on them.")
+            } actions: {
+                Button("Choose Services") {
+                    isChoosingStreamingServices = true
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.white)
+                .foregroundStyle(.black)
+            }
+            .padding(.top, 40)
+        } else if let error = viewModel.errorMessage, viewModel.results.isEmpty {
+            ContentUnavailableView("Could not load media", systemImage: "exclamationmark.triangle", description: Text(error))
+                .padding(.top, 40)
+        } else if viewModel.results.isEmpty, viewModel.filtersByService {
+            ContentUnavailableView(
+                StreamingFilterCopy.emptyTitle(
+                    service: viewModel.request.service,
+                    options: viewModel.filterOptions.streaming
+                ),
+                systemImage: "play.tv",
+                description: Text(StreamingFilterCopy.emptyMessage)
+            )
+            .padding(.top, 40)
+        } else if viewModel.results.isEmpty {
+            ContentUnavailableView("No results", systemImage: "square.grid.2x2", description: Text("Try another media detail pill."))
+                .padding(.top, 40)
+        } else {
+            grid
+        }
+    }
+
+    private var grid: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 10) {
+            ForEach(viewModel.results) { media in
+                Button {
+                    selectedMedia = MediaBrowsingSelection(
+                        ref: media.ref,
+                        within: viewModel.results.map(\.ref)
+                    )
+                } label: {
+                    MediaArtwork(
+                        url: media.displayPosterURL,
+                        title: media.title,
+                        slot: .tagGrid,
+                        mediaType: media.ref.mediaType,
+                        orientation: media.posterOrientation
+                    )
+                    .posterHoldMenu(media)
+                    .shadow(color: .black.opacity(0.28), radius: 10, y: 5)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("View \(media.title)")
+                .prefetchingArtwork(after: media, in: viewModel.results) { $0.artworkRequest(slot: .tagGrid) }
+                .task {
+                    await viewModel.loadNextPageIfNeeded(currentItem: media)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private var contentPhase: SpineContentPhase {
         .resolve(
             isLoading: viewModel.isLoadingInitial,
@@ -324,61 +423,10 @@ struct MediaDiscoverView: View {
         )
     }
 
-    /// The opening pill plus On my services; either can narrow the results alone (ST-302).
-    /// Changing either while results load starts the load over.
-    private var serviceFilterBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            GlassEffectContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    if let pillFilter = viewModel.pillFilter {
-                        MediaDiscoverFilterPill(
-                            title: pillFilter.value,
-                            systemImage: viewModel.includesPillFilter ? "checkmark" : "plus",
-                            isSelected: viewModel.includesPillFilter
-                        ) {
-                            Task { await viewModel.setIncludesPillFilter(!viewModel.includesPillFilter) }
-                        }
-                        .allowsHitTesting(viewModel.canTogglePillFilter)
-                    }
-
-                    MediaDiscoverFilterPill(
-                        title: "On my services",
-                        systemImage: "play.tv",
-                        isSelected: viewModel.isOnMyServices
-                    ) {
-                        Task { await viewModel.setOnMyServices(!viewModel.isOnMyServices) }
-                    }
-                }
-                .padding(.horizontal, 16)
-            }
-            .padding(.vertical, 6)
+    private func setHeaderArt(_ poster: String?) {
+        withAnimation(.smooth(duration: 0.6)) {
+            headerArtURL = poster.flatMap(URL.init(string:))
         }
-        .background(Color.black)
-    }
-}
-
-private struct MediaDiscoverFilterPill: View {
-    let title: String
-    let systemImage: String
-    let isSelected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(.white.opacity(isSelected ? 0.96 : 0.52))
-                .padding(.horizontal, 15)
-                .frame(minHeight: 44)
-        }
-        .buttonStyle(.plain)
-        .glassEffect(
-            isSelected
-                ? .regular.tint(.white.opacity(0.14)).interactive()
-                : .clear.interactive(),
-            in: Capsule()
-        )
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

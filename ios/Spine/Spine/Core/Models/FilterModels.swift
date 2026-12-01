@@ -69,6 +69,8 @@ enum MediaFilterScope: Equatable {
     case list(id: Int)
     case person(ref: PersonRef)
     case company(ref: CompanyRef)
+    /// A genre, year or platform page: it narrows only by service (ST-302).
+    case discover(mediaType: String)
 
     var optionsQueryItems: [URLQueryItem]? {
         switch self {
@@ -87,6 +89,8 @@ enum MediaFilterScope: Equatable {
         case .person:
             nil
         case .company:
+            nil
+        case .discover:
             nil
         }
     }

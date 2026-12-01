@@ -490,12 +490,12 @@ struct MediaDiscoverRequest: Hashable, Identifiable {
         return items
     }
 
+    /// The page's title: the genre, year, or platform; the media type is the line above it.
     var title: String {
-        let mediaTypeName = MediaTypeTheme.theme(for: mediaType).displayName
         guard let filter else {
-            return service.isActive ? "On My Services · \(mediaTypeName)" : mediaTypeName
+            return service.isActive ? "On My Services" : MediaTypeTheme.theme(for: mediaType).displayName
         }
-        return "\(filter.value) · \(mediaTypeName)"
+        return filter.value
     }
 
     static func detailPillRequest(ref: MediaRef, filter: Filter) -> MediaDiscoverRequest? {

@@ -331,7 +331,7 @@ final class StreamingFilterTests: XCTestCase {
         XCTAssertFalse(names.contains("genre"))
         XCTAssertFalse(names.contains("year"))
         XCTAssertFalse(names.contains("platform"))
-        XCTAssertEqual(request.title, "On My Services · Movies")
+        XCTAssertEqual(request.title, "On My Services")
         XCTAssertTrue(request.supportsServiceFilter)
     }
 
@@ -342,7 +342,7 @@ final class StreamingFilterTests: XCTestCase {
 
         XCTAssertEqual(request.queryItems.first { $0.name == "genre" }?.value, "Drama")
         XCTAssertEqual(serviceValues(request.queryItems), ["mine"])
-        XCTAssertEqual(request.title, "Drama · TV")
+        XCTAssertEqual(request.title, "Drama")
         XCTAssertEqual(plainID, "tv:tmdb:genre:Drama")
         XCTAssertNotEqual(request.id, plainID)
     }
@@ -388,49 +388,48 @@ final class StreamingFilterTests: XCTestCase {
         XCTAssertEqual(viewModel.results.map(\.title), ["Fight Club"])
         XCTAssertFalse(viewModel.needsStreamingServices)
 
-        await viewModel.setOnMyServices(true)
+        viewModel.filter.service = .mine
+        await viewModel.applyFilter()
         XCTAssertTrue(viewModel.needsStreamingServices)
         XCTAssertTrue(viewModel.results.isEmpty)
         XCTAssertEqual(repository.requests.last.map { serviceValues($0.queryItems) }, ["mine"])
 
-        await viewModel.setOnMyServices(false)
+        viewModel.filter.service = .any
+        await viewModel.applyFilter()
         XCTAssertFalse(viewModel.needsStreamingServices)
         XCTAssertEqual(viewModel.results.map(\.title), ["Fight Club"])
         XCTAssertEqual(repository.requests.last?.service, .any)
     }
 
-    func testDiscoverDropsThePillFilterOnlyWhileOnMyServices() async throws {
+    func testDiscoverDropsAServiceTheUserRemovedAndReloads() async throws {
         let repository = StreamingFilterDiscoverRepository()
-        let severance = try Self.mediaSummary(mediaId: "95396", mediaType: "tv", title: "Severance")
+        let fightClub = try Self.mediaSummary(mediaId: "550", title: "Fight Club")
         repository.discoverHandler = { _ in
-            PagedResponse(count: 1, next: nil, previous: nil, results: [severance])
+            PagedResponse(count: 1, next: nil, previous: nil, results: [fightClub])
         }
+        let netflix = StreamingProvider(providerId: 8, name: "Netflix", logoUrl: nil, displayPriority: 1)
+        let hulu = StreamingProvider(providerId: 15, name: "Hulu", logoUrl: nil, displayPriority: 2)
+        let streaming = StreamingFilterPreferencesRepository(providers: [netflix, hulu])
         let viewModel = MediaDiscoverViewModel(
-            request: MediaDiscoverRequest(mediaType: "tv", source: "tmdb", filter: .year("2022")),
+            request: MediaDiscoverRequest(mediaType: "movie", source: "tmdb", filter: .genre("Drama")),
             mediaRepository: repository,
+            streamingRepository: streaming,
             onUnauthorized: {}
         )
         await viewModel.load()
+        await viewModel.loadFilterOptions()
+        XCTAssertEqual(viewModel.filterOptions.streaming?.services.map(\.providerId), [8, 15])
 
-        await viewModel.setIncludesPillFilter(false)
-        XCTAssertTrue(viewModel.includesPillFilter)
-        XCTAssertFalse(viewModel.canTogglePillFilter)
-        XCTAssertEqual(repository.requests.count, 1)
+        viewModel.filter.service = .providers([8])
+        await viewModel.applyFilter()
+        XCTAssertEqual(repository.requests.last.map { serviceValues($0.queryItems) }, ["8"])
 
-        await viewModel.setOnMyServices(true)
-        XCTAssertTrue(viewModel.canTogglePillFilter)
-        await viewModel.setIncludesPillFilter(false)
-
-        let servicesOnly = try XCTUnwrap(repository.requests.last)
-        XCTAssertNil(servicesOnly.filter)
-        XCTAssertNil(servicesOnly.queryItems.first { $0.name == "year" })
-        XCTAssertEqual(serviceValues(servicesOnly.queryItems), ["mine"])
-        XCTAssertEqual(viewModel.request.title, "On My Services · TV")
-        XCTAssertEqual(viewModel.results.map(\.title), ["Severance"])
-
-        await viewModel.setOnMyServices(false)
-        XCTAssertEqual(repository.requests.last?.filter, .year("2022"))
+        streaming.providers = [hulu]
+        await viewModel.streamingPreferencesDidChange()
+        XCTAssertEqual(viewModel.filter.service, .any)
+        XCTAssertEqual(viewModel.filterOptions.streaming?.services.map(\.providerId), [15])
         XCTAssertEqual(repository.requests.last?.service, .any)
+        XCTAssertEqual(viewModel.results.map(\.title), ["Fight Club"])
     }
 
     func testDiscoverRestartsWhenOnMyServicesChangesMidLoadAndDropsTheStaleResponse() async throws {
@@ -449,7 +448,8 @@ final class StreamingFilterTests: XCTestCase {
 
         let initialLoad = Task { await viewModel.load() }
         await waitUntil { repository.isHolding { $0.service == .any } }
-        let onMyServices = Task { await viewModel.setOnMyServices(true) }
+        viewModel.filter.service = .mine
+        let onMyServices = Task { await viewModel.applyFilter() }
         await waitUntil { repository.isHolding { $0.service == .mine } }
 
         repository.release { $0.service == .any }
@@ -490,7 +490,8 @@ final class StreamingFilterTests: XCTestCase {
 
         let nextPage = Task { await viewModel.loadNextPage() }
         await waitUntil { repository.isHolding { $0.page == "2" } }
-        let onMyServices = Task { await viewModel.setOnMyServices(true) }
+        viewModel.filter.service = .mine
+        let onMyServices = Task { await viewModel.applyFilter() }
         await waitUntil { repository.isHolding { $0.service == .mine } }
 
         repository.release { $0.page == "2" }
@@ -750,6 +751,34 @@ private final class StreamingFilterDiscoverRepository: MediaRepository {
     func setHomePicture(ref _: MediaRef, backdropURL _: String) async throws -> HomePictureResponse { HomePictureResponse(picture: nil, canChange: false) }
     func logos(ref: MediaRef) async throws -> [LogoOption] { fatalError("Not used") }
     func saveLogo(ref: MediaRef, logoURL: String) async throws -> LogoSaveResponse { fatalError("Not used") }
+}
+
+/// A streaming repository that only answers the user's services.
+@MainActor
+private final class StreamingFilterPreferencesRepository: StreamingRepository {
+    var providers: [StreamingProvider]
+
+    init(providers: [StreamingProvider]) {
+        self.providers = providers
+    }
+
+    func preferences() async throws -> StreamingPreferences {
+        StreamingPreferences(
+            region: "US",
+            regionName: "United States",
+            regionIsSet: true,
+            enabled: true,
+            providerIds: providers.map(\.providerId),
+            providers: providers,
+            attribution: nil
+        )
+    }
+
+    func regions() async throws -> [StreamingRegion] { fatalError("Not used") }
+    func providers(region: String?) async throws -> [StreamingProvider] { fatalError("Not used") }
+    func savePreferences(_ request: StreamingPreferencesUpdateRequest) async throws -> StreamingPreferences {
+        fatalError("Not used")
+    }
 }
 
 @MainActor
