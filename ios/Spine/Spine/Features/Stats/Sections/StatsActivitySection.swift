@@ -18,13 +18,22 @@ struct StatsActivityChartSection: View {
         StatsSectionTitle("Activity")
 
         if activity.months.contains(where: { $0.count > 0 }) {
-            StatsMonthsChartCard(months: activity.months, mediaType: mediaType, onDrillDown: onDrillDown)
+            StatsMonthsChartCard(
+                months: activity.months,
+                mediaType: mediaType,
+                averages: StatsActivityChartData.averages(activity),
+                onDrillDown: onDrillDown
+            )
                 .padding(.bottom, StatsChartStyle.cardSpacing)
         }
 
         if activity.weekdays.count == 7 {
             StatsWeekdaysChartCard(
-                days: StatsActivityChartData.weekdays(activity.weekdays, weekStartsOn: activity.weekStartsOn),
+                days: StatsActivityChartData.weekdays(
+                    activity.weekdays,
+                    weekStartsOn: activity.weekStartsOn,
+                    byType: activity.weekdaysByType
+                ),
                 mediaType: mediaType
             )
             .padding(.bottom, StatsChartStyle.cardSpacing)
@@ -60,6 +69,24 @@ struct StatsActivityChartSection: View {
 
 // MARK: - Data
 
+/// One stacked part of a weekday's bar.
+struct StatsWeekdayBarPart: Identifiable, Hashable {
+    let name: String
+    /// Nil when the day has no per-type split.
+    let mediaType: String?
+    let count: Int
+
+    var id: String { "\(name).\(mediaType ?? "all")" }
+    /// The chart series: the type, or "all" for an unsplit bar.
+    var seriesName: String { mediaType ?? "all" }
+}
+
+/// The two averages that lead the Activity card: events a week and a month, as the server spells them.
+struct StatsActivityAverages: Equatable {
+    let perWeek: String?
+    let perMonth: String?
+}
+
 /// One stacked part of a month's bar.
 struct StatsMonthBarPart: Identifiable, Hashable {
     /// "YYYY-MM", the bar's category.
@@ -77,6 +104,8 @@ struct StatsWeekdayCount: Identifiable, Hashable {
     /// "Monday".
     let name: String
     let count: Int
+    /// The day's events per type bucket; empty when the server sends no split.
+    var byType: [String: Int] = [:]
 
     var id: String { name }
     var initial: String { String(name.prefix(1)) }
@@ -85,12 +114,54 @@ struct StatsWeekdayCount: Identifiable, Hashable {
 enum StatsActivityChartData {
     static let weekdayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
-    /// The seven counts in the order the owner's week runs. The payload is always Monday first.
-    static func weekdays(_ counts: [Int], weekStartsOn: String) -> [StatsWeekdayCount] {
+    /// The seven counts in the order the owner's week runs. The payload is always Monday first, and so is each type's
+    /// seven in `byType`.
+    static func weekdays(_ counts: [Int], weekStartsOn: String, byType: [String: [Int]]? = nil) -> [StatsWeekdayCount] {
         guard counts.count == 7 else { return [] }
-        let days = zip(weekdayNames, counts).map { StatsWeekdayCount(name: $0, count: $1) }
+        let days = zip(weekdayNames, counts).enumerated().map { index, pair in
+            let split = (byType ?? [:]).compactMapValues { $0.count == 7 && $0[index] > 0 ? $0[index] : nil }
+            return StatsWeekdayCount(name: pair.0, count: pair.1, byType: split)
+        }
         guard weekStartsOn == "sunday" else { return days }
         return [days[6]] + days[0 ..< 6]
+    }
+
+    /// The weekday bars' parts: by type when `stacked` and the day has a split, else one part. Days with nothing have none.
+    static func weekdayParts(_ days: [StatsWeekdayCount], stacked: Bool) -> [StatsWeekdayBarPart] {
+        days.flatMap { day -> [StatsWeekdayBarPart] in
+            guard day.count > 0 else { return [] }
+            let types = StatsChartStyle.orderedTypes(day.byType)
+            if stacked, !types.isEmpty {
+                return types.map { StatsWeekdayBarPart(name: day.name, mediaType: $0.mediaType, count: $0.count) }
+            }
+            return [StatsWeekdayBarPart(name: day.name, mediaType: nil, count: day.count)]
+        }
+    }
+
+    /// A picked weekday's readout: "Saturdays", its count and, on Global, its split by type.
+    static func selection(for day: StatsWeekdayCount, stacked: Bool) -> StatsChartSelection {
+        StatsChartSelection(
+            title: "\(day.name)s",
+            detail: countDetail(day.count, byType: day.byType, stacked: stacked)
+        )
+    }
+
+    /// The averages the server sent, or nil when it sent neither (an older server, or no events).
+    static func averages(_ activity: StatsEventActivity) -> StatsActivityAverages? {
+        guard activity.averagePerWeek != nil || activity.averagePerMonth != nil else { return nil }
+        return StatsActivityAverages(perWeek: activity.averagePerWeek, perMonth: activity.averagePerMonth)
+    }
+
+    /// What each average counts: a film is a movie and an album an album; on any other tab, and on Global, an event is
+    /// a title on a day rather than a log, so the number stands for itself: "a week", "a month".
+    static func averageLabels(mediaType: String?) -> (week: String, month: String) {
+        let noun: String? = switch mediaType {
+        case "movie": "movies"
+        case "music": "albums"
+        default: nil
+        }
+        guard let noun else { return ("a week", "a month") }
+        return ("\(noun) a week", "\(noun) a month")
     }
 
     /// The busiest of the seven; a tie goes to the earlier day in the week shown.
@@ -142,10 +213,8 @@ enum StatsActivityChartData {
     /// "14", or on Global "14 · 9 movies, 5 TV": a bar's count, then its split by type. The
     /// count is events, each title once a day, so it isn't called titles.
     static func countDetail(_ count: Int, byType: [String: Int], stacked: Bool) -> String {
-        let types = stacked ? StatsChartStyle.orderedTypes(byType) : []
-        guard types.count > 1 else { return count.formatted() }
-        let split = types.map { "\($0.count.formatted()) \(StatsChartCopy.typeNoun($0.mediaType))" }
-        return "\(count.formatted()) · \(split.joined(separator: ", "))"
+        guard stacked, let split = StatsChartCopy.typeSplit(byType) else { return count.formatted() }
+        return "\(count.formatted()) · \(split)"
     }
 
     /// A picked month's readout and its logs, each type's too on Global.
@@ -185,12 +254,13 @@ enum StatsActivityChartData {
 private struct StatsMonthsChartCard: View {
     let months: [StatsEventMonth]
     let mediaType: String?
+    let averages: StatsActivityAverages?
     let onDrillDown: ((StatsDrillDown) -> Void)?
 
     /// The month under the finger while scrubbing.
     @State private var scrubbed: String?
-    /// The last picked month, kept after the finger lifts.
-    @State private var picked: String?
+    /// The picked month, kept after the finger lifts and cleared by tapping it again.
+    @State private var pick = StatsBarPick()
 
     private var isStacked: Bool { mediaType == nil }
     private var legendTypes: [String] { StatsChartStyle.types(in: months.map(\.byType)) }
@@ -205,23 +275,51 @@ private struct StatsMonthsChartCard: View {
             StatsChartStyle.color(for: name == "all" ? mediaType : name)
         }
         let keys = months.map(\.month)
-        let pickedMonth = months.first { $0.month == (scrubbed ?? picked) }
+        let pickedMonth = months.first { $0.month == (scrubbed ?? pick.picked) }
+        let monthlyAverage = averages?.perMonth.flatMap { StatsDecimal($0) }
 
         VStack(alignment: .leading, spacing: 12) {
             StatsChartReadout(
                 selection: pickedMonth.map { StatsActivityChartData.selection(for: $0, stacked: isStacked) },
                 onDrillDown: onDrillDown
             ) {
-                StatsChartIdleLine(title: "By month", hint: "Drag across the chart to see each month.")
+                if let averages {
+                    StatsActivityAveragesLine(averages: averages, mediaType: mediaType)
+                } else {
+                    StatsChartIdleLine(title: "By month", hint: "Tap a bar to see its month.")
+                }
             }
 
-            Chart(parts) { part in
-                BarMark(
-                    x: .value("Month", part.month),
-                    y: .value("Count", part.count)
-                )
-                .foregroundStyle(by: .value("Type", part.seriesName))
-                .opacity(pickedMonth == nil || pickedMonth?.month == part.month ? 1 : 0.35)
+            Chart {
+                ForEach(parts) { part in
+                    BarMark(
+                        x: .value("Month", part.month),
+                        y: .value("Count", part.count)
+                    )
+                    .foregroundStyle(by: .value("Type", part.seriesName))
+                    .opacity(pickedMonth == nil || pickedMonth?.month == part.month ? 1 : 0.35)
+                }
+
+                // The monthly average, drawn over the bars it is the average of.
+                if let monthlyAverage {
+                    RuleMark(y: .value("Average", monthlyAverage.value))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+                        .annotation(
+                            position: .top,
+                            alignment: .trailing,
+                            spacing: 2,
+                            overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
+                        ) {
+                            Text("avg \(monthlyAverage.text)")
+                                .font(.system(size: 10, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(.white.opacity(0.85))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                }
             }
             .chartForegroundStyleScale(domain: domain, range: range)
             .chartLegend(.hidden)
@@ -253,7 +351,7 @@ private struct StatsMonthsChartCard: View {
         // Scrubbing is the user's own switch; the finger lifting isn't.
         .sensoryFeedback(.selection, trigger: scrubbed) { _, new in new != nil }
         .onChange(of: scrubbed) { _, new in
-            if let new { picked = new }
+            pick.scrubbed(to: new)
         }
     }
 
@@ -276,22 +374,31 @@ private struct StatsWeekdaysChartCard: View {
 
     /// The day under the finger while scrubbing.
     @State private var scrubbed: String?
-    /// The last picked day, kept after the finger lifts.
-    @State private var picked: String?
+    /// The picked day, kept after the finger lifts and cleared by tapping it again.
+    @State private var pick = StatsBarPick()
+
+    private var isStacked: Bool { mediaType == nil }
 
     var body: some View {
         let ticks = StatsChartStyle.countTicks(maximum: days.map(\.count).max() ?? 0)
         let busiest = StatsActivityChartData.busiestWeekday(days)
-        let pickedDay = days.first { $0.name == (scrubbed ?? picked) }
+        let pickedDay = days.first { $0.name == (scrubbed ?? pick.picked) }
+        let parts = StatsActivityChartData.weekdayParts(days, stacked: isStacked)
+        let legendTypes = isStacked ? StatsChartStyle.types(in: days.map(\.byType)) : []
+        let seriesNames = Set(parts.map(\.seriesName))
+        let domain = (legendTypes + ["all"]).filter(seriesNames.contains)
+        let range = domain.map { name in
+            StatsChartStyle.color(for: name == "all" ? mediaType : name)
+        }
         // Nothing picked, the busiest day stands out; once one is picked, that one does.
         let highlighted = pickedDay ?? busiest
 
         VStack(alignment: .leading, spacing: 12) {
             StatsChartReadout(
-                selection: pickedDay.map { StatsChartSelection(title: $0.name, detail: $0.count.formatted()) },
+                selection: pickedDay.map { StatsActivityChartData.selection(for: $0, stacked: isStacked) },
                 onDrillDown: nil
             ) {
-                StatsChartIdleLine(title: "By weekday", hint: "Drag to see each day.") {
+                StatsChartIdleLine(title: "By weekday", hint: "Tap a day to see it.") {
                     if let busiest {
                         Text("Most on \(busiest.name)s")
                             .font(.subheadline)
@@ -300,16 +407,18 @@ private struct StatsWeekdaysChartCard: View {
                 }
             }
 
-            Chart(days) { day in
+            Chart(parts) { part in
                 BarMark(
-                    x: .value("Weekday", day.name),
-                    y: .value("Count", day.count),
+                    x: .value("Weekday", part.name),
+                    y: .value("Count", part.count),
                     width: .ratio(0.6)
                 )
-                .foregroundStyle(StatsChartStyle.color(for: mediaType))
-                .opacity(highlighted == nil || highlighted?.name == day.name ? 1 : 0.45)
-                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                .foregroundStyle(by: .value("Type", part.seriesName))
+                .opacity(highlighted == nil || highlighted?.name == part.name ? 1 : 0.45)
             }
+            .chartForegroundStyleScale(domain: domain, range: range)
+            .chartLegend(.hidden)
+            .chartXScale(domain: days.map(\.name))
             .chartXAxis {
                 AxisMarks { value in
                     AxisValueLabel {
@@ -333,11 +442,48 @@ private struct StatsWeekdaysChartCard: View {
                     points: days.map { ($0.name, Double($0.count)) }
                 )
             )
+
+            if legendTypes.count > 1 {
+                StatsTypeLegend(mediaTypes: legendTypes)
+            }
         }
         .statsChartCard()
         .sensoryFeedback(.selection, trigger: scrubbed) { _, new in new != nil }
         .onChange(of: scrubbed) { _, new in
-            if let new { picked = new }
+            pick.scrubbed(to: new)
+        }
+    }
+}
+
+/// The months card's idle line: the two averages, a big number and what it counts, side by side.
+private struct StatsActivityAveragesLine: View {
+    let averages: StatsActivityAverages
+    let mediaType: String?
+
+    var body: some View {
+        let labels = StatsActivityChartData.averageLabels(mediaType: mediaType)
+        HStack(alignment: .firstTextBaseline, spacing: 22) {
+            if let perWeek = averages.perWeek {
+                average(perWeek, label: labels.week)
+            }
+            if let perMonth = averages.perMonth {
+                average(perMonth, label: labels.month)
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func average(_ value: String, label: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(value)
+                .font(.system(size: 26, weight: .bold))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+            Text(label)
+                .font(.system(size: 14))
+                .foregroundStyle(.white.opacity(0.6))
+                .lineLimit(1)
         }
     }
 }

@@ -21,7 +21,8 @@ enum PosterSlot {
     case hofCrown
     /// Square album art on Search's featured tiles.
     case featuredSquare
-    /// Stats' Top from a tagged list: two rows of five on the narrowest phone.
+    /// Stats' Top from a tagged list: two rows of five that fill the row. The size here is the one for the 430 pt
+    /// phone; the grid sizes its own cells to the row (`StatsTopGridMetrics`).
     case statsTopGrid
     /// A post in the activity feed; its text is as tall as this.
     case activityPost
@@ -65,7 +66,7 @@ enum PosterSlot {
         case .featuredSquare:
             CGSize(width: 60, height: 60)
         case .statsTopGrid:
-            CGSize(width: 62, height: 93)
+            CGSize(width: 75, height: 112)
         case .activityPost:
             CGSize(width: 74, height: 111)
         case .feedCard:
@@ -87,18 +88,22 @@ enum PosterSlot {
             10
         case .homeCarousel:
             12
-        case .feedCard:
+        case .feedCard, .statsTopGrid:
             6
         default:
             8
         }
     }
 
-    func artworkSize(mediaType: String?, orientation: PosterOrientation?) -> CGSize {
-        let usesSquareArtwork = orientation == .square
+    /// Whether a title's art is square (an album's cover) rather than a portrait poster.
+    static func usesSquareArtwork(mediaType: String?, orientation: PosterOrientation?) -> Bool {
+        orientation == .square
             || ((orientation == nil || orientation == .unknown)
                 && MediaTypeTheme.theme(for: mediaType ?? "unknown").artworkOrientation == .square)
-        guard usesSquareArtwork else { return size }
+    }
+
+    func artworkSize(mediaType: String?, orientation: PosterOrientation?) -> CGSize {
+        guard Self.usesSquareArtwork(mediaType: mediaType, orientation: orientation) else { return size }
         if self == .feedCard {
             return CGSize(width: 90, height: 90)
         }

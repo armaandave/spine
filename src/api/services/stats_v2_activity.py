@@ -33,7 +33,12 @@ from django.db.models.functions import RowNumber
 
 from api.services import activity_rows, stats_time
 from api.services import filters as filter_service
-from api.services.stats_scope import day_string, media_type_bucket, union_ids
+from api.services.stats_scope import (
+    day_string,
+    media_type_bucket,
+    one_decimal,
+    union_ids,
+)
 from app import exposure
 from app.models import (
     TV,
@@ -67,6 +72,7 @@ REWATCH_LABELS = {
     MediaTypes.MUSIC.value: "Relistens",
 }
 STREAK_KEYS = ("current_daily_streak", "longest_weekly_streak", "current_weekly_streak")
+AVERAGE_DAYS_PER_MONTH = 365.25 / 12
 FIXED_MILESTONES = (1, 100, 250, 500, 750, 1000)
 MILESTONE_STEP = 500
 
@@ -477,10 +483,12 @@ def build_activity(scope):
     by_month = defaultdict(Counter)
     by_day = Counter()
     weekdays = [0] * 7
+    weekdays_by_type = defaultdict(lambda: [0] * 7)
     for day, _title, bucket in events:
         by_month[(day.year, day.month)][bucket] += 1
         by_day[day] += 1
         weekdays[day.weekday()] += 1
+        weekdays_by_type[bucket][day.weekday()] += 1
 
     if scope.calendar_year is not None:
         months = [(scope.calendar_year, month) for month in range(1, 13)]
@@ -509,13 +517,38 @@ def build_activity(scope):
     if by_month:
         key = max(by_month, key=lambda value: (sum(by_month[value].values()), value))
         busiest_month = {"month": f"{key[0]:04d}-{key[1]:02d}", "count": sum(by_month[key].values())}
+    averages = _averages(scope, by_day)
     return {
         "months": month_rows,
         "weekdays": weekdays,
+        "weekdays_by_type": {
+            media_type: weekdays_by_type[media_type] for media_type in order if media_type in weekdays_by_type
+        },
+        "average_per_week": averages[0],
+        "average_per_month": averages[1],
         "week_starts_on": scope.week_starts_on,
         "busiest_day": busiest_day,
         "busiest_month": busiest_month,
     }
+
+
+def _averages(scope, by_day):
+    """Return the range's events a week and a month, one decimal each (STAT-203).
+
+    Events divided by the days from the range start (All Time: the first event's day)
+    to the earlier of the range end and today, both counted, at least one day. None
+    when there are no events.
+    """
+    if not by_day:
+        return None, None
+    start = scope.start_date or min(by_day)
+    end = min(scope.end_date, scope.today) if scope.end_date else scope.today
+    if start > end:
+        # A range that hasn't begun (only future-dated events in it) has no pace yet.
+        return None, None
+    days = (end - start).days + 1
+    total = sum(by_day.values())
+    return one_decimal(total / (days / 7)), one_decimal(total / (days / AVERAGE_DAYS_PER_MONTH))
 
 
 def _month_span(first, last):

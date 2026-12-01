@@ -31,13 +31,30 @@ enum StatsCollectionsData {
         "\(groupName(group, period: period)) (\(count.formatted()))"
     }
 
-    /// "3 of 3": seen of released (STAT-214); in a year, "+2 · 5 of 8", the 2 being the members
-    /// first seen that year. Nil when the series has no counts.
-    static func caption(_ series: MediaSeriesSummary) -> String? {
+    /// What a tile says under its name, by the group it sits in. A finished series needs no "3 of 3": All Time's Complete
+    /// has no caption. Almost complete says "4 of 5", seen of released (STAT-214). In a year, "+2" is the members first
+    /// seen that year: a year's Completed says only that, and its Progressed says only that on the page and, on its
+    /// Show all page (`showsAll`), also where the series stands: "+4 · 4 of 5". Nil leaves the tile without a caption line.
+    static func caption(_ series: MediaSeriesSummary, group: StatsCollectionGroup, showsAll: Bool = false) -> String? {
+        let plus = series.seenInRange.flatMap { $0 > 0 ? "+\($0.formatted())" : nil }
+        switch group {
+        case .complete:
+            return nil
+        case .almost:
+            return fraction(series)
+        case .completedInRange:
+            return plus
+        case .progressedInRange:
+            guard showsAll else { return plus }
+            let parts = [plus, fraction(series)].compactMap { $0 }
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        }
+    }
+
+    /// "5 of 8": seen of released. Nil when the series has no counts.
+    private static func fraction(_ series: MediaSeriesSummary) -> String? {
         guard let completion = series.completion, completion.totalCount > 0 else { return nil }
-        let seen = "\(completion.normalizedCompletedCount.formatted()) of \(completion.totalCount.formatted())"
-        guard let seenInRange = series.seenInRange, seenInRange > 0 else { return seen }
-        return "+\(seenInRange.formatted()) · \(seen)"
+        return "\(completion.normalizedCompletedCount.formatted()) of \(completion.totalCount.formatted())"
     }
 
     /// The groups with something in them, with their counts and first rows: the range's own
@@ -113,7 +130,7 @@ struct StatsCollectionsSection: View {
                 ForEach(rows) { row in
                     let isLast = row.index == rows.count - 1
                     StatsPosterGridRowView(row: row) { series in
-                        StatsCollectionTile(series: series) {
+                        StatsCollectionTile(series: series, caption: StatsCollectionsData.caption(series, group: entry.group)) {
                             onOpen(.collection(series))
                         }
                     }
@@ -132,6 +149,8 @@ struct StatsCollectionsSection: View {
 /// A series tile: up to three posters fanned in a fixed cell, the name, then "N of M".
 struct StatsCollectionTile: View {
     let series: MediaSeriesSummary
+    /// "+2", "4 of 5"; nil draws no caption line.
+    let caption: String?
     let action: () -> Void
 
     private static var cell: CGSize { StatsPosterGridLayout.cellSize }
@@ -153,7 +172,7 @@ struct StatsCollectionTile: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(width: Self.cell.width, alignment: .topLeading)
 
-                if let caption = StatsCollectionsData.caption(series) {
+                if let caption {
                     StatsPosterCaption(text: caption)
                         .frame(width: Self.cell.width, alignment: .leading)
                 }

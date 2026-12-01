@@ -20,6 +20,9 @@ The chain (app.tasks.fill_item_metadata) walks pending Items by id in chunks of 
   (apple_music.album with its tracks and artists) gives the album length, the artists,
   and the release date and Apple's genres; a moved album keeps its first-release date.
   Without the Apple Music key the provider is stopped for the run and nothing is marked.
+  An Apple album stored before artist pictures longer than 200 characters were kept is
+  pending, though current, while an Apple artist credit of it has no picture; filling it
+  stamps it with APPLE_ARTIST_PICTURES_VERSION, so it is fetched once.
 - A 404 or 410, NotImplementedError, TypeError, ValueError or KeyError from the provider
   stamps the Item: asking again would give the same answer. The 10th such failure in a
   row (with nothing stored in between) stops the provider instead: that looks like our
@@ -62,7 +65,13 @@ from django.db.models import Count, Exists, OuterRef, Q
 from django.utils import timezone
 
 from api.services import stats_cache
-from api.services.item_metadata import CREDIT_TYPES, CURRENT_METADATA_VERSION, store_item_metadata
+from api.services.item_metadata import (
+    APPLE_ARTIST_PICTURES_VERSION,
+    CREDIT_TYPES,
+    CURRENT_METADATA_VERSION,
+    stamp_version,
+    store_item_metadata,
+)
 from app import tv_listing
 from app.mixins import collect_external_rating_item_ids
 from app.models import (
@@ -244,7 +253,25 @@ def _outdated_q():
     match = Q(pk__in=[])
     for media_type, version in CURRENT_METADATA_VERSION.items():
         match |= Q(media_type=media_type, metadata_version__lt=version)
+    # Apple albums stored before their artists' long picture URLs were kept (B7): only
+    # those with an Apple artist credit lacking its picture, once (item_metadata stamps
+    # an Apple album with APPLE_ARTIST_PICTURES_VERSION when it is filled).
+    match |= Q(
+        media_type=MediaTypes.MUSIC.value,
+        source=Sources.APPLE_MUSIC.value,
+        metadata_version__lt=APPLE_ARTIST_PICTURES_VERSION,
+    ) & Q(Exists(_pictureless_apple_artists()))
     return match
+
+
+def _pictureless_apple_artists():
+    """Apple artist credits of the outer Item with no stored picture."""
+    return ItemCredit.objects.filter(
+        item=OuterRef("pk"),
+        role=ItemCredit.Role.ARTIST.value,
+        person_source=Sources.APPLE_MUSIC.value,
+        image_url="",
+    )
 
 
 def pending_items(*, media_types=None, user=None, now=None):
@@ -281,6 +308,7 @@ def _with_facet_flags(queryset):
         has_genre=Exists(facets.filter(facet_type=ItemFilterFacet.FacetType.GENRE)),
         has_theme=Exists(facets.filter(facet_type=ItemFilterFacet.FacetType.THEME)),
         has_credit=Exists(ItemCredit.objects.filter(item=OuterRef("pk"))),
+        lacks_artist_picture=Exists(_pictureless_apple_artists()),
     )
 
 
@@ -299,6 +327,14 @@ def _only_needs_stamp(item):
         return False
     # Credits are new for albums and books, so one without them still needs its fetch.
     if item.media_type in CREDIT_TYPES and not item.has_credit:
+        return False
+    # An Apple album's artist without a picture is fetched once more (see _outdated_q).
+    if (
+        item.media_type == MediaTypes.MUSIC.value
+        and item.source == Sources.APPLE_MUSIC.value
+        and item.lacks_artist_picture
+        and item.metadata_version < APPLE_ARTIST_PICTURES_VERSION
+    ):
         return False
     # Themes are new for games, so a game without them still needs its fetch.
     return item.media_type != MediaTypes.GAME.value or item.has_theme
@@ -394,13 +430,13 @@ def _rate_limited(error):
 
 
 def _stamp(items):
-    by_type = {}
+    # An Apple album gets the picture version too, or one Apple can't fill would stay
+    # pending (_outdated_q) and be fetched again on every run.
+    by_version = {}
     for item in items:
-        by_type.setdefault(item.media_type, []).append(item.pk)
-    for media_type, ids in by_type.items():
-        Item.objects.filter(pk__in=ids).update(
-            metadata_version=CURRENT_METADATA_VERSION.get(media_type, 0),
-        )
+        by_version.setdefault(stamp_version(item), []).append(item.pk)
+    for version, ids in by_version.items():
+        Item.objects.filter(pk__in=ids).update(metadata_version=version)
 
 
 def _mark_attempted(items):

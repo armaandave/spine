@@ -316,20 +316,27 @@ final class StatsSectionsRankingTests: XCTestCase {
         guard case let .grid(items, _) = StatsTopSection.rows(for: top)[1] else { return XCTFail("Expected the grid") }
         XCTAssertEqual(items.map(\.rank), Array(1 ... 10))
 
-        let poster = StatsTopGridMetrics.slot.size
-        XCTAssertEqual(poster.height / poster.width, 1.5, accuracy: 0.01)
-        // The narrowest phone: 375 pt less the page's 16 pt sides.
-        XCTAssertGreaterThanOrEqual(StatsTopGridMetrics.gap(width: 375 - 32), 4)
-        for width: CGFloat in [375 - 32, 402 - 32] {
-            let gap = StatsTopGridMetrics.gap(width: width)
-            let origins = StatsTopGridMetrics.origins(width: width, count: 10)
+        // The narrowest phone: 375 pt less the page's 16 pt sides; and the 430 pt phone's 398 pt row.
+        for width: CGFloat in [375 - 32, 398] {
+            let poster = StatsTopGridMetrics.cellSize(width: width, square: false)
+            XCTAssertEqual(poster.height / poster.width, 1.5, accuracy: 0.001, "Posters are 2:3")
+            let origins = StatsTopGridMetrics.origins(width: width, count: 10, square: false)
             XCTAssertEqual(origins.count, 10)
-            XCTAssertEqual(origins[1].x, poster.width + gap, accuracy: 0.001, "Even columns")
-            XCTAssertEqual(origins[4].x + poster.width, width, accuracy: 0.001, "#5 ends at the edge")
-            XCTAssertEqual(origins[5], CGPoint(x: 0, y: poster.height + StatsTopGridMetrics.rowGap), "#6 starts the second row")
-            XCTAssertEqual(origins[9].y + poster.height, StatsTopGridMetrics.height(count: 10), accuracy: 0.001)
+            XCTAssertEqual(origins[1].x, poster.width + 6, accuracy: 0.001, "Six points apart")
+            XCTAssertEqual(origins[4].x + poster.width, width, accuracy: 0.001, "#5 ends at the edge: five columns fill the row")
+            XCTAssertEqual(origins[5], CGPoint(x: 0, y: poster.height + 8), "#6 starts the second row, 8 pt down")
+            XCTAssertEqual(
+                origins[9].y + poster.height,
+                StatsTopGridMetrics.height(width: width, count: 10, square: false),
+                accuracy: 0.001
+            )
+            XCTAssertEqual(StatsTopGridMetrics.height(width: width, count: 4, square: false), poster.height, "A short list is one row")
         }
-        XCTAssertEqual(StatsTopGridMetrics.height(count: 4), poster.height, "A short list is one row")
+        XCTAssertEqual(StatsTopGridMetrics.cellSize(width: 398, square: false).width, 74.8, accuracy: 0.001)
+    }
+
+    func testTopGridCellsAreSquareOnlyWhenEveryTitleIsAnAlbum() {
+        XCTAssertEqual(StatsTopGridMetrics.cellSize(width: 398, square: true).height, StatsTopGridMetrics.cellSize(width: 398, square: true).width)
     }
 
     func testTopSortsByRank() throws {
@@ -424,6 +431,19 @@ final class StatsSectionsRankingTests: XCTestCase {
         XCTAssertEqual(StatsRatedPosterCell.accessibilityText(for: rated), "Dune, Rated 4 out of 5 stars")
         let unrated = StatsRatedTitle(media: try Self.media(id: 1, title: "Dune"), stars: nil, day: nil)
         XCTAssertEqual(StatsRatedPosterCell.accessibilityText(for: unrated), "Dune")
+        let loved = StatsRatedTitle(media: try Self.media(id: 1, title: "Dune"), stars: StatsDecimal("4.0"), day: nil, liked: true)
+        XCTAssertEqual(StatsRatedPosterCell.accessibilityText(for: loved), "Dune, Rated 4 out of 5 stars, liked")
+    }
+
+    func testRatedPosterPillHasTheStarsAndTheHeartAndAnUnratedTitleHasNone() throws {
+        let media = try Self.media(id: 1, title: "Dune")
+        let loved = StatsRatedPosterCell.marks(for: StatsRatedTitle(media: media, stars: StatsDecimal("3.5"), day: nil, liked: true))
+        XCTAssertEqual(loved?.stars, [.star, .star, .star, .halfStar])
+        XCTAssertEqual(loved?.liked, true)
+
+        let plain = StatsRatedPosterCell.marks(for: StatsRatedTitle(media: media, stars: StatsDecimal("5.0"), day: nil))
+        XCTAssertEqual(plain?.liked, false, "An old server sends no heart")
+        XCTAssertNil(StatsRatedPosterCell.marks(for: StatsRatedTitle(media: media, stars: nil, day: nil, liked: true)), "Unrated, no pill")
     }
 
     // MARK: - Most logged
@@ -442,8 +462,11 @@ final class StatsSectionsRankingTests: XCTestCase {
         XCTAssertEqual(StatsMostLoggedSection.title(for: blank, mediaType: "book"), "Most read")
     }
 
-    func testTimesCaptions() {
-        XCTAssertEqual([1, 2, 3, 5, 1200].map { StatsMostLoggedSection.timesCaption($0) }, ["Once", "Twice", "3 times", "5 times", "\(1200.formatted()) times"])
+    func testTimesAreSpokenWithTheTypesVerb() {
+        XCTAssertEqual(StatsMostLoggedSection.spokenTimes(5, mediaType: "movie"), "watched 5 times")
+        XCTAssertEqual(StatsMostLoggedSection.spokenTimes(2, mediaType: "book"), "read twice")
+        XCTAssertEqual(StatsMostLoggedSection.spokenTimes(3, mediaType: "game"), "played 3 times")
+        XCTAssertEqual(StatsMostLoggedSection.spokenTimes(1200, mediaType: "music"), "listened to \(1200.formatted()) times")
     }
 
     func testMostLoggedRowsAreGridRows() throws {
@@ -508,42 +531,6 @@ final class StatsSectionsRankingTests: XCTestCase {
         XCTAssertTrue(StatsMilestonesSection.rows(for: []).isEmpty)
     }
 
-    // MARK: - Rated higher than most
-
-    func testRatedVsEveryoneHasATitleAndPickerThenTheSidesRows() throws {
-        let both = try Self.decode(StatsRatedVsEveryone.self, Self.ratedVsEveryoneJSON(higher: 2, lower: 1))
-        let rows = StatsRatedVsEveryoneSection.rows(for: both, side: .higher)
-
-        XCTAssertEqual(Array(rows.map(\.id).prefix(2)), ["vs.title", "vs.picker"])
-        XCTAssertEqual(Self.comparedTitles(rows), ["H1", "H2"])
-        XCTAssertEqual(rows.last, .sources("Everyone's ratings from Letterboxd and IMDb"))
-        XCTAssertEqual(StatsRatedVsEveryoneSection.title, "Rated higher than most")
-
-        let lowerRows = StatsRatedVsEveryoneSection.rows(for: both, side: .lower)
-        XCTAssertEqual(Self.comparedTitles(lowerRows, withEdges: true), ["L1truetrue"])
-    }
-
-    func testRatedVsEveryoneWithOneSideStartsOnItAndKeepsTheTitle() throws {
-        let lowerOnly = try Self.decode(StatsRatedVsEveryone.self, Self.ratedVsEveryoneJSON(higher: 0, lower: 2))
-
-        XCTAssertEqual(StatsRatedVsEveryoneSection.effectiveSide(chosen: nil, in: lowerOnly), .lower)
-        XCTAssertEqual(StatsRatedVsEveryoneSection.effectiveSide(chosen: .higher, in: lowerOnly), .higher, "The user's pick stands")
-        let lowerRows = StatsRatedVsEveryoneSection.rows(for: lowerOnly, side: .lower)
-        XCTAssertEqual(Array(lowerRows.map(\.id).prefix(2)), ["vs.title", "vs.picker"])
-        XCTAssertEqual(Self.comparedTitles(lowerRows), ["L1", "L2"])
-
-        let higherRows = StatsRatedVsEveryoneSection.rows(for: lowerOnly, side: .higher)
-        XCTAssertTrue(higherRows.contains(.empty(.higher)))
-        XCTAssertTrue(Self.comparedTitles(higherRows).isEmpty)
-        XCTAssertEqual(StatsRatedVsEveryoneSection.emptyText(.higher), "No titles rated higher than most")
-
-        let higherOnly = try Self.decode(StatsRatedVsEveryone.self, Self.ratedVsEveryoneJSON(higher: 1, lower: 0))
-        XCTAssertEqual(StatsRatedVsEveryoneSection.effectiveSide(chosen: nil, in: higherOnly), .higher)
-        XCTAssertEqual(StatsRatedVsEveryoneSection.effectiveSide(chosen: nil, in: try Self.decode(StatsRatedVsEveryone.self, Self.ratedVsEveryoneJSON(higher: 1, lower: 1))), .higher)
-
-        XCTAssertTrue(StatsRatedVsEveryoneSection.rows(for: StatsRatedVsEveryone(sources: [], higher: [], lower: []), side: .higher).isEmpty)
-    }
-
     func testSeasonsInHighestRatedGetTheirSeasonTag() {
         let season = MediaRef(itemId: 5, source: "tmdb", mediaType: "season", mediaId: "1", seasonNumber: 2, episodeNumber: nil)
         let specials = MediaRef(itemId: 6, source: "tmdb", mediaType: "season", mediaId: "1", seasonNumber: 0, episodeNumber: nil)
@@ -552,30 +539,6 @@ final class StatsSectionsRankingTests: XCTestCase {
         XCTAssertEqual(StatsRatedPosterCell.seasonTag(for: season), "S2")
         XCTAssertEqual(StatsRatedPosterCell.seasonTag(for: specials), "Specials")
         XCTAssertNil(StatsRatedPosterCell.seasonTag(for: show))
-    }
-
-    func testRatedVsEveryoneWords() throws {
-        let section = try Self.decode(StatsRatedVsEveryone.self, Self.ratedVsEveryoneJSON(higher: 1, lower: 0))
-        let item = try XCTUnwrap(section.higher.first)
-
-        XCTAssertEqual(StatsRatedVsEveryoneSection.everyoneText(item), "Everyone 3.1")
-        XCTAssertEqual(StatsRatedVsEveryoneSection.accessibilityLabel(for: item), "H1, you rated 4.5, everyone 3.1")
-        XCTAssertEqual(
-            StatsRatedVsEveryoneSection.sourcesNote([
-                StatsCommunitySource(mediaType: "movie", source: "letterboxd", label: "Letterboxd"),
-                StatsCommunitySource(mediaType: "tv", source: "imdb", label: "IMDb"),
-                StatsCommunitySource(mediaType: "game", source: "igdb", label: "IGDB"),
-            ]),
-            "Everyone's ratings from Letterboxd, IMDb and IGDB"
-        )
-        XCTAssertEqual(
-            StatsRatedVsEveryoneSection.sourcesNote([
-                StatsCommunitySource(mediaType: "anime", source: "mal", label: "MyAnimeList"),
-                StatsCommunitySource(mediaType: "manga", source: "mal", label: "MyAnimeList"),
-            ]),
-            "Everyone's ratings from MyAnimeList"
-        )
-        XCTAssertNil(StatsRatedVsEveryoneSection.sourcesNote([]))
     }
 
     // MARK: - Show-all pages
@@ -683,16 +646,6 @@ final class StatsSectionsRankingTests: XCTestCase {
         let id: Int
     }
 
-    /// The compared rows' titles, with their first/last flags when `withEdges` ("L1truetrue").
-    private static func comparedTitles(_ rows: [StatsRatedVsEveryoneSection.Row], withEdges: Bool = false) -> [String] {
-        var titles: [String] = []
-        for row in rows {
-            guard case let .compared(item, _, isFirst, isLast) = row else { continue }
-            titles.append(withEdges ? "\(item.media.title)\(isFirst)\(isLast)" : item.media.title)
-        }
-        return titles
-    }
-
     private static func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
         try JSONDecoder.api.decode(T.self, from: Data(json.utf8))
     }
@@ -751,21 +704,6 @@ final class StatsSectionsRankingTests: XCTestCase {
     private static func highestRatedJSON(count: Int, total: Int) -> String {
         let items = (0 ..< count).map { ratedJSON($0 + 1) }
         return #"{"total": \#(total), "items": [\#(items.joined(separator: ","))]}"#
-    }
-
-    private static func ratedVsEveryoneJSON(higher: Int, lower: Int) -> String {
-        let higherRows = (0 ..< higher).map { index in
-            #"{"media": \#(mediaJSON(id: 100 + index, title: "H\(index + 1)")), "stars": "4.5", "everyone_stars": "3.1", "difference": "1.4", "source": "letterboxd"}"#
-        }
-        let lowerRows = (0 ..< lower).map { index in
-            #"{"media": \#(mediaJSON(id: 200 + index, title: "L\(index + 1)", type: "tv")), "stars": "2.0", "everyone_stars": "4.2", "difference": "-2.2", "source": "imdb"}"#
-        }
-        return """
-        {"sources": [{"media_type": "movie", "source": "letterboxd", "label": "Letterboxd"},
-                     {"media_type": "tv", "source": "imdb", "label": "IMDb"}],
-         "higher": [\(higherRows.joined(separator: ","))],
-         "lower": [\(lowerRows.joined(separator: ","))]}
-        """
     }
 
     private static func pageJSON(results: [String], count: Int, next: String?) -> String {

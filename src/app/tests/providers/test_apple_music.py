@@ -1189,6 +1189,28 @@ class AlbumSourceTests(AppleMusicTestCase):
         )
 
 
+class ArtistPictureTests(TestCase):
+    def test_an_artist_picture_url_over_an_items_image_limit_is_kept(self):
+        template = "https://is1-ssl.mzstatic.com/image/thumb/" + "x" * 230 + "/{w}x{h}bb.jpg"
+        album = {
+            "attributes": {"artistName": "Artist"},
+            "relationships": {
+                "artists": {
+                    "data": [
+                        {"id": "1", "attributes": {"name": "Artist", "artwork": {"url": template}}},
+                        {"id": "2", "attributes": {"name": "No Picture"}},
+                    ],
+                },
+            },
+        }
+
+        credits = apple_music._artist_credits(album)
+
+        self.assertGreater(len(credits[0]["image_url"]), apple_music.IMAGE_MAX_LENGTH)
+        self.assertNotIn("{w}", credits[0]["image_url"])
+        self.assertNotIn("image_url", credits[1])
+
+
 class TitleComparisonTests(TestCase):
     def test_titles_that_name_the_same_album(self):
         for apple, musicbrainz in (

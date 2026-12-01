@@ -10,6 +10,8 @@ struct MediaArtwork: View {
     var contentMode: PosterContentMode = .fill
     /// A flat fill in place of the media type's colored placeholder while the art loads.
     var placeholderFill: Color?
+    /// A size of its own, for a grid whose cells fill the row, in place of the slot's.
+    var sizeOverride: CGSize?
 
     var body: some View {
         SpineAsyncImage(url: imageURL, thumbnailSize: artworkSize) { phase in
@@ -64,7 +66,7 @@ struct MediaArtwork: View {
     }
 
     private var artworkSize: CGSize {
-        slot.artworkSize(mediaType: mediaType, orientation: orientation)
+        sizeOverride ?? slot.artworkSize(mediaType: mediaType, orientation: orientation)
     }
 
     @ViewBuilder

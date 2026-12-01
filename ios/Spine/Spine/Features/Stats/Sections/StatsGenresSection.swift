@@ -77,15 +77,15 @@ enum StatsRankedRowsData {
     }
 
     /// Global's music genres (STAT-211), shown with their capitals; each opens that genre's
-    /// music logs.
+    /// music logs. Older servers send no ratings, so the Highest rated order stays out of the card.
     static func rows(music: [StatsMusicGenre]) -> [StatsRankedRow] {
         music.map { genre in
             StatsRankedRow(
                 id: "music.\(genre.id)",
                 name: genre.name.capitalized(with: .current),
                 titles: genre.titles,
-                rated: 0,
-                averageStars: nil,
+                rated: genre.rated ?? 0,
+                averageStars: genre.averageStars,
                 byType: ["music": genre.titles],
                 drillDown: .genre(name: genre.name.capitalized(with: .current), values: genre.values ?? [genre.name], mediaType: "music")
             )
@@ -186,23 +186,16 @@ struct StatsGenresSection: View {
         }
 
         if mediaType == nil, !genres.music.isEmpty {
-            // Each row opens the diary's music logs with that genre, as a Music tab genre does.
-            let rows = StatsRankedRowsData.rows(music: genres.music)
-            let maximum = rows.map(\.titles).max() ?? 0
-            StatsSectionTitle("Music genres")
-            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                StatsRankedBarRow(
-                    row: row,
-                    sort: .mostLogged,
-                    fraction: StatsRankedRowsData.fraction(row, sort: .mostLogged, maximumTitles: maximum),
-                    stacked: false,
-                    tint: StatsChartStyle.color(for: "music"),
-                    isFirst: index == 0,
-                    isLast: index == rows.count - 1,
-                    action: onDrillDown.map { onDrillDown in { onDrillDown(row.drillDown) } }
-                )
-            }
-            StatsSectionEnd()
+            // The same ranked card as Genres, in the music colour. Each row opens the diary's music logs with that
+            // genre, as a Music tab genre does.
+            StatsRankedBarsRows(
+                title: "Music genres",
+                rows: StatsRankedRowsData.rows(music: genres.music),
+                mediaType: "music",
+                mostTitle: StatsRankSort.mostTitle(for: "music"),
+                footnote: nil,
+                onDrillDown: onDrillDown
+            )
         }
     }
 }
@@ -230,7 +223,7 @@ struct StatsRankedBarsRows: View {
         let hasMore = sorted.count > StatsRankedRowsData.collapsedCount
         let maximumTitles = rows.map(\.titles).max() ?? 0
         let starRange = StatsRankedRowsData.starRange(rows)
-        let legendTypes = mediaType == nil && activeSort == .mostLogged
+        let legendTypes = mediaType == nil
             ? StatsChartStyle.types(in: rows.map(\.byType))
             : []
 
@@ -326,15 +319,12 @@ private struct StatsRankedBarRow: View {
                 }
             }
 
-            if sort == .highestRated {
-                StatsStackedBar(parts: [], fraction: fraction, tint: LogComposerStyle.starGold)
-            } else {
-                StatsStackedBar(
-                    parts: stacked ? StatsChartStyle.orderedTypes(row.byType) : [],
-                    fraction: fraction,
-                    tint: tint
-                )
-            }
+            // Both orders keep the type colours: split by type on Global, the tab's colour on a tab.
+            StatsStackedBar(
+                parts: stacked ? StatsChartStyle.orderedTypes(row.byType) : [],
+                fraction: fraction,
+                tint: tint
+            )
         }
         .padding(.horizontal, 16)
         .padding(.top, isFirst ? 14 : 9)

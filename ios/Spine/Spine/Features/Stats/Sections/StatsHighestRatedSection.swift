@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Highest rated (STAT-205): a four-column poster grid in the server's order, gold stars under
-/// each poster, and "Show all". When Top comes from a list, the server leaves Top's titles out of
+/// Highest rated (STAT-205): a four-column poster grid in the server's order, each poster's stars
+/// and heart in Library's pill on it, and "Show all". When Top comes from a list, the server leaves Top's titles out of
 /// it, so the two never repeat each other. Each grid row is its own item in the page's lazy stack.
 struct StatsHighestRatedSection: View {
     let highestRated: StatsHighestRated
@@ -30,12 +30,12 @@ struct StatsHighestRatedSection: View {
                     }
                 }
             case let .posters(gridRow, isLast):
-                StatsPosterGridRowView(row: gridRow) { title in
+                StatsPosterGridRowView(row: gridRow, alignment: .bottom) { title in
                     StatsRatedPosterCell(title: title) {
                         onOpenTitle(title.media)
                     }
                 }
-                .padding(.bottom, isLast ? StatsSectionLayout.sectionGap : StatsPosterGridLayout.rowSpacing)
+                .padding(.bottom, isLast ? StatsSectionLayout.sectionGap : StatsPosterGridLayout.markRowSpacing)
             }
         }
     }
@@ -59,25 +59,25 @@ struct StatsHighestRatedSection: View {
     }
 }
 
-/// A rated poster: the artwork and its gold stars, and "S2" or "Specials" under a season, which
-/// is rated on its own and can share its show's artwork. Shared with the show-all page.
+/// A rated poster with Library's pill on it: its stars and the owner's heart. An unrated title has no pill. A season,
+/// which is rated on its own and can share its show's artwork, has its "S2" tag on the poster. Shared with the show-all
+/// page.
 struct StatsRatedPosterCell: View {
     let title: StatsRatedTitle
     let action: () -> Void
 
     var body: some View {
-        StatsPosterCell(media: title.media, accessibilityText: Self.accessibilityText(for: title), action: action) {
-            VStack(alignment: .leading, spacing: 3) {
-                if let stars = title.stars?.value {
-                    StatsStars(stars: stars, size: 10)
-                } else {
-                    Color.clear.frame(height: 12)
-                }
-                if let season = Self.seasonTag(for: title.media.ref) {
-                    StatsPosterCaption(text: season)
-                }
+        StatsPosterMarkCell(media: title.media, accessibilityText: Self.accessibilityText(for: title), action: action) {
+            if let marks = Self.marks(for: title) {
+                PosterMarksPill(marks: marks)
             }
         }
+    }
+
+    /// The pill's stars and heart; nil for an unrated title.
+    static func marks(for title: StatsRatedTitle) -> LibraryPosterMarks? {
+        guard let stars = title.stars?.text else { return nil }
+        return LibraryPosterMarks.marks(rating: stars, liked: title.liked ?? false)
     }
 
     /// "S2" for a season, "Specials" for season 0, nil for anything else.
@@ -90,6 +90,9 @@ struct StatsRatedPosterCell: View {
         var parts = [title.media.displayTitle]
         if let stars = title.stars?.value {
             parts.append(StatsStars.accessibilityLabel(for: stars))
+            if title.liked == true {
+                parts.append("liked")
+            }
         }
         return parts.joined(separator: ", ")
     }

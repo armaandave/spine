@@ -4,11 +4,15 @@ import SwiftUI
 enum StatsPageSection: String, Hashable, Identifiable {
     case header
     case time
+    /// Top from a tagged list: the ranked list, which leads the page.
     case top
+    /// The owner's "Tag a ranked list" hint, at the top of the page where the ranked list goes, when there's no
+    /// tagged list.
+    case topHint
     case highestRated
     case activity
+    case breakdown
     case ratings
-    case ratedVsEveryone
     case releaseYears
     case genres
     case languages
@@ -20,17 +24,18 @@ enum StatsPageSection: String, Hashable, Identifiable {
 
     var id: String { rawValue }
 
-    /// Global's order (STAT-218).
+    /// Global's order (STAT-218): the ranked list when one is tagged (or the hint to tag one), then the numbers and
+    /// Time, then Activity with Breakdown beside it.
     static let globalOrder: [StatsPageSection] = [
-        .header, .time, .top, .activity, .ratings, .ratedVsEveryone, .releaseYears,
+        .top, .topHint, .header, .time, .activity, .breakdown, .ratings, .releaseYears,
         .genres, .languages, .listProgress, .highestRated, .mostLogged, .milestones,
     ]
 
     /// A type tab's order (STAT-218). Time isn't a section here: the header's third number is
     /// the tab's measure. People (STAT-219) follows Genres and Languages.
     static let typeOrder: [StatsPageSection] = [
-        .header, .top, .ratings, .ratedVsEveryone, .releaseYears, .genres,
-        .languages, .people, .activity, .listProgress, .collections, .highestRated, .mostLogged, .milestones,
+        .top, .topHint, .header, .activity, .breakdown, .ratings, .releaseYears, .genres,
+        .languages, .people, .collections, .listProgress, .highestRated, .mostLogged, .milestones,
     ]
 
     /// The sections a page shows, in its tab's order, leaving out null and empty ones
@@ -44,11 +49,12 @@ enum StatsPageSection: String, Hashable, Identifiable {
         switch self {
         case .header: page.header.map { !$0.isEmpty } ?? false
         case .time: page.time.map { !$0.isEmpty } ?? false
-        case .top: page.top.map { !StatsTopSection.rows(for: $0).isEmpty } ?? false
+        case .top: page.top.map { $0.isFromList && !StatsTopSection.rows(for: $0).isEmpty } ?? false
+        case .topHint: page.top.map { !$0.isFromList && !StatsTopSection.rows(for: $0).isEmpty } ?? false
         case .highestRated: StatsHighestRatedSection.isShown(page.highestRated)
         case .activity: page.activity.map { !$0.isEmpty } ?? false
         case .ratings: page.ratings.map { !$0.isEmpty } ?? false
-        case .ratedVsEveryone: page.ratedVsEveryone.map { !$0.isEmpty } ?? false
+        case .breakdown: !StatsBreakdownData.rows(for: page, period: .allTime).isEmpty
         case .releaseYears: page.releaseYears.map { !$0.isEmpty } ?? false
         case .genres: page.genres.map { !$0.isEmpty } ?? false
         case .languages: page.languages.map { !$0.isEmpty } ?? false
@@ -177,7 +183,7 @@ struct StatsView: View {
                     onOpenActivity: openActivity
                 )
             }
-        case .top:
+        case .top, .topHint:
             if let top = page.top {
                 let refs = top.items.map(\.media.ref)
                 StatsTopSection(
@@ -203,13 +209,8 @@ struct StatsView: View {
             if let ratings = page.ratings {
                 StatsRatingsChartSection(ratings: ratings, mediaType: mediaType, onDrillDown: drillDown)
             }
-        case .ratedVsEveryone:
-            if let ratedVsEveryone = page.ratedVsEveryone {
-                let refs = (ratedVsEveryone.higher + ratedVsEveryone.lower).map(\.media.ref)
-                StatsRatedVsEveryoneSection(ratedVsEveryone: ratedVsEveryone) {
-                    open(.title($0, within: refs), page: page)
-                }
-            }
+        case .breakdown:
+            StatsBreakdownSection(rows: StatsBreakdownData.rows(for: page, period: period), mediaType: mediaType)
         case .releaseYears:
             if let releaseYears = page.releaseYears {
                 StatsReleaseYearsChartSection(
@@ -381,6 +382,7 @@ struct StatsView: View {
                     onUnauthorized: services.onUnauthorized
                 ),
                 title: StatsCollectionsData.groupName(group, period: period),
+                group: group,
                 services: services
             )
         case let .listProgress(rings, period):

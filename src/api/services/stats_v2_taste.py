@@ -99,13 +99,22 @@ def build_release_years(scope):
 
 def _logs_by_year(scope):
     """Count the tab's visible logs by the year they were made, over every year."""
-    rows = (
-        scope.all_entries.annotate(log_year=ExtractYear(scope.log_day()))
-        .values("log_year")
+    by_year = defaultdict(lambda: defaultdict(int))
+    for year, bucket, count in (
+        scope.all_entries.annotate(
+            log_year=ExtractYear(scope.log_day()),
+            stats_bucket=media_type_bucket("item__media_type"),
+        )
+        .values("log_year", "stats_bucket")
         .annotate(logs=Count("id"))
         .order_by("log_year")
-    )
-    return [{"year": row["log_year"], "logs": row["logs"]} for row in rows]
+        .values_list("log_year", "stats_bucket", "logs")
+    ):
+        by_year[year][bucket] += count
+    return [
+        {"year": year, "logs": sum(by_type.values()), "by_type": _ordered_by_type(by_type)}
+        for year, by_type in sorted(by_year.items())
+    ]
 
 
 def _new_vs_older(scope):
@@ -117,15 +126,28 @@ def _new_vs_older(scope):
     out. One aggregate over the scope's titles, with correlated EXISTS per title.
     """
     titles = scope.titles.filter(release_year__isnull=False)
-    counts = titles.aggregate(
-        seen=Count("id", filter=_has_dated_event(scope, None)),
-        new=Count("id", filter=_has_dated_event(scope, 0)),
-        within_recent=Count("id", filter=_has_dated_event(scope, RECENT_YEARS)),
+    rows = (
+        titles.annotate(stats_bucket=media_type_bucket("media_type"))
+        .values("stats_bucket")
+        .annotate(
+            seen=Count("id", filter=_has_dated_event(scope, None)),
+            new=Count("id", filter=_has_dated_event(scope, 0)),
+            within_recent=Count("id", filter=_has_dated_event(scope, RECENT_YEARS)),
+        )
+        .order_by()
     )
+    new_by_bucket = {}
+    seen = new = within_recent = 0
+    for row in rows:
+        seen += row["seen"]
+        new += row["new"]
+        within_recent += row["within_recent"]
+        new_by_bucket[row["stats_bucket"]] = row["new"]
     return {
-        "new": counts["new"],
-        "recent": counts["within_recent"] - counts["new"],
-        "older": counts["seen"] - counts["within_recent"],
+        "new": new,
+        "recent": within_recent - new,
+        "older": seen - within_recent,
+        "new_by_type": _ordered_by_type(new_by_bucket),
     }
 
 
@@ -271,9 +293,20 @@ def _global_genres(scope):
 
     music_rows = []
     if music in scope.primary_types:
+        native = _native_rows(scope.titles.filter(media_type=music), GENRE)[:MAX_MUSIC_ROWS]
+        music_rated = _rated_by_row(
+            scope.entries.filter(item__media_type=music),
+            [_facet_items(GENRE, row["values"]) for row in native],
+        )
         music_rows = [
-            {"name": row["name"], "values": row["values"], "titles": row["titles"]}
-            for row in _native_rows(scope.titles.filter(media_type=music), GENRE)[:MAX_MUSIC_ROWS]
+            {
+                "name": row["name"],
+                "values": row["values"],
+                "titles": row["titles"],
+                "rated": music_rated[index][0],
+                "average_stars": stars(music_rated[index][1]),
+            }
+            for index, row in enumerate(native)
         ]
     return {
         "rows": rows,
