@@ -12,6 +12,17 @@ final class PersonCreditSectionsTests: XCTestCase {
         XCTAssertFalse(credit("e", roles: ["Self"], creditRoles: ["Director"]).isSelfAppearance)
     }
 
+    func testTalkNewsAndRealityShowsAreAppearancesWhateverTheCharacter() {
+        for genre in ["Talk", "News", "Reality"] {
+            XCTAssertTrue(
+                credit("show", mediaType: "tv", roles: [], creditRoles: ["Actor"], genres: ["Comedy", genre]).isSelfAppearance,
+                genre
+            )
+        }
+        XCTAssertFalse(credit("sitcom", mediaType: "tv", roles: [], creditRoles: ["Actor"], genres: ["Comedy"]).isSelfAppearance)
+        XCTAssertFalse(credit("host", mediaType: "tv", creditRoles: ["Producer"], genres: ["Talk"]).isSelfAppearance)
+    }
+
     func testAppearancesLeaveActorAndComeLast() {
         let filmography = [
             credit("role", roles: ["Bob"], creditRoles: ["Actor"]),
@@ -29,13 +40,14 @@ final class PersonCreditSectionsTests: XCTestCase {
         XCTAssertEqual(groups[2].media.map(\.ref.mediaId), ["talk", "doc"])
     }
 
-    func testGlobeMergesEachRoleAcrossTypesOneOfEachInTurn() {
+    func testGlobeMergesEachRoleAcrossTypesInTheServersOrder() {
+        // The server's order: two films outrank the first show.
         let filmography = [
             credit("f1", creditRoles: ["Actor"], done: true),
             credit("f2", creditRoles: ["Actor"]),
-            credit("f3", creditRoles: ["Actor"]),
-            credit("p1", creditRoles: ["Producer"]),
             credit("t1", mediaType: "tv", creditRoles: ["Actor"], done: true),
+            credit("p1", creditRoles: ["Producer"]),
+            credit("f3", creditRoles: ["Actor"]),
             credit("t2", mediaType: "tv", creditRoles: ["Actor"]),
         ]
 
@@ -46,7 +58,7 @@ final class PersonCreditSectionsTests: XCTestCase {
         )
 
         XCTAssertEqual(sections.map(\.title), ["Actor", "Producer"])
-        XCTAssertEqual(sections[0].media.map(\.ref.mediaId), ["f1", "t1", "f2", "t2", "f3"])
+        XCTAssertEqual(sections[0].media.map(\.ref.mediaId), ["f1", "f2", "t1", "f3", "t2"])
         XCTAssertEqual(sections[0].count, 5)
         XCTAssertEqual(sections[0].done, 2)
 
@@ -144,6 +156,7 @@ final class PersonCreditSectionsTests: XCTestCase {
         mediaType: String = "movie",
         roles: [String] = [],
         creditRoles: [String] = [],
+        genres: [String] = [],
         done: Bool = false
     ) -> MediaSummary {
         MediaSummary(
@@ -157,6 +170,7 @@ final class PersonCreditSectionsTests: XCTestCase {
             ),
             title: id,
             posterUrl: "https://example.com/\(id).jpg",
+            genres: genres,
             roles: roles,
             creditRoles: creditRoles,
             userState: done ? UserMediaState(isTracked: true, status: "Completed") : nil

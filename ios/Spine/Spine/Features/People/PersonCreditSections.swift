@@ -2,12 +2,19 @@ import CoreGraphics
 import Foundation
 
 extension MediaSummary {
-    /// An acting credit where they play themselves (talk shows, award shows, documentaries): the credit's character
-    /// starts with Self, Himself, Herself or Themselves. The person page lists these under "Appearances", not "Actor".
-    /// A cast credit's character comes first in `roles` (the server adds cast before crew).
+    /// TMDB's show genres where everyone on screen is themselves.
+    private static let appearanceGenres: Set<String> = ["Talk", "News", "Reality"]
+
+    /// An acting credit where they play themselves: a talk, news or reality show, or a credit whose character starts
+    /// with Self, Himself, Herself or Themselves (award shows, documentaries). The person page lists these under
+    /// "Appearances", not "Actor". A cast credit's character comes first in `roles` (the server adds cast before crew).
     var isSelfAppearance: Bool {
-        guard creditRoles.contains(FilmographyCreditGroup.actorRole),
-              let character = roles.first?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+        guard creditRoles.contains(FilmographyCreditGroup.actorRole) else { return false }
+        // TMDB often leaves a talk show guest's character blank.
+        if ref.mediaType == FilmographyType.tv.rawValue, !Self.appearanceGenres.isDisjoint(with: genres) {
+            return true
+        }
+        guard let character = roles.first?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
               !character.isEmpty
         else { return false }
         return ["self", "himself", "herself", "themselves", "themself"].contains { word in
@@ -83,10 +90,10 @@ enum PersonCreditSections {
         kinds(in: filmography).first ?? FilmographyType.movie.rawValue
     }
 
-    /// Every role is its own section, each holding all of its credits. With the globe a role merges across types: its
-    /// credits alternate one of each type, each type in its own order (most popular first). Roles keep the app's order
-    /// (the person's main role first, then by count, then by name; music in release order), "Appearances" last, and
-    /// series after the roles.
+    /// Every role is its own section, each holding all of its credits in the server's order (most widely seen and
+    /// biggest parts first, unless a sort is picked). With the globe a role merges across types in that same order, so
+    /// films and shows sit wherever their rank puts them. Roles keep the app's order (the person's main role first, then
+    /// by count, then by name; music in release order), "Appearances" last, and series after the roles.
     static func make(
         filmography: [MediaSummary],
         kind: String,
@@ -100,21 +107,9 @@ enum PersonCreditSections {
             types = FilmographyType(rawValue: kind).map { [$0] } ?? []
         }
 
-        var listsByRole: [String: [[MediaSummary]]] = [:]
-        for type in types {
-            let media = filmography.filter { $0.ref.mediaType == type.rawValue }
-            for group in FilmographyCreditGroup.groups(from: media, knownForDepartment: knownForDepartment) {
-                listsByRole[group.role, default: []].append(group.media)
-            }
-        }
-
-        let merged = listsByRole.map { role, lists in
-            FilmographyCreditGroup(role: role, media: interleave(lists))
-        }
-        let isMusic = types == [.music]
-        let primary = FilmographyCreditGroup.primaryRoles(for: knownForDepartment)
-        var sections = merged
-            .sorted { FilmographyCreditGroup.precedes($0, $1, primaryRoles: primary, isMusic: isMusic) }
+        let typeNames = Set(types.map(\.rawValue))
+        let media = filmography.filter { typeNames.contains($0.ref.mediaType) }
+        var sections = FilmographyCreditGroup.groups(from: media, knownForDepartment: knownForDepartment)
             .map { PersonCreditSection(id: $0.role, title: $0.role, content: .media($0.media)) }
 
         let allSeries = types.flatMap { series($0.rawValue) }
@@ -122,19 +117,6 @@ enum PersonCreditSections {
             sections.append(PersonCreditSection(id: PersonCreditSection.seriesID, title: "Series", content: .series(allSeries)))
         }
         return sections
-    }
-
-    /// One from each list in turn, each list in its own order, until every list is used up.
-    static func interleave<Element>(_ lists: [[Element]]) -> [Element] {
-        let longest = lists.map(\.count).max() ?? 0
-        var result: [Element] = []
-        result.reserveCapacity(lists.reduce(0) { $0 + $1.count })
-        for index in 0..<longest {
-            for list in lists where index < list.count {
-                result.append(list[index])
-            }
-        }
-        return result
     }
 }
 
