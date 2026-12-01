@@ -19,7 +19,7 @@ from django.db import connection
 from django.test import TestCase
 from django.utils import timezone
 
-from api.services.item_metadata import CURRENT_METADATA_VERSION
+from api.services.item_metadata import APPLE_ARTIST_PICTURES_VERSION, CURRENT_METADATA_VERSION
 from app import metadata_fill
 from app.models import (
     TV,
@@ -109,8 +109,15 @@ class FillTestCase(TestCase):
             [ItemFilterFacet(item=item, facet_type=facet_type, value=name) for name in names],
         )
 
-    def credit(self, item, role=ItemCredit.Role.ARTIST.value):
-        ItemCredit.objects.create(item=item, role=role, person_source=item.source, person_id="1", name="Someone")
+    def credit(self, item, role=ItemCredit.Role.ARTIST.value, image_url=""):
+        ItemCredit.objects.create(
+            item=item,
+            role=role,
+            person_source=item.source,
+            person_id="1",
+            name="Someone",
+            image_url=image_url,
+        )
 
     def patch_metadata(self, side_effect):
         patcher = mock.patch.object(services, "get_media_metadata", side_effect=side_effect)
@@ -996,7 +1003,7 @@ class AppleMusicTests(FillTestCase):
         self.no_provider.assert_not_called()
         self.assertEqual(totals["filled"], 1)
         self.refresh(album)
-        self.assertEqual(album.metadata_version, ALBUM)
+        self.assertEqual(album.metadata_version, APPLE_ARTIST_PICTURES_VERSION)
         self.assertEqual(
             list(album.credits.values_list("role", "person_source", "person_id", "name")),
             [("artist", "apple_music", "107917", "Nine Inch Nails")],
@@ -1017,7 +1024,7 @@ class AppleMusicTests(FillTestCase):
         metadata_fill.fill_in_process()
 
         self.refresh(album)
-        self.assertEqual(album.metadata_version, ALBUM)
+        self.assertEqual(album.metadata_version, APPLE_ARTIST_PICTURES_VERSION)
         self.assertEqual(album.runtime_minutes, 7)
         self.assertEqual(album.release_date.isoformat(), "1997-05-21")
         self.assertEqual(
@@ -1028,7 +1035,7 @@ class AppleMusicTests(FillTestCase):
     def test_an_apple_album_with_what_apple_gives_is_only_stamped(self):
         album = self.apple_item(release_year=2007, runtime_minutes=64)
         self.genre(album, "industrial")
-        self.credit(album)
+        self.credit(album, image_url="https://example.com/artist.jpg")
         fetch = self.patch_album(AssertionError("no call for a stamp"))
 
         totals = metadata_fill.fill_in_process()
@@ -1036,7 +1043,8 @@ class AppleMusicTests(FillTestCase):
         fetch.assert_not_called()
         self.assertEqual(totals["stamp_only"], 1)
         self.refresh(album)
-        self.assertEqual(album.metadata_version, ALBUM)
+        # Every stamped Apple album takes the picture version, so none is fetched again for it.
+        self.assertEqual(album.metadata_version, APPLE_ARTIST_PICTURES_VERSION)
 
     def test_a_track_without_a_length_leaves_the_album_unstamped(self):
         album = self.apple_item()
@@ -1058,7 +1066,7 @@ class AppleMusicTests(FillTestCase):
 
         self.assertEqual(totals["not_found"], 1)
         self.refresh(album)
-        self.assertEqual(album.metadata_version, ALBUM)
+        self.assertEqual(album.metadata_version, APPLE_ARTIST_PICTURES_VERSION)
 
     def test_without_the_key_apple_waits_unmarked_and_musicbrainz_carries_on(self):
         self.configured.return_value = False
@@ -1080,7 +1088,7 @@ class AppleMusicTests(FillTestCase):
         self.apple_item()
         stamped = self.item(MediaTypes.MUSIC.value, Sources.APPLE_MUSIC.value, release_year=2007, runtime_minutes=64)
         self.genre(stamped, "Rock")
-        self.credit(stamped)
+        self.credit(stamped, image_url="https://example.com/artist.jpg")
 
         report = metadata_fill.estimate()
 
@@ -1098,6 +1106,68 @@ class AppleMusicTests(FillTestCase):
 
         self.assertEqual((totals["filled"], totals["stamp_only"]), (1, 0))
         self.assertEqual(list(album.credits.values_list("person_id", flat=True)), ["107917"])
+
+    def stored_album(self, **fields):
+        """An Apple album stored before artist pictures were kept: current, with a pictureless credit."""
+        album = self.apple_item(release_year=2007, runtime_minutes=64, metadata_version=ALBUM, **fields)
+        self.genre(album, "industrial")
+        self.credit(album)
+        return album
+
+    def test_an_album_stored_without_its_artist_picture_is_fetched_once_more(self):
+        album = self.stored_album()
+        picture = "https://example.com/" + "p" * 250 + ".jpg"
+        body = apple_album()
+        body["relationships"]["artists"]["data"][0]["attributes"]["artwork"] = {"url": picture}
+        fetch = self.patch_album(lambda *args, **kwargs: body)
+
+        self.assertEqual(list(metadata_fill.pending_items()), [album])
+        totals = metadata_fill.fill_in_process()
+
+        fetch.assert_called_once()
+        self.assertEqual((totals["filled"], totals["stamp_only"]), (1, 0))
+        self.refresh(album)
+        self.assertEqual(album.credits.get().image_url, picture)
+        self.assertEqual(album.metadata_version, APPLE_ARTIST_PICTURES_VERSION)
+        self.assertEqual(list(metadata_fill.pending_items()), [])
+
+    def test_an_artist_apple_has_no_picture_for_is_fetched_only_once(self):
+        album = self.stored_album()
+        fetch = self.patch_album(lambda *args, **kwargs: apple_album())
+
+        metadata_fill.fill_in_process()
+        metadata_fill.fill_in_process()
+
+        fetch.assert_called_once()
+        self.refresh(album)
+        self.assertEqual(album.credits.get().image_url, "")
+        self.assertEqual(list(metadata_fill.pending_items()), [])
+
+    def test_an_album_stored_without_its_artist_picture_that_apple_no_longer_lists_is_tried_once(self):
+        album = self.stored_album()
+        fetch = self.patch_album(provider_error(404, Sources.APPLE_MUSIC.value))
+
+        metadata_fill.fill_in_process()
+        metadata_fill.fill_in_process()
+
+        fetch.assert_called_once()
+        self.refresh(album)
+        self.assertEqual(album.metadata_version, APPLE_ARTIST_PICTURES_VERSION)
+        self.assertEqual(list(metadata_fill.pending_items()), [])
+
+    def test_albums_that_have_their_pictures_or_have_none_to_get_are_left_alone(self):
+        with_picture = self.apple_item(release_year=2007, runtime_minutes=64, metadata_version=ALBUM)
+        self.credit(with_picture, image_url="https://example.com/artist.jpg")
+        musicbrainz = self.item(
+            MediaTypes.MUSIC.value,
+            Sources.MUSICBRAINZ.value,
+            release_year=2007,
+            runtime_minutes=64,
+            metadata_version=ALBUM,
+        )
+        self.credit(musicbrainz)
+
+        self.assertEqual(list(metadata_fill.pending_items()), [])
 
 
 class CreditFillTests(FillTestCase):

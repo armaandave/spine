@@ -5046,6 +5046,15 @@ final class SpineTests: XCTestCase {
         XCTAssertEqual(repository.requestedPages, [nil, "2"])
     }
 
+    @MainActor
+    func testTheLikesMediaBarShowsItsTypeAndTVTakesSeasonsAndEpisodes() {
+        let likes = ["movie", "tv", "season", "episode", "book"].map { mediaSummary(id: $0, mediaType: $0, backdropURL: nil) }
+
+        XCTAssertEqual(ProfileLikesView.liked(likes, ofType: "").map(\.title), ["movie", "tv", "season", "episode", "book"])
+        XCTAssertEqual(ProfileLikesView.liked(likes, ofType: "tv").map(\.title), ["tv", "season", "episode"])
+        XCTAssertEqual(ProfileLikesView.liked(likes, ofType: "book").map(\.title), ["book"])
+    }
+
     func testDiaryLogDateLabelKeepsImportedCalendarDate() {
         XCTAssertEqual(DiaryLogFormat.dateLabel("2026-06-06T00:00:00Z"), "Jun 6, 2026")
         XCTAssertEqual(DiaryLogFormat.dateLabel("2026-06-06"), "Jun 6, 2026")
@@ -5332,6 +5341,41 @@ final class SpineTests: XCTestCase {
 
         XCTAssertEqual(repository.savedRefs, [[album.ref]])
         XCTAssertEqual(viewModel.profile?.hallOfFamePicks.map(\.id), [album.id])
+    }
+
+    /// The owner's lists tagged "profile" are pinned, the last edited three.
+    @MainActor
+    func testProfileViewModelPinsTheLastEditedThreeListsTaggedProfile() async {
+        let owner = UserSummary(id: 1, username: "mobile", displayName: "Mobile", avatarUrl: nil)
+        let lists = (1...4).map { id in
+            CustomListSummary(
+                id: id,
+                name: "List \(id)",
+                slug: "list-\(id)",
+                description: "",
+                tags: ["Profile"],
+                visibility: "public",
+                owner: owner,
+                itemsCount: 1,
+                likeCount: 0
+            )
+        }
+        let listRepository = PinnedListsRepository(lists: lists)
+        let viewModel = ProfileViewModel(
+            profileRepository: HallOfFameProfileRepository(profile: profileFixture()),
+            trackingRepository: ScriptedLibraryTrackingRepository(responses: [:]),
+            activityRepository: ScriptedHomeActivityRepository(items: []),
+            listRepository: listRepository,
+            onUnauthorized: {}
+        )
+
+        await viewModel.load()
+
+        XCTAssertEqual(viewModel.pinnedLists?.map(\.id), [1, 2, 3])
+        XCTAssertEqual(listRepository.requests.map(\.tag), ["profile"])
+        XCTAssertEqual(listRepository.requests.map(\.owner), ["mobile"])
+        XCTAssertEqual(listRepository.requests.map(\.browse.sort), [.updated])
+        XCTAssertEqual(listRepository.requests.map(\.browse.resolvedDirection), [.desc])
     }
 
     @MainActor
@@ -7796,9 +7840,10 @@ final class SpineTests: XCTestCase {
             "Planned",
             "Likes",
             "Tags",
+            "Notifications",
             "Stats",
         ])
-        XCTAssertEqual(ProfileMenuDestination.allCases.map { $0.count(from: counts) }, [1, 2, 8, 3, 4, 5, 6, 7, nil])
+        XCTAssertEqual(ProfileMenuDestination.allCases.map { $0.count(from: counts) }, [1, 2, 8, 3, 4, 5, 6, 7, nil, nil])
     }
 
     private func profileFixture(
@@ -8751,6 +8796,36 @@ private func composerList(items: [MediaSummary]) -> CustomListDetail {
 }
 
 private struct FakeListRepository: ListRepository {
+    func list(membershipFor ref: MediaRef?) async throws -> [CustomListSummary] { fatalError("Not used") }
+    func peopleLists(membershipFor ref: PersonRef) async throws -> [CustomListSummary] { fatalError("Not used") }
+    func detail(id: Int) async throws -> CustomListDetail { fatalError("Not used") }
+    func create(_ request: CustomListWriteRequest) async throws -> CustomListSummary { fatalError("Not used") }
+    func update(id: Int, _ request: CustomListWriteRequest) async throws -> CustomListDetail { fatalError("Not used") }
+    func delete(id: Int) async throws {}
+    func addItem(listId: Int, ref: MediaRef) async throws -> MediaSummary { fatalError("Not used") }
+    func removeItem(listId: Int, itemId: Int) async throws {}
+    func reorderItems(listId: Int, itemIds: [Int]) async throws -> CustomListDetail { fatalError("Not used") }
+    func people(listId: Int, page: String?) async throws -> PagedResponse<PersonListEntry> { fatalError("Not used") }
+    func addPerson(listId: Int, ref: PersonRef) async throws -> PersonListEntry { fatalError("Not used") }
+    func removePerson(listId: Int, entryId: Int) async throws {}
+    func reorderPeople(listId: Int, entryIds: [Int]) async throws -> CustomListDetail { fatalError("Not used") }
+}
+
+/// Answers the tagged lists request, newest edit first like the server, and records what was asked.
+@MainActor
+private final class PinnedListsRepository: ListRepository {
+    let lists: [CustomListSummary]
+    private(set) var requests: [(tag: String, owner: String, browse: ListBrowseState)] = []
+
+    init(lists: [CustomListSummary]) {
+        self.lists = lists
+    }
+
+    func tagged(_ tag: String, owner: String, page: String?, browse: ListBrowseState) async throws -> PagedResponse<CustomListSummary> {
+        requests.append((tag: tag, owner: owner, browse: browse))
+        return PagedResponse(count: lists.count, next: nil, previous: nil, results: lists)
+    }
+
     func list(membershipFor ref: MediaRef?) async throws -> [CustomListSummary] { fatalError("Not used") }
     func peopleLists(membershipFor ref: PersonRef) async throws -> [CustomListSummary] { fatalError("Not used") }
     func detail(id: Int) async throws -> CustomListDetail { fatalError("Not used") }

@@ -400,10 +400,10 @@ struct StatsTitlesGridScreen<Item: StatsPosterTitle, Cell: View>: View {
         } else {
             let items = viewModel.items
             ForEach(StatsPosterGridLayout.rows(items, idPrefix: gridID)) { row in
-                StatsPosterGridRowView(row: row) { item in
+                StatsPosterGridRowView(row: row, alignment: .bottom) { item in
                     cell(item) { open(item) }
                 }
-                .padding(.bottom, StatsPosterGridLayout.rowSpacing)
+                .padding(.bottom, StatsPosterGridLayout.markRowSpacing)
                 .onAppear {
                     guard let last = row.items.last else { return }
                     ArtworkPrefetch.prefetch(

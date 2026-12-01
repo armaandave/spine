@@ -3,11 +3,13 @@ import SwiftUI
 /// What the media page's Your Tracking card says, one shape for every type: your marks, a caption in the Friends
 /// cards' form ("Watching · 9 of 85"), one date, and Home's activity bar with today's part lit.
 struct TrackingCardModel: Equatable {
-    /// The status word ("Watching", "Reading", "Completed"), a season's place ("6 of 10") or "Watched".
+    /// The status word ("Watching", "Reading", "Completed"), a season's place ("6 of 10") or "Watched". A completed
+    /// title with one log shows that log's day here instead ("Logged Nov 18").
     var word: String?
     /// What follows the word: where the title stands and how many logs. Nil when there is nothing more.
     var detail: String?
-    /// "Logged Nov 18", "Started Oct 27", "Started Jan 17, 2025": a single log's day, else the start.
+    /// "Logged Nov 18", "Started Oct 27", "Started Jan 17, 2025": a single log's day, else the start. Nil when a
+    /// completed title's one log already took the word's place.
     var date: String?
     var marks: FriendCardMarks
     /// Your latest log's review, as a friend's card shows theirs: nil when it has none, or when it is marked as a
@@ -44,13 +46,20 @@ struct TrackingCardModel: Equatable {
         )
         let parts = progress + [TrackingSummarySection.logLine(state)].compactMap { $0 }
 
-        var date: String?
+        var loggedDay: String?
         if !TrackingSummarySection.hasMultipleLogs(state), let logged = state?.diaryConsumedAt {
-            date = dayText(logged, now: now, calendar: calendar).map { "Logged \($0)" }
+            loggedDay = dayText(logged, now: now, calendar: calendar).map { "Logged \($0)" }
         }
+        var date = loggedDay
         if date == nil, ref.mediaType != "movie", let start = state?.displayStartDate {
             let day = ref.isTVFamily || ref.isAnime ? TVTrackingPresentation.startDay(start, calendar: calendar) : start
             date = dayText(day, now: now, calendar: calendar).map { "Started \($0)" }
+        }
+        var word = status.map { ref.trackingStatusLabel($0) }
+        // A finished title's one log already says it was finished: its day takes the status word's place.
+        if status == "Completed", let loggedDay {
+            word = loggedDay
+            date = nil
         }
 
         var meter: ProgressMeterModel?
@@ -78,7 +87,7 @@ struct TrackingCardModel: Equatable {
         let spoiler = state?.diaryContainsSpoilers == true && (reviewText != nil || reviewTitle != nil)
 
         return TrackingCardModel(
-            word: status.map { ref.trackingStatusLabel($0) },
+            word: word,
             detail: parts.isEmpty ? nil : parts.joined(separator: " · "),
             date: date,
             marks: FriendCardMarks(

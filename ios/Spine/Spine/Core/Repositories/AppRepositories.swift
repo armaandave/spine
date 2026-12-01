@@ -307,6 +307,10 @@ protocol DiaryRepository {
     /// Creates a TV log and returns the write envelope its response adds (`tv`, `finished`, `earlier_unwatched`).
     func createTV(_ request: DiaryEntryWriteRequest) async throws -> (DiaryEntry, TVWriteEnvelope)
     func setLike(entryId: Int, liked: Bool) async throws -> LikeState
+    /// Gives the log its share link, keeping `card` (the link card, a JPEG) when there is one.
+    func share(entryId: Int, card: Data?) async throws -> ShareLinkResponse
+    /// What a share link opens: the log, or the card it was sent with.
+    func resolveShareLink(_ url: URL) async throws -> ShareLinkResolution
     func tags(query: String, mine: Bool) async throws -> [DiaryTagSuggestion]
     func tags(query: String) async throws -> [DiaryTagSuggestion]
     func allTags(mine: Bool) async throws -> [DiaryTagSuggestion]
@@ -462,6 +466,14 @@ extension DiaryRepository {
 
     func owned(by _: String) -> DiaryRepository {
         self
+    }
+
+    func share(entryId _: Int, card _: Data?) async throws -> ShareLinkResponse {
+        throw APIError.invalidResponse
+    }
+
+    func resolveShareLink(_: URL) async throws -> ShareLinkResolution {
+        throw APIError.invalidResponse
     }
 }
 
@@ -1554,6 +1566,29 @@ struct APIDiaryRepository: DiaryRepository {
     func createTV(_ request: DiaryEntryWriteRequest) async throws -> (DiaryEntry, TVWriteEnvelope) {
         let entry = try await create(request)
         return (entry, TVWriteEnvelope(diaryEntry: entry))
+    }
+
+    func share(entryId: Int, card: Data?) async throws -> ShareLinkResponse {
+        guard let card else {
+            return try await client.post("/diary/\(entryId)/share/", body: EmptyResponse(), authenticated: true)
+        }
+        return try await client.uploadMultipart(
+            "/diary/\(entryId)/share/",
+            formFields: [:],
+            fileFieldName: "picture",
+            fileName: "card.jpg",
+            fileData: card,
+            mimeType: "image/jpeg",
+            authenticated: true
+        )
+    }
+
+    func resolveShareLink(_ url: URL) async throws -> ShareLinkResolution {
+        try await client.get(
+            "/share/resolve/",
+            query: [URLQueryItem(name: "url", value: url.absoluteString)],
+            authenticated: true
+        )
     }
 
     func setLike(entryId: Int, liked: Bool) async throws -> LikeState {

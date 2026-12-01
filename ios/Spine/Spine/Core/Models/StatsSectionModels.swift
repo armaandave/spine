@@ -349,12 +349,37 @@ struct ProfileYear: Decodable, Hashable {
     /// The owner's turned-on types in the app's order, with their titles this year; zero included.
     let mediaTypes: [StatsMediaTypeCount]
     let time: StatsTime
+    /// This year's rated logs (STAT-204), for the line beside the total. Nil from servers that don't send it.
+    var ratings: StatsRatings? = nil
     /// A random pick of this year's titles with artwork, every type dealt its share; the wall's pool.
     let posters: [MediaSummary]
+    /// The same numbers over All Time, for the section's All Time switch. Nil from servers that don't send it.
+    var allTime: ProfileYearNumbers? = nil
+
+    var thisYear: ProfileYearNumbers {
+        ProfileYearNumbers(titles: titles, mediaTypes: mediaTypes, time: time, ratings: ratings)
+    }
 
     func withPosters(_ posters: [MediaSummary]) -> ProfileYear {
-        ProfileYear(year: year, titles: titles, mediaTypes: mediaTypes, time: time, posters: posters)
+        ProfileYear(
+            year: year,
+            titles: titles,
+            mediaTypes: mediaTypes,
+            time: time,
+            ratings: ratings,
+            posters: posters,
+            allTime: allTime
+        )
     }
+}
+
+/// One range's numbers in the This Year section: this year's, or All Time's.
+struct ProfileYearNumbers: Decodable, Hashable {
+    let titles: Int
+    /// The owner's turned-on types in the app's order; zero included.
+    let mediaTypes: [StatsMediaTypeCount]
+    let time: StatsTime
+    var ratings: StatsRatings? = nil
 }
 
 // MARK: - The profile's signature (STAT-313)
@@ -436,6 +461,8 @@ struct StatsRatedTitle: Decodable, Hashable, Identifiable {
     let stars: StatsDecimal?
     /// The rating log's day, "YYYY-MM-DD"; nil for a current rating.
     let day: String?
+    /// The owner's heart on the title, as Library's Completed pill shows it; nil from servers that don't send it.
+    var liked: Bool? = nil
 
     var id: String { media.id }
 }
@@ -450,6 +477,11 @@ struct StatsEventActivity: Decodable, Hashable {
     let weekStartsOn: String
     let busiestDay: StatsBusiestDay?
     let busiestMonth: StatsBusiestMonth?
+    /// The same seven counts per type bucket, Monday first; nil from servers that don't send it.
+    var weekdaysByType: [String: [Int]]? = nil
+    /// Events a week and a month, one decimal ("2.3"); nil with no events or from servers that don't send them.
+    var averagePerWeek: String? = nil
+    var averagePerMonth: String? = nil
 
     var isEmpty: Bool { busiestDay == nil }
 }
@@ -541,6 +573,8 @@ struct StatsReleaseYears: Decodable, Hashable {
 struct StatsLogYearRow: Decodable, Hashable {
     let year: Int
     let logs: Int
+    /// Logs per type bucket; nil from servers that don't send it.
+    var byType: [String: Int]? = nil
 }
 
 struct StatsReleaseYearRow: Decodable, Hashable, Identifiable {
@@ -559,6 +593,8 @@ struct StatsNewVsOlder: Decodable, Hashable {
     let new: Int
     let recent: Int
     let older: Int
+    /// The `new` titles per type bucket; nil from servers that don't send it.
+    var newByType: [String: Int]? = nil
 }
 
 // MARK: - Genres and languages (STAT-210 to STAT-212)
@@ -593,6 +629,9 @@ struct StatsMusicGenre: Decodable, Hashable, Identifiable {
     /// Every stored spelling, for the drill-down; older servers don't send it.
     var values: [String]?
     let titles: Int
+    /// Rated logs of its titles and their average stars; nil from servers that don't send them.
+    var rated: Int? = nil
+    var averageStars: StatsDecimal? = nil
 
     var id: String { name }
 }
@@ -947,18 +986,21 @@ extension StatsHighestRated {
 }
 
 extension StatsRatedTitle {
-    private enum CodingKeys: String, CodingKey { case media, stars, day }
+    private enum CodingKeys: String, CodingKey { case media, stars, day, liked }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         media = try c.decode(MediaSummary.self, forKey: .media)
         stars = c.statsValue(StatsDecimal.self, forKey: .stars)
         day = c.statsValue(String.self, forKey: .day)
+        liked = c.statsValue(Bool.self, forKey: .liked)
     }
 }
 
 extension StatsEventActivity {
-    private enum CodingKeys: String, CodingKey { case months, weekdays, weekStartsOn, busiestDay, busiestMonth }
+    private enum CodingKeys: String, CodingKey {
+        case months, weekdays, weekStartsOn, busiestDay, busiestMonth, weekdaysByType, averagePerWeek, averagePerMonth
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -968,6 +1010,9 @@ extension StatsEventActivity {
         weekStartsOn = c.statsValue(String.self, forKey: .weekStartsOn) ?? "monday"
         busiestDay = c.statsValue(StatsBusiestDay.self, forKey: .busiestDay)
         busiestMonth = c.statsValue(StatsBusiestMonth.self, forKey: .busiestMonth)
+        weekdaysByType = c.statsValue([String: [Int]].self, forKey: .weekdaysByType)?.filter { $0.value.count == 7 }
+        averagePerWeek = c.statsValue(String.self, forKey: .averagePerWeek)
+        averagePerMonth = c.statsValue(String.self, forKey: .averagePerMonth)
     }
 }
 
@@ -1074,12 +1119,13 @@ extension StatsReleaseYears {
 }
 
 extension StatsLogYearRow {
-    private enum CodingKeys: String, CodingKey { case year, logs }
+    private enum CodingKeys: String, CodingKey { case year, logs, byType }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         year = try c.decode(Int.self, forKey: .year)
         logs = c.statsInt(forKey: .logs)
+        byType = c.statsValue([String: Int].self, forKey: .byType)
     }
 }
 
@@ -1098,13 +1144,14 @@ extension StatsReleaseYearRow {
 }
 
 extension StatsNewVsOlder {
-    private enum CodingKeys: String, CodingKey { case new, recent, older }
+    private enum CodingKeys: String, CodingKey { case new, recent, older, newByType }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         new = c.statsInt(forKey: .new)
         recent = c.statsInt(forKey: .recent)
         older = c.statsInt(forKey: .older)
+        newByType = c.statsValue([String: Int].self, forKey: .newByType)
     }
 }
 
@@ -1136,13 +1183,15 @@ extension StatsGenreRow {
 }
 
 extension StatsMusicGenre {
-    private enum CodingKeys: String, CodingKey { case name, values, titles }
+    private enum CodingKeys: String, CodingKey { case name, values, titles, rated, averageStars }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = try c.decode(String.self, forKey: .name)
         values = c.statsValue([String].self, forKey: .values)
         titles = c.statsInt(forKey: .titles)
+        rated = c.statsValue(Int.self, forKey: .rated)
+        averageStars = c.statsValue(StatsDecimal.self, forKey: .averageStars)
     }
 }
 

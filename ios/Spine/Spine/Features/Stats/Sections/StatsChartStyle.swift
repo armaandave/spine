@@ -102,6 +102,26 @@ enum StatsChartCopy {
         }
     }
 
+    /// A count of one type inside a sentence: "1 book", "3 books", "5 TV", "2 albums".
+    static func typeCount(_ value: Int, _ mediaType: String) -> String {
+        let (singular, plural): (String, String) = switch mediaType {
+        case "movie": ("movie", "movies")
+        case "game": ("game", "games")
+        case "book": ("book", "books")
+        case "comic": ("comic", "comics")
+        case "music": ("album", "albums")
+        default: (typeNoun(mediaType), typeNoun(mediaType))
+        }
+        return count(value, singular, plural)
+    }
+
+    /// "9 movies, 5 TV" when two or more types share a bar; nil for one type or none.
+    static func typeSplit(_ byType: [String: Int]) -> String? {
+        let types = StatsChartStyle.orderedTypes(byType)
+        guard types.count > 1 else { return nil }
+        return types.map { typeCount($0.count, $0.mediaType) }.joined(separator: ", ")
+    }
+
     /// "a", "a and b", "a, b and c".
     static func joined(_ words: [String]) -> String {
         switch words.count {
@@ -333,9 +353,47 @@ struct StatsChartDrillOption: Identifiable, Hashable {
 /// The bar under the finger, or the last one picked: its name, a detail line, and what
 /// "Show logs" opens (nothing for a chart without a diary filter, like weekdays).
 struct StatsChartSelection: Hashable {
+    /// The words VoiceOver speaks, and the title's text unless `titleStars` draws it.
     let title: String
     let detail: String
     var drillOptions: [StatsChartDrillOption] = []
+    /// A rating's stars, drawn in gold in place of the title's text.
+    var titleStars: Double? = nil
+}
+
+/// Which bar of a chart is picked. A tap or drag picks the bar under the finger; putting the finger down on the picked
+/// bar and lifting it without moving to another clears it. Fed by `chartXSelection`'s changes: the value goes from nil
+/// to a bar when a finger lands, changes as it drags, and goes back to nil when it lifts.
+struct StatsBarPick: Equatable {
+    /// The bar picked, kept after the finger lifts.
+    private(set) var picked: String?
+    private var touchStart: String?
+    private var pickedBeforeTouch: String?
+    private var moved = false
+
+    mutating func scrubbed(to value: String?) {
+        if let value {
+            if touchStart == nil {
+                touchStart = value
+                pickedBeforeTouch = picked
+                moved = false
+            } else if value != touchStart {
+                moved = true
+            }
+            picked = value
+        } else {
+            if touchStart != nil, !moved, touchStart == pickedBeforeTouch {
+                picked = nil
+            }
+            touchStart = nil
+            pickedBeforeTouch = nil
+            moved = false
+        }
+    }
+
+    mutating func clear() {
+        self = StatsBarPick()
+    }
 }
 
 /// The line over a draggable chart, as Release years has it: the idle line while nothing is
@@ -363,11 +421,16 @@ struct StatsChartReadout<Idle: View>: View {
     private func picked(_ selection: StatsChartSelection) -> some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(selection.title)
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                    .monospacedDigit()
-                    .lineLimit(1)
+                if let stars = selection.titleStars {
+                    StatsStars(stars: stars, size: 15, spokenLabel: selection.title)
+                        .frame(height: 22, alignment: .leading)
+                } else {
+                    Text(selection.title)
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
                 Text(selection.detail)
                     .font(.footnote)
                     .foregroundStyle(StatsChartStyle.secondaryText)
@@ -457,14 +520,21 @@ extension View {
     /// A categorical x-axis labelled only at `labels` (from `StatsChartAxis.edgeLabels`), each
     /// written by `text`.
     func statsEdgeXAxis(labels: [String], text: @escaping (String) -> String = { $0 }) -> some View {
+        statsEdgeViewXAxis(labels: labels) { label in
+            Text(text(label))
+                .foregroundStyle(StatsChartStyle.axisLabel)
+        }
+    }
+
+    /// The same axis with a view for each end, as Ratings draws its stars.
+    func statsEdgeViewXAxis<Label: View>(labels: [String], @ViewBuilder label content: @escaping (String) -> Label) -> some View {
         chartXAxis {
             AxisMarks(values: labels) { value in
                 let label = value.as(String.self)
                 let anchor = StatsChartAxis.anchor(for: label, in: labels)
                 AxisValueLabel(anchor: anchor ?? .top, collisionResolution: .disabled) {
                     if let label, anchor != nil {
-                        Text(text(label))
-                            .foregroundStyle(StatsChartStyle.axisLabel)
+                        content(label)
                     }
                 }
             }

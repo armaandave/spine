@@ -14,6 +14,13 @@ protocol SocialRepository {
     func report(username: String) async throws
     func registerPushDevice(_ registration: PushDeviceRegistration) async throws
     func unregisterPushDevice(token: String) async throws
+    /// One page of the signed-in user's notifications, newest first.
+    func notifications(page: String?) async throws -> PagedResponse<AppNotification>
+    func unseenNotificationCount() async throws -> Int
+    /// Marks every notification seen, as opening the page does.
+    func markNotificationsSeen() async throws
+    func notificationSettings() async throws -> NotificationSettings
+    func updateNotificationSettings(_ settings: NotificationSettings) async throws -> NotificationSettings
 }
 
 struct APISocialRepository: SocialRepository {
@@ -96,6 +103,35 @@ struct APISocialRepository: SocialRepository {
 
     func unregisterPushDevice(token: String) async throws {
         let _: EmptyResponse = try await client.delete("/me/push-devices/\(token)/", authenticated: true)
+    }
+
+    func notifications(page: String?) async throws -> PagedResponse<AppNotification> {
+        var query: [URLQueryItem] = []
+        if let page = Self.pageValue(from: page) {
+            query.append(URLQueryItem(name: "page", value: page))
+        }
+        return try await client.get("/me/notifications/", query: query, authenticated: true)
+    }
+
+    func unseenNotificationCount() async throws -> Int {
+        let response: UnseenNotificationsResponse = try await client.get("/me/notifications/unseen/", authenticated: true)
+        return response.count
+    }
+
+    func markNotificationsSeen() async throws {
+        let _: UnseenNotificationsResponse = try await client.post(
+            "/me/notifications/seen/",
+            body: EmptyResponse(),
+            authenticated: true
+        )
+    }
+
+    func notificationSettings() async throws -> NotificationSettings {
+        try await client.get("/me/notification-settings/", authenticated: true)
+    }
+
+    func updateNotificationSettings(_ settings: NotificationSettings) async throws -> NotificationSettings {
+        try await client.patch("/me/notification-settings/", body: settings, authenticated: true)
     }
 
     private static func escaped(_ username: String) -> String {

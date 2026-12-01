@@ -316,26 +316,30 @@ def profile_response(request, user):
 
     A list opened from a Stats number has a type, a range of days or a count (5.6). It
     then also says, to signed-in viewers, the number it adds up to, the type's total and
-    what that number includes with no date.
+    what that number includes with no date. The profile's own list asks for Planning
+    rows and may name a type, picked on its media bar: it is no number, so it says none
+    and its Planning rows count only that type's titles (AC-8).
     """
     if not can_view_user_profile(request.user, user):
         return Response({"next_cursor": None, "previous_cursor": None, "results": []})
     filters = activity_list.parse_filters(request.query_params)
+    # Planning rows are no part of any number, and only a number names days or a count.
+    planning = activity_planning.asked(request) and not (filters.start_date or filters.end_date or filters.counts)
+    number = filters.asked and not planning
     calculation = activity_rows.rows_for(
         [user],
         request.user,
         types=[filters.media_type] if filters.media_type else None,
-        piles=activity_list.needs_piles(filters),
+        piles=number and activity_list.needs_piles(filters),
     )
     calculation = _exposed(calculation)
     rows = activity_list.select(calculation, filters)
-    # Planning rows are no part of any number, so a list opened from one never has them.
-    if activity_planning.asked(request) and not filters.asked:
-        rows = _with_planning(rows, [user], None)
+    if planning:
+        rows = _with_planning(rows, [user], filters.media_type)
     # A list opened from a number, or asked to be a list, reads as the Diary does.
-    list_view = filters.asked or request.query_params.get("view") == "list"
+    list_view = number or request.query_params.get("view") == "list"
     response = page_response(request, rows, list_view=list_view)
-    if filters.asked and request.user.is_authenticated:
+    if number and request.user.is_authenticated:
         response.data.update(activity_list.extras(calculation, filters, rows, user))
         if _decode_cursor(request):
             response.data["undated"] = None

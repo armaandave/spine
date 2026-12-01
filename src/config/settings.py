@@ -341,6 +341,14 @@ STATICFILES_DIRS = [BASE_DIR / "static"]
 if BASE_URL:
     STATIC_URL = f"{BASE_URL}/static/"
 
+# Share links (api.services.sharing). Empty SHARE_BASE_URL: links use the address the app
+# called, api.spine-api.com in production; set it once Spine has its own domain.
+SHARE_BASE_URL = config("SHARE_BASE_URL", default="")
+# The apps an iPhone opens share links in (apple-app-site-association): Team ID + bundle ID.
+SHARE_APP_IDS = config("SHARE_APP_IDS", default="9996G8V95S.com.armaan.Spine", cast=Csv())
+# Where a share page's "Get Spine" goes: the TestFlight "Friends" link until Spine is on the App Store.
+SPINE_GET_APP_URL = config("SPINE_GET_APP_URL", default="https://testflight.apple.com/join/uJBJNpqh")
+
 # Media files (User uploads)
 MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"

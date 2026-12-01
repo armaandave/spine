@@ -10,7 +10,14 @@ from api.views.auth import (
     RefreshView,
     RegisterView,
 )
-from api.views.diary import DiaryDetailView, DiaryLikeView, DiaryListView, DiaryTagsView
+from api.views.diary import (
+    DiaryDetailView,
+    DiaryLikeView,
+    DiaryListView,
+    DiaryShareView,
+    DiaryTagsView,
+    ShareResolveView,
+)
 from api.views.featured import (
     FeaturedHealthView,
     FeaturedListsView,
@@ -98,6 +105,10 @@ from api.views.social import (
     FollowRequestsView,
     FollowView,
     GenericLikeView,
+    NotificationSettingsView,
+    NotificationsSeenView,
+    NotificationsUnseenView,
+    NotificationsView,
     PlanningDayView,
     ProgressPostCommentsView,
     ProgressPostLikeView,
@@ -175,6 +186,10 @@ urlpatterns = [
     path("me/followers/<str:username>/", RemoveFollowerView.as_view(), name="api-me-follower"),
     path("me/push-devices/", PushDeviceView.as_view(), name="api-me-push-devices"),
     path("me/push-devices/<str:token>/", PushDeviceView.as_view(), name="api-me-push-device"),
+    path("me/notifications/", NotificationsView.as_view(), name="api-me-notifications"),
+    path("me/notifications/unseen/", NotificationsUnseenView.as_view(), name="api-me-notifications-unseen"),
+    path("me/notifications/seen/", NotificationsSeenView.as_view(), name="api-me-notifications-seen"),
+    path("me/notification-settings/", NotificationSettingsView.as_view(), name="api-me-notification-settings"),
     path("me/password/", PasswordChangeView.as_view(), name="api-me-password"),
     path("me/preferences/", PreferencesView.as_view(), name="api-me-preferences"),
     path("me/streaming/", MeStreamingView.as_view(), name="api-me-streaming"),
@@ -278,6 +293,8 @@ urlpatterns = [
     path("diary/tags/", DiaryTagsView.as_view(), name="api-diary-tags"),
     path("diary/<int:entry_id>/", DiaryDetailView.as_view(), name="api-diary-detail"),
     path("diary/<int:entry_id>/like/", DiaryLikeView.as_view(), name="api-diary-like"),
+    path("diary/<int:entry_id>/share/", DiaryShareView.as_view(), name="api-diary-share"),
+    path("share/resolve/", ShareResolveView.as_view(), name="api-share-resolve"),
     path("diary/<int:entry_id>/comments/", DiaryCommentsView.as_view(), name="api-diary-comments"),
     path("planning/<int:planning_id>/", PlanningDayView.as_view(), name="api-planning-day"),
     path("progress/<int:progress_id>/", ProgressPostView.as_view(), name="api-progress-post"),

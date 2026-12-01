@@ -451,4 +451,11 @@ private final class FriendsSocialRepository: SocialRepository, @unchecked Sendab
     func report(username: String) async throws { fatalError("Not used") }
     func registerPushDevice(_ registration: PushDeviceRegistration) async throws { fatalError("Not used") }
     func unregisterPushDevice(token: String) async throws { fatalError("Not used") }
+    func notifications(page: String?) async throws -> PagedResponse<AppNotification> { fatalError("Not used") }
+    func unseenNotificationCount() async throws -> Int { 0 }
+    func markNotificationsSeen() async throws { fatalError("Not used") }
+    func notificationSettings() async throws -> NotificationSettings { fatalError("Not used") }
+    func updateNotificationSettings(_ settings: NotificationSettings) async throws -> NotificationSettings {
+        fatalError("Not used")
+    }
 }

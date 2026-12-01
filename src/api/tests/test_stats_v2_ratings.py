@@ -25,6 +25,7 @@ from api.tests.test_stats_v2_shape import (
 from app.models import (
     Anime,
     ExternalRating,
+    MediaLike,
     MediaTypes,
     Movie,
     Season,
@@ -295,7 +296,7 @@ class HighestRatedTests(RatingsBase):
                 self.assertEqual(len(rows), 31)
                 self.assertEqual(self.ids(rows[:12]), self.ids(preview["items"]))
                 self.assertIn(scored.id, self.ids(rows))
-                self.assertEqual(set(rows[0]), {"media", "stars", "day"})
+                self.assertEqual(set(rows[0]), {"media", "stars", "day", "liked"})
                 stored = [Decimal(row["stars"]) for row in rows]
                 self.assertEqual(stored, sorted(stored, reverse=True))
 
@@ -324,6 +325,22 @@ class HighestRatedTests(RatingsBase):
         for name, rows in pages.items():
             with self.subTest(name):
                 self.assertEqual(rows[0]["media"]["user_state"]["status"], Status.COMPLETED.value)
+
+    def test_liked_is_the_owners_heart_for_every_viewer(self):
+        season = self.item(MediaTypes.SEASON.value, "show", season=2)
+        film = self.item(MediaTypes.MOVIE.value, "film")
+        self.log(season, rating=Decimal("9.0"))
+        self.log(film, rating=Decimal("8.0"))
+        MediaLike.objects.create(user=self.owner, item=season)
+        # The follower's own heart on the film is not the owner's.
+        MediaLike.objects.create(user=self.follower, item=film)
+
+        for viewer, path in ((self.owner, None), (self.follower, self.user_path())):
+            with self.subTest(viewer=viewer.username):
+                rows = self.stats(viewer, YEAR_2025, path=path)["highest_rated"]["items"]
+                self.assertEqual({row["media"]["ref"]["media_type"]: row["liked"] for row in rows}, {"season": True, "movie": False})
+        page = self.get(self.follower, YEAR_2025, path=self.user_path("highest-rated")).data["results"]
+        self.assertEqual([row["liked"] for row in page], [True, False])
 
     def test_title_ratings_helper_matches_highest_rated(self):
         film = self.item(MediaTypes.MOVIE.value, "film")

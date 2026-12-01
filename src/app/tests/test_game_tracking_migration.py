@@ -19,6 +19,9 @@ class GameTrackingMigrationTests(TransactionTestCase):
         super().tearDown()
 
     def test_preserves_legacy_values_duplicates_diary_and_history(self):
+        # The user is made before the rollback, with today's model: rolling app back
+        # also unapplies later users migrations (new columns today's model writes).
+        user = get_user_model().objects.create_user(username="game-migration")
         executor = MigrationExecutor(connection)
         executor.migrate(self.migrate_from)
         old = executor.loader.project_state(self.migrate_from).apps
@@ -26,7 +29,6 @@ class GameTrackingMigrationTests(TransactionTestCase):
         Game = old.get_model("app", "Game")
         Diary = old.get_model("app", "DiaryEntry")
         History = old.get_model("app", "HistoricalGame")
-        user = get_user_model().objects.create_user(username="game-migration")
         item = Item.objects.create(
             source="manual", media_type="game", media_id="legacy", title="Legacy"
         )

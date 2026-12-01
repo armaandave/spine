@@ -103,7 +103,7 @@ final class HomeTopArtModel {
                 self.siteArt = siteArt
                 hasSitePick = true
                 art = siteArt
-                ArtworkPrefetch.prefetch(HomeBackdropArt.requests(url: siteArt.backdrop))
+                Self.prefetchPicture(siteArt.backdrop)
                 return
             }
         }
@@ -118,8 +118,15 @@ final class HomeTopArtModel {
            stored.dayKey == today {
             art = stored.art
             artDay = today
-            ArtworkPrefetch.prefetch(HomeBackdropArt.requests(url: stored.art.backdrop))
+            Self.prefetchPicture(stored.art.backdrop)
         }
+    }
+
+    /// Starts making `url` into Home's picture both ways, with what grows behind the status bar and as it always was (for
+    /// a busy top), and the melt's copies under it.
+    private static func prefetchPicture(_ url: URL) {
+        if let request = HomeBackdropBand.request(url: url) { ArtworkPrefetch.prefetchStrips([request]) }
+        ArtworkPrefetch.prefetch(HomeBackdropArt.requests(url: url))
     }
 
     /// Asks the server for the site-wide picture. A failed read changes nothing.
@@ -136,7 +143,7 @@ final class HomeTopArtModel {
             hasSitePick = true
             if art != picked {
                 art = picked
-                ArtworkPrefetch.prefetch(HomeBackdropArt.requests(url: picked.backdrop))
+                Self.prefetchPicture(picked.backdrop)
                 onChange(picked)
             }
             saveSite()
@@ -200,7 +207,7 @@ final class HomeTopArtModel {
             if let data = try? JSONEncoder().encode(Stored(dayKey: key, art: picked)) {
                 defaults.set(data, forKey: Self.defaultsKey)
             }
-            ArtworkPrefetch.prefetch(HomeBackdropArt.requests(url: backdrop))
+            Self.prefetchPicture(backdrop)
             onChange(picked)
             return
         }
@@ -237,9 +244,11 @@ enum HomeTopArtSpec {
 /// The picture, and the colors that carry on under it down the whole page: a background of the scrolling content like
 /// the glow, so it scrolls away with the page and stays at the top while the page is pulled (`GlowPlacement`). The
 /// sharp strip melts into the page, and under it the blurred copies of the same picture run down the full height of
-/// the content, feed included (`HomeMeltCopies`), so there is no flat region and no seam. It gives way to the glow
-/// while a tile is open: everything here fades out on its own, with the glow fully there under it, so there is no dip
-/// and nothing is flattened.
+/// the content, feed included (`HomeMeltCopies`), so there is no flat region and no seam. The strip starts under the
+/// status bar, with more of it grown from its own top behind the status bar (`HomePictureUnderStatusBar`); a busy top
+/// gets no grown part, and the strip starts at the top of the screen. It gives way to the glow while a tile is open:
+/// everything here fades out on its own, with the glow fully there under it, so there is no dip and nothing is
+/// flattened.
 struct HomeTopArtView: View {
     let art: HomeTopArtModel
     let glow: HomeGlowModel
@@ -268,7 +277,7 @@ struct HomeTopArtView: View {
             }
             .overlay(alignment: .top) {
                 if let backdrop {
-                    HomeBackdropLayers(url: backdrop, width: width, copies: copies)
+                    HomeBackdropLayers(url: backdrop, width: width, topInset: inset, copies: copies)
                         .opacity(open ? 0 : 1)
                         .animation(fade, value: open)
                 }
@@ -284,6 +293,7 @@ struct HomeTopArtView: View {
 private struct HomeBackdropLayers: View {
     let url: URL
     let width: CGFloat
+    let topInset: CGFloat
     let copies: Int
 
     var body: some View {
@@ -292,21 +302,32 @@ private struct HomeBackdropLayers: View {
         ZStack(alignment: .top) {
             HomeDesign.Palette.pageBackground
             HomeMeltCopies(url: url, width: width, copies: copies)
-            SpineAsyncImage(
-                url: url,
-                thumbnailSize: HomeBackdropArt.thumbnailSize,
-                processors: [HomeStripProcessor()]
-            ) { phase in
-                if case let .success(image) = phase {
-                    image
-                        .resizable()
-                        .scaledToFill()
-                } else {
+            TopStripLoader(request: HomeBackdropBand.request(url: url)) { result in
+                switch result {
+                case .loading:
                     Color.clear
+                case let .strip(image):
+                    HomePictureUnderStatusBar(image: image, topInset: topInset, width: width)
+                case .none:
+                    // A busy top: the strip as it always was, from the top of the screen.
+                    SpineAsyncImage(
+                        url: url,
+                        thumbnailSize: HomeBackdropArt.thumbnailSize,
+                        processors: [HomeStripProcessor()]
+                    ) { phase in
+                        if case let .success(image) = phase {
+                            image
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            Color.clear
+                        }
+                    }
+                    .frame(width: width, height: HomeTopArtSpec.stripHeight(width: width))
+                    .clipped()
                 }
             }
-            .frame(width: width, height: HomeTopArtSpec.stripHeight(width: width))
-            .clipped()
+            .frame(maxHeight: .infinity, alignment: .top)
             LinearGradient(
                 stops: HomeTopArtSpec.topShade.map { Gradient.Stop(color: .black.opacity($0.opacity), location: $0.location) },
                 startPoint: .top,
@@ -322,6 +343,23 @@ private struct HomeBackdropLayers: View {
             .padding(.top, HomeTopArtSpec.bandTop * scale)
             .frame(maxHeight: .infinity, alignment: .top)
         }
+    }
+}
+
+/// The strip starting under the status bar instead of behind it, so the island and the clock never sit on it. The baked
+/// image carries more picture above the strip, grown from the strip's own top (`HomeBackdropBand`); only its lower part
+/// shows, behind the status bar. The strip's foot moves down with it and still fades out over the melt.
+private struct HomePictureUnderStatusBar: View {
+    let image: Image
+    let topInset: CGFloat
+    let width: CGFloat
+
+    var body: some View {
+        let band = width * HomeBackdropBand.share
+        image
+            .resizable()
+            .frame(width: width, height: HomeTopArtSpec.stripHeight(width: width) + band)
+            .offset(y: topInset - band)
     }
 }
 

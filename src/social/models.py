@@ -1,6 +1,8 @@
+from django.apps import apps
 from django.conf import settings
 from django.db import models
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
+from django.utils import timezone
 
 from app import user_calendar
 
@@ -379,6 +381,95 @@ class PushDevice(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
 
+class NotificationQuerySet(models.QuerySet):
+    """Notifications as their recipient sees them."""
+
+    def visible_to(self, user):
+        """Return a person's lines, leaving out anyone across a block.
+
+        A line whose log, day's progress or list is gone goes too: its likes stay
+        stored after it.
+        """
+        diary_entry = apps.get_model("app", "DiaryEntry")
+        custom_list = apps.get_model("lists", "CustomList")
+        gone = (
+            Q(target_type=ContentLike.DIARY_ENTRY)
+            & ~Exists(diary_entry.objects.filter(id=OuterRef("target_id")))
+        ) | (
+            Q(target_type=ContentLike.CUSTOM_LIST)
+            & ~Exists(custom_list.objects.filter(id=OuterRef("target_id")))
+        ) | (
+            Q(target_type=ContentLike.PROGRESS_POST)
+            & ~Exists(ProgressPost.objects.filter(id=OuterRef("target_id")))
+        )
+        return (
+            self.filter(recipient=user)
+            .exclude(actor__blocks_sent__blocked=user)
+            .exclude(actor__blocks_received__blocker=user)
+            .exclude(gone)
+        )
+
+
+class Notification(models.Model):
+    """One line on a person's notifications page.
+
+    Likes on one thing share a line: its ``actor`` is the latest liker, and the page
+    reads the rest from the likes. A comment's line goes when the comment does.
+    """
+
+    FOLLOW = "follow"
+    FOLLOW_REQUEST = "follow_request"
+    FOLLOW_ACCEPTED = "follow_accepted"
+    LIKE = "like"
+    COMMENT = "comment"
+    REPLY = "reply"
+
+    KIND_CHOICES = [
+        (FOLLOW, "Started following you"),
+        (FOLLOW_REQUEST, "Wants to follow you"),
+        (FOLLOW_ACCEPTED, "Accepted your follow request"),
+        (LIKE, "Liked your post"),
+        (COMMENT, "Commented on your post"),
+        (REPLY, "Replied to your comment"),
+    ]
+
+    recipient = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="notifications",
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="notifications_sent",
+    )
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES)
+    # What a like, comment or reply is on: a ContentLike target type and id.
+    target_type = models.CharField(max_length=20, blank=True, default="")
+    target_id = models.PositiveBigIntegerField(null=True, blank=True)
+    comment = models.ForeignKey(
+        Comment,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="notifications",
+    )
+    # Moves to the top when another like joins the line.
+    created_at = models.DateTimeField(default=timezone.now)
+    seen = models.BooleanField(default=False)
+    # A like line's newest like already pushed: the next push counts the ones after it.
+    pushed_like_id = models.PositiveBigIntegerField(default=0)
+
+    objects = NotificationQuerySet.as_manager()
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["recipient", "-created_at", "-id"]),
+            models.Index(fields=["recipient", "kind", "target_type", "target_id"]),
+        ]
+
+
 class UserReport(models.Model):
     """A user reporting another user to the project owner."""
 
@@ -428,4 +519,42 @@ class SocialAuditLog(models.Model):
             models.Index(fields=["actor", "-created_at"]),
             models.Index(fields=["target_user", "-created_at"]),
             models.Index(fields=["action", "-created_at"]),
+        ]
+
+
+class ShareLink(models.Model):
+    """A log's address for sharing, /@<user>/<kind>/<slug>, and its link card.
+
+    The app draws the card and sends it with every share and after every edit; a
+    card drawn before the log's last change isn't shown. `key` is the code a link to
+    a log only some people can see carries. A deleted log keeps its link, so the page
+    can say so.
+    """
+
+    entry = models.OneToOneField(
+        "app.DiaryEntry",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="share_link",
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="share_links",
+    )
+    kind = models.CharField(max_length=20)
+    slug = models.SlugField(max_length=120)
+    key = models.CharField(max_length=32)
+    title = models.CharField(max_length=255, blank=True, default="")
+    picture = models.ImageField(upload_to="share-cards/", blank=True, default="")
+    picture_drawn_for = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "kind", "slug"],
+                name="share_link_unique_address",
+            ),
         ]

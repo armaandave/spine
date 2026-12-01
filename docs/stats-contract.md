@@ -101,6 +101,7 @@ The owner's own requests carry their app's zone in `X-Spine-Timezone`, which is 
 Stats responses may be cached.
 A change the owner makes (a log, a tick, a status, a rating or like, a session, a list or its items, or a setting), or a collaborator makes to one of the owner's lists, shows in the owner's stats on the next request, for every viewer. So does a book's page count arriving, from a provider or edited in admin, or a history row deleted on the web.
 Changes that come from elsewhere, such as the metadata fill or a featured list sync, can take up to an hour to appear.
+A deploy that adds fields to a payload bumps the cache's schema number (`stats_cache.SCHEMA`, part of every key), so no response cached before it hides them.
 
 ## Counting
 
@@ -299,6 +300,8 @@ The app builds its note from `leaves_out`, for example "Doesn't include books, m
 
 - **Months.** A calendar-year range sends its 12 months. Any other range, All Time included, sends every month from the first month with an event to the last, with empty months as zero. Each month carries its event count split by type bucket.
 - **Weekdays.** Seven event counts, Monday first, with the owner's `week_start_day` so the app can reorder them.
+- **Weekdays by type.** The same seven counts split by type bucket (`weekdays_by_type`), from the same events; types with none are left out.
+- **Averages.** `average_per_week` and `average_per_month` are the range's events divided by the weeks and months that have passed: from the range's first day (All Time: the day of its first event) to the earlier of the range's last day and the owner's today, both days counted, at least one day. A week is 7 days, a month 365.25 / 12 days. They are one-decimal strings, null when there are no events, and count the months chart's events, so the monthly average is a line over those bars.
 - **Busiest day and busiest month.** The day and the month with the most events; a tie goes to the later one.
 
 There is no daily heatmap.
@@ -324,6 +327,8 @@ Highest rated holds every Item in the scope with a title rating (STAT-109), one 
 - seasons are rows of their own, labelled "Show S2";
 - episodes are left out; and
 - in All Time, Items rated but never logged appear through their current rating, for every viewer (STAT-002).
+
+Each row's `liked` is the owner's heart on that Item (`MediaLike`, the heart Library's Completed pill shows), a season row's being the season's own. Every viewer sees the owner's heart, never their own.
 
 Rows are sorted by stars, highest first, then by the rating's log day, newest first, with current-rating rows after logged rows of the same stars, then by Item ID.
 The section sends the first 12 rows and the total; the show-all endpoint pages through the rest (STAT-310).
@@ -375,6 +380,8 @@ The app titles this section "By year", because its Logs switch doesn't go by rel
 - `recent`: released 1 to 7 years earlier;
 - `older`: released 8 or more years earlier.
 
+`new_by_type` splits `new` by type bucket (types with none left out). `logs_by_year[].by_type` splits each year's logs the same way.
+
 Titles without a release year, and undated completions, aren't counted there. Nor is a book with reading and no log in the range: it counts in the rows above and not on this card, so on a year with reading and no logs the card hides itself.
 
 ### STAT-210: A type tab shows that type's own genre names
@@ -384,6 +391,7 @@ On a type tab, genres are the `genre` facet values of the scope's titles, in the
 - Spellings that differ only in case are one row, named by the most common stored spelling (ties: the first alphabetically). `values` lists every stored spelling in the row.
 - A show counts once: season and episode rows count through the show's genres.
 - Each row counts its titles, the rated visible logs of those titles in the range, and their average stars.
+- On Global, the music rows (`music[]`) count rated logs and average stars of their own the same way, over music logs only, so the app can rank them by rating.
 
 Rows are sorted by titles, most first, then by name. At most 50 are sent; `total` is how many there are.
 The app's order control sorts these rows itself: its first segment is named for the tab ("Most watched" for movies, TV and anime, "Most read" for books, manga and comics, "Most played" for games, "Most listened" for music, "Most titles" on Global), the second is "Highest rated"; "Highest rated" ranks rows with at least 3 rated logs by average stars, then by titles.
@@ -567,7 +575,7 @@ People is a section of its own, in the response key `people`, on the tabs STAT-2
 - **Visibility.** People count titles like every title number: other viewers lose only titles reached through logs they can't see (STAT-003). Undated completions and current ratings count for everyone (STAT-002).
 - **Order.** Rows are sorted by titles, most first, then by average stars (none last), then by name. Each group sends its first 10 rows; `total` is how many people the group has.
 - **Highest rated.** The card has an order control like genres' (STAT-210): its first segment is named for the tab ("Most watched" for movies and TV, "Most listened" for music, "Most read" for books) and shows `rows`; the second is "Highest rated" and shows `rated_rows`: the people with at least 3 rated titles, sorted by average stars, highest first, then by titles, then by name, the first 10 of them. They needn't be among the 10 with the most titles. Show-all pages through either order (`sort=titles` or `sort=rating`).
-- **Freshness.** Credits change only when metadata is stored: by the metadata fill, whose finished chain bumps the stats epoch (STAT-006), or by a detail page, which shows within the hour.
+- **Freshness.** Credits change only when metadata is stored: by the metadata fill, whose finished chain bumps the stats epoch (STAT-006), or by a detail page, which shows within the hour. An Apple Music album's artist picture is stored whatever its URL's length (an `ItemCredit` holds 500 characters); albums stored before that, with an Apple artist credit lacking a picture, are fetched once more by the fill. MusicBrainz artists never carry a picture.
 
 ```json
 "people": {
@@ -851,13 +859,13 @@ The fallback, as the owner sees it:
 "highest_rated": {
   "total": 140,
   "items": [
-    { "media": {…}, "stars": "5.0", "day": "2025-03-02" },
-    { "media": {…}, "stars": "4.5", "day": null }
+    { "media": {…}, "stars": "5.0", "day": "2025-03-02", "liked": true },
+    { "media": {…}, "stars": "4.5", "day": null, "liked": false }
   ]
 }
 ```
 
-`items[]` (at most 12): `media`, `stars`, `day` (the rating log's day; null for a current rating, STAT-109). `total` counts every row (STAT-205).
+`items[]` (at most 12): `media`, `stars`, `day` (the rating log's day; null for a current rating, STAT-109), `liked` (the owner's heart on the Item, whoever views). `total` counts every row (STAT-205).
 
 #### `activity`
 
@@ -868,6 +876,9 @@ The fallback, as the owner sees it:
     { "month": "2025-02", "count": 0, "by_type": {} }
   ],
   "weekdays": [31, 18, 22, 19, 25, 40, 44],
+  "weekdays_by_type": { "movie": [20, 10, 12, 9, 15, 25, 30], "tv": [11, 8, 10, 10, 10, 15, 14] },
+  "average_per_week": "2.3",
+  "average_per_month": "9.9",
   "week_starts_on": "monday",
   "busiest_day": { "date": "2025-08-02", "count": 6 },
   "busiest_month": { "month": "2025-08", "count": 31 }
@@ -876,6 +887,8 @@ The fallback, as the owner sees it:
 
 `months[]`: `month`, `count` (events), `by_type` (events per type bucket; types with none are left out).
 `weekdays`: seven event counts, Monday first, whatever `week_starts_on` says (`"monday"` or `"sunday"`).
+`weekdays_by_type`: the same seven counts per type bucket, types with none left out; they add up to `weekdays`.
+`average_per_week`, `average_per_month`: one-decimal strings; null when there are no events (STAT-203).
 `busiest_day` and `busiest_month` are null when there are no events (STAT-203).
 
 #### `ratings`
@@ -925,16 +938,17 @@ The fallback, as the owner sees it:
     { "year": 2024, "titles": 31, "logs": 33, "rated": 30, "average_stars": "3.45", "by_type": { "movie": 25, "anime": 6 } }
   ],
   "coverage": { "known": 110, "total": 120 },
-  "new_vs_older": { "new": 12, "recent": 40, "older": 58 },
+  "new_vs_older": { "new": 12, "recent": 40, "older": 58, "new_by_type": { "movie": 9, "tv": 3 } },
   "logs_by_year": [
-    { "year": 2024, "logs": 41 },
-    { "year": 2025, "logs": 57 }
+    { "year": 2024, "logs": 41, "by_type": { "movie": 30, "tv": 11 } },
+    { "year": 2025, "logs": 57, "by_type": { "movie": 40, "tv": 17 } }
   ]
 }
 ```
 
 `rows[]` are sorted by year, oldest first, one per year with titles (STAT-209); `by_type` counts titles.
-`logs_by_year[]` are sorted by year, oldest first, one per year with logs, whatever the range.
+`logs_by_year[]` are sorted by year, oldest first, one per year with logs, whatever the range; `by_type` counts logs per type bucket.
+`new_vs_older.new_by_type` counts the `new` titles per type bucket.
 `coverage.known` counts the scope's titles with a release year, out of `coverage.total`.
 The app folds years into decades itself.
 
@@ -949,7 +963,7 @@ Global:
   ],
   "total": 13,
   "coverage": { "known": 380, "total": 412 },
-  "music": [ { "name": "shoegaze", "values": ["shoegaze", "Shoegaze"], "titles": 7 } ]
+  "music": [ { "name": "shoegaze", "values": ["shoegaze", "Shoegaze"], "titles": 7, "rated": 5, "average_stars": "4.1" } ]
 }
 ```
 
@@ -973,6 +987,7 @@ A type tab:
 | `rows[].values` | array of strings or null | Type tabs: every stored spelling in the row, for the drill-down. Null on Global. |
 | `rows[].titles` | int | Distinct titles. |
 | `rows[].rated` | int | Rated visible logs of those titles in the range. |
+| `music[].rated`, `music[].average_stars` | int, string or null | Global only: the same, over the genre's music titles; `average_stars` is null when none is rated. |
 | `rows[].average_stars` | string or null | Their average stars. |
 | `rows[].by_type` | object | Titles per type bucket. |
 | `total` | int | Rows there are before the 50-row cap. |
@@ -1073,7 +1088,7 @@ All three use the standard pagination: `page` (from 1) and `page_size` (default 
 
 | Endpoint | Parameters | `results[]` |
 | --- | --- | --- |
-| `GET stats/me/highest-rated/`, `GET users/{username}/stats/highest-rated/` | `start_date`, `end_date`, optional `media_type`, as STAT-300 | `{media, stars, day}` in STAT-205 order. In All Time, current-rating rows are included for every viewer. |
+| `GET stats/me/highest-rated/`, `GET users/{username}/stats/highest-rated/` | `start_date`, `end_date`, optional `media_type`, as STAT-300 | `{media, stars, day, liked}` in STAT-205 order. In All Time, current-rating rows are included for every viewer. |
 | `GET stats/me/collections/`, `GET users/{username}/stats/collections/` | `media_type` (movie, game, book or anime) and `group`, both required. `complete` and `almost` are lifetime and ignore dates. `completed_in_range` and `progressed_in_range` take `start_date` and `end_date` as STAT-300 and need a dated range | Media series summaries in STAT-214 order; the in-range groups add `seen_in_range` to each. |
 | `GET stats/me/most-logged/?schema=2`, `GET users/{username}/stats/most-logged/?schema=2` | `start_date`, `end_date`, optional `media_type` | `{media, times}`, folded to the show, in STAT-215 order. |
 
@@ -1105,12 +1120,22 @@ No parameters. The range is this calendar year on the owner's calendar (STAT-005
   "titles": 181,
   "media_types": [ { "media_type": "movie", "titles": 92, "logs": 104 } ],
   "time": { "rows": [ { "media_type": "movie", "unit": "minutes", "value": 10260, "known": 101, "total": 104, "approximate": false } ], "hours_total": { … } },
-  "posters": [ {…} ]
+  "ratings": { "average_stars": "3.71", "rated": 166, "distribution": [ … ] },
+  "posters": [ {…} ],
+  "all_time": {
+    "range": { "start_date": null, "end_date": null, "timezone": "America/New_York", "is_all_time": true },
+    "titles": 1204,
+    "media_types": [ … ],
+    "time": { … },
+    "ratings": { … }
+  }
 }
 ```
 
 - `media_types` and `time` are the summary's `media_types` and `time` for that range and viewer, worked out by the same code, so they always agree. The section shows only the types the owner has turned on: `media_types`' rows.
 - `titles` adds up those rows' `titles`, so it is what the rows add up to. It equals the summary's `header.titles` unless the owner turned a type off that has titles this year: Global's header still counts those (STAT-301).
+- `ratings` is the summary's `ratings` (STAT-204) for the year: the app draws it beside the total as the signature's line (STAT-313), drawn bigger, and fades it out when `rated` is 0.
+- `all_time` holds `titles`, `media_types`, `time` and `ratings` over All Time (`start_date=all&end_date=all`), with its `range`, for the section's All Time switch: the same code on the same calculation, so they agree with the Stats page's All Time. The wall stays this year's.
 - `posters` is the pool the wall is drawn from: a random pick of this year's titles (STAT-105) of the turned-on types with artwork, at most 60. Each type's titles are shuffled and the types are dealt one title each in turn in `primary_media_types()` order, so every type gets its share; a title with no artwork is passed over for its type's next one. A new pick is made whenever the answer is worked out again (the cache can keep one for up to an hour), and the app shuffles it on every load. Each is a media summary (STAT-304) with `user_state` null: the wall has no tap.
 - The app shows the wall from 12 posters up. Every cell is exactly a 2:3 poster, so nothing is cropped, and the rows run from the top past the wall's faded bottom: the grid takes the most columns, up to 6, whose rows the posters fill. Fewer than 12 show the numbers alone.
 
@@ -1296,6 +1321,8 @@ Run each case for the owner, a follower and a public viewer where it applies.
 | S-33 | A list ring's films: one logged in 2024 and again in 2025, one logged in 2025, one Completed with no log. | The 2025 ring has `seen_in_range` 1 and lifetime `seen` 3; 2024 has 1; a year with none sends no ring; All Time sends null. | STAT-213 |
 | S-34 | A series completed in 2025 by its last film, one whose last film was seen in 2026, and one half seen in 2025. | 2025: one completed, two progressed; 2026: the second completed. | STAT-214 |
 | S-35 | The owner's and a follower's header. | Same values; the follower's `drill` is null on every row. | STAT-200, STAT-401 |
+| S-36 | Eight events across a year range that ends in the future, and a viewer on 29 March. | `average_per_week` divides by the weeks from 1 January to 29 March, not to 31 December; All Time divides from the first event's day. | STAT-203 |
+| S-37 | A rated season the owner hearted, viewed by a follower who hearted nothing, and a film only the follower hearted. | Highest rated sends `liked: true` for the season and `false` for the film. | STAT-205 |
 
 ## Review status
 

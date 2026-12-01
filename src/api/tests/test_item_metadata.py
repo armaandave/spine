@@ -13,6 +13,7 @@ from api.services.filters import (
     update_item_filter_metadata,
 )
 from api.services.item_metadata import (
+    APPLE_ARTIST_PICTURES_VERSION,
     CURRENT_METADATA_VERSION,
     is_metadata_current,
     store_item_metadata,
@@ -348,7 +349,8 @@ class StoreItemMetadataTests(MetadataTestCase):
 
         item.refresh_from_db()
         self.assertEqual(item.runtime_minutes, 7)
-        self.assertEqual(item.metadata_version, CURRENT_METADATA_VERSION[MediaTypes.MUSIC.value])
+        # An Apple album is stamped with the picture version, past the shared music one.
+        self.assertEqual(item.metadata_version, APPLE_ARTIST_PICTURES_VERSION)
 
     def test_a_tracklist_with_a_missing_length_gives_no_album_length(self):
         item = self.item(media_type=MediaTypes.MUSIC.value, source=Sources.APPLE_MUSIC.value)

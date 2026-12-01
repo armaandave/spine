@@ -116,15 +116,15 @@ final class UpNextTests: XCTestCase {
 
     // MARK: Months
 
-    func testMonthsKeepTheServersOrderAndNameTheYearOnlyOutsideThisOne() throws {
+    func testMonthsKeepTheServersOrderAndAlwaysNameTheirYear() throws {
         let items = [
             try item("One Piece", mediaType: "anime", season: nil, episode: 1152, airDate: "2026-11-08"),
             try item("Pluribus", season: 1, airDate: "2026-11-13"),
             try item("Frieren", mediaType: "anime", kind: "series_premiere", season: nil, episode: 1, airDate: "2027-01-16"),
             try item("Severance", kind: "season_premiere", season: 3, episode: 1, airDate: "2027-03-12"),
         ]
-        let sections = UpNextPresentation.monthSections(items, today: today, calendar: calendar)
-        XCTAssertEqual(sections.map(\.title), ["November", "January 2027", "March 2027"])
+        let sections = UpNextPresentation.monthSections(items, calendar: calendar)
+        XCTAssertEqual(sections.map(\.title), ["November 2026", "January 2027", "March 2027"])
         XCTAssertEqual(sections.map(\.id), ["2026-11", "2027-01", "2027-03"])
         XCTAssertEqual(sections[0].items.map(\.media.title), ["One Piece", "Pluribus"])
     }

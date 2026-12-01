@@ -47,11 +47,12 @@ struct FilteredDiaryView: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                DiaryPageTitle(title: title)
                 content
                     .spineContentTransition(value: contentPhase)
             }
             .padding(.horizontal, 16)
-            .padding(.top, 12)
+            .padding(.top, 4)
             .padding(.bottom, 28)
         }
         .diaryPinnedHeaders()
@@ -61,10 +62,6 @@ struct FilteredDiaryView: View {
         .background {
             LogBackdrop(url: URL(string: viewModel.entries.first?.media.displayPosterURL ?? ""))
         }
-        .overlay(alignment: .top) {
-            DiaryTopSoftScrim()
-        }
-        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)

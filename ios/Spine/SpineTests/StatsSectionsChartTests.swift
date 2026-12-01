@@ -126,10 +126,6 @@ final class StatsSectionsChartTests: XCTestCase {
         XCTAssertEqual(stacked.map(\.mediaType), ["movie", "tv"])
         XCTAssertEqual(stacked.map(\.value), [2, 1])
 
-        let logs = StatsReleaseYearsChartData.parts(points, mode: .logs, stacked: true)
-        XCTAssertEqual(logs.map(\.mediaType), [nil])
-        XCTAssertEqual(logs.map(\.value), [4])
-
         let typeTab = StatsReleaseYearsChartData.parts(points, mode: .titles, stacked: false)
         XCTAssertEqual(typeTab.map(\.mediaType), [nil])
         XCTAssertEqual(typeTab.map(\.value), [3])
@@ -318,18 +314,32 @@ final class StatsSectionsChartTests: XCTestCase {
         XCTAssertEqual(StatsReleaseYearsChartData.drillDown(for: decades[0]), .releaseDecade(1990))
     }
 
-    func testReleaseDetailAndNewVsOlder() {
+    func testReleaseDetail() {
         let point = StatsReleaseYearsChartData.yearSeries(
             [year(1999, titles: 4, logs: 5, rated: 3, average: "4.0")],
             currentYear: 1999
         )[0]
 
         XCTAssertEqual(StatsReleaseYearsChartData.detail(point), "4 titles · 4.0 average")
-        XCTAssertTrue(StatsReleaseYearsChartData.newVsOlderItems(StatsNewVsOlder(new: 0, recent: 0, older: 0)).isEmpty)
-        XCTAssertEqual(
-            StatsReleaseYearsChartData.newVsOlderItems(StatsNewVsOlder(new: 12, recent: 40, older: 58)).map(\.value),
-            [12, 40, 58]
-        )
+    }
+
+    func testLogsByYearStackByTypeOnGlobalAndKeepTheirSplitInADecade() {
+        let rows = [
+            StatsLogYearRow(year: 2024, logs: 8, byType: ["movie": 5, "tv": 3]),
+            StatsLogYearRow(year: 2025, logs: 4, byType: ["movie": 4]),
+        ]
+        let years = StatsReleaseYearsChartData.logSeries(rows, grouping: .years, currentYear: 2025)
+
+        let stacked = StatsReleaseYearsChartData.parts(years, mode: .logs, stacked: true)
+        XCTAssertEqual(stacked.filter { $0.label == "2024" }.map(\.mediaType), ["movie", "tv"])
+        XCTAssertEqual(stacked.filter { $0.label == "2024" }.map(\.value), [5, 3])
+        XCTAssertEqual(StatsReleaseYearsChartData.parts(years, mode: .logs, stacked: false).map(\.mediaType), [nil, nil], "A tab keeps one colour")
+
+        let decades = StatsReleaseYearsChartData.logSeries(rows, grouping: .decades, currentYear: 2025)
+        XCTAssertEqual(StatsReleaseYearsChartData.parts(decades, mode: .logs, stacked: true).map(\.value), [9, 3])
+
+        let unsplit = StatsReleaseYearsChartData.logSeries([StatsLogYearRow(year: 2025, logs: 4)], grouping: .years, currentYear: 2025)
+        XCTAssertEqual(StatsReleaseYearsChartData.parts(unsplit, mode: .logs, stacked: true).map(\.mediaType), [nil], "An old server sends no split")
     }
 
     // MARK: - Captions
@@ -449,14 +459,19 @@ final class StatsSectionsChartTests: XCTestCase {
         XCTAssertEqual(single.map(\.mediaType), [nil])
     }
 
-    func testRatingsAxisShowsOnlyItsEnds() {
+    func testRatingsAxisShowsOnlyItsEndsAsStars() {
         let buckets = StatsRatingsChartData.buckets([])
         XCTAssertEqual(StatsRatingsChartData.axisLabels(buckets), ["0.5", "5.0"])
-        XCTAssertEqual(StatsRatingsChartData.axisLabel(forStars: "0.5"), "½★")
-        XCTAssertEqual(StatsRatingsChartData.axisLabel(forStars: "1.0"), "1★")
-        XCTAssertEqual(StatsRatingsChartData.axisLabel(forStars: "3.5"), "3½★")
-        XCTAssertEqual(StatsRatingsChartData.axisLabel(forStars: "5.0"), "5★")
-        XCTAssertNil(StatsRatingsChartData.axisLabel(forStars: "0"))
+        XCTAssertEqual(StatsRatingsChartData.axisStars(forStars: "0.5")?.stars, 0.5, "The left end is half a star")
+        XCTAssertEqual(StatsRatingsChartData.axisStars(forStars: "5.0")?.stars, 5, "The right end is five stars")
+        XCTAssertNil(StatsRatingsChartData.axisStars(forStars: "0"))
+    }
+
+    func testAPickedRatingsBarDrawsItsStarsAndSpeaksThem() {
+        let picked = StatsRatingsChartData.selection(for: bucket("3.5", count: 6, min: "6.5", max: "7.4", byType: ["movie": 6]), stacked: false)
+
+        XCTAssertEqual(picked.titleStars, 3.5)
+        XCTAssertEqual(picked.title, "3½ stars", "VoiceOver keeps the words")
     }
 
     func testAPickedRatingsBarOpensItsBoundsAndOnGlobalEachTypes() {
@@ -535,6 +550,43 @@ final class StatsSectionsChartTests: XCTestCase {
 
         let none = StatsActivityChartData.weekdays([0, 0, 0, 0, 0, 0, 0], weekStartsOn: "monday")
         XCTAssertNil(StatsActivityChartData.busiestWeekday(none))
+    }
+
+    func testWeekdayBarsStackByTypeOnGlobalFollowingTheWeekAndPickedDaySplits() {
+        let counts = [3, 0, 0, 0, 0, 0, 5]
+        let byType = ["movie": [2, 0, 0, 0, 0, 0, 5], "tv": [1, 0, 0, 0, 0, 0, 0]]
+
+        let sunday = StatsActivityChartData.weekdays(counts, weekStartsOn: "sunday", byType: byType)
+        XCTAssertEqual(sunday.first?.byType, ["movie": 5], "A Sunday week starts on Sunday, and so does each type's split")
+
+        let monday = StatsActivityChartData.weekdays(counts, weekStartsOn: "monday", byType: byType)
+        let stacked = StatsActivityChartData.weekdayParts(monday, stacked: true)
+        XCTAssertEqual(stacked.map(\.mediaType), ["movie", "tv", "movie"])
+        XCTAssertEqual(stacked.map(\.count), [2, 1, 5])
+        XCTAssertEqual(StatsActivityChartData.weekdayParts(monday, stacked: false).map(\.mediaType), [nil, nil], "A tab keeps one colour")
+
+        let picked = StatsActivityChartData.selection(for: monday[0], stacked: true)
+        XCTAssertEqual(picked.title, "Mondays")
+        XCTAssertEqual(picked.detail, "3 · 2 movies, 1 TV")
+        XCTAssertEqual(StatsActivityChartData.selection(for: monday[0], stacked: false).detail, "3")
+
+        let old = StatsActivityChartData.weekdays(counts, weekStartsOn: "monday")
+        XCTAssertEqual(StatsActivityChartData.weekdayParts(old, stacked: true).map(\.mediaType), [nil, nil], "An old server sends no split")
+    }
+
+    func testAveragesLeadWhenSentAndNameWhatTheyCount() {
+        let sent = StatsEventActivity(
+            months: [], weekdays: [], weekStartsOn: "monday", busiestDay: nil, busiestMonth: nil,
+            averagePerWeek: "2.3", averagePerMonth: "9.9"
+        )
+        XCTAssertEqual(StatsActivityChartData.averages(sent), StatsActivityAverages(perWeek: "2.3", perMonth: "9.9"))
+        let old = StatsEventActivity(months: [], weekdays: [], weekStartsOn: "monday", busiestDay: nil, busiestMonth: nil)
+        XCTAssertNil(StatsActivityChartData.averages(old), "An old server keeps today's idle line")
+
+        XCTAssertEqual(StatsActivityChartData.averageLabels(mediaType: "movie").week, "movies a week")
+        XCTAssertEqual(StatsActivityChartData.averageLabels(mediaType: "music").month, "albums a month")
+        XCTAssertEqual(StatsActivityChartData.averageLabels(mediaType: "tv").week, "a week")
+        XCTAssertEqual(StatsActivityChartData.averageLabels(mediaType: nil).month, "a month")
     }
 
     func testMonthBarsStackOnGlobalAndSkipEmptyMonths() {
@@ -776,8 +828,8 @@ final class StatsSectionsChartTests: XCTestCase {
         let almost = try series(id: "10", name: "Star Wars", completed: 18, total: 20)
         let collections = StatsCollections(completeCount: 33, almostCount: 0, complete: [complete], almost: [])
 
-        XCTAssertEqual(StatsCollectionsData.caption(complete), "3 of 3")
-        XCTAssertEqual(StatsCollectionsData.caption(almost), "18 of 20")
+        XCTAssertNil(StatsCollectionsData.caption(complete, group: .complete), "A finished series needs no \"3 of 3\"")
+        XCTAssertEqual(StatsCollectionsData.caption(almost, group: .almost), "18 of 20")
         XCTAssertEqual(StatsCollectionsData.groups(collections).map(\.group), [.complete], "An empty group is left out")
         XCTAssertEqual(StatsCollectionsData.groupTitle(.complete, count: 33), "Complete (33)")
         XCTAssertEqual(StatsCollectionsData.groupTitle(.almost, count: 7), "Almost complete (7)")
@@ -802,7 +854,10 @@ final class StatsSectionsChartTests: XCTestCase {
         XCTAssertEqual(groups.map(\.count), [1, 6])
         XCTAssertEqual(StatsCollectionsData.groupTitle(.completedInRange, count: 1, period: .year(2025)), "Completed in 2025 (1)")
         XCTAssertEqual(StatsCollectionsData.groupTitle(.progressedInRange, count: 6, period: .year(2025)), "Progressed in 2025 (6)")
-        XCTAssertEqual(StatsCollectionsData.caption(progressed), "+2 · 5 of 8")
+        XCTAssertEqual(StatsCollectionsData.caption(completed, group: .completedInRange), "+1", "A year's Completed says only the plus, on the page and on Show all")
+        XCTAssertEqual(StatsCollectionsData.caption(completed, group: .completedInRange, showsAll: true), "+1")
+        XCTAssertEqual(StatsCollectionsData.caption(progressed, group: .progressedInRange), "+2", "The page says only the plus")
+        XCTAssertEqual(StatsCollectionsData.caption(progressed, group: .progressedInRange, showsAll: true), "+2 · 5 of 8", "Show all keeps the whole fraction")
         XCTAssertEqual(StatsCollectionsData.accessibilityLabel(progressed), "Alien, 2 new, 5 of 8 seen")
         XCTAssertFalse(collections.isEmpty)
         XCTAssertTrue(StatsCollectionGroup.progressedInRange.isInRange)

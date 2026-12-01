@@ -12,6 +12,8 @@ final class ProfileViewModel {
     var year: ProfileYear?
     /// The signature beside the @handle (STAT-313); nil until it loads, and on a restricted profile.
     var ratings: ProfileRatings?
+    /// The lists tagged "profile" under Recent Activity; nil until they load, and on a restricted profile.
+    var pinnedLists: [CustomListSummary]?
     var isLoading = true
     var isLoadingInProgress = false
     var isLoadingActivity = false
@@ -22,11 +24,15 @@ final class ProfileViewModel {
     /// What the Follow button on someone else's profile says.
     var followState = FollowState.none
     var socialMessage: SocialActionMessage?
+    /// How many notifications you haven't seen, on your own profile's Notifications row (and the app's badge).
+    var unseenNotifications = 0
 
     private let profileRepository: ProfileRepository
     private let trackingRepository: TrackingRepository
     private let activityRepository: ActivityRepository
     private let socialRepository: SocialRepository
+    /// Nil leaves the pinned lists out.
+    private let listRepository: ListRepository?
     private let onUnauthorized: () -> Void
     private let username: String?
     private var requestGeneration = 0
@@ -41,6 +47,7 @@ final class ProfileViewModel {
         trackingRepository: TrackingRepository,
         activityRepository: ActivityRepository,
         socialRepository: SocialRepository? = nil,
+        listRepository: ListRepository? = nil,
         username: String? = nil,
         onUnauthorized: @escaping () -> Void
     ) {
@@ -48,6 +55,7 @@ final class ProfileViewModel {
         self.trackingRepository = trackingRepository
         self.activityRepository = activityRepository
         self.socialRepository = socialRepository ?? AppRepositories.current().social
+        self.listRepository = listRepository
         self.username = username
         self.onUnauthorized = onUnauthorized
     }
@@ -110,14 +118,32 @@ final class ProfileViewModel {
             recentActivityItems = []
             year = nil
             ratings = nil
+            pinnedLists = nil
             return
         }
         // The signature sits in the hero: it loads alongside the sections below, never ahead of them.
         async let ratingsLoaded: Void = loadRatings(generation: generation)
         await loadInProgressItems(generation: generation)
         await loadRecentActivity(generation: generation)
+        await loadPinnedLists(generation: generation)
         await loadYear(generation: generation)
         await ratingsLoaded
+    }
+
+    /// Your own profile's Notifications row: read when the profile opens, when the app comes back, and when a push
+    /// lands or the page is seen. A read that fails leaves the number as it was.
+    func loadUnseenNotifications() async {
+        guard username == nil,
+              let count = try? await socialRepository.unseenNotificationCount(),
+              !Task.isCancelled else { return }
+        unseenNotifications = count
+        PushNotifications.setBadge(count)
+    }
+
+    /// A list was made, edited or deleted: its tags may have changed.
+    func reloadPinnedLists() async {
+        guard !isRestricted else { return }
+        await loadPinnedLists(generation: requestGeneration)
     }
 
     func block() async {
@@ -269,6 +295,26 @@ final class ProfileViewModel {
             // The session's wall: the same one each time the profile shows, until pull to refresh or the next launch.
             let key = "\(profile?.username ?? username ?? "")/\(loaded.year)"
             year = loaded.withPosters(ProfileYearWallSession.shared.posters(for: key, from: loaded.posters, dealNew: dealsNew))
+        } catch is CancellationError {
+            return
+        } catch {
+            handleUnauthorized(error)
+        }
+    }
+
+    /// The owner's lists tagged "profile" that you may see, the last edited three. They are extra: a failed load keeps
+    /// what's on screen, and on a first load the section stays hidden.
+    private func loadPinnedLists(generation: Int) async {
+        guard let listRepository, let owner = profile?.username else { return }
+        do {
+            let response = try await listRepository.tagged(
+                ProfilePinnedLists.tag,
+                owner: owner,
+                page: nil,
+                browse: ProfilePinnedLists.browse
+            )
+            guard generation == requestGeneration else { return }
+            pinnedLists = ProfilePinnedLists.pinned(from: response.results)
         } catch is CancellationError {
             return
         } catch {
@@ -648,6 +694,7 @@ struct ProfileView: View {
     /// Only the hero reads it, so scrolling redraws the header, not the whole page.
     @State private var heroScroll = ProfileHeroScroll()
     @State private var topSafeAreaInset: CGFloat = 0
+    @State private var statusBarHeight: CGFloat = 0
     @State private var isProfileBackdropSearchPresented = false
     @State private var pendingSocialAction: ProfileSocialAction?
 
@@ -709,6 +756,7 @@ struct ProfileView: View {
             trackingRepository: trackingRepository,
             activityRepository: activityRepository,
             socialRepository: socialRepository,
+            listRepository: listRepository,
             username: username,
             onUnauthorized: onUnauthorized
         ))
@@ -755,6 +803,7 @@ struct ProfileView: View {
             .task {
                 await viewModel.loadOnAppear()
             }
+            .modifier(ProfileNotificationsCount(viewModel: viewModel))
             .onReceive(NotificationCenter.default.publisher(for: .letterboxdImportDidSucceed)) { _ in
                 Swift.Task<Void, Never> { await viewModel.reload() }
             }
@@ -769,6 +818,9 @@ struct ProfileView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .myAnimeListImportDidSucceed)) { _ in
                 Swift.Task<Void, Never> { await viewModel.reload() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .customListsDidChange)) { _ in
+                Swift.Task<Void, Never> { await viewModel.reloadPinnedLists() }
             }
             .onReceive(NotificationCenter.default.publisher(for: .mediaStateDidChange)) { _ in
                 if selectedRef == nil && selectedPerson == nil {
@@ -822,6 +874,7 @@ struct ProfileView: View {
                         profileRepository: profileRepository,
                         mediaRepository: mediaRepository,
                         streamingRepository: streamingRepository,
+                        socialRepository: socialRepository,
                         onProfileUpdated: { updated in
                             viewModel.profile = updated
                             Swift.Task<Void, Never> { await viewModel.reload() }
@@ -929,14 +982,15 @@ struct ProfileView: View {
                                 activitySection
                                     .padding(.horizontal, 16)
                                     .padding(.top, 20)
+                                pinnedListsSection
                                 profileMenuSection(profile)
                                     .padding(.horizontal, 16)
                                     .padding(.top, 20)
                                     // Over the This Year wall, whose top tucks under the Stats row.
                                     .zIndex(1)
                                 if let year = viewModel.year, year.titles > 0 {
-                                    ProfileYearSection(year: year) { mediaType in
-                                        statsView(profile, period: .year(year.year), mediaType: mediaType)
+                                    ProfileYearSection(year: year, pictureURL: profileBackdropURL(from: profile)) { mediaType, period in
+                                        statsView(profile, period: period, mediaType: mediaType)
                                     }
                                     .padding(.horizontal, 16)
                                 }
@@ -987,6 +1041,9 @@ struct ProfileView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
         }
+        // The status bar's real height, for where the backdrop's picture starts. (`topSafeAreaInset` reads 0 here,
+        // since a background sits outside the safe area; the buttons and the hero are laid out around that.)
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { statusBarHeight = $0 }
         .background {
             GeometryReader { proxy in
                 Color.clear.preference(key: ProfileTopSafeAreaInsetKey.self, value: proxy.safeAreaInsets.top)
@@ -1222,7 +1279,7 @@ struct ProfileView: View {
         .padding(.top, backdropURL == nil ? topSafeAreaInset + 28 : topSafeAreaInset + 74 + backdropContentOffset)
         .background(alignment: .top) {
             if let backdropURL {
-                ProfileBackdropArtwork(urlString: backdropURL)
+                ProfileBackdropArtwork(urlString: backdropURL, pictureTop: statusBarHeight - BackdropLayout.topOffset)
                     .frame(height: topSafeAreaInset + ProfileHeroBackdropLayout.backdropHeight)
                     .offset(y: BackdropLayout.topOffset)
                     .onLongPressGesture {
@@ -1271,48 +1328,62 @@ struct ProfileView: View {
         .accessibilityLabel(profile.displayName)
     }
 
+    /// The profile's backdrop. With a strip grown from its own top (`TopStripLoader`), the picture starts `pictureTop`
+    /// down the frame, under the status bar, the strip above it, and ends where it always has; a busy top gets no strip
+    /// and the picture fills the frame as it always has. Its shade and fade are the same either way.
     private struct ProfileBackdropArtwork: View {
         let urlString: String
+        let pictureTop: CGFloat
 
         var body: some View {
-            GeometryReader { proxy in
-                ZStack {
-                    SpineAsyncImage(url: URL(string: urlString)) { phase in
-                        switch phase {
-                        case let .success(image):
-                            image
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: proxy.size.width, height: proxy.size.height)
-                                .clipped()
-                        default:
+            ZStack {
+                GeometryReader { proxy in
+                    let pictureSize = CGSize(width: proxy.size.width, height: max(0, proxy.size.height - pictureTop))
+                    TopStripLoader(request: TopStrip.request(url: URL(string: urlString), size: pictureSize)) { result in
+                        switch result {
+                        case .loading:
                             Color.clear
+                        case let .strip(image):
+                            TopStripImage(image: image, pictureTop: pictureTop, size: proxy.size)
+                        case .none:
+                            SpineAsyncImage(url: URL(string: urlString)) { phase in
+                                switch phase {
+                                case let .success(image):
+                                    image
+                                        .resizable()
+                                        .scaledToFill()
+                                        .frame(width: proxy.size.width, height: proxy.size.height)
+                                        .clipped()
+                                default:
+                                    Color.clear
+                                }
+                            }
                         }
                     }
-
-                    LinearGradient(
-                        stops: [
-                            .init(color: .black.opacity(0.42), location: 0),
-                            .init(color: .black.opacity(0.18), location: 0.36),
-                            .init(color: .clear, location: 0.72),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
                 }
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .white, location: 0),
-                            .init(color: .white, location: 0.52),
-                            .init(color: .white.opacity(0.35), location: 0.78),
-                            .init(color: .clear, location: 1),
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
+
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(0.42), location: 0),
+                        .init(color: .black.opacity(0.18), location: 0.36),
+                        .init(color: .clear, location: 0.72),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
                 )
             }
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .white, location: 0),
+                        .init(color: .white, location: 0.52),
+                        .init(color: .white.opacity(0.35), location: 0.78),
+                        .init(color: .clear, location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
             .clipped()
         }
     }
@@ -1439,6 +1510,7 @@ struct ProfileView: View {
     private func profileDiaryView(_ profile: UserProfile) -> some View {
         ProfileLogsView(
             username: profile.username,
+            mediaTypes: Self.mediaBarTypes(of: profile),
             diaryRepository: diaryRepository,
             mediaRepository: mediaRepository,
             trackingRepository: trackingRepository,
@@ -1473,6 +1545,59 @@ struct ProfileView: View {
         }
     }
 
+    /// Up to three lists tagged "profile". With none, your own profile says how to pin one; someone else's leaves the
+    /// section out.
+    @ViewBuilder
+    private var pinnedListsSection: some View {
+        if let lists = viewModel.pinnedLists, !lists.isEmpty || isOwnProfile {
+            ProfileSection(title: "Pinned Lists") {
+                if lists.isEmpty {
+                    EmptyProfileCard(title: "Tag a list “profile” to pin it here", systemName: "pin")
+                } else {
+                    VStack(spacing: 12) {
+                        ForEach(lists) { list in
+                            NavigationLink {
+                                listDetailView(listId: list.id)
+                            } label: {
+                                CustomListRail(list: list)
+                            }
+                            .buttonStyle(CustomListRailButtonStyle())
+                            .accessibilityLabel(list.railAccessibilityLabel)
+                            .accessibilityHint("Opens list")
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 20)
+        }
+    }
+
+    private func listDetailView(listId: Int) -> some View {
+        ProfileListDetailView(
+            listId: listId,
+            profileRepository: profileRepository,
+            listRepository: listRepository,
+            peopleRepository: peopleRepository,
+            mediaRepository: mediaRepository,
+            trackingRepository: trackingRepository,
+            diaryRepository: diaryRepository,
+            activityRepository: activityRepository,
+            importCoordinator: importCoordinator,
+            storygraphImportCoordinator: storygraphImportCoordinator,
+            goodreadsImportCoordinator: goodreadsImportCoordinator,
+            marginsImportCoordinator: marginsImportCoordinator,
+            myAnimeListImportCoordinator: myAnimeListImportCoordinator,
+            currentUserId: currentUserId ?? viewModel.profile?.id,
+            onLogout: onLogout,
+            onOpenDiary: onOpenDiary,
+            onOpenLibrary: onOpenLibrary,
+            selectedTab: selectedTab,
+            onSelectTab: onSelectTab,
+            onUnauthorized: onUnauthorized
+        )
+    }
+
     private func profileMenuSection(_ profile: UserProfile) -> some View {
         let shape = RoundedRectangle(cornerRadius: ProfileMenuRow.groupCornerRadius, style: .continuous)
         let destinations = ProfileMenuDestination.allCases.filter { isOwnProfile || $0.opensForOtherUsers }
@@ -1482,7 +1607,9 @@ struct ProfileView: View {
                 profileMenuLink(
                     destination,
                     profile: profile,
-                    count: destination.count(from: profile.counts),
+                    count: destination == .notifications
+                        ? (viewModel.unseenNotifications > 0 ? viewModel.unseenNotifications : nil)
+                        : destination.count(from: profile.counts),
                     showsDivider: index != destinations.count - 1
                 )
             }
@@ -1499,6 +1626,13 @@ struct ProfileView: View {
         showsDivider: Bool
     ) -> some View {
         switch destination {
+        case .notifications:
+            NavigationLink {
+                NotificationsView(repository: socialRepository, onUnauthorized: onUnauthorized)
+            } label: {
+                ProfileMenuRow(title: destination.title, count: count, showsDivider: showsDivider)
+            }
+            .buttonStyle(ProfileMenuRowButtonStyle())
         case .library:
             Button {
                 onOpenLibrary(.tracked)
@@ -1526,6 +1660,7 @@ struct ProfileView: View {
             NavigationLink {
                 ActivityListView(
                     username: profile.username,
+                    mediaTypes: Self.mediaBarTypes(of: profile),
                     activityRepository: activityRepository,
                     diaryRepository: diaryRepository,
                     mediaRepository: mediaRepository,
@@ -1550,6 +1685,7 @@ struct ProfileView: View {
             NavigationLink {
                 ProfileReviewsView(
                     username: username,
+                    mediaTypes: Self.mediaBarTypes(of: profile),
                     diaryRepository: diaryRepository,
                     mediaRepository: mediaRepository,
                     trackingRepository: trackingRepository,
@@ -1580,6 +1716,7 @@ struct ProfileView: View {
             NavigationLink {
                 ProfileLikesView(
                     username: username,
+                    mediaTypes: Self.mediaBarTypes(of: profile),
                     profileRepository: profileRepository,
                     diaryRepository: diaryRepository,
                     mediaRepository: mediaRepository,
@@ -1610,6 +1747,11 @@ struct ProfileView: View {
             }
             .buttonStyle(ProfileMenuRowButtonStyle())
         }
+    }
+
+    /// The media bar on the profile's pages offers the owner's types: on someone else's pages their switches decide.
+    private static func mediaBarTypes(of profile: UserProfile) -> [String] {
+        APIConstants.pickerMediaTypes(enabled: profile.preferences.enabledMediaTypes)
     }
 
     /// The Stats page: All Time from the menu, or a year and type from the This Year section.
@@ -1841,6 +1983,25 @@ private struct ProfileStatChip: View {
     }
 }
 
+/// Keeps your own profile's Notifications number current: when the profile opens, when the app comes back, and when a
+/// push lands or the page is seen.
+private struct ProfileNotificationsCount: ViewModifier {
+    let viewModel: ProfileViewModel
+
+    func body(content: Content) -> some View {
+        content
+            .task {
+                await viewModel.loadUnseenNotifications()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .notificationsDidChange)) { _ in
+                Swift.Task<Void, Never> { await viewModel.loadUnseenNotifications() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                Swift.Task<Void, Never> { await viewModel.loadUnseenNotifications() }
+            }
+    }
+}
+
 enum ProfileMenuDestination: CaseIterable, Hashable {
     case library
     case diary
@@ -1850,10 +2011,13 @@ enum ProfileMenuDestination: CaseIterable, Hashable {
     case planned
     case likes
     case tags
+    /// Your own profile only; its number is what you haven't seen yet.
+    case notifications
     case stats
 
     var title: String {
         switch self {
+        case .notifications: "Notifications"
         case .library: "Library"
         case .diary: "Diary"
         case .activity: "Activity"
@@ -1866,13 +2030,14 @@ enum ProfileMenuDestination: CaseIterable, Hashable {
         }
     }
 
-    /// Library and Planned open the Library tab, which shows only your own titles.
+    /// Library and Planned open the Library tab, which shows only your own titles; Notifications are only yours.
     var opensForOtherUsers: Bool {
-        self != .library && self != .planned
+        self != .library && self != .planned && self != .notifications
     }
 
     func count(from counts: ProfileCounts) -> Int? {
         switch self {
+        case .notifications: nil
         case .library: counts.libraryItems
         case .diary: counts.diaryEntries
         case .activity: counts.activity
@@ -2111,6 +2276,16 @@ enum RecentActivityBadge {
         }
     }
 
+    /// A log's stars and heart, in Library's stars pill (SW-702). A log with neither has no pill.
+    static func marks(for activity: ActivityItem) -> LibraryPosterMarks? {
+        guard case .log = activity.post else { return nil }
+        return LibraryPosterMarks.marks(rating: activity.object.rating, liked: activity.object.liked == true)
+    }
+
+    /// Library's stars pill sized to the rail's smaller poster. Its height is the progress pill's, so every pill in the
+    /// rail has the same height and top edge.
+    static let marksScale = PosterSlot.profileRail.size.width / PosterSlot.tagGrid.size.width
+
     /// "2h 30m", "2h" or "45m"; from 10 hours up, whole hours ("13h" for 12h 45m), so it stays on one line.
     private static func time(minutes: Double) -> String {
         if minutes >= 600 { return "\(Int((minutes / 60).rounded()))h" }
@@ -2258,6 +2433,9 @@ private struct RecentActivityPoster: View {
                     PosterBadgeLabel(text: badge)
                         .lineLimit(1)
                         .padding(5)
+                } else if let marks = RecentActivityBadge.marks(for: item.activity) {
+                    PosterMarksPill(marks: marks, scale: RecentActivityBadge.marksScale, height: PosterMarksPill.progressPillHeight)
+                        .padding(5)
                 }
             }
         case let .person(person):
@@ -2296,6 +2474,8 @@ private struct RecentActivityPoster: View {
         case let .media(media):
             if RecentActivityBadge.text(for: item.activity) != nil, let told = item.activity.object.label {
                 "View \(media.title), \(told)"
+            } else if let marks = RecentActivityBadge.marks(for: item.activity) {
+                "View \(media.title), \(marks.spokenText)"
             } else {
                 "View \(media.title)"
             }
@@ -2362,6 +2542,7 @@ private struct ProfileSettingsSheet: View {
     private let profileRepository: ProfileRepository
     private let mediaRepository: MediaRepository
     private let streamingRepository: StreamingRepository
+    private let socialRepository: SocialRepository
     private let onUnauthorized: () -> Void
 
     init(
@@ -2369,6 +2550,7 @@ private struct ProfileSettingsSheet: View {
         profileRepository: ProfileRepository,
         mediaRepository: MediaRepository,
         streamingRepository: StreamingRepository,
+        socialRepository: SocialRepository,
         onProfileUpdated: @escaping (UserProfile) -> Void,
         onUnauthorized: @escaping () -> Void,
         importCoordinator: LetterboxdImportCoordinator,
@@ -2389,6 +2571,7 @@ private struct ProfileSettingsSheet: View {
         self.profileRepository = profileRepository
         self.mediaRepository = mediaRepository
         self.streamingRepository = streamingRepository
+        self.socialRepository = socialRepository
         self.onUnauthorized = onUnauthorized
         _viewModel = State(initialValue: ProfileSettingsViewModel(
             profileRepository: profileRepository,
@@ -2648,6 +2831,10 @@ private struct ProfileSettingsSheet: View {
                     SettingsDivider()
 
                     StreamingServicesSettingsLink(repository: streamingRepository, onUnauthorized: onUnauthorized)
+
+                    SettingsDivider()
+
+                    NotificationSettingsLink(repository: socialRepository, onUnauthorized: onUnauthorized)
 
                     SettingsDivider()
 
@@ -3651,7 +3838,7 @@ private struct SettingsActionRow: View {
     }
 }
 
-private struct SettingsControlLabel: View {
+struct SettingsControlLabel: View {
     let title: String
     let detail: String
     let systemName: String

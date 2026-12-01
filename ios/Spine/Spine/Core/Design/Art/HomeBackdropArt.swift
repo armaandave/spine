@@ -144,22 +144,27 @@ nonisolated struct HomeStripProcessor: ImageProcessing, Hashable {
         return 1 - Double(HomeBackdropArt.stripShadeStrength) * (t - start) / (1 - start)
     }
 
+    /// `strip` with its picture, from row `pictureTop` down, shaded and faded out at its foot; the rows above it (what
+    /// `HomeBackdropBand` grows above the picture) stay as they are.
+    static func faded(_ strip: CGImage, pictureTop: Int = 0) -> CGImage? {
+        homeEditedBitmap(strip) { row, rows, pixels in
+            guard row >= pictureTop else { return }
+            let t = (Double(row - pictureTop) + 0.5) / Double(rows - pictureTop)
+            let alpha = Self.alpha(at: t)
+            let scale = alpha * Self.light(at: t)
+            for index in stride(from: 0, to: pixels.count, by: 4) {
+                for channel in 0 ..< 3 { pixels[index + channel] = UInt8(Double(pixels[index + channel]) * scale) }
+                pixels[index + 3] = UInt8(255 * alpha)
+            }
+        }
+    }
+
     func process(_ image: PlatformImage) -> PlatformImage? {
         guard let source = image.cgImage else { return nil }
         let crop = homeCenteredCrop(
             width: CGFloat(source.width), height: CGFloat(source.height), aspect: HomeBackdropArt.stripAspect
         )
-        guard let cropped = source.cropping(to: crop),
-              let output = homeEditedBitmap(cropped, edit: { row, rows, pixels in
-                  let t = (Double(row) + 0.5) / Double(rows)
-                  let alpha = Self.alpha(at: t)
-                  let scale = alpha * Self.light(at: t)
-                  for index in stride(from: 0, to: pixels.count, by: 4) {
-                      for channel in 0 ..< 3 { pixels[index + channel] = UInt8(Double(pixels[index + channel]) * scale) }
-                      pixels[index + 3] = UInt8(255 * alpha)
-                  }
-              })
-        else { return nil }
+        guard let cropped = source.cropping(to: crop), let output = Self.faded(cropped) else { return nil }
         return PlatformImage(cgImage: output, scale: image.scale, orientation: image.imageOrientation)
     }
 }

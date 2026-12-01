@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Most logged (STAT-215): titles logged at least twice, as a four-column poster grid with
-/// "5 times" or "Twice" under each poster, titled per type ("Most watched", "Most read").
+/// Most logged (STAT-215): titles logged at least twice, as a four-column poster grid with a pill on each
+/// poster counting the times, titled per type ("Most watched", "Most read").
 /// Each grid row is its own item in the page's lazy stack.
 struct StatsMostLoggedSection: View {
     let mostLogged: StatsMostLogged
@@ -32,12 +32,12 @@ struct StatsMostLoggedSection: View {
                     }
                 }
             case let .posters(gridRow, isLast):
-                StatsPosterGridRowView(row: gridRow) { title in
+                StatsPosterGridRowView(row: gridRow, alignment: .bottom) { title in
                     StatsMostLoggedPosterCell(title: title) {
                         onOpenTitle(title.media)
                     }
                 }
-                .padding(.bottom, isLast ? StatsSectionLayout.sectionGap : StatsPosterGridLayout.rowSpacing)
+                .padding(.bottom, isLast ? StatsSectionLayout.sectionGap : StatsPosterGridLayout.markRowSpacing)
             }
         }
     }
@@ -68,28 +68,56 @@ struct StatsMostLoggedSection: View {
         }
     }
 
-    /// "Twice", "5 times"; "Once" only if a row ever says 1.
-    static func timesCaption(_ times: Int) -> String {
+    /// What VoiceOver says for a pill's number: "watched 5 times", "read twice".
+    static func spokenTimes(_ times: Int, mediaType: String) -> String {
+        let verb = switch mediaType {
+        case "movie", "tv", "anime", "season": "watched"
+        case "book", "manga", "comic": "read"
+        case "game": "played"
+        case "music": "listened to"
+        default: "logged"
+        }
         switch times {
-        case 1: "Once"
-        case 2: "Twice"
-        default: "\(times.formatted()) times"
+        case 1: return "\(verb) once"
+        case 2: return "\(verb) twice"
+        default: return "\(verb) \(times.formatted()) times"
         }
     }
 }
 
-/// A most-logged poster with its "5 times" caption. Shared with the show-all page.
+/// A most-logged poster with its times on it, in the same glass as Library's pill: a green rewatch mark and the
+/// number. Shared with the show-all page.
 struct StatsMostLoggedPosterCell: View {
     let title: StatsMostLoggedTitle
     let action: () -> Void
 
     var body: some View {
-        StatsPosterCell(
+        StatsPosterMarkCell(
             media: title.media,
-            accessibilityText: "\(title.media.displayTitle), \(StatsMostLoggedSection.timesCaption(title.times))",
+            accessibilityText: "\(title.media.displayTitle), \(StatsMostLoggedSection.spokenTimes(title.times, mediaType: title.media.ref.mediaType))",
             action: action
         ) {
-            StatsPosterCaption(text: StatsMostLoggedSection.timesCaption(title.times))
+            StatsTimesPill(times: title.times)
         }
+    }
+}
+
+/// The count on a most-logged poster: the rewatch mark and the times, in the glass and height of Library's marks pill.
+struct StatsTimesPill: View {
+    let times: Int
+
+    var body: some View {
+        HStack(spacing: 2.5) {
+            FeedMarkView(mark: .rewatch, ink: .dark, size: 8, glow: 0.7)
+                .frame(width: 8.5, height: 8.5)
+            Text(times.formatted())
+                .font(.system(size: 9.5, weight: .heavy))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+        }
+        .padding(.leading, 4)
+        .padding(.trailing, 5)
+        .frame(height: PosterMarksPill.height)
+        .glassEffect(.regular.tint(.black.opacity(0.3)), in: .capsule)
     }
 }

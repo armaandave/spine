@@ -286,13 +286,7 @@ final class DiaryViewModel {
     }
 
     private var diaryRequestFilter: MediaFilterState {
-        var requestFilter = filter
-        if filter.mediaType == "tv" {
-            // TV-702: the TV filter lists logs of shows, seasons and episodes.
-            requestFilter.mediaType = nil
-            requestFilter.mediaTypes = ["tv", "season", "episode"]
-        }
-        return requestFilter
+        filter.diaryRequest
     }
 }
 
@@ -393,9 +387,6 @@ struct MediaDiaryView: View {
             // A faint wash of this title's artwork, like the Diary tab's.
             LogBackdrop(url: URL(string: artworkOverride.url ?? viewModel.entries.first?.media.displayPosterURL ?? ""))
         }
-        .overlay(alignment: .top) {
-            DiaryTopSoftScrim()
-        }
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden()
@@ -492,6 +483,12 @@ struct MediaDiaryView: View {
     }
 }
 
+/// The Diary tab's two pages, switched from its title.
+enum DiaryTabPage {
+    case diary
+    case activity
+}
+
 struct DiaryView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var viewModel: DiaryViewModel
@@ -501,25 +498,37 @@ struct DiaryView: View {
     @State private var monthSwitchCount = 0
     /// Once per diary: later changes come from Settings saves.
     @State private var hasCheckedEnabledMediaTypes = false
+    /// The diary opens first on every launch; the title switches to Activity and back.
+    @State private var page: DiaryTabPage = .diary
+    /// Your Activity, made the first time it's shown.
+    @State private var activityViewModel: ActivityFeedViewModel?
+    /// The media bar picked a type on Activity: the diary loads it when it's shown again.
+    @State private var diaryNeedsReload = false
 
+    private let username: String?
     private let diaryRepository: DiaryRepository
     private let mediaRepository: MediaRepository
     private let trackingRepository: TrackingRepository
+    private let activityRepository: ActivityRepository
     private let currentUserId: Int?
     private let selectedTab: AppTab
     private let onSelectTab: (AppTab) -> Void
     private let onUnauthorized: () -> Void
 
     init(
+        username: String? = nil,
         diaryRepository: DiaryRepository,
         mediaRepository: MediaRepository,
         trackingRepository: TrackingRepository,
+        activityRepository: ActivityRepository,
         currentUserId: Int? = nil,
         enabledMediaTypes: [String]? = nil,
         selectedTab: AppTab = .diary,
         onSelectTab: @escaping (AppTab) -> Void = { _ in },
         onUnauthorized: @escaping () -> Void = {}
     ) {
+        self.username = username
+        self.activityRepository = activityRepository
         self.diaryRepository = diaryRepository
         self.mediaRepository = mediaRepository
         self.trackingRepository = trackingRepository
@@ -537,42 +546,43 @@ struct DiaryView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                ScrollViewReader { diaryProxy in
-                    ScrollViewReader { monthProxy in
-                        ZStack {
-                            diaryScroll(monthProxy: monthProxy)
-                                .opacity(monthDisplayMode == .expanded ? 1 : 0)
-                                .allowsHitTesting(monthDisplayMode == .expanded)
-                                .accessibilityHidden(monthDisplayMode != .expanded)
-                                .zIndex(monthDisplayMode == .expanded ? 1 : 0)
+                if page == .activity {
+                    activityScroll
+                } else {
+                    ScrollViewReader { diaryProxy in
+                        ScrollViewReader { monthProxy in
+                            ZStack {
+                                diaryScroll(monthProxy: monthProxy)
+                                    .opacity(monthDisplayMode == .expanded ? 1 : 0)
+                                    .allowsHitTesting(monthDisplayMode == .expanded)
+                                    .accessibilityHidden(monthDisplayMode != .expanded)
+                                    .zIndex(monthDisplayMode == .expanded ? 1 : 0)
 
-                            monthIndexScroll(diaryProxy: diaryProxy)
-                                .opacity(monthDisplayMode == .collapsed ? 1 : 0)
-                                .allowsHitTesting(monthDisplayMode == .collapsed)
-                                .accessibilityHidden(monthDisplayMode != .collapsed)
-                                .zIndex(monthDisplayMode == .collapsed ? 1 : 0)
-                        }
-                        .onChange(of: viewModel.hasLoadedAllEntries) { _, isReady in
-                            guard isReady, let sectionID = pendingMonthAnchor else { return }
-                            showMonthIndex(sectionID, proxy: monthProxy)
-                        }
-                        .onChange(of: viewModel.isLoading) { _, isLoading in
-                            guard !isLoading else { return }
-                            prepareMonthIndexIfNeeded()
-                        }
-                        .onChange(of: viewModel.isLoadingNextPage) { _, isLoading in
-                            guard !isLoading else { return }
-                            prepareMonthIndexIfNeeded()
+                                monthIndexScroll(diaryProxy: diaryProxy)
+                                    .opacity(monthDisplayMode == .collapsed ? 1 : 0)
+                                    .allowsHitTesting(monthDisplayMode == .collapsed)
+                                    .accessibilityHidden(monthDisplayMode != .collapsed)
+                                    .zIndex(monthDisplayMode == .collapsed ? 1 : 0)
+                            }
+                            .onChange(of: viewModel.hasLoadedAllEntries) { _, isReady in
+                                guard isReady, let sectionID = pendingMonthAnchor else { return }
+                                showMonthIndex(sectionID, proxy: monthProxy)
+                            }
+                            .onChange(of: viewModel.isLoading) { _, isLoading in
+                                guard !isLoading else { return }
+                                prepareMonthIndexIfNeeded()
+                            }
+                            .onChange(of: viewModel.isLoadingNextPage) { _, isLoading in
+                                guard !isLoading else { return }
+                                prepareMonthIndexIfNeeded()
+                            }
                         }
                     }
                 }
             }
             .background {
-                // A faint wash of the newest log's artwork, like the log sheet's.
-                LogBackdrop(url: URL(string: viewModel.entries.first?.media.displayPosterURL ?? ""))
-            }
-            .overlay(alignment: .top) {
-                DiaryTopSoftScrim()
+                // A faint wash of the newest row's artwork, like the log sheet's.
+                LogBackdrop(url: URL(string: backdropURL ?? ""))
             }
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbarBackground(.hidden, for: .navigationBar)
@@ -584,10 +594,20 @@ struct DiaryView: View {
                 await viewModel.loadIfNeeded(loadsFilterOptions: true)
                 await enabledTypes
             }
+            // Activity is read by your name: a new one (or the first, if it came late) starts it again.
+            .onChange(of: username) { _, _ in
+                activityViewModel = nil
+                if page == .activity {
+                    loadActivity()
+                }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .profileDidUpdate)) { notification in
                 guard let profile = notification.userInfo?["profile"] as? UserProfile else { return }
                 if viewModel.setEnabledMediaTypes(profile.preferences.enabledMediaTypes) {
-                    Task { await reloadDiary(loadsFilterOptions: true) }
+                    Task {
+                        await activityViewModel?.select(mediaType: nil)
+                        await reloadDiary(loadsFilterOptions: true)
+                    }
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .letterboxdImportDidSucceed)) { _ in
@@ -602,12 +622,11 @@ struct DiaryView: View {
             .onReceive(NotificationCenter.default.publisher(for: .myAnimeListImportDidSucceed)) { _ in
                 Task { await reloadDiary() }
             }
-            // A log written elsewhere refreshes in place, keeping the scroll position and the month view.
             .onReceive(NotificationCenter.default.publisher(for: .diaryEntriesDidChange)) { _ in
-                Task { await viewModel.refreshLoadedEntries() }
+                refreshAfterWrite()
             }
             .onReceive(NotificationCenter.default.publisher(for: .mediaStateDidChange)) { _ in
-                Task { await viewModel.refreshLoadedEntries() }
+                refreshAfterWrite()
             }
             .onReceive(NotificationCenter.default.publisher(for: .streamingPreferencesDidChange)) { _ in
                 Task {
@@ -713,6 +732,7 @@ struct DiaryView: View {
             .padding(.top, 18)
             .padding(.bottom, 28)
         }
+        .diaryCleanTop()
     }
 
     private func monthIndexAction(proxy: ScrollViewProxy) -> (String) -> Void {
@@ -780,6 +800,7 @@ struct DiaryView: View {
               let enabled = try? await mediaRepository.meta().enabledMediaTypes else { return }
         hasCheckedEnabledMediaTypes = true
         if viewModel.setEnabledMediaTypes(enabled) {
+            await activityViewModel?.select(mediaType: nil)
             await reloadDiary(loadsFilterOptions: true)
         }
     }
@@ -794,12 +815,11 @@ struct DiaryView: View {
 
     private var header: some View {
         HStack(alignment: .center) {
-            Text("Diary")
-                .font(.system(size: 32, weight: .black))
-                .foregroundStyle(.white)
+            pageSwitch
 
             Spacer()
 
+            // The filters are for logs; Activity has only the media bar. Hidden rather than gone, so the title stays put.
             MediaFilterButton(
                 filter: $viewModel.filter,
                 scope: .diary,
@@ -811,8 +831,87 @@ struct DiaryView: View {
                 Task { await reloadDiary(loadsFilterOptions: true) }
             }
             .environment(\.colorScheme, .dark)
+            .opacity(page == .diary ? 1 : 0)
+            .allowsHitTesting(page == .diary)
+            .accessibilityHidden(page != .diary)
         }
         .padding(.bottom, 14)
+    }
+
+    /// "Diary / Activity", as the profile's This Year / All Time: the page shown in full, the other dimmed, and a tap
+    /// anywhere on it switches to the other.
+    private var pageSwitch: some View {
+        Button {
+            show(page == .diary ? .activity : .diary)
+        } label: {
+            HStack(spacing: 0) {
+                Text("Diary")
+                    .opacity(page == .diary ? 1 : ProfileYearHeaderLayout.unchosen)
+                Text(" / ")
+                    .opacity(ProfileYearHeaderLayout.unchosen)
+                Text("Activity")
+                    .opacity(page == .activity ? 1 : ProfileYearHeaderLayout.unchosen)
+            }
+            .font(.system(size: 32, weight: .black))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(.selection, trigger: page)
+        .accessibilityLabel(page == .diary ? "Diary" : "Activity")
+        .accessibilityHint(page == .diary ? "Shows your activity" : "Shows your diary")
+    }
+
+    private func show(_ next: DiaryTabPage) {
+        guard next != page else { return }
+        // Back from Activity, the diary is the list, not the month index it may have been on.
+        pendingMonthAnchor = nil
+        monthDisplayMode = .expanded
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) {
+            page = next
+        }
+        switch next {
+        case .activity:
+            loadActivity()
+        case .diary:
+            guard diaryNeedsReload else { return }
+            diaryNeedsReload = false
+            Task { await reloadDiary(loadsFilterOptions: true) }
+        }
+    }
+
+    /// A log or a save made elsewhere. The page on screen refreshes now, the diary in place, keeping the scroll
+    /// position and the month view; the other refreshes when it's next shown.
+    private func refreshAfterWrite() {
+        activityViewModel?.markStale()
+        switch page {
+        case .diary:
+            Task { await viewModel.refreshLoadedEntries() }
+        case .activity:
+            diaryNeedsReload = true
+            Task { await activityViewModel?.reloadIfStale() }
+        }
+    }
+
+    /// Your Activity, made the first time it's shown, on the type the diary has: the type carries over.
+    private func loadActivity() {
+        if activityViewModel == nil, let username {
+            activityViewModel = ActivityFeedViewModel(
+                username: username,
+                filter: .everything,
+                pageSize: 40,
+                activityRepository: activityRepository,
+                onUnauthorized: onUnauthorized
+            )
+        }
+        guard let activityViewModel else { return }
+        let type = viewModel.filter.mediaType
+        Task {
+            await activityViewModel.select(mediaType: type)
+            await activityViewModel.loadIfNeeded()
+            await activityViewModel.reloadIfStale()
+        }
     }
 
     private var mediaPicker: some View {
@@ -823,10 +922,65 @@ struct DiaryView: View {
             // The page ticks for every media type change, the filter sheet's too.
             playsHaptic: false
         ) { selectedType in
-            viewModel.filter.selectMediaType(selectedType.isEmpty ? nil : selectedType)
-            Task { await reloadDiary(loadsFilterOptions: true) }
+            let type = selectedType.isEmpty ? nil : selectedType
+            viewModel.filter.selectMediaType(type)
+            switch page {
+            case .diary:
+                Task { await reloadDiary(loadsFilterOptions: true) }
+            case .activity:
+                // One type for the tab: the diary takes it too, when it's next shown.
+                diaryNeedsReload = true
+                Task { await activityViewModel?.select(mediaType: type) }
+            }
         }
         .padding(.bottom, 14)
+    }
+
+    private var activityScroll: some View {
+        ScrollView(showsIndicators: false) {
+            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                header
+                mediaPicker
+                if let activityViewModel {
+                    ActivityListContent(
+                        viewModel: activityViewModel,
+                        activityRepository: activityRepository,
+                        diaryRepository: diaryRepository,
+                        mediaRepository: mediaRepository,
+                        trackingRepository: trackingRepository,
+                        currentUserId: currentUserId,
+                        selectedTab: selectedTab,
+                        onSelectTab: onSelectTab,
+                        onUnauthorized: onUnauthorized
+                    )
+                } else {
+                    // Only before the signed-in user's name is known.
+                    DiaryStateCard(
+                        title: "Couldn't load activity",
+                        systemImage: "exclamationmark.triangle",
+                        message: "Try again in a moment."
+                    )
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 18)
+            .padding(.bottom, 28)
+        }
+        .diaryPinnedHeaders()
+        .refreshable {
+            await activityViewModel?.refresh()
+        }
+        // A write elsewhere marked it stale: back from a pushed page, or from another tab, it reloads.
+        .onAppear {
+            Task { await activityViewModel?.reloadIfStale() }
+        }
+    }
+
+    private var backdropURL: String? {
+        switch page {
+        case .diary: viewModel.entries.first?.media.displayPosterURL
+        case .activity: activityViewModel?.items.first?.media?.displayPosterURL
+        }
     }
 
     private var selectedMediaTypeBinding: Binding<String> {

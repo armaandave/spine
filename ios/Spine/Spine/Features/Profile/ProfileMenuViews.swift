@@ -8,24 +8,43 @@ private final class ProfileDiaryFilterViewModel {
     var isLoading = true
     var errorMessage: String?
 
-    private let filter: DiaryFilter
+    private var filter = MediaFilterState()
     private let diaryRepository: DiaryRepository
     private let onUnauthorized: () -> Void
+    /// Bumped by every load, so one asked for before the type changed is dropped when it lands.
+    private var generation = 0
 
-    init(filter: DiaryFilter, diaryRepository: DiaryRepository, onUnauthorized: @escaping () -> Void) {
-        self.filter = filter
+    init(hasReview: Bool, diaryRepository: DiaryRepository, onUnauthorized: @escaping () -> Void) {
         self.diaryRepository = diaryRepository
         self.onUnauthorized = onUnauthorized
+        filter.hasReview = hasReview
+    }
+
+    /// The media bar picked a type, nil for every type.
+    func select(mediaType: String?) async {
+        guard filter.mediaType != mediaType else { return }
+        filter.selectMediaType(mediaType)
+        entries = []
+        await load()
     }
 
     func load() async {
+        generation += 1
+        let current = generation
         isLoading = true
         errorMessage = nil
-        defer { isLoading = false }
+        defer {
+            if current == generation {
+                isLoading = false
+            }
+        }
 
         do {
-            entries = try await diaryRepository.list(filter: filter)
+            let loaded = try await diaryRepository.list(filter: filter.diaryRequest)
+            guard current == generation else { return }
+            entries = loaded
         } catch {
+            guard current == generation else { return }
             errorMessage = error.localizedDescription
             if case APIError.unauthorized = error {
                 onUnauthorized()
@@ -38,6 +57,7 @@ struct ProfileReviewsView: View {
     @State private var viewModel: ProfileDiaryFilterViewModel
 
     private let isOwnProfile: Bool
+    private let mediaTypes: [String]
     private let diaryRepository: DiaryRepository
     private let mediaRepository: MediaRepository
     private let trackingRepository: TrackingRepository
@@ -46,9 +66,10 @@ struct ProfileReviewsView: View {
     private let onSelectTab: (AppTab) -> Void
     private let onUnauthorized: () -> Void
 
-    /// Your reviews, or with a username someone else's.
+    /// Your reviews, or with a username someone else's. `mediaTypes` are the owner's, for the media bar.
     init(
         username: String? = nil,
+        mediaTypes: [String],
         diaryRepository: DiaryRepository,
         mediaRepository: MediaRepository,
         trackingRepository: TrackingRepository,
@@ -59,6 +80,7 @@ struct ProfileReviewsView: View {
     ) {
         let scopedDiaryRepository = username.map(diaryRepository.owned(by:)) ?? diaryRepository
         isOwnProfile = username == nil
+        self.mediaTypes = mediaTypes
         self.diaryRepository = scopedDiaryRepository
         self.mediaRepository = mediaRepository
         self.trackingRepository = trackingRepository
@@ -67,7 +89,7 @@ struct ProfileReviewsView: View {
         self.onSelectTab = onSelectTab
         self.onUnauthorized = onUnauthorized
         _viewModel = State(initialValue: ProfileDiaryFilterViewModel(
-            filter: DiaryFilter(hasReview: true),
+            hasReview: true,
             diaryRepository: scopedDiaryRepository,
             onUnauthorized: onUnauthorized
         ))
@@ -78,6 +100,7 @@ struct ProfileReviewsView: View {
             title: "Reviews",
             emptyTitle: "No reviews yet",
             emptyMessage: isOwnProfile ? "Reviews you write from media pages will appear here." : "Their reviews will appear here.",
+            mediaTypes: mediaTypes,
             viewModel: viewModel,
             diaryRepository: diaryRepository,
             mediaRepository: mediaRepository,
@@ -93,6 +116,7 @@ struct ProfileReviewsView: View {
 struct ProfileLogsView: View {
     @State private var viewModel: ProfileDiaryFilterViewModel
 
+    private let mediaTypes: [String]
     private let diaryRepository: DiaryRepository
     private let mediaRepository: MediaRepository
     private let trackingRepository: TrackingRepository
@@ -101,8 +125,10 @@ struct ProfileLogsView: View {
     private let onSelectTab: (AppTab) -> Void
     private let onUnauthorized: () -> Void
 
+    /// `mediaTypes` are the owner's, for the media bar.
     init(
         username: String,
+        mediaTypes: [String],
         diaryRepository: DiaryRepository,
         mediaRepository: MediaRepository,
         trackingRepository: TrackingRepository,
@@ -112,6 +138,7 @@ struct ProfileLogsView: View {
         onUnauthorized: @escaping () -> Void
     ) {
         let scopedDiaryRepository = diaryRepository.owned(by: username)
+        self.mediaTypes = mediaTypes
         self.diaryRepository = scopedDiaryRepository
         self.mediaRepository = mediaRepository
         self.trackingRepository = trackingRepository
@@ -120,7 +147,7 @@ struct ProfileLogsView: View {
         self.onSelectTab = onSelectTab
         self.onUnauthorized = onUnauthorized
         _viewModel = State(initialValue: ProfileDiaryFilterViewModel(
-            filter: DiaryFilter(),
+            hasReview: false,
             diaryRepository: scopedDiaryRepository,
             onUnauthorized: onUnauthorized
         ))
@@ -131,6 +158,7 @@ struct ProfileLogsView: View {
             title: "Diary",
             emptyTitle: "No logs yet",
             emptyMessage: "Their logs will appear here.",
+            mediaTypes: mediaTypes,
             viewModel: viewModel,
             diaryRepository: diaryRepository,
             mediaRepository: mediaRepository,
@@ -145,7 +173,10 @@ struct ProfileLogsView: View {
 
 struct ProfileLikesView: View {
     @State private var viewModel: ProfileLikesViewModel
+    /// The media bar's type, "" for every type.
+    @State private var pickedType = ""
 
+    private let mediaTypes: [String]
     private let diaryRepository: DiaryRepository
     private let mediaRepository: MediaRepository
     private let trackingRepository: TrackingRepository
@@ -155,9 +186,10 @@ struct ProfileLikesView: View {
     private let onUnauthorized: () -> Void
     private let isOwnProfile: Bool
 
-    /// Your liked media, or with a username someone else's.
+    /// Your liked media, or with a username someone else's. `mediaTypes` are the owner's, for the media bar.
     init(
         username: String? = nil,
+        mediaTypes: [String],
         profileRepository: ProfileRepository,
         diaryRepository: DiaryRepository,
         mediaRepository: MediaRepository,
@@ -168,6 +200,7 @@ struct ProfileLikesView: View {
         onUnauthorized: @escaping () -> Void
     ) {
         isOwnProfile = username == nil
+        self.mediaTypes = mediaTypes
         self.diaryRepository = diaryRepository
         self.mediaRepository = mediaRepository
         self.trackingRepository = trackingRepository
@@ -188,6 +221,9 @@ struct ProfileLikesView: View {
 
             ScrollView(showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 16) {
+                    MediaTypeBar(selectedType: $pickedType, availableTypes: mediaTypes, allowsEmptySelection: true)
+
+                    let shown = Self.liked(viewModel.media, ofType: pickedType)
                     Group {
                         if viewModel.isLoading, viewModel.media.isEmpty {
                             ProgressView()
@@ -195,14 +231,14 @@ struct ProfileLikesView: View {
                                 .frame(maxWidth: .infinity, minHeight: 320)
                         } else if let error = viewModel.errorMessage, viewModel.media.isEmpty {
                             DiaryStateCard(title: "Could not load likes", systemImage: "exclamationmark.triangle", message: error)
-                        } else if viewModel.media.isEmpty {
+                        } else if shown.isEmpty {
                             DiaryStateCard(
                                 title: "No liked media yet",
                                 systemImage: "heart",
                                 message: isOwnProfile ? "Media you like while logging will appear here." : "Media they like will appear here."
                             )
                         } else {
-                            mediaGrid(viewModel.media)
+                            mediaGrid(shown)
                         }
                     }
                     .spineContentTransition(value: contentPhase)
@@ -233,6 +269,12 @@ struct ProfileLikesView: View {
             hasContent: !viewModel.media.isEmpty,
             hasError: viewModel.errorMessage != nil
         )
+    }
+
+    /// The likes of the media bar's type, all of them for ""; TV takes its seasons and episodes too.
+    static func liked(_ media: [MediaSummary], ofType type: String) -> [MediaSummary] {
+        guard !type.isEmpty else { return media }
+        return media.filter { type == "tv" ? $0.ref.isTVFamily : $0.ref.mediaType == type }
     }
 
     private func mediaGrid(_ media: [MediaSummary]) -> some View {
@@ -310,6 +352,7 @@ private struct ProfileDiaryEntriesScreen: View {
     let title: String
     let emptyTitle: String
     let emptyMessage: String
+    let mediaTypes: [String]
     let viewModel: ProfileDiaryFilterViewModel
     let diaryRepository: DiaryRepository
     let mediaRepository: MediaRepository
@@ -319,10 +362,19 @@ private struct ProfileDiaryEntriesScreen: View {
     let onSelectTab: (AppTab) -> Void
     let onUnauthorized: () -> Void
 
+    /// The media bar's type, "" for every type.
+    @State private var pickedType = ""
+
     var body: some View {
         ZStack {
             ScrollView(showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    DiaryPageTitle(title: title)
+                    MediaTypeBar(selectedType: $pickedType, availableTypes: mediaTypes, allowsEmptySelection: true) { type in
+                        Task { await viewModel.select(mediaType: type.isEmpty ? nil : type) }
+                    }
+                    .padding(.bottom, 14)
+
                     Group {
                         if viewModel.isLoading, viewModel.entries.isEmpty {
                             ProgressView()
@@ -349,10 +401,11 @@ private struct ProfileDiaryEntriesScreen: View {
                     }
                     .spineContentTransition(value: contentPhase)
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
                 .padding(.bottom, 28)
             }
+            .diaryPinnedHeaders()
             .refreshable {
                 await viewModel.load()
             }
@@ -361,7 +414,6 @@ private struct ProfileDiaryEntriesScreen: View {
             // A faint wash of the newest log's artwork, like the Diary tab's.
             LogBackdrop(url: URL(string: viewModel.entries.first?.media.displayPosterURL ?? ""))
         }
-        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -663,6 +715,8 @@ private final class ProfileListsViewModel {
     var lists: [CustomListSummary] = []
     /// The sort and filters, shared with every page of lists.
     var browse = ListBrowseStore.load()
+    /// The media bar's types: those the signed-in user has on, as in the filter sheet.
+    let mediaTypes = APIConstants.pickerMediaTypes(enabled: SignedInUserCache().load()?.enabledMediaTypes ?? [])
     var isLoading = true
     var isSaving = false
     var errorMessage: String?
@@ -830,6 +884,22 @@ struct ProfileListsView: View {
 
             ScrollView(showsIndicators: false) {
                 LazyVStack(spacing: 12) {
+                    // People lists hold no media, so there's no type to pick among them.
+                    if viewModel.browse.listType != .people {
+                        MediaTypeBar(
+                            selectedType: Binding(
+                                get: { viewModel.browse.mediaType ?? "" },
+                                set: { viewModel.browse.mediaType = $0.isEmpty ? nil : $0 }
+                            ),
+                            availableTypes: viewModel.mediaTypes,
+                            allowsEmptySelection: true
+                        ) { _ in
+                            viewModel.browseChanged()
+                        }
+                        .padding(.horizontal, 2)
+                        .padding(.bottom, 2)
+                    }
+
                     Group {
                         if viewModel.isLoading, viewModel.lists.isEmpty {
                             ProgressView()
@@ -1602,6 +1672,7 @@ struct ProfileListDetailView: View {
     @State private var selectedPerson: PersonRef?
     @State private var isDeleteAlertPresented = false
     @State private var topSafeAreaInset: CGFloat = 0
+    @State private var statusBarHeight: CGFloat = 0
     @State private var listHeaderWidth: CGFloat = 0
     @State private var listHeaderHeight: CGFloat = 0
     /// How far the page has scrolled, so the blurred top of a list without a backdrop scrolls away with it.
@@ -1821,6 +1892,9 @@ struct ProfileListDetailView: View {
         }
         .navigationBarBackButtonHidden()
         .toolbar(.hidden, for: .navigationBar)
+        // The status bar's real height, for where the backdrop's picture starts. (`topSafeAreaInset` reads 0 here,
+        // since a background sits outside the safe area; the buttons and the header are laid out around that.)
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { statusBarHeight = $0 }
         .background {
             GeometryReader { proxy in
                 Color.clear.preference(key: ProfileListTopSafeAreaInsetKey.self, value: proxy.safeAreaInsets.top)
@@ -2016,7 +2090,9 @@ struct ProfileListDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(alignment: .top) {
                 if let backdropURL {
-                    ProfileListBackdropArtwork(url: backdropURL)
+                    // The picture starts under the status bar and ends where the strip always has; the strip grown
+                    // above it fills the status bar.
+                    ProfileListBackdropArtwork(url: backdropURL, pictureTop: statusBarHeight - BackdropLayout.topOffset)
                         .frame(height: stripHeight)
                         .frame(maxHeight: .infinity, alignment: .top)
                 }
@@ -2478,35 +2554,75 @@ private struct ProfileListCircleIconLabel: View {
 }
 
 /// The list's backdrop across the top of the page, uncovered: a light shade under the status bar, then the image
-/// fading into the black page over its last 40%.
+/// fading into the black page over its last 40%. With a strip grown from its own top (`TopStripLoader`), the picture
+/// starts `pictureTop` down the frame, under the status bar, and still ends at the frame's bottom (cropped wider than
+/// 3:2 to fit, so no more of it goes under the plate); a busy top gets no strip, and the picture fills the frame as it
+/// always has. The shade stays where it always has.
 private struct ProfileListBackdropArtwork: View {
     let url: String
+    let pictureTop: CGFloat
 
     var body: some View {
         GeometryReader { proxy in
-            ZStack {
-                SpineAsyncImage(url: URL(string: url)) { phase in
-                    if case let .success(image) = phase {
-                        image
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: proxy.size.width, height: proxy.size.height)
-                            .clipped()
-                    } else {
-                        Color.clear
+            let width = proxy.size.width
+            let pictureHeight = max(0, proxy.size.height - pictureTop)
+            TopStripLoader(
+                request: TopStrip.request(url: URL(string: url), size: CGSize(width: width, height: pictureHeight))
+            ) { result in
+                switch result {
+                case .loading:
+                    Color.clear
+                case let .strip(image):
+                    layers(top: pictureTop, pictureHeight: pictureHeight) {
+                        TopStripImage(image: image, pictureTop: pictureTop, size: proxy.size)
+                    }
+                case .none:
+                    layers(top: 0, pictureHeight: proxy.size.height) {
+                        SpineAsyncImage(url: URL(string: url)) { phase in
+                            if case let .success(image) = phase {
+                                image
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: width, height: proxy.size.height)
+                                    .clipped()
+                            } else {
+                                Color.clear
+                            }
+                        }
+                        .frame(width: width, height: proxy.size.height)
                     }
                 }
-
-                LinearGradient(
-                    stops: [
-                        .init(color: .black.opacity(0.25), location: 0),
-                        .init(color: .black.opacity(0), location: 0.22),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
             }
-            .mask(
+        }
+        .clipped()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// The picture, the light shade over the whole frame, and the picture fading out over its last 40%, the picture
+    /// starting `top` down the frame and `pictureHeight` tall.
+    private func layers<Picture: View>(
+        top: CGFloat,
+        pictureHeight: CGFloat,
+        @ViewBuilder picture: () -> Picture
+    ) -> some View {
+        ZStack(alignment: .top) {
+            picture()
+
+            LinearGradient(
+                stops: [
+                    .init(color: .black.opacity(0.25), location: 0),
+                    .init(color: .black.opacity(0), location: 0.22),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .mask(alignment: .top) {
+            VStack(spacing: 0) {
+                Color.white
+                    .frame(height: top)
                 LinearGradient(
                     stops: [
                         .init(color: .white, location: 0),
@@ -2516,11 +2632,9 @@ private struct ProfileListBackdropArtwork: View {
                     startPoint: .top,
                     endPoint: .bottom
                 )
-            )
+                .frame(height: pictureHeight)
+            }
         }
-        .clipped()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
