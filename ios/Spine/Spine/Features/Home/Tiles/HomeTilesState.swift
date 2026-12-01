@@ -36,9 +36,9 @@ enum HomeTileID: String, CaseIterable, Hashable {
 /// Focus is an item id, not a position, so it survives the rail reloading under an open tile: the tile follows the
 /// title, and when the title is gone the focus moves to its nearest surviving neighbor.
 ///
-/// Each tile also keeps a rest place: the title it was on when it closed. A closed tile builds its fan around that
-/// title and opens on it again. It too is an id, so a reload keeps it on the same title, and when that title has
-/// gone it stays at the same place in the list (or at the end of a shorter one).
+/// A tile can keep a rest place: the title the closed row builds around (it is in the middle slot) and that a tap on the
+/// middle poster opens on. It too is an id, so a reload keeps it on the same title. Closing a tile rests it on the title that
+/// was centered, so it stays there after the tile closes.
 @MainActor
 @Observable
 final class HomeTilesState {
@@ -165,11 +165,16 @@ final class HomeTilesState {
 
     /// Opens `tile` on the title it rests on (its first until it has been closed). Nothing happens for a tile with no
     /// titles or while a tile is open.
-    func openTile(_ tile: HomeTileID) {
+    func openTile(_ tile: HomeTileID, focusing index: Int? = nil) {
         guard open == nil, let rest = restID(tile) else { return }
         mounted = tile
         open = tile
-        focusID = rest
+        // On the title that was tapped (its place in the list), else the one the tile rests on.
+        if let index, let list = ids[tile], list.indices.contains(index) {
+            focusID = list[index]
+        } else {
+            focusID = rest
+        }
         scrollPosition = nil
     }
 
@@ -177,24 +182,26 @@ final class HomeTilesState {
     /// (the rest of the page sliding down as the tile grows, not only the tile) moves under the same curve. A tile of
     /// more than three posters mounts them first and opens a frame or two later, so the new ones have a place in the
     /// fan to fly from.
-    func requestOpen(_ tile: HomeTileID, posterCount: Int, animation: Animation, defersMount: Bool = true) {
+    func requestOpen(
+        _ tile: HomeTileID, posterCount: Int, animation: Animation, defersMount: Bool = true, focusing index: Int? = nil
+    ) {
         guard open == nil else { return }
         guard defersMount, posterCount > TileGeometry.fanMountedCount else {
-            withAnimation(animation) { openTile(tile) }
+            withAnimation(animation) { openTile(tile, focusing: index) }
             return
         }
         mount(tile)
         Task { [weak self] in
             try? await Task.sleep(for: TileMotion.mountLead)
-            self?.openAfterMount(tile, animation: animation)
+            self?.openAfterMount(tile, animation: animation, focusing: index)
         }
     }
 
     /// The tile may have lost its mount in the lead (the flight home of an earlier close can end just then), and
     /// `openTile` mounts it again, so only an open tile stops this.
-    private func openAfterMount(_ tile: HomeTileID, animation: Animation) {
+    private func openAfterMount(_ tile: HomeTileID, animation: Animation, focusing index: Int?) {
         guard open == nil else { return }
-        withAnimation(animation) { openTile(tile) }
+        withAnimation(animation) { openTile(tile, focusing: index) }
     }
 
     /// Closes the open tile inside `animation`, for the same reason `requestOpen` opens inside one. Whoever closes a
@@ -204,12 +211,11 @@ final class HomeTilesState {
         withAnimation(animation) { close() }
     }
 
-    /// Starts closing, and the tile rests on the title it was on. The focus and the mounted posters stay until
-    /// `finishClosing()`, so the posters can fly home.
+    /// Starts closing. The tile rests on the title that was centered in its carousel, as it was left: its closed group shows
+    /// that title beside the middle (`TileGeometry.fanSlots`) and the posters fly home to those places. The focus and the
+    /// mounted posters stay until `finishClosing()`, so the posters can fly home.
     func close() {
-        if let open, let focusID, let index = ids[open]?.firstIndex(of: focusID) {
-            rests[open] = Rest(id: focusID, index: index)
-        }
+        if let open, let focusID, let index = focusIndex { rests[open] = Rest(id: focusID, index: index) }
         open = nil
     }
 
@@ -244,10 +250,14 @@ final class HomeTilesState {
     }
 
     /// Points Home's glow at the focused poster while a tile is open, and back at the In progress tile's front poster
-    /// when both are closed.
+    /// when both are closed. While a tile closes it stays on its poster until the posters have flown home (`mounted`):
+    /// the picture fades back in over it, so the colors never cut out.
     func syncGlow(_ glow: HomeGlowModel, model: HomeTilesModel) {
+        let isOpen = open != nil
+        if glow.isOpen != isOpen { glow.isOpen = isOpen }
         let media = focusedMedia(model: model)
-        if glow.focused != media { glow.focused = media }
+        let closing = open == nil && mounted != nil
+        if glow.focused != media, !(closing && media == nil) { glow.focused = media }
         let left = frontMedia(.inProgress, model: model)
         if glow.restLeft != left { glow.restLeft = left }
     }

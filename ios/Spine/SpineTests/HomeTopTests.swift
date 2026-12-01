@@ -311,94 +311,115 @@ final class HomeTopTests: XCTestCase {
 
     // MARK: The page top, as the source says it
 
-    func testTheFacesAreAQuarterBiggerWithTheSpacingGrownAlongAndTheRowKeepsItsHeight() {
+    func testTheFacesAre22PointsWithAOnePointRingAndFivePointsBetween() {
         typealias S = HomeFriendsSpec
-        XCTAssertEqual(S.faceScale, 1.25)
-        XCTAssertEqual(S.faceSide, (S.capHeight * 1.25 * 2).rounded() / 2)
-        XCTAssertEqual(S.faceSide / S.capHeight, 1.25, accuracy: 0.05)
-        XCTAssertEqual(S.gap, 7.5)
-        XCTAssertEqual(S.headingGap, 15)
-        // Still shorter than the heading's line, so the row is no taller and the faces sit on its center line.
-        let line = UIFont.systemFont(ofSize: S.headingSize, weight: .heavy).lineHeight
-        XCTAssertLessThan(S.faceSide, line)
+        XCTAssertEqual(S.faceSide, 22)
+        XCTAssertEqual(S.gap, 5)
+        XCTAssertEqual(S.ring, 1)
+        // Shorter than the Friends heading's 26 pt line, so the faces sit on its center line.
+        XCTAssertLessThan(S.faceSide, HomePlastinate.Text.friendsLine)
     }
 
-    func testTheHeaderSqueezeReadsOnlyTheOpenTileAndAnimatesWithTheTilesCurve() throws {
+    func testTheHeaderGivesItsRoomToAnOpenTileAndAnimatesWithTheTilesCurve() throws {
         let sources = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .appendingPathComponent("Spine/Features/Home", isDirectory: true)
         let top = try String(contentsOf: sources.appendingPathComponent("HomeTop.swift"), encoding: .utf8)
-        XCTAssertTrue(
-            top.contains("HomeHeaderSqueeze(state: viewModel.tilesState, glow: viewModel.glowModel)"),
-            "The header squeezes with the open tile"
-        )
-        XCTAssertTrue(top.contains("TileMotion.frame(closing: !squeezed, reduceMotion: reduceMotion)"), "...under the tile's own curve, opening and closing")
-        XCTAssertTrue(top.contains("anchor: .topLeading"), "...from its top-leading corner")
+        XCTAssertTrue(top.contains("TileMotion.openProgress(reduceMotion: reduceMotion)"), "on the one sweep of progress, opening and closing")
+        XCTAssertTrue(top.contains("layout.openHeight") || top.contains("OpenPose.header"), "open, the header keeps only its top row's room")
         // HomeTop's own body does not read the open tile, or opening one would redraw the whole page top.
         let body = try XCTUnwrap(top.range(of: "var body: some View {"))
-        let end = try XCTUnwrap(top.range(of: "private var friendsRow"))
+        let end = try XCTUnwrap(top.range(of: "enum Phase: Equatable"))
         XCTAssertFalse(String(top[body.upperBound ..< end.lowerBound]).contains("tilesState.open"))
     }
 
-    // MARK: The header above the tiles, under the picture
+    // MARK: The picture, header and closed row, where the design puts them
 
-    func testThePictureHeaderAndTilesSitWhereTheMockPutsThemOnA390PointPhone() {
-        typealias S = HomeTopArtSpec
-        XCTAssertEqual(S.height(width: 390), 470)
-        XCTAssertEqual(S.headerRowTop(width: 390), 232)
-        XCTAssertEqual(S.headerRowHeight, 54)
-        XCTAssertEqual(S.headerToTiles, 16)
-        XCTAssertEqual(S.tilesTop(width: 390), 302)
-        XCTAssertEqual(S.tilesTop(width: 390), S.headerRowTop(width: 390) + S.headerRowHeight + S.headerToTiles)
-        XCTAssertEqual(HomeBackdropArt.aspect, 390.0 / 470, accuracy: 0.0001)
+    func testTheHeaderIsCenteredOnThePageAndHangsItsLinesFromTheMark() {
+        let layout = HomeHeaderLayout(width: 430, topInset: 0)
+        XCTAssertEqual(layout.wordTop, 231, accuracy: 0.001)
+        XCTAssertEqual(layout.baseline, 299.8, accuracy: 0.001)
+        XCTAssertEqual(layout.unit, 43.2 / 528, accuracy: 0.00001)
+        XCTAssertEqual(layout.rowTop, layout.tail.y + 72, accuracy: 0.001, "the posters sit 72 pt under the prongs")
+        XCTAssertEqual(layout.rowTop, 391.3, accuracy: 0.1)
+        // The word's ink, from the "H"'s left edge to the "e"'s right edge, is centered on the page.
+        let inkLeft = layout.hLeft + HomeHeaderLayout.hInk.minX
+        let inkRight = layout.meLeft + HomeHeaderLayout.meInk.maxX
+        XCTAssertEqual((inkLeft + inkRight) / 2, 215, accuracy: 0.01)
+        // So the mark sits left of the middle, by how much the word needs.
+        XCTAssertLessThan(layout.markRect.midX, 215)
+        // "H" ends a point before the mark and "me" starts a point after it.
+        XCTAssertEqual(layout.hLeft + HomeHeaderLayout.hBoxWidth, layout.markRect.minX - 1, accuracy: 0.001)
+        XCTAssertEqual(layout.meLeft, layout.markRect.maxX + 1, accuracy: 0.001)
+        // Everything that hangs off the mark moves with it.
+        XCTAssertEqual(layout.leftWing.x, layout.markRect.midX - 318 * layout.unit, accuracy: 0.001)
+        XCTAssertEqual(layout.rightWing.x, layout.markRect.midX + 318 * layout.unit, accuracy: 0.001)
+        XCTAssertEqual(layout.tail.x, layout.markRect.midX, accuracy: 0.001)
+        XCTAssertEqual(layout.leftWing.y, 301, accuracy: 0.1)
+        XCTAssertEqual(layout.tail.y, 319.3, accuracy: 0.1)
     }
 
-    func testThePicturesNumbersScaleWithTheWidthWithinLimits() {
-        typealias S = HomeTopArtSpec
-        XCTAssertEqual(S.scale(width: 390), 1)
-        XCTAssertEqual(S.scale(width: 100), 0.9, "clamped from below")
-        XCTAssertEqual(S.scale(width: 2000), 1.2, "clamped from above")
-        XCTAssertEqual(S.headerRowTop(width: 429), (232 * 429 / 390).rounded())
-        XCTAssertEqual(S.height(width: 429), (470 * 429 / 390).rounded())
-        XCTAssertEqual(S.headerRowTop(width: 100), (232 * 0.9).rounded())
-        XCTAssertEqual(S.height(width: 2000), (470 * 1.2).rounded())
+    func testTheWordStaysCenteredAndTheHeaderMovesWithTheStatusBarAtEveryWidth() {
+        for width in [375.0, 393, 402, 430, 440] {
+            let layout = HomeHeaderLayout(width: width, topInset: 59)
+            let inkLeft = layout.hLeft + HomeHeaderLayout.hInk.minX
+            let inkRight = layout.meLeft + HomeHeaderLayout.meInk.maxX
+            XCTAssertEqual((inkLeft + inkRight) / 2, width / 2, accuracy: 0.01, "\(width)")
+            XCTAssertEqual(layout.wordTop + 59, 231 * width / 430, accuracy: 0.001, "\(width)")
+            XCTAssertEqual(layout.restHeight, layout.rowTop)
+        }
     }
 
-    func testThePicturesShadeKeepsTheStatusBarReadableAndEndsInTheBlackPage() {
-        let shade = HomeTopArtSpec.shade
-        XCTAssertEqual(shade.first?.opacity, 0.35)
-        XCTAssertEqual(shade.first?.location, 0)
-        XCTAssertEqual(shade[1].opacity, 0, "gone by 16%")
-        XCTAssertEqual(shade[1].location, 0.16)
-        XCTAssertEqual(shade.last?.opacity, 1, "solid black at the bottom")
-        XCTAssertEqual(shade.last?.location, 1)
-        XCTAssertEqual(shade.map(\.location), shade.map(\.location).sorted())
+    func testThePictureStripIsTwoThirdsOfTheWidthAndTheMeltRunsTheWholePage() {
+        XCTAssertEqual(HomeTopArtSpec.stripHeight(width: 430), 286.67, accuracy: 0.01)
+        XCTAssertEqual(HomeBackdropArt.meltTop(0), -220)
+        XCTAssertEqual(HomeBackdropArt.meltTop(3), 1100)
+        // Enough copies to reach past the bottom of any page, however long the feed grows.
+        for height in [900.0, 2600, 12000] {
+            let copies = HomeBackdropArt.meltCopies(pageHeight: height)
+            XCTAssertGreaterThanOrEqual(HomeBackdropArt.meltTop(copies - 1) + HomeBackdropArt.meltSize.height, height)
+        }
+        XCTAssertEqual(HomeBackdropArt.meltCopies(pageHeight: 0), 0)
+        // Darker down the page, 0.55 to 0.28, and no darker than that past 2,600 pt.
+        XCTAssertEqual(HomeBackdropArt.meltBrightness(top: 0), 0.55, accuracy: 0.0001)
+        XCTAssertEqual(HomeBackdropArt.meltBrightness(top: 2600), 0.28, accuracy: 0.0001)
+        XCTAssertEqual(HomeBackdropArt.meltBrightness(top: 9000), 0.28, accuracy: 0.0001)
+        // The first copy is solid; the rest fade in over the one before and alternate between upright and flipped.
+        XCTAssertEqual(HomeBackdropArt.meltVariant(0), .solid)
+        XCTAssertEqual(
+            (1 ... 4).map(HomeBackdropArt.meltVariant),
+            [.fadedInFlipped, .fadedIn, .fadedInFlipped, .fadedIn]
+        )
     }
 
-    func testTheRestingHeaderGapPlusTheTilesPaddingIsTheMocksGap() throws {
-        let sources = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Spine/Features/Home", isDirectory: true)
-        let top = try String(contentsOf: sources.appendingPathComponent("HomeTop.swift"), encoding: .utf8)
-        XCTAssertTrue(top.contains("static let restExtraGap: CGFloat = HomeTopArtSpec.headerToTiles - headerToTiles"))
-        XCTAssertTrue(top.contains("static let headerToTiles: CGFloat = 22"), "open, the tiles sit where they always did")
-        XCTAssertTrue(top.contains("static let squeezedTop: CGFloat = 17"), "open, the header is where it always was")
+    func testTheMeltCopiesOverlapByExactlyTheWidthTheyFadeInOver() {
+        let overlap = HomeBackdropArt.meltSize.height - HomeBackdropArt.meltStep
+        XCTAssertEqual(overlap, 260)
+        // A later copy's alpha rises from 0 at its top to 1 where the copy before it ends.
+        let fade = overlap / HomeBackdropArt.meltSize.height
+        XCTAssertEqual(HomeMeltProcessor.alpha(variant: .fadedIn, at: 0), 0)
+        XCTAssertEqual(HomeMeltProcessor.alpha(variant: .fadedIn, at: Double(fade)), 1, accuracy: 0.0001)
+        XCTAssertEqual(HomeMeltProcessor.alpha(variant: .fadedInFlipped, at: 0.9), 1)
+        XCTAssertEqual(HomeMeltProcessor.alpha(variant: .solid, at: 0), 1)
+        // The strip is solid down to 40 % of its height and nothing at the bottom.
+        XCTAssertEqual(HomeStripProcessor.alpha(at: 0.4), 1)
+        XCTAssertEqual(HomeStripProcessor.alpha(at: 1), 0, accuracy: 0.0001)
+        XCTAssertEqual(HomeStripProcessor.light(at: 0.55), 1)
+        XCTAssertEqual(HomeStripProcessor.light(at: 1), 0.6, accuracy: 0.0001)
     }
 
-    func testTheLabelIsAButtonThatOpensThePicturesTitle() throws {
-        let sources = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Spine/Features/Home", isDirectory: true)
-        let top = try String(contentsOf: sources.appendingPathComponent("HomeTop.swift"), encoding: .utf8)
-        XCTAssertTrue(top.contains(#".accessibilityLabel("Opens \(art.title)")"#))
-        XCTAssertTrue(top.contains("onOpenTitle(art.ref)"))
-        XCTAssertTrue(top.contains("onOpenTitle: actions.onOpenTitle"), "the page opens it as it opens any title")
-        XCTAssertTrue(top.contains(".dynamicTypeSize(...HomeDesign.Text.maxCategory)"))
-        let art = try String(contentsOf: sources.appendingPathComponent("HomeTopArt.swift"), encoding: .utf8)
-        XCTAssertTrue(art.contains(".accessibilityHidden(true)"), "the picture is decorative")
+    func testTheGapsUnderTheClosedRowAreTightened() {
+        XCTAssertEqual(HomeSectionSpec.rowToNext, 44)
+        XCTAssertEqual(HomeSectionSpec.upNextToFriends, 28)
+        XCTAssertEqual(HomeFeedSpec.friendsToFirstDay, 16)
+        XCTAssertEqual(HomeFeedSpec.dayWordToPost, 10)
+        XCTAssertEqual(HomeFeedSpec.postGap, 10, "between rails")
+        // A day's last rail to the next day's label.
+        XCTAssertEqual(HomeFeedSpec.postGap + HomeFeedSpec.dayEndGap, 22)
+        XCTAssertEqual(HomeFeedSpec.railLeft, 44)
+        // Up next's plate: 11 + 54 + 11.
+        XCTAssertEqual(HomeSectionSpec.upNextHeight, 76)
     }
 }
 

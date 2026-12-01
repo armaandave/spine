@@ -8,8 +8,9 @@ nonisolated enum HomeDesign {
         static let pageMargin: CGFloat = 16
         static let tileGap: CGFloat = 12
         static let tileOpenHeight: CGFloat = 410
-        /// The closed row: the labels on top and the strip of posters under them, with room for the seam.
-        static let tileClosedHeight: CGFloat = 196
+        /// The closed row: two groups of three posters with their headings under them, from where the lines land to the
+        /// bottom of the small caps under each heading.
+        static let tileClosedHeight: CGFloat = 183
         static let tileCorner: CGFloat = 30
 
         /// 30% shorter than the mock's 164.
@@ -45,7 +46,7 @@ nonisolated enum HomeDesign {
         static let carouselRestBrightness: Double = 0.5
         static let posterRadius: CGFloat = 12
 
-        /// One of the posters in the closed row: the three on each side of the seam. `x` and `y` are the poster's
+        /// One of the posters in the closed row: the three on each side of the middle. `x` and `y` are the poster's
         /// top-left in the row (the page's content width wide, the page margins left out), `degrees` its rotation,
         /// `brightness` what the black overlay leaves of it (1 is untouched).
         nonisolated struct Fan: Equatable {
@@ -59,26 +60,28 @@ nonisolated enum HomeDesign {
             let opacity: Double
         }
 
+        /// The closed row's posters are 84 x 126, centered round the page's middle (as in production).
         static let stripPoster = CGSize(width: 84, height: 126)
-        /// The posters' vertical center, below the row's top.
-        static let stripCenterY: CGFloat = 81
-        /// From the seam to the center of the poster beside it (so the two inner posters are 24 pt apart), and from one
-        /// poster's center to the next (8 pt apart).
+        /// The posters' top, below the row's top (where the lines land).
+        static let stripTop: CGFloat = 2
+        /// From the middle to the center of the poster beside it (so the two inner posters are 24 pt apart and the cord
+        /// passes between them), and from one poster's center to the next (8 pt apart; the outer ones run off the screen's
+        /// edges).
         static let stripInner: CGFloat = 54
         static let stripStep: CGFloat = 92
         static let stripCorner: CGFloat = 10
-        /// The black laid over the poster at each place from the seam outward.
+        /// The black laid over the poster at each place from the middle outward.
         static let stripDim: [Double] = [0, 0.12, 0.34]
 
-        /// The poster at `index` (0 beside the seam, 1 and 2 outward, anything else waiting hidden at the last place)
-        /// on the side `side` of the seam: -1 for In progress, which sits left of it, and 1 for Trending.
+        /// The poster at `index` (0 beside the middle, 1 and 2 outward, anything else waiting hidden at the last place) on
+        /// the side `side` of the middle: -1 for In progress, which sits left of it, and 1 for Trending.
         static func fan(index: Int, side: CGFloat, contentWidth: CGFloat) -> Fan {
             let role = min(max(index, 0), 2)
             let center = contentWidth / 2 + side * (stripInner + stripStep * CGFloat(role))
             let shown = index <= 2
             return Fan(
                 x: center - stripPoster.width / 2,
-                y: stripCenterY - stripPoster.height / 2,
+                y: stripTop,
                 width: stripPoster.width,
                 height: stripPoster.height,
                 degrees: 0,
@@ -155,25 +158,11 @@ nonisolated enum HomeDesign {
         static let closeCurve = (c1x: 0.33, c1y: 0.55, c2x: 0.2, c2y: 1.0)
 
         // A tile opens and closes over these lengths, both ways. Everything that moves does so on `closeCurve`
-        // and together: the tile's frame, the page below it, the front poster and its two neighbors share one
-        // duration and start at the same moment (no stagger), so they travel in step.
+        // and together: the tile's frame and the page below it share one duration and start at the same moment.
         static let closeFrameDuration = 0.548
         /// The other tile going out and coming back in: its slide and shrink and its fade.
         static let closeSlideDuration = 0.446
         static let closeTileFadeDuration = 0.289
-        static let closeNeighborDelay = 0.0
-        static let closeNeighborDuration = 0.548
-        /// The posters that end hidden behind the front one draw in while they fade.
-        static let closeRestDuration = 0.383
-        static let closeFadeDuration = 0.191
-
-        // Opening is the close played backwards in time, on the same curve and over the same lengths: the front
-        // poster and its two neighbors travel together for `closeNeighborDuration`, and the posters that were
-        // hidden behind the front one start late so that each ends exactly with the others. They stay invisible
-        // until they have landed, off the screen's edges: the row is not clipped, so a fade in flight showed them.
-        static let openFrontDelay = closeNeighborDelay
-        static let openRestDelay = closeNeighborDuration - closeRestDuration
-        static let openFadeDelay = closeNeighborDuration
 
         static func soft(duration: Double, reduceMotion: Bool) -> Animation {
             guard !reduceMotion else { return reduced }

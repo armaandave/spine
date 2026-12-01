@@ -11,19 +11,20 @@ final class TileGeometryTests: XCTestCase {
     // MARK: Section
 
     func testContainerHeight() {
-        // The closed row is 196 tall whatever the width; open it is 410.
-        XCTAssertEqual(TileGeometry.containerHeight(isOpen: false), 196)
+        // The closed row is 183 tall whatever the width (126 pt posters, then the heading and its small caps); open it is 410.
+        XCTAssertEqual(TileGeometry.containerHeight(isOpen: false), 183)
         XCTAssertEqual(TileGeometry.containerHeight(isOpen: true), 410)
-        // The posters end above the labels, which end inside the row; the seam runs from 8 pt to the row's foot.
+        // The posters end above the headings, which end inside the row: heading at 137, small caps under its 30 pt line.
         let front = HomeDesign.Metric.fan(index: 0, side: -1, contentWidth: width)
-        XCTAssertLessThan(front.y + front.height, TileGeometry.titleTop(isOpen: false))
-        XCTAssertLessThan(TileGeometry.subtitleTop(isOpen: false) + 15, TileGeometry.closedHeight)
-        XCTAssertEqual(TileGeometry.seamRestTop + TileGeometry.seamRestHeight, TileGeometry.closedHeight)
+        XCTAssertLessThan(front.y + front.height, TileGeometry.titleClosedTop)
+        XCTAssertEqual(TileGeometry.titleClosedTop, 137)
+        XCTAssertEqual(TileGeometry.subtitleClosedTop, 169)
+        XCTAssertLessThan(TileGeometry.subtitleClosedTop + 14, TileGeometry.closedHeight + 1)
     }
 
     func testClosedFrames() {
         let left = TileGeometry.frame(tile: 0, open: nil)
-        XCTAssertEqual(left, TileFrame(height: 196, slide: 0, opacity: 1, z: 1, isOpen: false, hitTestable: true))
+        XCTAssertEqual(left, TileFrame(height: 183, slide: 0, opacity: 1, z: 1, isOpen: false, hitTestable: true))
         XCTAssertEqual(TileGeometry.frame(tile: 1, open: nil), left)
     }
 
@@ -35,48 +36,42 @@ final class TileGeometryTests: XCTestCase {
         }
     }
 
-    func testTheOtherTileSlidesAwayFromTheSeamAndFades() {
-        let leftWhenRightOpens = TileGeometry.frame(tile: 0, open: 1)
-        XCTAssertEqual(leftWhenRightOpens.height, 196)
-        XCTAssertEqual(leftWhenRightOpens.slide, -130)
-        XCTAssertEqual(leftWhenRightOpens.opacity, 0)
-        XCTAssertFalse(leftWhenRightOpens.hitTestable)
-        XCTAssertFalse(leftWhenRightOpens.isOpen)
-
-        let rightWhenLeftOpens = TileGeometry.frame(tile: 1, open: 0)
-        XCTAssertEqual(rightWhenLeftOpens.slide, 130)
-        XCTAssertEqual(rightWhenLeftOpens.opacity, 0)
-        XCTAssertFalse(rightWhenLeftOpens.hitTestable)
+    func testTheOtherTileStaysPutAndTakesNoTouches() {
+        // Its posters are reeled into its wing prong by themselves (`OpenPose.poster`), so its frame does not move.
+        for (tile, open) in [(0, 1), (1, 0)] {
+            XCTAssertEqual(TileGeometry.frame(tile: tile, open: open), TileFrame(
+                height: 183, slide: 0, opacity: 1, z: 1, isOpen: false, hitTestable: false
+            ))
+        }
     }
 
-    func testTheStripCentersAndTheSeamOnA430PhoneAndTheSeamsRestAndOpenPlaces() {
+    func testTheStripPostersAndTheSeamOnA430Phone() {
         // 430 pt wide: 398 of content between 16 pt margins, so a section x is the screen's less 16.
         let contentWidth: CGFloat = 398
         let margin = HomeDesign.Metric.pageMargin
-        // Role r is 54 + 92 r from the seam: In progress to its left, Trending to its right.
-        let expected: [[CGFloat]] = [[161, 69, -23], [269, 361, 453]]
         for tile in 0 ... 1 {
+            let side = TileGeometry.side(tile: tile)
             for index in 0 ..< 3 {
                 let natural = TileGeometry.naturalCenter(index: index, contentWidth: contentWidth)
                 let pose = TileGeometry.fanPose(tile: tile, index: index, contentWidth: contentWidth)
+                // 54 pt from the middle for the poster beside it, 92 more for each one further out.
                 XCTAssertEqual(
-                    natural.x + pose.offsetX + margin, expected[tile][index], accuracy: accuracy, "tile \(tile) role \(index)"
+                    natural.x + pose.offsetX + margin, 215 + side * (54 + 92 * CGFloat(index)), accuracy: accuracy,
+                    "tile \(tile) place \(index)"
                 )
-                XCTAssertEqual(natural.y + pose.offsetY, HomeDesign.Metric.stripCenterY, accuracy: accuracy)
+                XCTAssertEqual(
+                    natural.y + pose.offsetY - 63, HomeDesign.Metric.stripTop, accuracy: accuracy
+                )
+                XCTAssertEqual(pose.scale, 84 / 120, accuracy: accuracy)
+                XCTAssertEqual(pose.radius, 10)
             }
         }
-        // The seam is 1 pt wide, centered on the screen at rest, 9 pt in from its right edge once In progress is
-        // open and 8 pt from its left once Trending is.
-        XCTAssertEqual(TileGeometry.seamLeft(open: nil, contentWidth: contentWidth) + margin, 214.5, accuracy: accuracy)
-        XCTAssertEqual(TileGeometry.seamLeft(open: 0, contentWidth: contentWidth) + margin, 430 - 9, accuracy: accuracy)
-        XCTAssertEqual(TileGeometry.seamLeft(open: 1, contentWidth: contentWidth) + margin, 8, accuracy: accuracy)
-        // The labels end 13.5 before it and start 14 after it.
+        // The headings: In progress's starts at the left margin, Trending's box ends at the right one.
+        XCTAssertEqual(TileGeometry.labelLeft(tile: 0, contentWidth: contentWidth), 0)
         XCTAssertEqual(
-            TileGeometry.labelLeft(tile: 0, isOpen: false, contentWidth: contentWidth) + TileGeometry.labelWidth + margin,
-            215 - 13.5, accuracy: accuracy
+            TileGeometry.labelLeft(tile: 1, contentWidth: contentWidth) + TileGeometry.labelWidth,
+            contentWidth, accuracy: accuracy
         )
-        XCTAssertEqual(TileGeometry.labelLeft(tile: 1, isOpen: false, contentWidth: contentWidth) + margin, 215 + 14, accuracy: accuracy)
-        XCTAssertEqual(TileGeometry.labelLeft(tile: 0, isOpen: true, contentWidth: contentWidth), 16)
     }
 
     func testTheEmptyPlacesAreTheOnesNoTitleFills() {
@@ -107,50 +102,48 @@ final class TileGeometryTests: XCTestCase {
 
     // MARK: Fan
 
-    func testTheFanPosesAreTheMocksFanTurnedIntoTransforms() {
-        // In progress at 358 of content: the natural center of the first poster is the section's middle, 179.
+    func testTheFanPosesAreTheClosedRowTurnedIntoTransforms() {
+        // A poster is 84 wide and 126 tall (0.7 of the carousel's 120 x 180); the first one's natural center is 179.
         let front = TileGeometry.fanPose(tile: 0, index: 0, contentWidth: width)
-        XCTAssertEqual(front.scale, 0.7, accuracy: accuracy, "84 over 120")
-        XCTAssertEqual(front.offsetX, -54, accuracy: accuracy)
-        XCTAssertEqual(front.offsetY, -79, accuracy: accuracy)
-        XCTAssertEqual(front.degrees, 0)
-        XCTAssertEqual(front.brightness, 1)
-        XCTAssertEqual(front.opacity, 1)
-        XCTAssertEqual(front.z, 5)
+        XCTAssertEqual(front.scale, 0.7, accuracy: accuracy)
+        // In progress's first title is beside the middle, 54 pt left of it.
+        XCTAssertEqual(front.offsetX, 179 - 54 - 179, accuracy: accuracy)
+        XCTAssertEqual(front.offsetY, 2 + 63 - 160, accuracy: accuracy)
+        XCTAssertEqual([front.degrees, front.opacity, front.z], [0, 1, 5])
+        XCTAssertEqual(front.brightness, 1, accuracy: accuracy)
         XCTAssertEqual(front.radius, 10)
 
+        // Outward each place is 92 pt further and darker, and lower in the stack.
         let second = TileGeometry.fanPose(tile: 0, index: 1, contentWidth: width)
-        XCTAssertEqual(second.scale, 0.7, accuracy: accuracy)
-        XCTAssertEqual(second.offsetX, -280, accuracy: accuracy)
-        XCTAssertEqual(second.offsetY, -79, accuracy: accuracy)
+        XCTAssertEqual(second.offsetX - front.offsetX, -92 - 134, accuracy: accuracy, "92 pt outward (left), and the carousel's step the other way")
         XCTAssertEqual(second.brightness, 0.88, accuracy: accuracy)
-        XCTAssertEqual(second.opacity, 1)
-        XCTAssertEqual(second.z, 4)
-
+        XCTAssertEqual([second.opacity, second.z], [1, 4])
         let third = TileGeometry.fanPose(tile: 0, index: 2, contentWidth: width)
-        XCTAssertEqual(third.offsetX, -506, accuracy: accuracy)
         XCTAssertEqual(third.brightness, 0.66, accuracy: accuracy)
         XCTAssertEqual(third.z, 3)
 
-        // Trending mirrors it.
-        XCTAssertEqual(TileGeometry.fanPose(tile: 1, index: 0, contentWidth: width).offsetX, 54, accuracy: accuracy)
-        XCTAssertEqual(TileGeometry.fanPose(tile: 1, index: 1, contentWidth: width).offsetX, 12, accuracy: accuracy)
-        XCTAssertEqual(TileGeometry.fanPose(tile: 1, index: 2, contentWidth: width).offsetX, -30, accuracy: accuracy)
+        // Trending's first poster is beside the middle too, on its right.
+        let right = TileGeometry.fanPose(tile: 1, index: 0, contentWidth: width)
+        XCTAssertEqual(right.offsetX, 54, accuracy: accuracy)
+        XCTAssertEqual(
+            TileGeometry.fanPose(tile: 1, index: 1, contentWidth: width).offsetX - right.offsetX, 92 - 134, accuracy: accuracy
+        )
     }
 
     func testPostersPastTheFanAreHiddenBehindIt() {
+        let third = TileGeometry.fanPose(tile: 0, index: 2, contentWidth: width)
         for index in 3 ..< 10 {
             let pose = TileGeometry.fanPose(tile: 0, index: index, contentWidth: width)
             XCTAssertEqual(pose.opacity, 0, "poster \(index)")
-            XCTAssertEqual(pose.brightness, 0.66, accuracy: accuracy)
             XCTAssertEqual(pose.degrees, 0)
             XCTAssertEqual(pose.z, 1)
             XCTAssertEqual(pose.scale, 0.7, accuracy: accuracy)
+            // They wait at the third place: their natural center plus the offset is the third poster's.
+            let natural = TileGeometry.naturalCenter(index: index, contentWidth: width)
+            let thirdNatural = TileGeometry.naturalCenter(index: 2, contentWidth: width)
+            XCTAssertEqual(natural.x + pose.offsetX, thirdNatural.x + third.offsetX, accuracy: accuracy)
+            XCTAssertEqual(pose.offsetY, third.offsetY, accuracy: accuracy)
         }
-        // At the third place: 179 - 238 = -59, from the natural centers 581 and 715.
-        XCTAssertEqual(TileGeometry.fanPose(tile: 0, index: 3, contentWidth: width).offsetX, -640, accuracy: accuracy)
-        XCTAssertEqual(TileGeometry.fanPose(tile: 0, index: 4, contentWidth: width).offsetX, -774, accuracy: accuracy)
-        XCTAssertEqual(TileGeometry.fanPose(tile: 0, index: 3, contentWidth: width).offsetY, -79, accuracy: accuracy)
     }
 
     func testEveryFanPosterLandsOnTheFansCenterForEveryCount() {
@@ -232,15 +225,15 @@ final class TileGeometryTests: XCTestCase {
     // MARK: Rest
 
     func testTheFanIsBuiltAroundTheTitleTheTileRestsOn() {
-        // In the middle: the title beside the seam, the one before it next, then the one after it.
+        // In the middle: the rest title beside the middle, the one before it next out, then the one after it.
         var slots = TileGeometry.fanSlots(rest: 4, count: 10)
         XCTAssertEqual([slots.front, slots.second, slots.third], [4, 3, 5])
         slots = TileGeometry.fanSlots(rest: 1, count: 3)
         XCTAssertEqual([slots.front, slots.second, slots.third], [1, 0, 2])
-        // At the first title: today's fan, 1, 2 and 3 (indexes 0, 1, 2).
+        // At the first title: 0, 1 and 2.
         slots = TileGeometry.fanSlots(rest: 0, count: 10)
         XCTAssertEqual([slots.front, slots.second, slots.third], [0, 1, 2])
-        // At the last: the last in front and the two before it behind.
+        // At the last: the last beside the middle and the two before it outward.
         slots = TileGeometry.fanSlots(rest: 9, count: 10)
         XCTAssertEqual([slots.front, slots.second, slots.third], [9, 7, 8])
         slots = TileGeometry.fanSlots(rest: 2, count: 3)
@@ -256,7 +249,7 @@ final class TileGeometryTests: XCTestCase {
         XCTAssertEqual([slots.front, slots.second], [0, 1])
         XCTAssertNil(slots.third)
         slots = TileGeometry.fanSlots(rest: 1, count: 2)
-        XCTAssertEqual([slots.front, slots.second], [1, 0])
+        XCTAssertEqual([slots.front, slots.second], [1, 0], "the rest title beside the middle, the other next out")
         XCTAssertNil(slots.third)
         slots = TileGeometry.fanSlots(rest: 0, count: 0)
         XCTAssertEqual(slots.front, 0)
@@ -270,7 +263,7 @@ final class TileGeometryTests: XCTestCase {
 
     func testEachPosterHasOneRoleAndTheRestAreHidden() {
         let roles = (0 ..< 10).map { TileGeometry.fanRole(index: $0, rest: 5, count: 10) }
-        XCTAssertEqual(roles[5], .front)
+        XCTAssertEqual(roles[5], .front, "the rest title is beside the middle")
         XCTAssertEqual(roles[4], .second)
         XCTAssertEqual(roles[6], .third)
         XCTAssertEqual(roles.filter { $0 == .hidden }.count, 7)
@@ -306,19 +299,14 @@ final class TileGeometryTests: XCTestCase {
         }
     }
 
-    func testTheFrontPosterIsAlwaysOnTopOfTheFan() {
-        for rest in 0 ..< 10 {
-            let front = TileGeometry.fanPose(tile: 0, index: rest, rest: rest, count: 10, contentWidth: width)
-            XCTAssertEqual(front.scale, 0.7, accuracy: accuracy)
-            XCTAssertEqual(front.brightness, 1)
-            for index in 0 ..< 10 where index != rest {
-                let other = TileGeometry.fanPose(tile: 0, index: index, rest: rest, count: 10, contentWidth: width)
-                XCTAssertGreaterThan(front.z, other.z, "poster \(index) at rest \(rest)")
-            }
+    func testThePosterBesideTheMiddleIsOnTopSoTheOuterOnesFoldInBehindIt() {
+        for tile in 0 ... 1 {
+            let z = (0 ... 2).map { TileGeometry.fanPose(tile: tile, index: $0, contentWidth: width).z }
+            XCTAssertEqual(z[0], z.max())
+            XCTAssertGreaterThan(z[0], z[1])
+            XCTAssertGreaterThan(z[1], z[2])
         }
     }
-
-    // MARK: Fold
 
     func testTheFoldFollowsTheScrollOneToOne() {
         XCTAssertEqual(TileGeometry.foldProgress(scroll: 0, tilesBottom: 320), 0)
@@ -404,27 +392,6 @@ final class TileGeometryTests: XCTestCase {
         XCTAssertEqual(TileGeometry.openFoldOffset(slotsFromFocus: 2, progress: 0.5), -TileGeometry.step, accuracy: accuracy)
     }
 
-    func testABackPosterSlidesBehindTheFrontOne() {
-        for tile in 0 ... 1 {
-            let side = TileGeometry.side(tile: tile)
-            let front = HomeDesign.Metric.fan(index: 0, side: side, contentWidth: width)
-            for role in [TileGeometry.FanRole.second, .third] {
-                let back = HomeDesign.Metric.fan(index: role.slot, side: side, contentWidth: width)
-                let slide = TileGeometry.foldSlide(tile: tile, role: role, contentWidth: width)
-                XCTAssertEqual(back.x + back.width / 2 + slide.width, front.x + front.width / 2, accuracy: accuracy)
-                XCTAssertEqual(back.y + back.height / 2 + slide.height, front.y + front.height / 2, accuracy: accuracy)
-            }
-        }
-        // Toward the seam's side's front poster: In progress's back posters move right, Trending's left.
-        XCTAssertEqual(TileGeometry.foldSlide(tile: 0, role: .second, contentWidth: width).width, 92, accuracy: accuracy)
-        XCTAssertEqual(TileGeometry.foldSlide(tile: 0, role: .third, contentWidth: width).width, 184, accuracy: accuracy)
-        XCTAssertEqual(TileGeometry.foldSlide(tile: 1, role: .second, contentWidth: width).width, -92, accuracy: accuracy)
-        XCTAssertTrue(TileGeometry.FanRole.second.folds)
-        XCTAssertTrue(TileGeometry.FanRole.third.folds)
-        XCTAssertFalse(TileGeometry.FanRole.front.folds)
-        XCTAssertFalse(TileGeometry.FanRole.hidden.folds)
-    }
-
     // MARK: Focus
 
     func testFocusIndexRoundsToTheNearestPoster() {
@@ -472,25 +439,6 @@ final class TileGeometryTests: XCTestCase {
         XCTAssertEqual(TileGeometry.openPose(index: 1, focus: 0).radius, 12)
     }
 
-    // MARK: Opacity
-
-    func testAPosterFromBehindTheFanStaysClearUntilItHasBeenDrawnOnce() {
-        let width = TileGeometry.referenceContentWidth
-        for rest in [0, 4, 9] {
-            for index in 0 ..< 10 {
-                let role = TileGeometry.fanRole(index: index, rest: rest, count: 10)
-                let open = TileGeometry.openPose(index: index, focus: rest)
-                let fan = TileGeometry.fanPose(tile: 0, index: index, rest: rest, count: 10, contentWidth: width)
-                let fresh = TileGeometry.cellOpacity(pose: open, role: role, isOpen: true, entered: false)
-                XCTAssertEqual(fresh, role == .hidden ? 0 : 1, "index \(index), rest \(rest)")
-                XCTAssertEqual(TileGeometry.cellOpacity(pose: open, role: role, isOpen: true, entered: true), 1)
-                XCTAssertEqual(
-                    TileGeometry.cellOpacity(pose: fan, role: role, isOpen: false, entered: false), fan.opacity
-                )
-            }
-        }
-    }
-
     // MARK: Mounting
 
     func testAClosedTileMountsOnlyTheFan() {
@@ -523,12 +471,11 @@ final class TileGeometryTests: XCTestCase {
 
     // MARK: Label
 
-    func testTheLabelGrowsAndRises() {
-        XCTAssertEqual(TileGeometry.titleTop(isOpen: false), 156)
-        XCTAssertEqual(TileGeometry.titleTop(isOpen: true), 18)
-        XCTAssertEqual(TileGeometry.titleOpenScale, 24.0 / 17.0, accuracy: 0.0001, "17 grows to 24")
-        XCTAssertEqual(TileGeometry.subtitleTop(isOpen: false), 176.55, accuracy: 0.0001)
-        XCTAssertEqual(TileGeometry.subtitleTop(isOpen: true), 47.6, accuracy: 0.0001)
+    func testTheClosedLabelSitsUnderItsPosters() {
+        XCTAssertEqual(TileGeometry.titleClosedTop, 137)
+        XCTAssertEqual(TileGeometry.subtitleClosedTop, 169, accuracy: 0.0001)
+        // The open tile has no title of its own: Close sits level with the compact word, above the section.
+        XCTAssertEqual(OpenPose.chromeTopLocal, 93.2 - 148, accuracy: 0.1)
     }
 
     // MARK: Panel
@@ -574,8 +521,7 @@ final class TileGeometryTests: XCTestCase {
         XCTAssertEqual(TileGeometry.panelTop, 268)
         XCTAssertEqual(TileGeometry.panelInset, 16)
         XCTAssertEqual(TileGeometry.buttonHeight, 44)
-        XCTAssertEqual(TileGeometry.closeSize, 44)
-        XCTAssertEqual(TileGeometry.closeInset, 12)
+        XCTAssertEqual(TileGeometry.closeSize, 36)
         // The panel's last pixel stays inside the tile: top, a 23 pt title row, the 34 pt block, 12 and a button.
         XCTAssertLessThan(268 + 23 + TileGeometry.panelMeterBlock + 12 + TileGeometry.buttonHeight, 410)
     }
@@ -589,18 +535,10 @@ final class TileGeometryTests: XCTestCase {
         XCTAssertEqual(TileMotion.slide(reduceMotion: true), reduced)
         XCTAssertEqual(TileMotion.fade(reduceMotion: true), reduced)
         XCTAssertEqual(TileMotion.art(reduceMotion: true), reduced)
-        for role in [TileGeometry.FanRole.front, .second, .third, .hidden] {
-            XCTAssertEqual(TileMotion.open(role: role, reduceMotion: true), reduced)
-        }
         XCTAssertEqual(TileMotion.focus(reduceMotion: true), reduced)
-        XCTAssertEqual(TileMotion.openFade(reduceMotion: true), reduced)
         XCTAssertEqual(TileMotion.dim(reduceMotion: true), reduced)
         XCTAssertEqual(TileMotion.panelRise(reduceMotion: true), reduced)
         XCTAssertEqual(TileMotion.closePop(reduceMotion: true), reduced)
-        for role in [TileGeometry.FanRole.front, .second, .third, .hidden] {
-            XCTAssertEqual(TileMotion.close(role: role, reduceMotion: true), reduced)
-        }
-        XCTAssertEqual(TileMotion.closeFade(reduceMotion: true), reduced)
         XCTAssertEqual(TileMotion.frame(closing: true, reduceMotion: true), reduced)
         XCTAssertEqual(TileMotion.slide(closing: true, reduceMotion: true), reduced)
         XCTAssertEqual(TileMotion.fade(closing: true, reduceMotion: true), reduced)
@@ -627,17 +565,8 @@ final class TileGeometryTests: XCTestCase {
         let curve = HomeDesign.Motion.closeCurve
         let closeFrame = Animation.timingCurve(curve.c1x, curve.c1y, curve.c2x, curve.c2y, duration: 0.548)
         XCTAssertEqual(TileMotion.frame(closing: true, reduceMotion: false), closeFrame)
-        // The poster the tile closes on lands with the tile, and its neighbors travel with it, with no delay.
-        XCTAssertEqual(TileMotion.close(role: .front, reduceMotion: false), closeFrame)
-        XCTAssertEqual(TileMotion.close(role: .second, reduceMotion: false), closeFrame.delay(0))
-        XCTAssertEqual(TileMotion.close(role: .third, reduceMotion: false), closeFrame.delay(0))
-        XCTAssertEqual(
-            TileMotion.close(role: .hidden, reduceMotion: false),
-            .timingCurve(curve.c1x, curve.c1y, curve.c2x, curve.c2y, duration: 0.383)
-        )
-        XCTAssertEqual(TileMotion.closeFade(reduceMotion: false), .easeOut(duration: 0.04))
-        // The mounted posters are kept until the longest close is over.
-        XCTAssertGreaterThan(TileMotion.unmountDelay, .seconds(0.548))
+        // The mounted posters are kept until the close's sweep is over, with room for a late first frame.
+        XCTAssertGreaterThanOrEqual(TileMotion.unmountDelay, .seconds(TileMotion.openDuration) + .milliseconds(250))
     }
 
     @MainActor
@@ -645,29 +574,6 @@ final class TileGeometryTests: XCTestCase {
         XCTAssertEqual(TileMotion.frame(reduceMotion: false), .timingCurve(0.25, 1, 0.35, 1, duration: 0.62))
         XCTAssertEqual(TileMotion.slide(reduceMotion: false), .timingCurve(0.25, 1, 0.35, 1, duration: 0.5))
         XCTAssertEqual(TileMotion.focus(reduceMotion: false), .timingCurve(0.25, 1, 0.35, 1, duration: 0.45))
-    }
-
-    @MainActor
-    func testOpeningIsTheClosePlayedBackwardsOnTheSameCurve() {
-        let curve = HomeDesign.Motion.closeCurve
-        func timing(_ duration: Double) -> Animation {
-            .timingCurve(curve.c1x, curve.c1y, curve.c2x, curve.c2y, duration: duration)
-        }
-        // The front poster and its neighbors travel together over the close's whole length.
-        XCTAssertEqual(TileMotion.open(role: .front, reduceMotion: false), timing(0.548).delay(0))
-        XCTAssertEqual(TileMotion.open(role: .second, reduceMotion: false), timing(0.548))
-        XCTAssertEqual(TileMotion.open(role: .third, reduceMotion: false), timing(0.548))
-        // The rest start late, so they end with them, and appear only once they have landed.
-        XCTAssertEqual(
-            TileMotion.open(role: .hidden, reduceMotion: false),
-            timing(0.383).delay(HomeDesign.Motion.openRestDelay)
-        )
-        XCTAssertEqual(HomeDesign.Motion.openRestDelay, 0.165, accuracy: 0.0001)
-        XCTAssertEqual(
-            TileMotion.openFade(reduceMotion: false),
-            Animation.easeIn(duration: 0.191).delay(HomeDesign.Motion.openFadeDelay)
-        )
-        XCTAssertEqual(HomeDesign.Motion.openFadeDelay, 0.548, accuracy: 0.0001)
     }
 
     @MainActor

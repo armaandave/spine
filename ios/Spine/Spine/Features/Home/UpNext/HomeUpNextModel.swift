@@ -166,6 +166,22 @@ nonisolated enum UpNextPresentation {
         return "\(calendar.standaloneMonthSymbols[calendar.component(.month, from: day) - 1]) \(calendar.component(.day, from: day))"
     }
 
+    /// "S2 E7" for a show, "E20" for an anime episode, "S5" for a season with no episode list yet; a premiere with no
+    /// numbers says so.
+    static func episodeCode(for item: UpNextItem) -> String {
+        let airing = item.airing
+        if item.media.ref.mediaType == "anime" {
+            if let episode = airing.episodeNumber { return "E\(episode)" }
+            return "Premiere"
+        }
+        switch (airing.seasonNumber, airing.episodeNumber) {
+        case let (season?, episode?): return "S\(season) E\(episode)"
+        case let (season?, nil): return "S\(season)"
+        case let (nil, episode?): return "E\(episode)"
+        case (nil, nil): return airing.isSeriesPremiere ? "Premiere" : "New"
+        }
+    }
+
     /// "1 coming up", "5 coming up".
     static func countLine(_ count: Int) -> String {
         "\(count) coming up"

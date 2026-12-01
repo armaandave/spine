@@ -75,11 +75,11 @@ final class FeedCardArtTests: XCTestCase {
         XCTAssertNotEqual(try key(prefetch), try key(FeedCardArt.posterRequest(for: model.art)))
     }
 
-    func testAvatarsAreRequestedAt20Points() throws {
+    func testAvatarsArePrefetchedAtTheSizeThePostDrawsThem() throws {
         let request = try XCTUnwrap(FeedCardArt.avatarRequest(urlString: "https://p/avatar.jpg"))
-        XCTAssertEqual(FeedCardArt.avatarSize, CGSize(width: 20, height: 20))
+        XCTAssertEqual(FeedCardArt.avatarSize, CGSize(width: FeedPostAuthor.avatar, height: FeedPostAuthor.avatar))
         let view = try XCTUnwrap(SpineImagePipeline.request(
-            url: URL(string: "https://p/avatar.jpg"), thumbnailSize: CGSize(width: 20, height: 20)
+            url: URL(string: "https://p/avatar.jpg"), thumbnailSize: CGSize(width: 16, height: 16)
         ))
         XCTAssertEqual(try key(request), try key(view))
         XCTAssertNil(FeedCardArt.avatarRequest(urlString: nil))
@@ -95,8 +95,8 @@ final class FeedCardArtTests: XCTestCase {
         let url = URL(string: "https://p/4.jpg")
         let expected = [
             SpineImagePipeline.request(url: url, thumbnailSize: CGSize(width: 60, height: 90)),
-            BlurredArt.request(url: url, style: .card),
-            SpineImagePipeline.request(url: URL(string: "https://p/av.jpg"), thumbnailSize: CGSize(width: 20, height: 20)),
+            RailWhisper.request(url: url),
+            SpineImagePipeline.request(url: URL(string: "https://p/av.jpg"), thumbnailSize: CGSize(width: 16, height: 16)),
         ]
         XCTAssertEqual(try requests.map { try key($0) }, try expected.map { try key($0) })
     }
@@ -116,7 +116,7 @@ final class FeedCardArtTests: XCTestCase {
         let model = FeedCardPresenter.model(for: row, isNewestOfTitle: true, planning: day)
         XCTAssertEqual(model.art.planningPosterURLs.count, 3)
         let requests = FeedCardArt.prefetchRequests(for: model)
-        // Three posters, the baked art (from the first poster) and no avatar.
+        // Three posters, the rail's whisper (from the first poster) and no avatar.
         XCTAssertEqual(
             requests.compactMap { $0.url?.absoluteString },
             ["https://p/a.jpg", "https://p/b.jpg", "https://p/c.jpg", "https://p/a.jpg"]

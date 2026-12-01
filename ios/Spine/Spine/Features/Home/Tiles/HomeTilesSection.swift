@@ -22,18 +22,17 @@ struct HomeTilesSection: View {
 
     var body: some View {
         let _ = PerfCounters.bump(.tilesBody)
-        let height = TileGeometry.containerHeight(isOpen: state.open != nil)
+        let open = state.open != nil
         // The section takes the width the page offers and measures that; the tiles draw in an overlay that never
         // sizes it. Each tile is as wide as the measured width, so if they sized the section, a phone narrower than
         // the stand-in width would keep the stand-in for good.
         Color.clear
             .frame(maxWidth: .infinity)
-            .frame(height: height, alignment: .top)
+            // 140 closed and 410 open, on the same sweep of progress as the header, the posters and the strands.
+            .modifier(SectionHeight(p: open ? 1 : 0))
+            .animation(TileMotion.openProgress(reduceMotion: reduceMotion), value: open)
             .overlay(alignment: .topLeading) {
                 ZStack(alignment: .topLeading) {
-                    // Under the tiles: a poster in flight covers the line and never has it drawn across its face.
-                    HomeSeam(state: state, contentWidth: contentWidth)
-                        .zIndex(0)
                     ForEach(HomeTileID.allCases, id: \.self) { tile in
                         HomeTile(
                             tile: tile,
@@ -42,13 +41,12 @@ struct HomeTilesSection: View {
                             state: state,
                             glow: glow,
                             actions: actions,
-                            onOpen: { openTile(tile) },
+                            onOpen: { openTile(tile, at: $0) },
                             onClose: closeTile
                         )
                     }
                 }
             }
-        .animation(TileMotion.frame(closing: state.open == nil, reduceMotion: reduceMotion), value: height)
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.width
         } action: { width in
@@ -81,11 +79,12 @@ struct HomeTilesSection: View {
 
     // MARK: Open and close
 
-    private func openTile(_ tile: HomeTileID) {
+    /// Opens `tile` with title `index` (the poster that was tapped) in the middle.
+    private func openTile(_ tile: HomeTileID, at index: Int) {
         guard state.open == nil, model.shownFace(for: tile) == .items else { return }
         openTicks += 1
         let posters = model.posters(for: tile)
-        let rest = state.restIndex(tile)
+        let rest = min(max(index, 0), max(posters.count - 1, 0))
         HomeGlow.prefetch(HomeGlow.neighbors(of: rest, in: posters.map(\.media)))
         if tile == .trending, rest < posters.count, let first = model.trendingTitle(id: posters[rest].id) {
             // The rail's state for the title the tile opens on and the next, fetched while the tile opens.
@@ -98,7 +97,8 @@ struct HomeTilesSection: View {
             tile,
             posterCount: posters.count,
             animation: TileMotion.frame(closing: false, reduceMotion: reduceMotion),
-            defersMount: !reduceMotion
+            defersMount: !reduceMotion,
+            focusing: rest
         )
     }
 
@@ -135,6 +135,10 @@ private struct TilesSync: View {
             .onChange(of: glowTargets, initial: true) { _, _ in
                 state.syncGlow(glow, model: model)
             }
+            .onChange(of: state.mounted) { _, _ in
+                // The posters have flown home: the glow lets go of the poster it held while the tile closed.
+                state.syncGlow(glow, model: model)
+            }
             .accessibilityHidden(true)
     }
 
@@ -157,7 +161,7 @@ private struct HomeTile: View {
     let state: HomeTilesState
     let glow: HomeGlowModel
     let actions: HomeTilesActions
-    let onOpen: () -> Void
+    let onOpen: (Int) -> Void
     let onClose: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -178,8 +182,9 @@ private struct HomeTile: View {
             .frame(width: contentWidth, height: HomeDesign.Metric.tileOpenHeight, alignment: .topLeading)
             .overlay(alignment: .topTrailing) {
                 if isOpen {
+                    // Alone at the top right, level with the compact word.
                     TileCloseButton(label: "Collapse \(tile.title)", action: onClose)
-                        .padding(TileGeometry.closeInset)
+                        .offset(y: OpenPose.chromeTopLocal)
                         .transition(.asymmetric(
                             insertion: .scale(scale: 0.5).combined(with: .opacity)
                                 .animation(TileMotion.closePop(reduceMotion: reduceMotion)),
@@ -242,16 +247,15 @@ private struct HomeTile: View {
             case .message:
                 EmptyView()
             }
-            // Above the posters: closed it stands under them, and it flies up across the row as the tile opens.
+            // Above the posters: closed it stands under them, and it fades away as the tile opens.
             TileLabel(
                 tile: tile,
                 title: tile.title,
                 subtitle: face == .loading ? "" : model.subtitle(for: tile),
-                showsBrowseHint: face == .items,
-                isOpen: isOpen,
-                yielding: state.open == .trending && tile == .inProgress,
-                contentWidth: contentWidth
+                contentWidth: contentWidth,
+                p: state.open != nil ? 1 : 0
             )
+            .animation(TileMotion.openProgress(reduceMotion: reduceMotion), value: state.open != nil)
             if isOpen {
                 TileDetailPanel(tile: tile, model: model, state: state, actions: actions)
                     .modifier(TilePanelPlacement(tile: tile, contentWidth: contentWidth))
@@ -270,15 +274,26 @@ private struct HomeTile: View {
     private func tapTarget(face: TileFace) -> some View {
         switch face {
         case .items:
-            Button(action: onOpen) {
-                TileTapArea()
+            // Each of the three posters of the closed row is its own button: it opens the tile on that title.
+            let posters = model.posters(for: tile)
+            let shown = TileGeometry.fanSlots(rest: state.restIndex(tile), count: posters.count)
+            let titles = [shown.front, shown.second, shown.third].compactMap { $0 }.filter { posters.indices.contains($0) }
+            ForEach(Array(titles.enumerated()), id: \.offset) { role, title in
+                Button(action: { onOpen(title) }) {
+                    TileTapArea()
+                }
+                .buttonStyle(TileTapStyle())
+                .modifier(TileSlice(tile: tile, role: role, roles: titles.count, contentWidth: contentWidth))
+                .allowsHitTesting(state.open == nil)
+                .accessibilityHidden(state.open != nil)
+                .accessibilityLabel(
+                    role == 0
+                        ? model.openLabel(for: tile)
+                        : "Open \(tile.title) at \(posters[title].media.displayTitle)"
+                )
+                // The one beside the middle keeps the tile's own identifier, which the perf harness taps.
+                .accessibilityIdentifier(role == 0 ? tile.identifier : "\(tile.identifier).\(role + 1)")
             }
-            .buttonStyle(TileTapStyle())
-            .modifier(TileHalf(tile: tile, contentWidth: contentWidth))
-            .allowsHitTesting(state.open == nil)
-            .accessibilityHidden(state.open != nil)
-            .accessibilityLabel(model.openLabel(for: tile))
-            .accessibilityIdentifier(tile.identifier)
         case let .offer(words):
             Button(action: offerTapped) {
                 TileTapArea()
@@ -341,6 +356,20 @@ private struct HomeTile: View {
 
 // MARK: - Pieces
 
+/// The section's height at open progress `p`: 140 closed, 410 open.
+private struct SectionHeight: ViewModifier, Animatable {
+    var p: CGFloat
+
+    var animatableData: CGFloat {
+        get { p }
+        set { p = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.frame(height: OpenPose.sectionHeight(p: p), alignment: .top)
+    }
+}
+
 /// A URL for a string that may be missing or blank.
 enum TileURL {
     static func make(_ string: String?) -> URL? {
@@ -391,91 +420,62 @@ private struct TileTopHighlight: Shape {
     }
 }
 
-/// The title and the line under it. Closed, In progress's pair is right-aligned and ends at the seam, Trending's
-/// starts there, both with a white glow; the title is drawn at 17 and scaled to 24 about its top-leading corner as the
-/// tile opens, when the pair moves to the page's margin and the glow goes. Everything only moves.
-private struct TileLabel: View {
+/// The closed row's title and the count under it: In progress's pair sits under its group of posters at the left margin and
+/// Trending's under its group, ending at the right margin. Both fade away fast as a tile opens (the open tile has no title
+/// of its own: the word and the date are all the top says). Its animated data is the open progress.
+private struct TileLabel: View, Animatable {
     let tile: HomeTileID
     let title: String
-    /// The count under the title, shown while the tile is closed.
+    /// The count under the title.
     let subtitle: String
-    /// Whether the open tile says "Swipe to browse" under the title instead of the count.
-    let showsBrowseHint: Bool
-    let isOpen: Bool
-    /// In progress while Trending is open: Trending's label travels left across this one, so this one stays out of the way.
-    let yielding: Bool
     let contentWidth: CGFloat
+    var p: CGFloat
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var widths = (title: CGFloat(0), subtitle: CGFloat(0), browse: CGFloat(0))
-    /// `swapped` as the two lines' opacities see it. It changes under its own explicit animation, so the swap's short
-    /// fade can never be taken up by the lines' travel (an implicit animation on their opacity did exactly that: the
-    /// count and the hint jumped to the open spot in the first frames while the title was still on its way).
-    @State private var countHidden = false
-    @State private var hintShown = false
+    var animatableData: CGFloat {
+        get { p }
+        set { p = newValue }
+    }
 
-    private func setWidth(_ width: CGFloat, _ key: WritableKeyPath<(title: CGFloat, subtitle: CGFloat, browse: CGFloat), CGFloat>) {
+    @State private var widths = (title: CGFloat(0), subtitle: CGFloat(0))
+
+    private func setWidth(_ width: CGFloat, _ key: WritableKeyPath<(title: CGFloat, subtitle: CGFloat), CGFloat>) {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) { widths[keyPath: key] = width }
     }
 
     var body: some View {
-        // In progress's pair ends at the seam while closed; its x is worked out from the measured text width, so it
-        // glides to the open spot instead of snapping with a changed frame alignment.
-        let rightAligned = tile == .inProgress && !isOpen
-        let left = TileGeometry.labelLeft(tile: tile.index, isOpen: isOpen, contentWidth: contentWidth)
-        let swapped = isOpen && showsBrowseHint
+        // Each pair sits under its group of posters: In progress's at the left margin and Trending's ending at the right one
+        // (so it is right-aligned there). Its x is worked out from the measured text width.
+        let rightAligned = tile == .trending
+        let left = TileGeometry.labelLeft(tile: tile.index, contentWidth: contentWidth)
+        let opacity = OpenPose.headingOpacity(p)
         ZStack(alignment: .topLeading) {
             Text(title)
-                .font(HomeDesign.Text.tileTitle)
-                .tracking(-0.3)
-                .foregroundStyle(.primary)
-                .shadow(color: .white.opacity(isOpen ? 0 : 0.30), radius: 6)
-                .shadow(color: .white.opacity(isOpen ? 0 : 0.16), radius: 16)
+                .font(HomePlastinate.Display.font(size: HomePlastinate.Text.sectionSize))
+                .tracking(HomePlastinate.Text.sectionTracking)
+                .foregroundStyle(HomePlastinate.Ink.bone)
                 .lineLimit(1)
                 .fixedSize()
+                .frame(height: HomePlastinate.Text.sectionLine)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { setWidth($0, \.title) }
-                .scaleEffect(isOpen ? TileGeometry.titleOpenScale : 1, anchor: .topLeading)
-                .offset(x: rightAligned ? left + TileGeometry.labelWidth - widths.title : left, y: TileGeometry.titleTop(isOpen: isOpen))
-                .accessibilityAddTraits(.isHeader)
-            // The count and the hint are two texts, each placed by its own width, so the hint (wider than the count)
-            // never runs past the seam as the tile opens: it is right-aligned like the count, and both only fade.
-            Text(subtitle)
-                .font(HomeDesign.Text.tileSubtitle)
-                .foregroundStyle(isOpen ? TileStyle.subtitle : TileStyle.subtitleRest)
+                .offset(x: rightAligned ? left + TileGeometry.labelWidth - widths.title : left, y: TileGeometry.titleClosedTop)
+                .opacity(opacity)
+            Text(subtitle.uppercased())
+                .font(HomePlastinate.Text.caps)
+                .tracking(HomePlastinate.Text.capsTracking)
+                .foregroundStyle(HomePlastinate.Ink.ink2)
                 .lineLimit(1)
                 .contentTransition(.identity)
-                // A count that arrives with the posters fades in with them.
-                .opacity(subtitle.isEmpty || countHidden ? 0 : 1)
                 .fixedSize()
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { setWidth($0, \.subtitle) }
-                .offset(x: rightAligned ? left + TileGeometry.labelWidth - widths.subtitle : left, y: TileGeometry.subtitleTop(isOpen: isOpen))
-            Text("Swipe to browse")
-                .font(HomeDesign.Text.tileSubtitle)
-                .foregroundStyle(TileStyle.subtitle)
-                .lineLimit(1)
-                .opacity(hintShown ? 1 : 0)
-                .fixedSize()
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { setWidth($0, \.browse) }
-                .offset(x: rightAligned ? left + TileGeometry.labelWidth - widths.browse : left, y: TileGeometry.subtitleTop(isOpen: isOpen))
-                .accessibilityHidden(!swapped)
+                .offset(x: rightAligned ? left + TileGeometry.labelWidth - widths.subtitle : left, y: TileGeometry.subtitleClosedTop)
+                // A count that arrives with the posters fades in with them.
+                .opacity(subtitle.isEmpty ? 0 : opacity)
         }
-        .animation(TileMotion.frame(closing: !isOpen, reduceMotion: reduceMotion), value: isOpen)
-        .onAppear {
-            countHidden = swapped
-            hintShown = swapped
-        }
-        .onChange(of: swapped) { _, now in
-            // Each line has its own animation: the one that leaves goes first, the one that arrives follows.
-            withAnimation(TileMotion.labelSwap(appearing: !now, reduceMotion: reduceMotion)) { countHidden = now }
-            withAnimation(TileMotion.labelSwap(appearing: now, reduceMotion: reduceMotion)) { hintShown = now }
-        }
-        .opacity(yielding ? 0 : 1)
-        .animation(TileMotion.labelYield(yielding: yielding, reduceMotion: reduceMotion), value: yielding)
         .dynamicTypeSize(...HomeDesign.Text.maxCategory)
         .allowsHitTesting(false)
-        .accessibilityHidden(!isOpen)
+        .accessibilityHidden(true)
     }
 }
 
@@ -530,7 +530,8 @@ private struct TileOfferGlyph: View {
 }
 
 /// The glass Close button. The glass is on the button itself, with a circle to tap, and the label says Collapse so
-/// the progress sheet's own Close stays the only Close.
+/// the progress sheet's own Close stays the only Close. The button is the 44 pt a control needs, its glass the profile
+/// picture's 36 pt circle inside it, and it lays out at the glass's size, so the circle sits where the design puts it.
 private struct TileCloseButton: View {
     let label: String
     let action: () -> Void
@@ -545,11 +546,15 @@ private struct TileCloseButton: View {
             Image(systemName: "xmark")
                 .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(.primary)
-                .frame(width: TileGeometry.closeSize, height: TileGeometry.closeSize)
+                .frame(
+                    width: TileGeometry.closeSize + 2 * TileGeometry.closeTapOutset,
+                    height: TileGeometry.closeSize + 2 * TileGeometry.closeTapOutset
+                )
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .glassEffect(.regular.interactive(), in: Circle().inset(by: TileGeometry.closeTapOutset))
+        .padding(-TileGeometry.closeTapOutset)
         .accessibilityLabel(label)
         .accessibilityIdentifier("home.tile.close")
         .sensoryFeedback(.impact(weight: .light), trigger: ticks)
@@ -574,6 +579,31 @@ private struct TileHalf: ViewModifier {
         content
             .frame(width: contentWidth / 2 + margin, height: TileGeometry.closedHeight)
             .offset(x: tile == .inProgress ? -margin : contentWidth / 2)
+    }
+}
+
+/// Puts the tap target of the closed row's poster at place `role` (0 beside the middle, of `roles`) in its place: the row's
+/// height, the width up to the middle between it and its neighbors; the one beside the middle reaches the middle of the
+/// page and the outermost the screen's edge.
+private struct TileSlice: ViewModifier {
+    let tile: HomeTileID
+    let role: Int
+    let roles: Int
+    let contentWidth: CGFloat
+
+    func body(content: Content) -> some View {
+        let margin = HomeDesign.Metric.pageMargin
+        let side = TileGeometry.side(tile: tile.index)
+        func center(_ index: Int) -> CGFloat {
+            let fan = HomeDesign.Metric.fan(index: index, side: side, contentWidth: contentWidth)
+            return fan.x + fan.width / 2
+        }
+        let inner = role == 0 ? contentWidth / 2 : (center(role - 1) + center(role)) / 2
+        let outer = role == roles - 1
+            ? (side < 0 ? -margin : contentWidth + margin) : (center(role) + center(role + 1)) / 2
+        return content
+            .frame(width: abs(inner - outer), height: TileGeometry.closedHeight)
+            .offset(x: min(inner, outer))
     }
 }
 

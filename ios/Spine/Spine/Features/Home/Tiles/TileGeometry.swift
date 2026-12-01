@@ -54,7 +54,7 @@ nonisolated enum TileGeometry {
 
     // MARK: Section
 
-    /// The closed row's height: the labels, the strip of posters and the seam.
+    /// The closed row's height: the labels and the strip of posters.
     static let closedHeight = HomeDesign.Metric.tileClosedHeight
 
     /// The section's height: the row closed, 410 open.
@@ -62,16 +62,14 @@ nonisolated enum TileGeometry {
         isOpen ? HomeDesign.Metric.tileOpenHeight : closedHeight
     }
 
-    /// How far the tile that is not open slides away from the seam as it fades out.
-    static let otherSlide: CGFloat = 130
-
     /// Which side of the seam tile `tile` (0 In progress, 1 Trending) sits on: -1 left, 1 right.
     static func side(tile: Int) -> CGFloat {
         tile == 0 ? -1 : 1
     }
 
     /// Tile `tile` (0 left, 1 right) while tile `open` is open (nil when none is). The open tile is 410 tall; the
-    /// other keeps its place, slides away from the seam and fades out.
+    /// other keeps its place and takes no touches: its posters are reeled into its wing prong by themselves
+    /// (`OpenPose.poster`) and its headings fade (`OpenPose.headingOpacity`).
     static func frame(tile: Int, open: Int?) -> TileFrame {
         guard let open else {
             return TileFrame(height: closedHeight, slide: 0, opacity: 1, z: 1, isOpen: false, hitTestable: true)
@@ -81,10 +79,7 @@ nonisolated enum TileGeometry {
                 height: HomeDesign.Metric.tileOpenHeight, slide: 0, opacity: 1, z: 3, isOpen: true, hitTestable: true
             )
         }
-        return TileFrame(
-            height: closedHeight, slide: side(tile: tile) * otherSlide, opacity: 0, z: 1, isOpen: false,
-            hitTestable: false
-        )
+        return TileFrame(height: closedHeight, slide: 0, opacity: 1, z: 1, isOpen: false, hitTestable: false)
     }
 
     // MARK: Carousel layout
@@ -104,9 +99,9 @@ nonisolated enum TileGeometry {
 
     // MARK: Fan
 
-    /// Which place of the strip a poster has on a closed tile, counted from the seam outward.
+    /// Which place of the closed row a poster has, counted from the middle outward.
     nonisolated enum FanRole: Equatable {
-        /// Beside the seam.
+        /// The place beside the middle.
         case front
         case second
         case third
@@ -122,14 +117,11 @@ nonisolated enum TileGeometry {
             case .hidden: 3
             }
         }
-
-        /// Whether the poster folds in behind the front one as the page scrolls.
-        var folds: Bool { self == .second || self == .third }
     }
 
-    /// The posters a closed tile shows when it rests on `rest`: that title beside the seam, then the one before it,
-    /// then the one after it. At the first title the other two are the second and third; at the last, the two before
-    /// it (the mirror image).
+    /// The posters a closed tile shows when it rests on `rest`, from the middle outward: that title beside the middle,
+    /// then the one before it, then the one after it (production's order). At the first title the other two are the second
+    /// and third; at the last, the two before it (the mirror image).
     static func fanSlots(rest: Int, count: Int) -> (front: Int, second: Int?, third: Int?) {
         guard count > 0 else { return (0, nil, nil) }
         let front = min(max(rest, 0), count - 1)
@@ -232,15 +224,6 @@ nonisolated enum TileGeometry {
         CGFloat(index) * step
     }
 
-    // MARK: Motion
-
-    /// The opacity a poster is drawn with. A poster that is not part of the fan fades in as the tile opens, so one
-    /// that is drawn for the first time with its tile already open (mounted too late to have a closed pose to leave)
-    /// starts clear and not at its carousel place at full strength.
-    static func cellOpacity(pose: PosterPose, role: FanRole, isOpen: Bool, entered: Bool) -> Double {
-        isOpen && role == .hidden && !entered ? 0 : pose.opacity
-    }
-
     // MARK: Mounting
 
     /// A closed tile mounts only the fan's three posters; a tile that is opening, open or closing mounts all.
@@ -296,83 +279,19 @@ nonisolated enum TileGeometry {
     static let foldScale: CGFloat = 0.82
     static let foldDim: CGFloat = 0.45
 
-    /// Where a back poster's center has to move, in points, to sit centered behind the front poster.
-    static func foldSlide(tile: Int, role: FanRole, contentWidth: CGFloat) -> CGSize {
-        let side = side(tile: tile)
-        let front = HomeDesign.Metric.fan(index: FanRole.front.slot, side: side, contentWidth: contentWidth)
-        let back = HomeDesign.Metric.fan(index: role.slot, side: side, contentWidth: contentWidth)
-        return CGSize(
-            width: front.x + front.width / 2 - (back.x + back.width / 2),
-            height: front.y + front.height / 2 - (back.y + back.height / 2)
-        )
-    }
-
     // MARK: Label
 
-    /// The open label's left, and the width of the box each label is laid out in.
-    static let labelLeading: CGFloat = 16
-    static let labelWidth: CGFloat = 150
-    /// How far the closed labels stand from the middle of the page: In progress ends 13.5 pt before it and Trending
-    /// starts 14 pt after it.
-    static let labelInnerLeft: CGFloat = 13.5
-    static let labelInnerRight: CGFloat = 14
-    static let titleClosedTop: CGFloat = 156
-    static let titleOpenTop: CGFloat = 18
-    /// 24 over 17: the title is drawn at its closed size and scaled up, anchored at its top-leading corner.
-    static let titleOpenScale: CGFloat = 24.0 / 17.0
-    static let titleLineHeight: CGFloat = 1.15
+    /// The width of the box each closed label is laid out in.
+    static let labelWidth: CGFloat = 200
+    /// The closed headings sit under their group of posters: 137 pt below the row's top (the 126 pt posters end at 128), the
+    /// small caps 2 pt under the heading's 30 pt line.
+    static let titleClosedTop: CGFloat = 137
+    static let subtitleClosedTop: CGFloat = titleClosedTop + HomePlastinate.Text.sectionLine + 2
 
-    static func titleTop(isOpen: Bool) -> CGFloat {
-        isOpen ? titleOpenTop : titleClosedTop
-    }
-
-    /// The subtitle sits under the title's line box, which grows with the title's size.
-    static func subtitleTop(isOpen: Bool) -> CGFloat {
-        titleTop(isOpen: isOpen) + (isOpen ? 24 : 17) * titleLineHeight + (isOpen ? 2 : 1)
-    }
-
-    /// The left of a label's box: open, at the page's margin; closed, In progress's ends before the seam (its text is
-    /// right-aligned in the box) and Trending's starts after it.
-    static func labelLeft(tile: Int, isOpen: Bool, contentWidth: CGFloat) -> CGFloat {
-        if isOpen { return labelLeading }
-        return tile == 0
-            ? contentWidth / 2 - labelInnerLeft - labelWidth
-            : contentWidth / 2 + labelInnerRight
-    }
-
-    // MARK: Seam
-
-    /// The seam is a T with a soft bend. Its crossbar runs 8 pt above the row's top, just under "Home" and the profile
-    /// picture, brightest a third of the way in from each edge and dimming both ways: out to the screen's edges and in
-    /// to the middle, where it bends down into the line on a wide 24 pt curve, so the turn is felt more than seen. The
-    /// line starts exactly where the curves end, at the same dim light, and brightens as it runs down to the row's
-    /// bottom. While a tile is open the line glides to the edge the tile's posters came from (In progress's to the
-    /// right, Trending's to the left) and runs from 24 to 384 pt, softer.
-    static let seamBarTop: CGFloat = -8
-    static let seamCornerRadius: CGFloat = 24
-    static let seamRestTop: CGFloat = seamBarTop + seamWidth / 2 + seamCornerRadius
-    static let seamRestHeight: CGFloat = closedHeight - seamRestTop
-    /// The crossbar's brightness across the screen, mirrored about the middle (where the line meets it): the share of
-    /// the width each stop sits at, and its opacity. The line starts at the middle's opacity and brightens below.
-    static let seamBarStops: [(location: CGFloat, opacity: Double)] = [(0, 0), (0.2, 0.3), (0.35, 0.5), (0.5, 0.12)]
-    /// How far down the line (a share of its length) it takes to brighten from the bend's light to full.
-    static let seamLineRamp: CGFloat = 0.25
-    static let seamOpenTop: CGFloat = 24
-    static let seamOpenHeight: CGFloat = 360
-    static let seamOpenOpacity: Double = 0.55
-    /// How far the open seam is from the screen's edge.
-    static let seamOpenInset: CGFloat = 8
-    static let seamWidth: CGFloat = 1
-
-    /// The seam's left edge. Open on In progress it is 9 pt from the screen's right edge, on Trending 8 pt from the
-    /// left (the screen is the content plus a margin on each side).
-    static func seamLeft(open: Int?, contentWidth: CGFloat) -> CGFloat {
-        let margin = HomeDesign.Metric.pageMargin
-        switch open {
-        case nil: return contentWidth / 2 - seamWidth / 2
-        case 0: return contentWidth + 2 * margin - (seamOpenInset + seamWidth) - margin
-        default: return seamOpenInset - margin
-        }
+    /// The left of a closed label's box: In progress's heading starts at the left margin and Trending's is right-aligned
+    /// in a box that ends at the right one.
+    static func labelLeft(tile: Int, contentWidth: CGFloat) -> CGFloat {
+        tile == 0 ? 0 : contentWidth - labelWidth
     }
 
     // MARK: Panel
@@ -383,8 +302,9 @@ nonisolated enum TileGeometry {
     /// buttons stay put as you swipe between titles.
     static let panelMeterBlock: CGFloat = 34
     static let buttonHeight: CGFloat = 44
-    static let closeSize: CGFloat = 44
-    static let closeInset: CGFloat = 12
+    /// The open tile's Close: drawn at the profile picture's size, tappable 4 pt past it all round (44 pt).
+    static let closeSize: CGFloat = 36
+    static let closeTapOutset: CGFloat = 4
 
     /// A long series' window sits as on the tile panel (15 episodes behind the current one), not as on a feed card.
     static func panelMeter(_ model: ProgressMeterModel?) -> ProgressMeterModel? {
@@ -423,9 +343,15 @@ nonisolated enum TileStyle {
     static let highlightWidth: CGFloat = 1
     /// The poster's hairline: 0 0 0 0.5px rgba(255, 255, 255, 0.16).
     static let posterHairline = Color.white.opacity(0.16)
+
+    /// The hairline of a poster that is `closedShare` (0 to 1) of the way to its place in the closed row, where the
+    /// ring is bone at 34 %: the carousel's white one at 0.
+    static func posterRing(closedShare: Double) -> Color {
+        let bone = (red: 0xF6 / 255.0, green: 0xEF / 255.0, blue: 0xE0 / 255.0)
+        func mix(_ open: Double, _ closed: Double) -> Double { open + (closed - open) * closedShare }
+        return Color(red: mix(1, bone.red), green: mix(1, bone.green), blue: mix(1, bone.blue), opacity: mix(0.16, 0.34))
+    }
     static let subtitle = Color.white.opacity(0.84)
-    /// The closed row's subtitles, under the titles' glow.
-    static let subtitleRest = Color.white.opacity(0.72)
     /// The hairline that holds an empty place in the closed row.
     static let emptySlot = Color.white.opacity(0.15)
     static let panelSecondary = Color.white.opacity(0.88)
@@ -493,80 +419,6 @@ enum TileMotion {
         reduceMotion ? HomeDesign.Motion.reduced : ease(0.5)
     }
 
-    /// How a poster moves as its tile opens, by the place it starts in: the close played backwards in time. The front
-    /// poster zooms out of its fan spot and the two beside it fly from their places in the row, together; the posters
-    /// that were hidden behind them start late and end with them.
-    static func open(role: TileGeometry.FanRole, reduceMotion: Bool) -> Animation {
-        guard !reduceMotion else { return HomeDesign.Motion.reduced }
-        switch role {
-        case .front:
-            return HomeDesign.Motion.closing(duration: HomeDesign.Motion.closeFrameDuration, reduceMotion: false)
-                .delay(HomeDesign.Motion.openFrontDelay)
-        case .second, .third:
-            return HomeDesign.Motion.closing(duration: HomeDesign.Motion.closeNeighborDuration, reduceMotion: false)
-        case .hidden:
-            return HomeDesign.Motion.closing(duration: HomeDesign.Motion.closeRestDuration, reduceMotion: false)
-                .delay(HomeDesign.Motion.openRestDelay)
-        }
-    }
-
-    /// A poster's opacity as the tile opens: the posters from behind the fan appear once they have landed, off the
-    /// screen's edges (the others do not change opacity). Nothing clips the row, so a fade that started in flight showed
-    /// one of them crossing the right edge as In progress opened on a later title.
-    static func openFade(reduceMotion: Bool) -> Animation {
-        guard !reduceMotion else { return HomeDesign.Motion.reduced }
-        return .easeIn(duration: HomeDesign.Motion.closeFadeDuration).delay(HomeDesign.Motion.openFadeDelay)
-    }
-
-    /// The poster the tile closes on, zooming out into the fan's front place: the tile's own close animation, so it
-    /// shrinks with the tile and lands as the tile does. The close curve never overshoots the place.
-    static func closeFront(reduceMotion: Bool) -> Animation {
-        frame(closing: true, reduceMotion: reduceMotion)
-    }
-
-    /// The posters beside it flying into their places in the row: the same curve and length as the front one and no
-    /// stagger, so the three travel in step and each path can be followed.
-    static func closeNeighbor(reduceMotion: Bool) -> Animation {
-        guard !reduceMotion else { return HomeDesign.Motion.reduced }
-        return HomeDesign.Motion.closing(duration: HomeDesign.Motion.closeNeighborDuration, reduceMotion: false)
-            .delay(HomeDesign.Motion.closeNeighborDelay)
-    }
-
-    /// The rest drawing in towards the fan while they fade.
-    static func closeRest(reduceMotion: Bool) -> Animation {
-        HomeDesign.Motion.closing(duration: HomeDesign.Motion.closeRestDuration, reduceMotion: reduceMotion)
-    }
-
-    /// A poster's opacity while the tile closes: the rest are gone at once. They wait off screen in the carousel and
-    /// the row is no longer clipped, so a slower fade would show them crossing the other half as dark shapes.
-    static func closeFade(reduceMotion: Bool) -> Animation {
-        reduceMotion ? HomeDesign.Motion.reduced : .easeOut(duration: 0.04)
-    }
-
-    /// The count and "Swipe to browse" trading places under the title: the line that leaves is gone in the first half,
-    /// the one that arrives fades in the second, so the two are never printed on top of each other.
-    static func labelSwap(appearing: Bool, reduceMotion: Bool) -> Animation {
-        guard !reduceMotion else { return HomeDesign.Motion.reduced }
-        return appearing ? .easeOut(duration: 0.06).delay(0.06) : .easeOut(duration: 0.06)
-    }
-
-    /// The label of the tile that is not open: it is gone before the open tile's label sets out across the row. It
-    /// comes back at once, unanimated, as the tile closes: its tile is still invisible then, so the tile's own fade
-    /// brings it in with its posters, already in its place, as Trending's label comes back.
-    static func labelYield(yielding: Bool, reduceMotion: Bool) -> Animation? {
-        guard yielding else { return nil }
-        return reduceMotion ? HomeDesign.Motion.reduced : .easeOut(duration: 0.12)
-    }
-
-    /// How a poster moves as its tile closes, by the place it ends in.
-    static func close(role: TileGeometry.FanRole, reduceMotion: Bool) -> Animation {
-        switch role {
-        case .front: closeFront(reduceMotion: reduceMotion)
-        case .second, .third: closeNeighbor(reduceMotion: reduceMotion)
-        case .hidden: closeRest(reduceMotion: reduceMotion)
-        }
-    }
-
     /// A tile's first posters and art fading in together, and Up next's place opening or closing: 0.4 s.
     static func reveal(reduceMotion: Bool) -> Animation {
         reduceMotion ? HomeDesign.Motion.reduced : ease(0.4)
@@ -594,9 +446,9 @@ enum TileMotion {
         return HomeDesign.Motion.pop(reduceMotion: false).delay(0.191)
     }
 
-    /// How long a closed tile keeps all its posters mounted so the flight home can finish: the longest close (0.548 s
-    /// for every poster and the tile) and some slack.
-    static let unmountDelay: Duration = .milliseconds(830)
+    /// How long a closed tile keeps all its posters mounted so the flight home can finish: the close's whole sweep
+    /// (`openDuration`) and some slack, since the sweep can start a frame or more after the state changes.
+    static let unmountDelay: Duration = .milliseconds(Int((openDuration * 1000).rounded()) + 280)
     /// One frame or two, so posters mounted at the start of an open are on screen in the fan before they fly.
     static let mountLead: Duration = .milliseconds(24)
 }

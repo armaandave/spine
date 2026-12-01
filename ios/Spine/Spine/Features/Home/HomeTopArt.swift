@@ -122,10 +122,11 @@ final class HomeTopArtModel {
         }
     }
 
-    /// Starts making `url` into Home's picture both ways: with its strip, and as it always was (for a busy top).
+    /// Starts making `url` into Home's picture both ways, with what grows behind the status bar and as it always was (for
+    /// a busy top), and the melt's copies under it.
     private static func prefetchPicture(_ url: URL) {
         if let request = HomeBackdropBand.request(url: url) { ArtworkPrefetch.prefetchStrips([request]) }
-        if let request = HomeBackdropArt.request(url: url) { ArtworkPrefetch.prefetch([request]) }
+        ArtworkPrefetch.prefetch(HomeBackdropArt.requests(url: url))
     }
 
     /// Asks the server for the site-wide picture. A failed read changes nothing.
@@ -213,157 +214,186 @@ final class HomeTopArtModel {
     }
 }
 
-/// The numbers of the top of Home on a 390 pt wide phone, scaled with the width (0.9 to 1.2 times).
+/// The numbers of the top of Home that the picture and the page's scroll depend on.
 enum HomeTopArtSpec {
     static let referenceWidth: CGFloat = 390
-    /// How tall the picture is, from the top of the screen.
+    /// How tall the old picture was on a 390 pt phone: the glow and the status bar's fade are timed to scroll this far.
     static let referenceHeight: CGFloat = 470
-    /// Where the header row starts, from the top of the screen.
-    static let referenceHeaderTop: CGFloat = 232
-    /// The header row: the date over "Home" on the left; the label over the profile photo on the right.
-    static let headerRowHeight: CGFloat = 54
-    /// From the header row to the tiles.
-    static let headerToTiles: CGFloat = 16
 
-    /// Black over the picture: (opacity, location). A light shade keeps the status bar readable; from the picture's
-    /// lower part the colors (already dimmed in the image, `HomeBackdropArt.dim`) fade out gradually, eased, through
-    /// the header and the tiles, so they meet the black page with no flat block of color and no edge.
-    static let shade: [(opacity: Double, location: CGFloat)] = [
-        (0.35, 0),
-        (0, 0.16),
-        (0.1, 0.4),
-        (0.35, 0.52),
-        (0.62, 0.64),
-        (0.82, 0.76),
-        (0.94, 0.86),
-        (1, 0.95),
-        (1, 1),
-    ]
-
-    static func scale(width: CGFloat) -> CGFloat {
-        min(1.2, max(0.9, width / referenceWidth))
+    /// The sharp strip: 2:3 of the page's width tall.
+    static func stripHeight(width: CGFloat) -> CGFloat {
+        width / HomeBackdropArt.stripAspect
     }
 
-    static func height(width: CGFloat) -> CGFloat {
-        (referenceHeight * scale(width: width)).rounded()
-    }
+    /// The light shade over the picture's top 520 pt (at 430 pt wide): black 35 % at the top, clear by 16 %, 10 % at
+    /// 40 %, clear by 60 %. (opacity, location)
+    static let topShade: [(opacity: Double, location: CGFloat)] = [(0.35, 0), (0, 0.16), (0.1, 0.4), (0, 0.6)]
+    static let topShadeHeight: CGFloat = 520
+    /// The soft band behind the header, so the word reads: from 160 to 460 pt (at 430 pt wide), black 30 % in the
+    /// middle. (opacity, location)
+    static let bandShade: [(opacity: Double, location: CGFloat)] = [(0, 0), (0.3, 0.45), (0, 1)]
+    static let bandTop: CGFloat = 160
+    static let bandHeight: CGFloat = 300
 
-    static func headerRowTop(width: CGFloat) -> CGFloat {
-        (referenceHeaderTop * scale(width: width)).rounded()
-    }
-
-    /// How tall the owner's long-press region is in the scrolling content: from its top to the header row.
+    /// How tall the owner's long-press region is in the scrolling content: from its top to the word.
     static func longPressHeight(width: CGFloat, topInset: CGFloat) -> CGFloat {
-        max(0, headerRowTop(width: width) - topInset)
-    }
-
-    /// Where the closed tiles start, from the top of the screen.
-    static func tilesTop(width: CGFloat) -> CGFloat {
-        headerRowTop(width: width) + headerRowHeight + headerToTiles
+        max(0, HomeHeaderLayout(width: width, topInset: topInset).wordTop)
     }
 }
 
-/// The picture: a background of the scrolling content like the glow, so it scrolls away with the page and stays at
-/// the top while the page is pulled (`GlowPlacement`). One baked image under two plain gradients, starting under the
-/// status bar with a strip grown from its own top above it (`HomePictureUnderStatusBar`); a busy top gets no strip and
-/// the picture starts at the top of the screen as it always has. It gives way to the glow while a tile is open: the
-/// image and the shade fade out on their own, with the glow fully there under them, so there is no dip and nothing is
+/// The picture, and the colors that carry on under it down the whole page: a background of the scrolling content like
+/// the glow, so it scrolls away with the page and stays at the top while the page is pulled (`GlowPlacement`). The
+/// sharp strip melts into the page, and under it the blurred copies of the same picture run down the full height of
+/// the content, feed included (`HomeMeltCopies`), so there is no flat region and no seam. The strip starts under the
+/// status bar, with more of it grown from its own top behind the status bar (`HomePictureUnderStatusBar`); a busy top
+/// gets no grown part, and the strip starts at the top of the screen. It gives way to the glow while a tile is open:
+/// everything here fades out on its own, with the glow fully there under it, so there is no dip and nothing is
 /// flattened.
 struct HomeTopArtView: View {
     let art: HomeTopArtModel
     let glow: HomeGlowModel
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// How many melt copies the page's height takes, from the content's measured height.
+    @State private var copies = 0
 
     var body: some View {
-        let open = glow.focused != nil
-        let fade = HomeDesign.Motion.glowCrossfade(reduceMotion: reduceMotion)
+        // On the open's own sweep, so the picture fades back in all through a close and the glow's colors never cut out.
+        let open = glow.isOpen
+        let fade = TileMotion.openProgress(reduceMotion: reduceMotion)
         let backdrop = art.art?.backdrop
-        let topInset = glow.contentTopInset ?? GlowSpec.estimatedTopInset
+        let inset = glow.contentTopInset ?? GlowSpec.estimatedTopInset
+        let width = glow.screenWidth
+        // The page's own height (the content), plus the status bar's, which the placement lifts the picture under. The
+        // melt's copies run past the end and are not clipped: the scroll view can end below the content (the tab bar's
+        // safe area), and the picture's colors must reach the bottom of the screen there with no black under them.
         Color.clear
-            .frame(height: HomeTopArtSpec.height(width: glow.screenWidth))
-            // The page's black under the picture, so the glow waiting below never shows at rest, even before the
-            // picture has loaded or if it never does. It fades out with the picture when a tile opens.
-            .overlay {
-                if backdrop != nil {
-                    HomeDesign.Palette.pageBackground
+            .frame(maxHeight: .infinity)
+            .padding(.bottom, -inset)
+            // Two copies more than the height needs: a lazy stack's height is an estimate until its rows are built, and the
+            // end of the page must never show the black under the last copy.
+            .onGeometryChange(for: Int.self) { HomeBackdropArt.meltCopies(pageHeight: $0.size.height + 2 * HomeBackdropArt.meltStep) } action: { count in
+                if copies != count { copies = count }
+            }
+            .overlay(alignment: .top) {
+                if let backdrop {
+                    HomeBackdropLayers(url: backdrop, width: width, topInset: inset, copies: copies)
                         .opacity(open ? 0 : 1)
                         .animation(fade, value: open)
                 }
             }
-            .overlay {
-                if let backdrop {
-                    TopStripLoader(request: HomeBackdropBand.request(url: backdrop)) { result in
-                        switch result {
-                        case .loading:
-                            Color.clear
-                        case let .strip(image):
-                            HomePictureUnderStatusBar(
-                                image: image,
-                                topInset: topInset,
-                                size: CGSize(
-                                    width: glow.screenWidth,
-                                    height: HomeTopArtSpec.height(width: glow.screenWidth)
-                                )
-                            )
-                        case .none:
-                            // A busy top: the picture as it always was, from the top of the screen.
-                            SpineAsyncImage(
-                                url: backdrop,
-                                thumbnailSize: HomeBackdropArt.thumbnailSize,
-                                processors: HomeBackdropArt.processors
-                            ) { phase in
-                                if case let .success(image) = phase {
-                                    image
-                                        .resizable()
-                                        .scaledToFill()
-                                } else {
-                                    Color.clear
-                                }
-                            }
-                        }
-                    }
-                    .opacity(open ? 0 : 1)
-                    .animation(fade, value: open)
-                }
-            }
-            .overlay {
-                if backdrop != nil {
-                    LinearGradient(
-                        stops: HomeTopArtSpec.shade.map {
-                            Gradient.Stop(color: .black.opacity($0.opacity), location: $0.location)
-                        },
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .opacity(open ? 0 : 1)
-                    .animation(fade, value: open)
-                }
-            }
-            .clipped()
-            .modifier(GlowPlacement(topInset: topInset, topOffset: 0))
+            .modifier(GlowPlacement(topInset: inset, topOffset: 0))
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
 }
 
-/// Home's picture starting under the status bar instead of behind it, so the island and the clock never sit on it.
-/// The baked image carries a strip above the picture, grown from the picture's own top (`HomeBackdropBand`); only its
-/// lower part shows, behind the status bar. The frame (`size`, Home's picture at the screen's width) keeps its height:
-/// the picture's last points, already black under the shade, fall off its bottom.
+/// The picture's layers, top to bottom of the page: the page's black, the melt's copies, the sharp strip, and the two
+/// shades that keep the status bar and the word readable.
+private struct HomeBackdropLayers: View {
+    let url: URL
+    let width: CGFloat
+    let topInset: CGFloat
+    let copies: Int
+
+    var body: some View {
+        // The shades are drawn for a 430 pt phone and stretched with the width, like the word's place.
+        let scale = width / HomePlastinate.referenceWidth
+        ZStack(alignment: .top) {
+            HomeDesign.Palette.pageBackground
+            HomeMeltCopies(url: url, width: width, copies: copies)
+            TopStripLoader(request: HomeBackdropBand.request(url: url)) { result in
+                switch result {
+                case .loading:
+                    Color.clear
+                case let .strip(image):
+                    HomePictureUnderStatusBar(image: image, topInset: topInset, width: width)
+                case .none:
+                    // A busy top: the strip as it always was, from the top of the screen.
+                    SpineAsyncImage(
+                        url: url,
+                        thumbnailSize: HomeBackdropArt.thumbnailSize,
+                        processors: [HomeStripProcessor()]
+                    ) { phase in
+                        if case let .success(image) = phase {
+                            image
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            Color.clear
+                        }
+                    }
+                    .frame(width: width, height: HomeTopArtSpec.stripHeight(width: width))
+                    .clipped()
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+            LinearGradient(
+                stops: HomeTopArtSpec.topShade.map { Gradient.Stop(color: .black.opacity($0.opacity), location: $0.location) },
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: HomeTopArtSpec.topShadeHeight * scale)
+            LinearGradient(
+                stops: HomeTopArtSpec.bandShade.map { Gradient.Stop(color: .black.opacity($0.opacity), location: $0.location) },
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: HomeTopArtSpec.bandHeight * scale)
+            .padding(.top, HomeTopArtSpec.bandTop * scale)
+            .frame(maxHeight: .infinity, alignment: .top)
+        }
+    }
+}
+
+/// The strip starting under the status bar instead of behind it, so the island and the clock never sit on it. The baked
+/// image carries more picture above the strip, grown from the strip's own top (`HomeBackdropBand`); only its lower part
+/// shows, behind the status bar. The strip's foot moves down with it and still fades out over the melt.
 private struct HomePictureUnderStatusBar: View {
     let image: Image
     let topInset: CGFloat
-    let size: CGSize
+    let width: CGFloat
 
     var body: some View {
-        let band = size.width * HomeBackdropBand.share
+        let band = width * HomeBackdropBand.share
         image
             .resizable()
-            .frame(width: size.width, height: size.height + band)
+            .frame(width: width, height: HomeTopArtSpec.stripHeight(width: width) + band)
             .offset(y: topInset - band)
-            .frame(width: size.width, height: size.height, alignment: .top)
-            .clipped()
+    }
+}
+
+/// The melt: overlapping copies of the picture, blurred until only its colors are left, one every 440 pt from 220 pt
+/// above the page, down the whole content. Every other copy is flipped, so each join mirrors; a copy fades in over the
+/// one before it; and each is darker than the one above (0.55 to 0.28), so the page ends dark. All baked into small
+/// bitmaps (`HomeMeltProcessor`): nothing here is a live blur.
+private struct HomeMeltCopies: View {
+    let url: URL
+    let width: CGFloat
+    let copies: Int
+
+    var body: some View {
+        let size = HomeBackdropArt.meltSize
+        ZStack(alignment: .top) {
+            ForEach(0 ..< copies, id: \.self) { index in
+                SpineAsyncImage(
+                    url: url,
+                    thumbnailSize: HomeBackdropArt.meltThumbnailSize,
+                    processors: [HomeMeltProcessor(variant: HomeBackdropArt.meltVariant(index))]
+                ) { phase in
+                    if case let .success(image) = phase {
+                        image
+                            .resizable()
+                            .interpolation(.high)
+                    } else {
+                        Color.clear
+                    }
+                }
+                .frame(width: width + 2 * HomeBackdropArt.meltOverhang, height: size.height)
+                .colorMultiply(Color(white: HomeBackdropArt.meltBrightness(top: HomeBackdropArt.meltTop(index))))
+                .offset(y: HomeBackdropArt.meltTop(index))
+            }
+        }
     }
 }
 

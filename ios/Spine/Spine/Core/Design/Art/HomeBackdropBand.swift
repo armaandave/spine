@@ -30,22 +30,25 @@ nonisolated enum HomeBackdropBand {
     }
 }
 
-/// `HomeBackdropMeltProcessor`'s bitmap with `HomeBackdropBand`'s strip above it; a busy top gives
-/// `TopStrip.noStrip`, and Home shows its picture the way it always has.
+/// `HomeStripProcessor`'s bitmap with `HomeBackdropBand`'s strip above it, grown from the sharp picture before its foot
+/// is shaded and faded out; a busy top gives `TopStrip.noStrip`, and Home shows its picture the way it always has.
 nonisolated struct HomeBackdropStripProcessor: ImageProcessing, Hashable {
     var identifier: String {
-        HomeBackdropMeltProcessor().identifier + "&band=\(HomeBackdropBand.share)&quilt=\(PictureStrip.version)"
+        HomeStripProcessor().identifier + "&band=\(HomeBackdropBand.share)&quilt=\(PictureStrip.version)"
     }
 
     func process(_ image: PlatformImage) -> PlatformImage? {
-        guard let source = image.cgImage,
-              let melted = HomeBackdropMeltProcessor().process(image)?.cgImage else { return nil }
-        // The picture's sharp part: the 3:2 strip above its lower `fade`.
-        let crop = HomeBackdropMeltProcessor.cropRect(width: CGFloat(source.width), height: CGFloat(source.height))
-        let sharpRows = Int((crop.height * (1 - HomeBackdropArt.fade)).rounded(.down))
-        guard let grown = HomeBackdropBand.grow(melted, sharpRows: sharpRows) else {
+        guard let source = image.cgImage else { return nil }
+        let crop = homeCenteredCrop(
+            width: CGFloat(source.width), height: CGFloat(source.height), aspect: HomeBackdropArt.stripAspect
+        )
+        guard let picture = source.cropping(to: crop) else { return nil }
+        // The picture's sharp part: above where it starts to fade.
+        let sharpRows = Int((crop.height * HomeBackdropArt.stripFadeStart).rounded(.down))
+        guard let grown = HomeBackdropBand.grow(picture, sharpRows: sharpRows) else {
             return TopStrip.noStrip(scale: image.scale)
         }
-        return PlatformImage(cgImage: grown, scale: image.scale, orientation: image.imageOrientation)
+        guard let output = HomeStripProcessor.faded(grown, pictureTop: grown.height - picture.height) else { return nil }
+        return PlatformImage(cgImage: output, scale: image.scale, orientation: image.imageOrientation)
     }
 }

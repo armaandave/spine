@@ -219,7 +219,7 @@ final class HomeGlowTests: XCTestCase {
         XCTAssertEqual(GlowSpec.restHeight, 318)
         XCTAssertEqual(GlowSpec.height(isOpen: false), GlowSpec.restHeight)
         XCTAssertEqual(GlowSpec.height(isOpen: true), HomeDesign.Metric.glowHeight)
-        XCTAssertLessThan(GlowSpec.restHeight, HomeTopArtSpec.height(width: 390), "the picture covers the glow at rest")
+        XCTAssertLessThan(GlowSpec.restHeight, HomeTopArtSpec.referenceHeight, "the picture covers the glow at rest")
     }
 
     func testTheModelPutsTheTilesBottomOnScreenFromWhatWasMeasured() {

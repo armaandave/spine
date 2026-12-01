@@ -3,142 +3,226 @@ import Foundation
 import Nuke
 import UIKit
 
-/// The picture at the top of Home: a title's backdrop framed as the media page frames it (the whole width, cropped to
-/// 3:2, sharp), dissolving into a smooth wash of its own colors below it, where Home's header and the tiles sit. Baked
-/// into one image off the main thread and cached by Nuke, so no view applies a live blur or a mask.
+/// The picture at the top of Home and the colors that carry on under it down the whole page ("Plastinate"):
+///
+/// - the strip: the title's backdrop cropped to the media page's 3:2, sharp, with its lower part shaded and then fading
+///   to nothing, baked into one bitmap (`HomeStripProcessor`), so no view applies a mask or a gradient to it;
+/// - the melt: the same picture blurred until only its colors are left (`HomeMeltProcessor`), laid down the page in
+///   overlapping copies that are flipped one after another, so every join mirrors and no seam shows.
+///
+/// Both are baked off the main thread and cached by Nuke; no view applies a live blur.
 nonisolated enum HomeBackdropArt {
-    /// Width over height of the whole frame on a 390 pt phone (390 x 470): the strip and the wash below it.
-    static let aspect: CGFloat = 390.0 / 470.0
     /// The media page's strip: width over height.
     static let stripAspect: CGFloat = BackdropLayout.stripCropAspectRatio
-    /// The size Nuke decodes, in points (3:2, about 1260 x 840 pixels at 3x), not the backdrop's full resolution.
-    static let thumbnailSize = CGSize(width: 420, height: 280)
-    /// How much of the strip, from its bottom up, dissolves into the wash: a long melt, so the picture never stops at
-    /// a line.
-    static let fade: CGFloat = 0.6
-    /// How soft the wash is: its Gaussian sigma as a share of the width. Large enough that it is only color, with no
-    /// shapes or streaks left in it.
-    static let wash: Double = 0.22
-    /// The wash is a little less colorful than the picture.
-    static let washSaturation: Double = 0.9
-    /// The wash is made at this share of the size, then scaled back up smoothly: the same look for far less work.
-    static let washScale: CGFloat = 0.125
-    /// How bright the colors under the picture are, against the picture itself: a dim tint of its own colors, so the
-    /// picture fades out into them instead of turning into a pale haze.
-    static let dim: CGFloat = 0.45
-    /// How much of the strip, from its bottom up, dims down to `dim` (eased), so the dimming has no edge either.
-    static let dimSpan: CGFloat = 0.45
+    /// The size Nuke decodes the strip at, in points (3:2, about 1,350 x 900 pixels at 3x).
+    static let thumbnailSize = CGSize(width: 450, height: 300)
+    /// Where the strip's own fade starts, as a share of its height: it is solid above and fades to nothing below.
+    static let stripFadeStart: CGFloat = 0.4
+    /// The black shade over the strip's lower part: nothing at `stripShadeStart`, `stripShadeStrength` at the bottom.
+    static let stripShadeStart: CGFloat = 0.55
+    static let stripShadeStrength: CGFloat = 0.4
 
-    static var processors: [any ImageProcessing] { [HomeBackdropMeltProcessor()] }
+    /// A melt copy: 900 x 700 pt at the design's 430 pt phone, one every 440 pt starting 220 pt above the page, so each
+    /// copy overlaps the next by 260 pt (the share its top edge fades in over).
+    static let meltSize = CGSize(width: 900, height: 700)
+    static let meltStep: CGFloat = 440
+    static let meltStart: CGFloat = -220
+    /// How many points the copies reach past each side of the page at 430 pt (they are 900 wide there).
+    static let meltOverhang: CGFloat = 235
+    /// The decoded size of a melt copy, in points: heavily blurred, so a few pixels hold all of it.
+    static let meltThumbnailSize = CGSize(width: 64, height: 50)
+    /// The blur's Gaussian sigma as a share of the copy's width (the design's 120 pt on 900).
+    static let meltSigma: Double = 120.0 / 900.0
+    static let meltSaturation: Double = 0.95
+    /// The melt's brightness, from the first copy down the page: 0.55 easing to 0.28 over `meltDarkenSpan` points, and
+    /// 0.28 from there on (a long, paginated feed keeps alternating at that).
+    static let meltBrightnessFirst: Double = 0.55
+    static let meltBrightnessLast: Double = 0.28
+    static let meltDarkenSpan: CGFloat = 2600
 
-    /// The request the picture loads and the prefetcher warms, so both share one cache entry.
+    /// The brightness of the copy whose top is `y` points down the page.
+    static func meltBrightness(top y: CGFloat) -> Double {
+        let t = Double(min(max(y / meltDarkenSpan, 0), 1))
+        return meltBrightnessFirst + (meltBrightnessLast - meltBrightnessFirst) * t
+    }
+
+    /// How many copies cover a page `height` points tall (the first starts above the top and the last reaches past
+    /// the bottom).
+    static func meltCopies(pageHeight height: CGFloat) -> Int {
+        guard height > 0 else { return 0 }
+        return Int(((height - meltStart) / meltStep).rounded(.up)) + 1
+    }
+
+    /// The top of copy `index`, in page points.
+    static func meltTop(_ index: Int) -> CGFloat {
+        meltStart + CGFloat(index) * meltStep
+    }
+
+    /// The first copy is solid (it starts above the page); every later one fades in over the copy before it, and every
+    /// other copy is flipped.
+    static func meltVariant(_ index: Int) -> HomeMeltProcessor.Variant {
+        index == 0 ? .solid : (index.isMultiple(of: 2) ? .fadedIn : .fadedInFlipped)
+    }
+
+    /// The request the strip loads and the prefetcher warms, so both share one cache entry.
     static func request(url: URL?) -> ImageRequest? {
-        SpineImagePipeline.request(url: url, thumbnailSize: thumbnailSize, processors: processors)
-    }
-}
-
-/// Crops the image to the media page's 3:2 strip around its center and puts it at the top of a frame of
-/// `HomeBackdropArt.aspect`. Under it is a wash: the strip with its reflection below it, blurred until only its colors
-/// are left, so the colors under the picture are the ones of its lower part, carried on down and changing as they go
-/// rather than one row smeared into a flat block. The strip's lower `fade` dissolves smoothly into that wash, and the
-/// whole is dimmed toward the bottom to a dark tint of those colors (`dim`), so there is no pale haze under the picture.
-/// The output is one opaque bitmap.
-nonisolated struct HomeBackdropMeltProcessor: ImageProcessing, Hashable {
-    var identifier: String {
-        "com.armaan.spine.homebackdrop?aspect=\(HomeBackdropArt.aspect)&strip=\(HomeBackdropArt.stripAspect)"
-            + "&fade=\(HomeBackdropArt.fade)&wash=\(HomeBackdropArt.wash)&washsat=\(HomeBackdropArt.washSaturation)"
-            + "&mirror=1&dim=\(HomeBackdropArt.dim)&dimspan=\(HomeBackdropArt.dimSpan)"
+        SpineImagePipeline.request(url: url, thumbnailSize: thumbnailSize, processors: [HomeStripProcessor()])
     }
 
-    /// The part of a `width` x `height` image with the strip's shape, centered.
-    static func cropRect(width: CGFloat, height: CGFloat) -> CGRect {
-        var cropWidth = width
-        var cropHeight = width / HomeBackdropArt.stripAspect
-        if cropHeight > height {
-            cropHeight = height
-            cropWidth = height * HomeBackdropArt.stripAspect
-        }
-        cropWidth = max(1, cropWidth.rounded())
-        cropHeight = max(1, cropHeight.rounded())
-        return CGRect(
-            x: ((width - cropWidth) / 2).rounded(),
-            y: ((height - cropHeight) / 2).rounded(),
-            width: cropWidth,
-            height: cropHeight
+    static func meltRequest(url: URL?, variant: HomeMeltProcessor.Variant) -> ImageRequest? {
+        SpineImagePipeline.request(
+            url: url, thumbnailSize: meltThumbnailSize, processors: [HomeMeltProcessor(variant: variant)]
         )
     }
 
-    /// The whole frame's size for a strip `stripWidth` wide.
-    static func frameSize(stripWidth: CGFloat) -> CGSize {
-        CGSize(width: stripWidth, height: max(1, (stripWidth / HomeBackdropArt.aspect).rounded()))
+    /// Every request the page makes for one picture.
+    static func requests(url: URL?) -> [ImageRequest] {
+        ([request(url: url)] + HomeMeltProcessor.Variant.allCases.map { meltRequest(url: url, variant: $0) })
+            .compactMap { $0 }
+    }
+}
+
+/// The part of `width` x `height` with the shape `aspect` (width over height), centered, in whole pixels.
+nonisolated func homeCenteredCrop(width: CGFloat, height: CGFloat, aspect: CGFloat) -> CGRect {
+    var cropWidth = width
+    var cropHeight = width / aspect
+    if cropHeight > height {
+        cropHeight = height
+        cropWidth = height * aspect
+    }
+    cropWidth = max(1, cropWidth.rounded())
+    cropHeight = max(1, cropHeight.rounded())
+    return CGRect(
+        x: ((width - cropWidth) / 2).rounded(),
+        y: ((height - cropHeight) / 2).rounded(),
+        width: cropWidth,
+        height: cropHeight
+    )
+}
+
+/// Draws `image` into an RGBA bitmap, lets `edit` change its premultiplied pixels row by row (row 0 is the top), and
+/// returns it.
+nonisolated func homeEditedBitmap(
+    _ image: CGImage, edit: (_ row: Int, _ rows: Int, _ pixels: UnsafeMutableBufferPointer<UInt8>) -> Void
+) -> CGImage? {
+    let width = image.width
+    let height = image.height
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(
+              data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
+              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+          ),
+          let data = context.data
+    else { return nil }
+    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    let bytes = data.assumingMemoryBound(to: UInt8.self)
+    for row in 0 ..< height {
+        edit(row, height, UnsafeMutableBufferPointer(start: bytes + row * width * 4, count: width * 4))
+    }
+    return context.makeImage()
+}
+
+/// Crops the image to the media page's 3:2 strip around its center, shades its lower part (nothing at 55 %, 40 % black
+/// at the bottom) and fades it out from 40 % of its height to nothing at the bottom. One premultiplied bitmap, so the
+/// strip melts into the page behind it with no mask and no edge.
+nonisolated struct HomeStripProcessor: ImageProcessing, Hashable {
+    var identifier: String {
+        "com.armaan.spine.homestrip?v=1&aspect=\(HomeBackdropArt.stripAspect)&fade=\(HomeBackdropArt.stripFadeStart)"
+            + "&shade=\(HomeBackdropArt.stripShadeStart)-\(HomeBackdropArt.stripShadeStrength)"
+    }
+
+    /// The strip's pixel at `t` (0 at the top, 1 at the bottom): how much of the picture stays (its alpha) and how
+    /// much of its light the shade leaves.
+    static func alpha(at t: Double) -> Double {
+        let start = Double(HomeBackdropArt.stripFadeStart)
+        return t <= start ? 1 : max(0, 1 - (t - start) / (1 - start))
+    }
+
+    static func light(at t: Double) -> Double {
+        let start = Double(HomeBackdropArt.stripShadeStart)
+        guard t > start else { return 1 }
+        return 1 - Double(HomeBackdropArt.stripShadeStrength) * (t - start) / (1 - start)
+    }
+
+    /// `strip` with its picture, from row `pictureTop` down, shaded and faded out at its foot; the rows above it (what
+    /// `HomeBackdropBand` grows above the picture) stay as they are.
+    static func faded(_ strip: CGImage, pictureTop: Int = 0) -> CGImage? {
+        homeEditedBitmap(strip) { row, rows, pixels in
+            guard row >= pictureTop else { return }
+            let t = (Double(row - pictureTop) + 0.5) / Double(rows - pictureTop)
+            let alpha = Self.alpha(at: t)
+            let scale = alpha * Self.light(at: t)
+            for index in stride(from: 0, to: pixels.count, by: 4) {
+                for channel in 0 ..< 3 { pixels[index + channel] = UInt8(Double(pixels[index + channel]) * scale) }
+                pixels[index + 3] = UInt8(255 * alpha)
+            }
+        }
     }
 
     func process(_ image: PlatformImage) -> PlatformImage? {
         guard let source = image.cgImage else { return nil }
-        let crop = Self.cropRect(width: CGFloat(source.width), height: CGFloat(source.height))
-        let frame = Self.frameSize(stripWidth: crop.width)
-        let extent = CGRect(origin: .zero, size: frame)
-        // Core Image's y runs up: the strip goes at the top of the frame, from `frame.height - crop.height` up.
-        let stripBottom = frame.height - crop.height
-        let sharp = CIImage(cgImage: source)
-            .cropped(to: crop)
-            .transformed(by: CGAffineTransform(translationX: -crop.minX, y: stripBottom - crop.minY))
-
-        // The strip's reflection about its bottom edge fills the frame below it (the frame below the strip is shorter
-        // than the strip, so one reflection covers it).
-        let mirrored = sharp.transformed(by: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 2 * stripBottom))
-        // The wash, made small and scaled back up: the strip and its reflection, edges carried on outward, blurred
-        // until only their colors are left, so the frame below the strip is a smooth field of the picture's own colors.
-        // The small copy is whole pixels, so its edge pixels are solid and stay solid when carried outward.
-        let small = CGRect(
-            x: 0, y: 0,
-            width: max(1, (frame.width * HomeBackdropArt.washScale).rounded(.down)),
-            height: max(1, (frame.height * HomeBackdropArt.washScale).rounded(.down))
+        let crop = homeCenteredCrop(
+            width: CGFloat(source.width), height: CGFloat(source.height), aspect: HomeBackdropArt.stripAspect
         )
-        let wash = sharp
-            .composited(over: mirrored)
-            .cropped(to: extent)
+        guard let cropped = source.cropping(to: crop), let output = Self.faded(cropped) else { return nil }
+        return PlatformImage(cgImage: output, scale: image.scale, orientation: image.imageOrientation)
+    }
+}
+
+/// One copy of the melt: the picture cropped to 900 x 700's shape, blurred until only its colors are left, a little
+/// less colorful. A later copy fades in over its top 260 pt (`fadedIn`), so laid over the copy before it that is a
+/// cross-fade and not an edge; every other copy is flipped (`fadedInFlipped`) so the copies mirror where they join.
+nonisolated struct HomeMeltProcessor: ImageProcessing, Hashable {
+    enum Variant: String, CaseIterable, Hashable {
+        case solid
+        case fadedIn
+        case fadedInFlipped
+    }
+
+    let variant: Variant
+
+    var identifier: String {
+        "com.armaan.spine.homemelt?v=1&sigma=\(HomeBackdropArt.meltSigma)&sat=\(HomeBackdropArt.meltSaturation)"
+            + "&variant=\(variant.rawValue)"
+    }
+
+    /// How much of the copy shows at `t` (0 at its top, 1 at its bottom): all of it, or for a copy that fades in, a
+    /// smooth rise over the overlap.
+    static func alpha(variant: Variant, at t: Double) -> Double {
+        guard variant != .solid else { return 1 }
+        let span = Double((HomeBackdropArt.meltSize.height - HomeBackdropArt.meltStep) / HomeBackdropArt.meltSize.height)
+        let x = min(max(t / span, 0), 1)
+        return x * x * (3 - 2 * x)
+    }
+
+    func process(_ image: PlatformImage) -> PlatformImage? {
+        guard let source = image.cgImage else { return nil }
+        let aspect = HomeBackdropArt.meltSize.width / HomeBackdropArt.meltSize.height
+        let crop = homeCenteredCrop(width: CGFloat(source.width), height: CGFloat(source.height), aspect: aspect)
+        let extent = CGRect(x: 0, y: 0, width: crop.width, height: crop.height)
+        // Core Image's y runs up, so a flip about the middle needs no translation of its own.
+        var input = CIImage(cgImage: source)
+            .cropped(to: CGRect(x: crop.minX, y: CGFloat(source.height) - crop.maxY, width: crop.width, height: crop.height))
+            .transformed(by: CGAffineTransform(translationX: -crop.minX, y: -(CGFloat(source.height) - crop.maxY)))
+        if variant == .fadedInFlipped {
+            input = input.transformed(by: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: crop.height))
+        }
+        let blurred = input
             .clampedToExtent()
-            .transformed(by: CGAffineTransform(scaleX: small.width / frame.width, y: small.height / frame.height))
-            .applyingGaussianBlur(sigma: max(Double(small.width) * HomeBackdropArt.wash, 0.01))
-            .cropped(to: small)
-            .clampedToExtent()
-            .samplingLinear()
-            .transformed(by: CGAffineTransform(scaleX: frame.width / small.width, y: frame.height / small.height))
+            .applyingGaussianBlur(sigma: max(HomeBackdropArt.meltSigma * Double(crop.width), 0.01))
             .cropped(to: extent)
-            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: HomeBackdropArt.washSaturation])
-
-        // Clear (the picture) above the strip's lower `fade`, solid (the wash) from the strip's bottom edge down.
-        guard let ramp = CIFilter(name: "CISmoothLinearGradient", parameters: [
-            "inputPoint0": CIVector(x: 0, y: stripBottom + crop.height * HomeBackdropArt.fade),
-            "inputPoint1": CIVector(x: 0, y: stripBottom),
-            "inputColor0": CIColor(red: 0, green: 0, blue: 0, alpha: 0),
-            "inputColor1": CIColor(red: 1, green: 1, blue: 1, alpha: 1),
-        ])?.outputImage?.cropped(to: extent) else { return nil }
-
-        let blended = wash.applyingFilter("CIBlendWithAlphaMask", parameters: [
-            kCIInputBackgroundImageKey: sharp.composited(over: wash),
-            kCIInputMaskImageKey: ramp,
-        ])
-
-        // Dimmed toward the bottom: full brightness above the strip's lower `dimSpan`, eased down to `dim` at the strip's
-        // bottom edge, and `dim` from there down (the working space is sRGB, so this is the plain value times `dim`).
-        let dim = CGFloat(HomeBackdropArt.dim)
-        guard let dimming = CIFilter(name: "CISmoothLinearGradient", parameters: [
-            "inputPoint0": CIVector(x: 0, y: stripBottom + crop.height * HomeBackdropArt.dimSpan),
-            "inputPoint1": CIVector(x: 0, y: stripBottom),
-            "inputColor0": CIColor(red: 1, green: 1, blue: 1, alpha: 1),
-            "inputColor1": CIColor(red: dim, green: dim, blue: dim, alpha: 1),
-        ])?.outputImage?.cropped(to: extent) else { return nil }
-        let dimmed = dimming.applyingFilter("CIMultiplyCompositing", parameters: [
-            kCIInputBackgroundImageKey: blended,
-        ])
-        guard let output = BlurredArt.context.createCGImage(
-            dimmed,
-            from: extent,
-            format: .RGBA8,
-            colorSpace: CGColorSpace(name: CGColorSpace.sRGB)
-        ) else { return nil }
+            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: HomeBackdropArt.meltSaturation])
+        guard let flat = BlurredArt.context.createCGImage(
+            blurred, from: extent, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)
+        ), let output = homeEditedBitmap(flat, edit: { [variant] row, rows, pixels in
+            guard variant != .solid else { return }
+            let alpha = Self.alpha(variant: variant, at: (Double(row) + 0.5) / Double(rows))
+            for index in stride(from: 0, to: pixels.count, by: 4) {
+                for channel in 0 ..< 3 { pixels[index + channel] = UInt8(Double(pixels[index + channel]) * alpha) }
+                pixels[index + 3] = UInt8(255 * alpha)
+            }
+        })
+        else { return nil }
         return PlatformImage(cgImage: output, scale: image.scale, orientation: image.imageOrientation)
     }
 }
