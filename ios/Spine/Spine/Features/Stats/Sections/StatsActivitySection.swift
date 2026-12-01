@@ -276,7 +276,6 @@ private struct StatsMonthsChartCard: View {
         }
         let keys = months.map(\.month)
         let pickedMonth = months.first { $0.month == (scrubbed ?? pick.picked) }
-        let monthlyAverage = averages?.perMonth.flatMap { StatsDecimal($0) }
 
         VStack(alignment: .leading, spacing: 12) {
             StatsChartReadout(
@@ -298,27 +297,6 @@ private struct StatsMonthsChartCard: View {
                     )
                     .foregroundStyle(by: .value("Type", part.seriesName))
                     .opacity(pickedMonth == nil || pickedMonth?.month == part.month ? 1 : 0.35)
-                }
-
-                // The monthly average, drawn over the bars it is the average of.
-                if let monthlyAverage {
-                    RuleMark(y: .value("Average", monthlyAverage.value))
-                        .foregroundStyle(.white.opacity(0.7))
-                        .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
-                        .annotation(
-                            position: .top,
-                            alignment: .trailing,
-                            spacing: 2,
-                            overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
-                        ) {
-                            Text("avg \(monthlyAverage.text)")
-                                .font(.system(size: 10, weight: .bold))
-                                .monospacedDigit()
-                                .foregroundStyle(.white.opacity(0.85))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        }
                 }
             }
             .chartForegroundStyleScale(domain: domain, range: range)
