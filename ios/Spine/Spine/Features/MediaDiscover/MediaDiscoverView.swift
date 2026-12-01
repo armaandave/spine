@@ -293,7 +293,8 @@ struct MediaDiscoverView: View {
                     dismiss()
                 }
             }
-            if viewModel.request.supportsServiceFilter {
+            // Only once your services have loaded: the sheet's one section is Service.
+            if viewModel.request.supportsServiceFilter, viewModel.filterOptions.streaming != nil {
                 ToolbarItem(placement: .topBarTrailing) {
                     MediaFilterButton(
                         filter: $viewModel.filter,
