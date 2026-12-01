@@ -12,11 +12,13 @@ from api.serializers.common import user_summary
 from api.serializers.social import (
     CommentWriteSerializer,
     LikeSerializer,
+    NotificationSettingsSerializer,
     ProgressFixSerializer,
     PushDeviceSerializer,
 )
 from api.services import activity as activity_service
 from api.services import activity_planning
+from api.services import notifications as notifications_service
 from api.services import social as social_service
 from app import exposure
 from social.models import Comment, ContentLike, Follow, FollowStatus, PushDevice
@@ -289,6 +291,49 @@ class PushDeviceView(APIView):
     def delete(self, request, token):
         PushDevice.objects.filter(user=request.user, token=token).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class NotificationsView(APIView):
+    """The signed-in person's notifications page, newest first."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return notifications_service.page_response(request)
+
+
+class NotificationsUnseenView(APIView):
+    """How many notifications haven't been seen: the bell's dot."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response({"count": notifications_service.unseen_count(request.user)})
+
+
+class NotificationsSeenView(APIView):
+    """Mark every notification seen, as opening the page does."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        notifications_service.mark_seen(request.user)
+        return Response({"count": 0})
+
+
+class NotificationSettingsView(APIView):
+    """Which phone pushes the signed-in person gets."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(NotificationSettingsSerializer(request.user).data)
+
+    def patch(self, request):
+        serializer = NotificationSettingsSerializer(request.user, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
 
 
 def _comment_payload(comment, request):

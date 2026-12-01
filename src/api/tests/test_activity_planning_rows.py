@@ -223,12 +223,34 @@ class OptInTests(PlanningRowBase):
         book_tracking.start(self.user, book)
         book_tracking.update_progress(self.user, book, progress_type="pages", value=20)
         self.add(2, "book")
-        for params in ({"media_type": "book"}, {"start_date": "2026-01-01", "end_date": "2026-12-31"}, {"counts": "titles"}):
+        for params in (
+            {"start_date": "2026-01-01", "end_date": "2026-12-31"},
+            {"counts": "titles"},
+            {"media_type": "book", "start_date": "2026-01-01", "end_date": "2026-12-31"},
+            {"media_type": "book", "counts": "titles"},
+        ):
             with self.subTest(params):
                 page = self.profile(params, viewer=self.user)
                 self.assertEqual(self.planning(page), [])
         # A plain list asked to read as a list still gets them.
         self.assertEqual(len(self.planning(self.profile({"view": "list"}))), 1)
+
+    def test_the_profiles_list_narrowed_to_a_type_keeps_that_types_and_says_no_number(self):
+        # The profile's media bar sends a type alone: no number; only its adds count.
+        book = self.item("book", total_pages=300)
+        book_tracking.start(self.user, book)
+        book_tracking.update_progress(self.user, book, progress_type="pages", value=20)
+        self.add(2, "movie")
+        self.later()
+        self.add(1, "book")
+        page = self.profile({"media_type": "book", "view": "list"}, viewer=self.user)
+        self.assertEqual([row["object"]["summary"] for row in self.planning(page)], ["added 1 book to Planning"])
+        self.assertEqual(len(page["results"]), 2, "the book's day of reading stays")
+        self.assertFalse({"top_line", "total", "undated"} & page.keys())
+        # Without asking for Planning, the same type is a number again.
+        number = self.get(f"/api/v1/users/{self.user.username}/activity/", {"media_type": "book"}, user=self.user)
+        self.assertIn("top_line", number)
+        self.assertEqual(self.planning(number), [])
 
     def test_home_filtered_to_a_type_counts_only_that_type(self):
         self.add(2, "movie")
