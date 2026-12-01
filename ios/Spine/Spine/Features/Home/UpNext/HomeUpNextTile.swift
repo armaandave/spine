@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Home's Up next, under the closed row: one slim glass plate (the app's glass, radius 20) holding the next posters,
-/// soonest first, with "UP NEXT" in small caps in its bottom-right corner. The plate hangs off the cord like a post's
+/// soonest first, with "UP NEXT ›" in small white caps in its bottom-right corner. The plate hangs off the cord like a post's
 /// rail: its left edge where the rails' is, with a branch of two or three hairlines from the cord to its middle. The
 /// posters start where Friends' words do. The whole plate is one button that opens the Up next page. It shows only once
 /// something is coming up.
@@ -65,9 +65,11 @@ private enum UpNextPlateSpec {
     static let poster = CGSize(width: 36, height: 54)
     static let posterGap: CGFloat = 12
     static let radiusPoster: CGFloat = 4
-    /// "UP NEXT" sits this far in from the plate's right edge, its foot level with the posters' feet.
+    /// "UP NEXT ›" sits this far in from the plate's right edge, its foot level with the posters' feet.
     static let labelRightInset: CGFloat = 14
     static let labelBottomInset = (plateHeight - poster.height) / 2
+    static let labelChevronSize: CGFloat = 9
+    static let labelChevronGap: CGFloat = 3
     /// The branch's landings spread as a rail's do: it is only 14 pt from the cord.
     static let branchSpread: CGFloat = 30
     /// The branch lands on the plate's middle.
@@ -92,7 +94,7 @@ private struct UpNextBranch: View {
     }
 }
 
-/// The glass plate with the posters and, in its bottom-right corner, "UP NEXT" in the closed row's small caps.
+/// The glass plate with the posters and, in its bottom-right corner, "UP NEXT ›" in the closed row's small caps, white.
 /// `interactive` lights the glass where it is pressed (the loaded plate, which is a button); the placeholder's stays
 /// still.
 private struct UpNextPlateFace: View {
@@ -118,13 +120,17 @@ private struct UpNextPlateFace: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: UpNextPlateSpec.plateHeight)
         .overlay(alignment: .bottomTrailing) {
-            Text("UP NEXT")
-                .font(HomePlastinate.Text.caps)
-                .tracking(HomePlastinate.Text.capsTracking)
-                .foregroundStyle(HomePlastinate.Ink.ink2)
-                .lineLimit(1)
-                .padding(.trailing, UpNextPlateSpec.labelRightInset)
-                .padding(.bottom, UpNextPlateSpec.labelBottomInset)
+            HStack(spacing: UpNextPlateSpec.labelChevronGap) {
+                Text("UP NEXT")
+                    .font(HomePlastinate.Text.caps)
+                    .tracking(HomePlastinate.Text.capsTracking)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: UpNextPlateSpec.labelChevronSize, weight: .bold))
+            }
+            .foregroundStyle(HomePlastinate.Ink.bone)
+            .lineLimit(1)
+            .padding(.trailing, UpNextPlateSpec.labelRightInset)
+            .padding(.bottom, UpNextPlateSpec.labelBottomInset)
         }
         .contentShape(RoundedRectangle(cornerRadius: UpNextPlateSpec.radius, style: .continuous))
         .glassEffect(interactive ? .regular.interactive() : .regular, in: .rect(cornerRadius: UpNextPlateSpec.radius))
