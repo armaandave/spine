@@ -54,7 +54,7 @@ nonisolated enum TileGeometry {
 
     // MARK: Section
 
-    /// The closed row's height: the labels, the strip of posters and the seam.
+    /// The closed row's height: the labels and the strip of posters.
     static let closedHeight = HomeDesign.Metric.tileClosedHeight
 
     /// The section's height: the row closed, 410 open.
@@ -294,32 +294,6 @@ nonisolated enum TileGeometry {
         tile == 0 ? 0 : contentWidth - labelWidth
     }
 
-    // MARK: Seam
-
-    /// The seam is only there while a tile is open: a thin line that glides to the edge the tile's posters came from
-    /// and runs from 24 to 384 pt, softer. Closed, the closed row has no seam (the lines from the mark take its place).
-    static let seamWidth: CGFloat = 1
-    /// How far down the line (a share of its length) it takes to brighten from its first light to full.
-    static let seamLineRamp: CGFloat = 0.25
-    /// The light the line starts with, and brightens from.
-    static let seamLineStart: Double = 0.12
-    static let seamOpenTop: CGFloat = 24
-    static let seamOpenHeight: CGFloat = 360
-    static let seamOpenOpacity: Double = 0.55
-    /// How far the open seam is from the screen's edge.
-    static let seamOpenInset: CGFloat = 8
-
-    /// The seam's left edge. Open on In progress it is 9 pt from the screen's right edge, on Trending 8 pt from the
-    /// left (the screen is the content plus a margin on each side).
-    static func seamLeft(open: Int?, contentWidth: CGFloat) -> CGFloat {
-        let margin = HomeDesign.Metric.pageMargin
-        switch open {
-        case nil: return contentWidth / 2 - seamWidth / 2
-        case 0: return contentWidth + 2 * margin - (seamOpenInset + seamWidth) - margin
-        default: return seamOpenInset - margin
-        }
-    }
-
     // MARK: Panel
 
     static let panelTop: CGFloat = 268
@@ -472,9 +446,9 @@ enum TileMotion {
         return HomeDesign.Motion.pop(reduceMotion: false).delay(0.191)
     }
 
-    /// How long a closed tile keeps all its posters mounted so the flight home can finish: the longest close (0.548 s
-    /// for every poster and the tile) and some slack.
-    static let unmountDelay: Duration = .milliseconds(830)
+    /// How long a closed tile keeps all its posters mounted so the flight home can finish: the close's whole sweep
+    /// (`openDuration`) and some slack, since the sweep can start a frame or more after the state changes.
+    static let unmountDelay: Duration = .milliseconds(Int((openDuration * 1000).rounded()) + 280)
     /// One frame or two, so posters mounted at the start of an open are on screen in the fan before they fly.
     static let mountLead: Duration = .milliseconds(24)
 }

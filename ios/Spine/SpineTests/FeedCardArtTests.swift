@@ -75,11 +75,11 @@ final class FeedCardArtTests: XCTestCase {
         XCTAssertNotEqual(try key(prefetch), try key(FeedCardArt.posterRequest(for: model.art)))
     }
 
-    func testAvatarsAreRequestedAt20Points() throws {
+    func testAvatarsArePrefetchedAtTheSizeThePostDrawsThem() throws {
         let request = try XCTUnwrap(FeedCardArt.avatarRequest(urlString: "https://p/avatar.jpg"))
-        XCTAssertEqual(FeedCardArt.avatarSize, CGSize(width: 20, height: 20))
+        XCTAssertEqual(FeedCardArt.avatarSize, CGSize(width: FeedPostAuthor.avatar, height: FeedPostAuthor.avatar))
         let view = try XCTUnwrap(SpineImagePipeline.request(
-            url: URL(string: "https://p/avatar.jpg"), thumbnailSize: CGSize(width: 20, height: 20)
+            url: URL(string: "https://p/avatar.jpg"), thumbnailSize: CGSize(width: 16, height: 16)
         ))
         XCTAssertEqual(try key(request), try key(view))
         XCTAssertNil(FeedCardArt.avatarRequest(urlString: nil))

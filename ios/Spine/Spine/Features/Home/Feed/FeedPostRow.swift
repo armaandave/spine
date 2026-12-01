@@ -433,7 +433,7 @@ struct FeedPostAuthor: View {
     let avatarURL: String?
     let dayLabel: String?
 
-    static let avatar: CGFloat = 16
+    static let avatar: CGFloat = FeedCardArt.avatarSize.width
 
     var body: some View {
         HStack(spacing: 0) {
@@ -473,7 +473,7 @@ struct FeedPostAuthor: View {
     private var face: some View {
         SpineAsyncImage(
             url: FeedCardArt.url(from: avatarURL),
-            thumbnailSize: CGSize(width: Self.avatar, height: Self.avatar)
+            thumbnailSize: FeedCardArt.avatarSize
         ) { phase in
             if case let .success(image) = phase {
                 image

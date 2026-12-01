@@ -150,6 +150,59 @@ final class HomeTilesStateTests: XCTestCase {
         XCTAssertEqual(state.restID(.inProgress), id("c"), "the title it rested on, now first")
     }
 
+    func testEachTileKeepsItsOwnRestPlace() {
+        let state = state(["a", "b", "c"])
+        state.sync([id("x"), id("y"), id("z")], for: .trending)
+        state.openTile(.inProgress)
+        state.focus(id("c"))
+        state.close()
+        state.finishClosing()
+        state.openTile(.trending)
+        state.focus(id("y"))
+        state.close()
+        XCTAssertEqual(state.restIndex(.inProgress), 2)
+        XCTAssertEqual(state.restIndex(.trending), 1)
+    }
+
+    func testARestTitleThatLeavesTheListStaysAtThePlaceItHad() {
+        let state = state(["a", "b", "c", "d"])
+        state.openTile(.inProgress)
+        state.focus(id("c"))
+        state.close()
+        state.finishClosing()
+        state.sync([id("a"), id("b"), id("d")], for: .inProgress)
+        XCTAssertEqual(state.restIndex(.inProgress), 2)
+        XCTAssertEqual(state.restID(.inProgress), id("d"))
+        // The list gets shorter than the place: it clamps to the end, and stays there.
+        state.sync([id("a"), id("b")], for: .inProgress)
+        XCTAssertEqual(state.restIndex(.inProgress), 1)
+        state.sync([id("a"), id("b"), id("c"), id("d")], for: .inProgress)
+        XCTAssertEqual(state.restIndex(.inProgress), 1, "it does not drift back")
+    }
+
+    func testAnEmptiedListForgetsTheRestPlace() {
+        let state = state(["a", "b", "c"])
+        state.openTile(.inProgress)
+        state.focus(id("c"))
+        state.close()
+        state.finishClosing()
+        state.sync([], for: .inProgress)
+        XCTAssertEqual(state.restIndex(.inProgress), 0)
+        XCTAssertNil(state.restID(.inProgress))
+        state.sync([id("x"), id("y"), id("z")], for: .inProgress)
+        XCTAssertEqual(state.restIndex(.inProgress), 0, "new titles start from the first")
+    }
+
+    func testAReloadUnderAnOpenTileLeavesTheRestPlaceUntilItCloses() {
+        let state = state(["a", "b", "c", "d"])
+        state.openTile(.inProgress)
+        state.focus(id("c"))
+        state.sync([id("c"), id("a"), id("b"), id("d")], for: .inProgress)
+        state.close()
+        XCTAssertEqual(state.restIndex(.inProgress), 0, "closed on c, which is now the first")
+        XCTAssertEqual(state.restID(.inProgress), id("c"))
+    }
+
     func testTheGlowAtRestFollowsTheInProgressTilesFrontPoster() {
         let model = HomeTilesModel()
         model.inProgress = [item("a"), item("b"), item("c")]

@@ -10,8 +10,8 @@ enum FeedCardArt {
     /// How many cards past the one that just appeared are prefetched: 11 of the 125 pt rows reach about as far down
     /// the feed (1,375 pt) as 8 of the old 174 pt rows did.
     static let lookahead = 11
-    /// Avatars are drawn at 20 pt and decoded at that size, never at full size.
-    static let avatarSize = CGSize(width: 20, height: 20)
+    /// Avatars are drawn at 16 pt (`FeedPostAuthor`) and decoded at that size, never at full size.
+    static let avatarSize = CGSize(width: 16, height: 16)
     /// The card is glass: its art and base are partly see-through, so the page (and the glow near the top) shows
     /// through and the card does not read as a solid block. Half the art shows: dark glass with the poster's tint.
     static let artOpacity: Double = 0.5

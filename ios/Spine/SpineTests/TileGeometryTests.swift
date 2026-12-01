@@ -66,10 +66,6 @@ final class TileGeometryTests: XCTestCase {
                 XCTAssertEqual(pose.radius, 10)
             }
         }
-        // The seam is only there open: 9 pt in from the screen's right edge once In progress is open and 8 pt from
-        // its left once Trending is.
-        XCTAssertEqual(TileGeometry.seamLeft(open: 0, contentWidth: contentWidth) + margin, 430 - 9, accuracy: accuracy)
-        XCTAssertEqual(TileGeometry.seamLeft(open: 1, contentWidth: contentWidth) + margin, 8, accuracy: accuracy)
         // The headings: In progress's starts at the left margin, Trending's box ends at the right one.
         XCTAssertEqual(TileGeometry.labelLeft(tile: 0, contentWidth: contentWidth), 0)
         XCTAssertEqual(
@@ -569,8 +565,8 @@ final class TileGeometryTests: XCTestCase {
         let curve = HomeDesign.Motion.closeCurve
         let closeFrame = Animation.timingCurve(curve.c1x, curve.c1y, curve.c2x, curve.c2y, duration: 0.548)
         XCTAssertEqual(TileMotion.frame(closing: true, reduceMotion: false), closeFrame)
-        // The mounted posters are kept until the longest close is over.
-        XCTAssertGreaterThan(TileMotion.unmountDelay, .seconds(0.548))
+        // The mounted posters are kept until the close's sweep is over, with room for a late first frame.
+        XCTAssertGreaterThanOrEqual(TileMotion.unmountDelay, .seconds(TileMotion.openDuration) + .milliseconds(250))
     }
 
     @MainActor
