@@ -913,7 +913,10 @@ def _sort_person_credits(credit_list, params, *, rating_source=None, default_sor
 
 
 def _person_popularity_key(credit, descending):
-    popularity = _credit_number(credit, "vote_count")
+    # A TMDB person's credits come ranked (tmdb._rank_person_credits):
+    # Popularity is that order.
+    rank = credit.get("popularity_rank")
+    popularity = -rank if rank is not None else _credit_number(credit, "vote_count")
     rating = _credit_number(credit, "vote_average")
     release_date = _credit_release_date(credit)
     direction = -1 if descending else 1

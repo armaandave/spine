@@ -4340,6 +4340,42 @@ class ApiV1FoundationTests(TestCase):
             ],
         )
 
+    @patch("api.services.media.provider_services.get_person_page")
+    def test_tmdb_person_popularity_sort_is_the_ranked_order(self, person_mock):
+        def credit(media_id, title, rank, vote_count):
+            return {
+                "media_type": MediaTypes.MOVIE.value,
+                "source": Sources.TMDB.value,
+                "media_id": media_id,
+                "title": title,
+                "credit_roles": ["Actor"],
+                "vote_count": vote_count,
+                "popularity_rank": rank,
+            }
+
+        person_mock.return_value = {
+            "source": Sources.TMDB.value,
+            "person_id": "6193",
+            "name": "Leonardo DiCaprio",
+            "known_for_department": "Acting",
+            "credits": [
+                credit("2", "Ranked First", 0, 4_607),
+                credit("1", "Ranked Second", 1, 4_912),
+            ],
+        }
+
+        for direction, expected in (
+            ("desc", ["Ranked First", "Ranked Second"]),
+            ("asc", ["Ranked Second", "Ranked First"]),
+        ):
+            with self.subTest(direction=direction):
+                response = self.client.get(
+                    "/api/v1/people/tmdb/6193/",
+                    {"sort": "popularity", "direction": direction},
+                )
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertEqual([item["title"] for item in response.data["credits"]["cast"]], expected)
+
     def test_person_detail_rejects_unsupported_source_for_v1(self):
         response = self.client.get("/api/v1/people/manual/author-1/")
 

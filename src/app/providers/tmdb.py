@@ -1,4 +1,5 @@
 import logging
+import math
 from datetime import timedelta
 
 import requests
@@ -11,7 +12,7 @@ from django.utils.translation import get_language_info
 
 from app import helpers
 from app.models import MediaTypes, Sources
-from app.providers import services
+from app.providers import mdblist, services
 from app.providers.search_rank import rank_results
 
 logger = logging.getLogger(__name__)
@@ -1479,6 +1480,82 @@ def get_tv_rating(content_ratings):
     return None
 
 
+# A person's credits are ordered by how widely seen each title is, times how big their part
+# was. Seen: IMDb votes, and for films the geometric mean of IMDb votes and Letterboxd ratings
+# (IMDb leans to older films, Letterboxd to newer ones).
+# A show's single IMDb vote stands for far more watching than a film's, so shows count three
+# times (checked against ten people's pages, TV-first and film-first).
+PERSON_SHOW_AUDIENCE_FACTOR = 3
+# The top four billed count fully; a lower-billed part counts 4 / (billing + 1).
+PERSON_FULL_BILLING = 4
+# Forty episodes (two seasons or so) count fully even on a long-running show.
+PERSON_FULL_EPISODES = 40
+# A page ordered without MDBList's counts (MDBList failed) is fetched again soon.
+PERSON_UNRANKED_CACHE_SECONDS = 60 * 10
+
+
+def _person_audience_counts(credits):
+    """MDBList's counts by (media type, TMDB id), or None when MDBList failed."""
+    counts = {}
+    try:
+        for media_type in (MediaTypes.MOVIE.value, MediaTypes.TV.value):
+            ids = [credit["media_id"] for credit in credits if credit["media_type"] == media_type]
+            if ids:
+                audience = mdblist.get_audience(media_type, ids)
+                counts.update({(media_type, tmdb_id): value for tmdb_id, value in audience.items()})
+    except Exception as error:  # noqa: BLE001 - the order falls back to TMDB's votes
+        # Only the type: a connection error's text carries the URL, key included.
+        logger.warning("Person credit audience unavailable type=%s", type(error).__name__)
+        return None
+    return counts
+
+
+def _person_audience(credit, counts):
+    """How widely seen the title is, or None when MDBList has no count for it."""
+    imdb = counts.get("imdb")
+    if credit["media_type"] == MediaTypes.TV.value:
+        return imdb * PERSON_SHOW_AUDIENCE_FACTOR if imdb else None
+    letterboxd = counts.get("letterboxd")
+    if imdb and letterboxd:
+        return math.sqrt(imdb * letterboxd)
+    return imdb or letterboxd or None
+
+
+def _person_part_weight(credit, counts):
+    """How big their part was: 1 for a lead, a crew credit or most of a show, less below that."""
+    if credit["media_type"] == MediaTypes.TV.value:
+        episodes = max(credit.get("episode_count") or 0, 1)
+        aired = counts.get("episodes")
+        share = episodes / aired if aired else 0
+        return min(1.0, max(share, episodes / PERSON_FULL_EPISODES))
+    billing = credit.get("billing")
+    if credit.get("crew_part") or billing is None:
+        return 1.0
+    return min(1.0, PERSON_FULL_BILLING / (billing + 1))
+
+
+def _rank_person_credits(credits):
+    """Sort a person's credits, most widely seen and biggest parts first.
+
+    Titles MDBList has no count for come after the rest, by TMDB's vote count, so without
+    MDBList the order is TMDB's. Returns whether MDBList's counts were used.
+    """
+    counts = _person_audience_counts(credits)
+
+    def sort_key(credit):
+        title_counts = (counts or {}).get((credit["media_type"], credit["media_id"])) or {}
+        weight = _person_part_weight(credit, title_counts)
+        audience = _person_audience(credit, title_counts)
+        if audience is None:
+            return (1, -float(credit.get("vote_count") or 0) * weight, credit.get("title") or "")
+        return (0, -audience * weight, credit.get("title") or "")
+
+    credits.sort(key=sort_key)
+    for rank, credit in enumerate(credits):
+        credit["popularity_rank"] = rank
+    return counts is not None
+
+
 def _person_credit_role(job, department):
     job = (job or "").strip()
     department = (department or "").strip()
@@ -1494,7 +1571,8 @@ def _person_credit_role(job, department):
 
 def person_page(person_id):
     """Return person details and credits for the person page."""
-    cache_key = f"{Sources.TMDB.value}_person_{person_id}_v9"
+    # v10: credits ordered by _rank_person_credits.
+    cache_key = f"{Sources.TMDB.value}_person_{person_id}_v10"
     data = cache.get(cache_key)
 
     if data is None:
@@ -1532,6 +1610,7 @@ def person_page(person_id):
                 "image": get_image_url(item.get("poster_path")),
                 "role": item.get("character"),
                 "credit_role": "Actor",
+                "billing": item.get("order"),
                 "release_date": item.get("release_date"),
                 "year": year,
                 "genres": _genre_names_from_ids(MediaTypes.MOVIE.value, item.get("genre_ids")),
@@ -1558,6 +1637,7 @@ def person_page(person_id):
                 "image": get_image_url(item.get("poster_path")),
                 "role": item.get("job"),
                 "credit_role": _person_credit_role(item.get("job"), item.get("department")),
+                "crew_part": True,
                 "release_date": item.get("release_date"),
                 "year": year,
                 "genres": _genre_names_from_ids(MediaTypes.MOVIE.value, item.get("genre_ids")),
@@ -1584,6 +1664,7 @@ def person_page(person_id):
                 "image": get_image_url(item.get("poster_path")),
                 "role": item.get("character"),
                 "credit_role": "Actor",
+                "episode_count": item.get("episode_count"),
                 "release_date": item.get("first_air_date"),
                 "year": year,
                 "genres": _genre_names_from_ids(MediaTypes.TV.value, item.get("genre_ids")),
@@ -1610,6 +1691,7 @@ def person_page(person_id):
                 "image": get_image_url(item.get("poster_path")),
                 "role": item.get("job"),
                 "credit_role": _person_credit_role(item.get("job"), item.get("department")),
+                "episode_count": item.get("episode_count"),
                 "release_date": item.get("first_air_date"),
                 "year": year,
                 "genres": _genre_names_from_ids(MediaTypes.TV.value, item.get("genre_ids")),
@@ -1641,20 +1723,25 @@ def person_page(person_id):
                     "vote_count": c.get("vote_count"),
                     "roles": [],
                     "credit_roles": [],
+                    "billing": None,
+                    "crew_part": False,
+                    "episode_count": None,
                 }
+            merged = by_key[key]
             role = c.get("role")
-            if role and role not in by_key[key]["roles"]:
-                by_key[key]["roles"].append(role)
+            if role and role not in merged["roles"]:
+                merged["roles"].append(role)
             credit_role = c.get("credit_role")
-            if credit_role and credit_role not in by_key[key]["credit_roles"]:
-                by_key[key]["credit_roles"].append(credit_role)
+            if credit_role and credit_role not in merged["credit_roles"]:
+                merged["credit_roles"].append(credit_role)
+            # Their biggest part in the title: top billing, any crew job, most episodes.
+            if c.get("billing") is not None and (merged["billing"] is None or c["billing"] < merged["billing"]):
+                merged["billing"] = c["billing"]
+            merged["crew_part"] = merged["crew_part"] or bool(c.get("crew_part"))
+            if c.get("episode_count") is not None:
+                merged["episode_count"] = max(c["episode_count"], merged["episode_count"] or 0)
         credits = list(by_key.values())
-
-        # Sort by vote_count (desc), then title; uses only TMDB data from person credits
-        def _sort_key(x):
-            return (-float(x.get("vote_count") or 0), (x.get("title") or ""))
-
-        credits.sort(key=_sort_key)
+        ranked = _rank_person_credits(credits)
 
         data = {
             "source": Sources.TMDB.value,
@@ -1670,7 +1757,10 @@ def person_page(person_id):
             "credits": credits,
         }
 
-        cache.set(cache_key, data)
+        if ranked:
+            cache.set(cache_key, data)
+        else:
+            cache.set(cache_key, data, PERSON_UNRANKED_CACHE_SECONDS)
 
     return data
 
