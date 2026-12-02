@@ -1,14 +1,18 @@
 import SwiftUI
 
-/// A post's place while the feed loads: a quiet glass rail with the poster-sized shape and a few soft bars inside it, and
-/// the post's own spacing under it. Still, so waiting costs nothing to draw. The cord runs past it on the left (it is
-/// drawn over the page top, which holds the skeleton). Home shows four.
+/// A post's place while the feed loads: a quiet glass rail with a few soft bars inside it, a poster's shape exactly as
+/// tall as them (as a post's art is), and the post's own spacing under it. Still, so waiting costs nothing to draw. The
+/// cord runs past it on the left (it is drawn over the page top, which holds the skeleton). Home shows four.
 struct FeedPostSkeleton: View {
     private static let fill = Color.white.opacity(0.07)
     private static let bar = Color.white.opacity(0.09)
 
+    /// The bars' column: an author line, a title line, a marks line and a line of words.
+    private static let textHeight = HomeFeedSpec.authorHeight + HomeFeedSpec.titleTop + HomeFeedSpec.titleLine
+        + HomeFeedSpec.marksTop + HomeFeedSpec.marksHeight + HomeFeedSpec.detailsTop + HomeFeedSpec.textLine
+
     var body: some View {
-        let poster = HomeFeedSpec.posterSize
+        let poster = CGSize(width: (Self.textHeight * HomeFeedSpec.posterAspect).rounded(), height: Self.textHeight)
         let pad = HomeFeedSpec.railPadding
         let padY = HomeFeedSpec.railPaddingY
         HStack(alignment: .top, spacing: HomeFeedSpec.textGap) {
