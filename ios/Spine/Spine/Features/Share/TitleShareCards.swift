@@ -238,9 +238,10 @@ private struct TitleShareWords: View {
     let subtitleGap: CGFloat
     let subtitleSize: CGFloat
     let factsSize: CGFloat
+    var alignment: HorizontalAlignment = .leading
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: alignment, spacing: 0) {
             if showsLogo, let logo = art.logo, let ratio = art.logoRatio {
                 let logoWidth = min(logoMaxWidth, logoHeight * ratio)
                 Image(uiImage: logo)
@@ -254,6 +255,7 @@ private struct TitleShareWords: View {
                     .tracking(-0.015 * titleSize)
                     .lineSpacing(-0.1 * titleSize)
                     .lineLimit(titleLines)
+                    .multilineTextAlignment(alignment == .center ? .center : .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let subtitle = content.subtitle {
@@ -271,14 +273,14 @@ private struct TitleShareWords: View {
                     .padding(.top, 3)
             }
         }
-        .frame(width: width, alignment: .leading)
+        .frame(width: width, alignment: Alignment(horizontal: alignment, vertical: .center))
         .shadow(color: .black.opacity(0.25), radius: 6, y: 1)
     }
 }
 
 /// Spine's ratings from the media page, sized for a picture and without the page's box: the average in the poster's
-/// color with white stars and the count, and the glowing line with a white hairline at the average. Without ratings:
-/// "No ratings yet" over a flat line. The number and the line's ends line up with the words above.
+/// color with white stars and the count, and the glowing line with a white hairline at the average. The number and the
+/// line's ends line up with the words above. A title nobody has rated shows none of it.
 private struct TitleShareRatings: View {
     let content: TitleShareContent
     let tint: Color
@@ -287,7 +289,6 @@ private struct TitleShareRatings: View {
     /// Where the number sits.
     let numberOrigin: CGPoint
     let numberSize: CGFloat
-    let emptySize: CGFloat
     /// The chart's top, and its own geometry.
     let chartTop: CGFloat
     let peakTop: CGFloat
@@ -299,7 +300,6 @@ private struct TitleShareRatings: View {
             TitleShareChart(
                 counts: content.counts,
                 average: shownAverage,
-                showsHairline: content.hasRatings,
                 width: width,
                 peakTop: peakTop,
                 amplitude: amplitude,
@@ -307,16 +307,8 @@ private struct TitleShareRatings: View {
                 tint: tint
             )
             .offset(y: chartTop)
-            Group {
-                if content.hasRatings {
-                    number
-                } else {
-                    Text("No ratings yet")
-                        .font(.system(size: emptySize, weight: .heavy))
-                        .foregroundStyle(.white.opacity(0.72))
-                }
-            }
-            .offset(x: numberOrigin.x, y: numberOrigin.y)
+            number
+                .offset(x: numberOrigin.x, y: numberOrigin.y)
         }
         .frame(width: width, height: height, alignment: .topLeading)
     }
@@ -384,7 +376,6 @@ private struct TitleShareStars: View {
 private struct TitleShareChart: View {
     let counts: [Int]
     let average: Double
-    let showsHairline: Bool
     let width: CGFloat
     let peakTop: CGFloat
     let amplitude: CGFloat
@@ -407,9 +398,7 @@ private struct TitleShareChart: View {
                 .blur(radius: 3)
                 .opacity(0.45)
             curve.stroke(tint, style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
-            if showsHairline {
-                hairline(ys: ys, slopes: slopes)
-            }
+            hairline(ys: ys, slopes: slopes)
         }
         .frame(width: width, height: floorY + 12, alignment: .topLeading)
         .accessibilityHidden(true)
@@ -544,20 +533,21 @@ struct TitleShareLinkCard: View {
                 .frame(width: min(posterHeight * ratio, 400), height: posterHeight)
                 .offset(x: posterLeft, y: (Self.size.height - posterHeight) / 2)
 
-            TitleShareRatings(
-                content: content,
-                tint: art.tint,
-                width: columnWidth + 40,
-                height: 72 + chartFloor,
-                numberOrigin: CGPoint(x: 20, y: 9),
-                numberSize: 40,
-                emptySize: 16,
-                chartTop: 72,
-                peakTop: 8,
-                amplitude: 74,
-                inset: 20
-            )
-            .offset(x: 16, y: ratingsTop)
+            if content.hasRatings {
+                TitleShareRatings(
+                    content: content,
+                    tint: art.tint,
+                    width: columnWidth + 40,
+                    height: 72 + chartFloor,
+                    numberOrigin: CGPoint(x: 20, y: 9),
+                    numberSize: 40,
+                    chartTop: 72,
+                    peakTop: 8,
+                    amplitude: 74,
+                    inset: 20
+                )
+                .offset(x: 16, y: ratingsTop)
+            }
 
             TitleShareWords(
                 content: content,
@@ -573,7 +563,9 @@ struct TitleShareLinkCard: View {
                 subtitleSize: 14.5,
                 factsSize: 13.5
             )
-            .offset(x: 36, y: 24)
+            // Nobody has rated it: the words sit in the middle of the card's height, beside the poster.
+            .frame(height: content.hasRatings ? nil : Self.size.height)
+            .offset(x: 36, y: content.hasRatings ? 24 : 0)
 
             LogShareSpineMark(iconSize: 20, fontSize: 14)
                 .padding(.top, 18)
@@ -589,7 +581,8 @@ struct TitleShareLinkCard: View {
 
 /// The title's Story picture, 1080 x 1920 once drawn. With a backdrop: the backdrop clear at the top under the Light
 /// matte, fading into its own blur, the poster on the right with the words beside it, the ratings under them.
-/// Without one: the poster in the middle over its own blur, the words and the box under it.
+/// Without one: the poster in the middle over its own blur, the words and the ratings under it. A title nobody has
+/// rated has no ratings, and what's left sits in the middle of the room above the Spine mark.
 struct TitleShareStory: View {
     static let size = CGSize(width: 360, height: 640)
 
@@ -618,7 +611,10 @@ struct TitleShareStory: View {
         let ratio = art.artRatio(content.shape)
         let posterWidth: CGFloat = 108
         let posterHeight = content.shape == .square ? posterWidth : (posterWidth / ratio).rounded()
-        let posterTop: CGFloat = 172
+        // With no ratings under it, the photo, poster and words move down together to sit in the middle, the photo
+        // fading in at its top as well.
+        let shift: CGFloat = content.hasRatings ? 0 : ((Self.size.height - 90 - 172 - posterHeight) / 2).rounded()
+        let posterTop = 172 + shift
         let ratingsTop = posterTop + posterHeight + 22
 
         TitleShareBlurredPoster(image: backdrop, blur: 34, saturation: 1.4, brightness: 0.34, size: Self.size)
@@ -626,7 +622,8 @@ struct TitleShareStory: View {
             .mask {
                 LinearGradient(
                     stops: [
-                        .init(color: .black, location: 0),
+                        .init(color: shift > 0 ? .clear : .black, location: 0),
+                        .init(color: .black, location: shift > 0 ? 0.24 : 0),
                         .init(color: .black, location: 0.5),
                         .init(color: .clear, location: 1),
                     ],
@@ -634,7 +631,7 @@ struct TitleShareStory: View {
                     endPoint: .bottom
                 )
             }
-            .offset(x: -8, y: -8)
+            .offset(x: -8, y: -8 + shift)
         LinearGradient(
             stops: [
                 .init(color: .black.opacity(0.28), location: 0),
@@ -666,7 +663,9 @@ struct TitleShareStory: View {
         )
         .offset(x: 22, y: posterTop + 8)
 
-        ratings.offset(x: -2, y: ratingsTop)
+        if content.hasRatings {
+            ratings.offset(x: -2, y: ratingsTop)
+        }
     }
 
     @ViewBuilder
@@ -676,7 +675,7 @@ struct TitleShareStory: View {
         let titleSize = content.titleSize(short: 28, medium: 24, long: 21)
         let titleLines = ShareTextFit.lineCount(content.title, size: titleSize, weight: .heavy, width: 316, limit: 2)
         let columnHeight = CGFloat(titleLines) * titleSize * 1.08 + 8 + 18 + 2 + 16
-        let total = posterHeight + 20 + columnHeight + 22 + 182
+        let total = posterHeight + 20 + columnHeight + (content.hasRatings ? 22 + 182 : 0)
         let top = max(44, 40 + (530 - total) / 2)
         let columnTop = top + posterHeight + 20
 
@@ -703,11 +702,14 @@ struct TitleShareStory: View {
             titleLines: 2,
             subtitleGap: 8,
             subtitleSize: 14,
-            factsSize: 13
+            factsSize: 13,
+            alignment: content.hasRatings ? .leading : .center
         )
         .offset(x: 22, y: columnTop)
 
-        ratings.offset(x: -2, y: columnTop + columnHeight + 22)
+        if content.hasRatings {
+            ratings.offset(x: -2, y: columnTop + columnHeight + 22)
+        }
     }
 
     private var ratings: some View {
@@ -718,7 +720,6 @@ struct TitleShareStory: View {
             height: 182,
             numberOrigin: CGPoint(x: 24, y: 10),
             numberSize: 44,
-            emptySize: 17,
             chartTop: 80,
             peakTop: 10,
             amplitude: 92,
