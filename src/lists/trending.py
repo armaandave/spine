@@ -103,7 +103,7 @@ def _checked_link(entry):
         return entry
     try:
         metadata = services.get_media_metadata(entry.media_type, media_id, Sources.MAL.value)
-    except PROVIDER_ERRORS:
+    except (*PROVIDER_ERRORS, quota.Deferred):
         metadata = {}
     titles = [title for title in (metadata.get("title"), metadata.get("display_title")) if title]
     if any(titles_agree(entry.title, title) for title in titles):
@@ -125,7 +125,7 @@ def _anime_by_title(entry):
         return entry
     try:
         response = services.search(entry.media_type, entry.title, 1, source=Sources.MAL.value, preserve_ranking_fields=True)
-    except PROVIDER_ERRORS:
+    except (*PROVIDER_ERRORS, quota.Deferred):
         return entry
     results = response.get("results") or []
     english = [

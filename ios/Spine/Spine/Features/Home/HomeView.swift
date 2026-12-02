@@ -501,9 +501,10 @@ final class HomeViewModel {
     /// The worldwide list first; only without one does Trending wait for your own activity and any fallback. A failed
     /// read keeps the list from before.
     private func fillTrending() async {
-        if let worldTrending, let world = try? await worldTrending.trending() {
+        if let worldTrending {
+            let world = try? await worldTrending.trending()
             guard !Task.isCancelled else { return }
-            worldTitles = world.results
+            if let world { worldTitles = world.results }
         }
         if TrendingAggregator.world(worldTitles) == nil {
             await ownActivityLoad?.value

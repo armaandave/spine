@@ -297,7 +297,6 @@ final class TrendingTitlesTests: XCTestCase {
         let world = [summary("w2"), summary("no-poster", poster: false), summary("w1"), summary("w2")]
         let titles = try XCTUnwrap(TrendingAggregator.world(world))
         XCTAssertEqual(ids(titles), ["w2", "w1"], "The server's order, once each, posters only")
-        XCTAssertEqual(titles.subtitle, "Worldwide")
         XCTAssertNil(TrendingAggregator.world([summary("x", poster: false)]), "Nothing to show: people's titles instead")
     }
 

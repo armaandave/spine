@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -6,6 +6,7 @@ from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
 
 from app.models import Item, MediaTypes, Sources
+from app.providers import quota
 from lists import trending
 from lists.featured.types import Entry
 from lists.models import TrendingPick
@@ -109,6 +110,15 @@ class MatchTests(TestCase):
         with patch("app.providers.services.search", return_value={"results": [result]}):
             items = trending.match_entries([entry])
         self.assertEqual((items[0].media_id, items[0].title), ("1100000", "The Hunger Games: Sunrise on the Reaping"))
+
+    def test_a_myanimelist_call_that_must_wait_misses_its_pick_without_stopping_the_day(self):
+        wait = quota.Deferred("mal", datetime(2026, 12, 3, tzinfo=UTC), "is out of today's budget")
+        entry = Entry(1, "Frieren", year=2023, media_type="anime", ids={"mal": "52991"})
+        with (
+            patch("app.providers.services.get_media_metadata", side_effect=wait),
+            patch("app.providers.services.search", side_effect=wait),
+        ):
+            self.assertEqual(trending.match_entries([entry]), {})
 
 
 class ImportTests(TestCase):
