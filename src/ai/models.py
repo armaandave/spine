@@ -70,3 +70,42 @@ class McpToken(models.Model):
         if self.revoked_at is None:
             self.revoked_at = timezone.now()
             self.save(update_fields=["revoked_at"])
+
+
+class Chat(models.Model):
+    """One conversation with the AI."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="ai_chats")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+
+    def __str__(self):
+        """Name the chat by whose it is and when it started."""
+        return f"{self.user} {self.created_at:%Y-%m-%d %H:%M}"
+
+
+class ChatMessage(models.Model):
+    """One message of a chat, kept exactly as the model API sends and reads it.
+
+    ``data`` is the message: {"role": "user" | "assistant" | "tool", "content", ...},
+    with an assistant's tool calls and a tool's call id, so the chat goes back to the
+    model unchanged.
+    """
+
+    chat = models.ForeignKey(Chat, on_delete=models.CASCADE, related_name="messages")
+    data = models.JSONField()
+    # Which model wrote an assistant message, and what it cost: tokens, and dollars
+    # when the API says.
+    model = models.CharField(max_length=100, blank=True, default="")
+    usage = models.JSONField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self):
+        """Name the message by its role."""
+        return f"{self.data.get('role')} in chat {self.chat_id}"

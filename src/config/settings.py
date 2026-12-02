@@ -425,6 +425,11 @@ IMG_NONE = "https://www.themoviedb.org/assets/2/v4/glyphicons/basic/glyphicons-b
 REQUEST_TIMEOUT = 120  # seconds
 PER_PAGE = 24
 
+# The AI chat's model, through any OpenAI-style chat API: OpenRouter unless set otherwise.
+AI_BASE_URL = config("AI_BASE_URL", default="https://openrouter.ai/api/v1")
+AI_MODEL = config("AI_MODEL", default="deepseek/deepseek-v4.1-flash-1017")
+AI_API_KEY = config("AI_API_KEY", default=config("OPENROUTER_API_KEY", default=""))
+
 TMDB_API = config(
     "TMDB_API",
     default=secret(

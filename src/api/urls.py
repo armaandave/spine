@@ -1,6 +1,6 @@
 from django.urls import path
 
-from ai.views import McpView
+from ai.views import ChatView, McpView
 from api.views.auth import (
     AppleAuthView,
     DevSignInView,
@@ -172,6 +172,7 @@ urlpatterns = [
     path("health/", HealthView.as_view(), name="api-health"),
     path("meta/", MetaView.as_view(), name="api-meta"),
     path("mcp/", McpView.as_view(), name="api-mcp"),
+    path("ai/chat/", ChatView.as_view(), name="api-ai-chat"),
     path("home-picture/", HomePictureView.as_view(), name="api-home-picture"),
     path("auth/register/", RegisterView.as_view(), name="api-register"),
     path("auth/login/", LoginView.as_view(), name="api-login"),
