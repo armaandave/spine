@@ -142,7 +142,9 @@ def profile_page(request, username):
     user = get_user_model().objects.filter(username=username).first()
     if user is None:
         return render(request, PAGE, {**context, "state": "missing"}, status=404)
-    link = sharing.profile_link_for(user)
+    # A profile never shared has no link yet; the page reads one without saving it.
+    link = sharing.ProfileShare.objects.filter(user=user).first()
+    link = link or sharing.ProfileShare(user=user)
     if not sharing.profile_opens_for(link, request.GET.get("s", "")):
         return render(request, PAGE, {**context, "state": "private"}, status=404)
     name = (user.display_name or "").strip() or user.username

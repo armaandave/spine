@@ -123,7 +123,7 @@ extension PushRoute: Identifiable {
         case let .profile(username): "profile:\(username)"
         case .followRequests: "follow_requests"
         case let .log(entryId): "log:\(entryId)"
-        case let .sharedLog(resolution): "shared_log:\(resolution.entryId ?? 0)"
+        case let .sharedLog(resolution): "shared_log:\(resolution.entryId ?? 0):\(resolution.listId ?? 0)"
         case let .progress(id): "progress:\(id)"
         case let .list(id): "list:\(id)"
         case let .media(ref): "media:\(ref.id)"

@@ -14,7 +14,14 @@ from rest_framework.test import APIClient
 
 from app.models import DiaryEntry, Item, MediaTypes, Sources
 from lists.models import CustomList, CustomListItem
-from social.models import Block, Follow, FollowStatus, ShareLink, TitleShare
+from social.models import (
+    Block,
+    Follow,
+    FollowStatus,
+    ProfileShare,
+    ShareLink,
+    TitleShare,
+)
 
 MEDIA = tempfile.mkdtemp()
 
@@ -233,6 +240,20 @@ class ProfileShareTests(TestCase):
         self.owner.save(update_fields=["display_name"])
         self.assertNotContains(self.page(url), "card.jpg")
 
+    def test_a_deleted_account_takes_its_card_with_it(self):
+        self.share(picture=card())
+        picture = ProfileShare.objects.get().picture
+
+        self.owner.delete()
+
+        self.assertFalse(picture.storage.exists(picture.name))
+
+    def test_opening_a_profile_that_was_never_shared_saves_nothing(self):
+        self.make_private()
+
+        self.assertEqual(self.page("/@saiuri").status_code, status.HTTP_404_NOT_FOUND)
+        self.assertFalse(ProfileShare.objects.exists())
+
     def test_the_app_opens_the_profile_a_link_names(self):
         url = self.share().data["url"]
         self.client.force_authenticate(self.viewer)
@@ -297,6 +318,7 @@ class TitleShareTests(TestCase):
         episode_url = self.share(episode, picture=card(), season_number=2, episode_number=3).data["url"]
         self.assertEqual(episode_url, "https://share.test/show/severance-s2e3")
         self.assertEqual(self.share(episode).status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self.share(episode, season_number=2).status_code, status.HTTP_404_NOT_FOUND)
 
     def test_any_sharers_card_is_kept_and_the_latest_wins(self):
         item = self.item()

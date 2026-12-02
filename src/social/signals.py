@@ -1,7 +1,7 @@
 from django.db.models.signals import post_delete, pre_delete
 from django.dispatch import receiver
 
-from social.models import ShareLink, TitleShare
+from social.models import ProfileShare, ShareLink, TitleShare
 
 
 @receiver(pre_delete, sender="lists.CustomList")
@@ -16,8 +16,9 @@ def forget_list_share_card(sender, instance, **kwargs):  # noqa: ARG001
 
 
 @receiver(post_delete, sender=TitleShare)
+@receiver(post_delete, sender=ProfileShare)
 def delete_title_card_file(sender, instance, **kwargs):  # noqa: ARG001
-    """Remove a title link's card file with the link."""
+    """Remove a title's or profile's card file with its link."""
     if instance.picture:
         instance.picture.storage.delete(instance.picture.name)
 

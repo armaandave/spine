@@ -4567,6 +4567,10 @@ def item_for_sharing(*, source, media_type, media_id, season_number=None, episod
         season_number = None
     if media_type != MediaTypes.EPISODE.value:
         episode_number = None
+    if media_type in (MediaTypes.SEASON.value, MediaTypes.EPISODE.value) and season_number is None:
+        return None
+    if media_type == MediaTypes.EPISODE.value and episode_number is None:
+        return None
     try:
         return _customizable_item(
             source=source,
