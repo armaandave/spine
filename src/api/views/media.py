@@ -96,28 +96,33 @@ class MediaSearchView(MediaExposureMixin, APIView):
                 {"media_types": ["Enable at least one media type in Settings."]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        # quick=1: answer after about a second with what has arrived; the app
+        # asks again without it when pending_media_types isn't empty.
+        quick = request.query_params.get("quick") == "1"
         try:
             payload = media_service.search_all_media(
                 media_types=media_types,
                 query=query,
                 request=request,
                 user=request.user,
+                quick=quick,
             )
         except provider_services.SearchSuperseded:
             raise SearchReplaced from None
-        if not payload["completed_media_types"]:
+        if not payload["completed_media_types"] and not payload.get("pending_media_types"):
             raise AllMediaSearchUnavailable
         results = media_service.with_made_by(payload["results"])
         results = activity_service.friends_on_results(request.user, results, request=request)
-        return Response(
-            {
-                "count": len(results),
-                "next": None,
-                "previous": None,
-                "results": results,
-                "unavailable_media_types": payload["unavailable_media_types"],
-            },
-        )
+        body = {
+            "count": len(results),
+            "next": None,
+            "previous": None,
+            "results": results,
+            "unavailable_media_types": payload["unavailable_media_types"],
+        }
+        if quick:
+            body["pending_media_types"] = payload.get("pending_media_types", [])
+        return Response(body)
 
 
 class MediaSourcesView(APIView):

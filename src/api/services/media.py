@@ -132,6 +132,9 @@ MUSIC_CACHE_STALE_TTL = 60 * 60 * 24 * 7
 MUSIC_CACHE_LOCK_TIMEOUT = 120
 MUSIC_REFRESH_SCHEDULE_TTL = 60
 ALL_MEDIA_SEARCH_TIMEOUT = 8
+# A quick all-media search answers after this long with the types that have arrived;
+# the rest keep fetching into the cache for the full search that follows.
+ALL_MEDIA_QUICK_WAIT = 1.0
 PEOPLE_SEARCH_TIMEOUT = 4
 PEOPLE_SEARCH_PROVIDER_LIMIT = 10
 ALL_MEDIA_CANDIDATE_STALE_TTL = 60 * 60 * 24 * 7
@@ -687,8 +690,14 @@ def search_media(*, media_type, query, page=1, source=None, request=None, user=N
     ]
 
 
-def search_all_media(*, media_types, query, request=None, user=None):
-    """Search enabled providers concurrently and return one ranked result list."""
+def search_all_media(*, media_types, query, request=None, user=None, quick=False):  # noqa: PLR0915
+    """Search enabled providers concurrently and return one ranked result list.
+
+    ``quick`` stops waiting after ``ALL_MEDIA_QUICK_WAIT``: the types still fetching are
+    returned as ``pending_media_types`` instead of unavailable, and keep going, so their
+    answers land in the cache (under the same single-flight lock) for the full search
+    the app sends next.
+    """
     started_at = time.monotonic()
     query_hash = hashlib.sha256(query.strip().lower().encode()).hexdigest()[:24]
     search_id = uuid4().hex[:12]
@@ -722,14 +731,23 @@ def search_all_media(*, media_types, query, request=None, user=None):
         )
         for media_type in media_types
     }
-    done, pending = wait(futures.values(), timeout=ALL_MEDIA_SEARCH_TIMEOUT)
+    done, pending = wait(
+        futures.values(),
+        timeout=ALL_MEDIA_QUICK_WAIT if quick else ALL_MEDIA_SEARCH_TIMEOUT,
+    )
     completed = []
     unavailable = []
+    still_loading = []
     candidates = []
     reported_metrics = []
 
     for media_type in media_types:
         future = futures[media_type]
+        if future not in done and quick:
+            # Still fetching: it fills the cache for the full search.
+            still_loading.append(media_type)
+            reported_metrics.append({**provider_metrics[media_type], "outcome": "quick_pending"})
+            continue
         if future not in done:
             unavailable.append(media_type)
             future.cancel()
@@ -788,9 +806,10 @@ def search_all_media(*, media_types, query, request=None, user=None):
             candidate.setdefault("source", source)
             candidates.append((provider_rank, candidate))
 
-    for future in pending:
-        future.cancel()
-    executor.shutdown(wait=False, cancel_futures=True)
+    if not quick:
+        for future in pending:
+            future.cancel()
+    executor.shutdown(wait=False, cancel_futures=not quick)
     if provider_metrics.get(music, {}).get("outcome") == "superseded":
         raise provider_services.SearchSuperseded
 
@@ -818,6 +837,7 @@ def search_all_media(*, media_types, query, request=None, user=None):
                 "cache_status_counts": dict(cache_status_counts),
                 "completed_media_types": completed,
                 "unavailable_media_types": unavailable,
+                "pending_media_types": still_loading,
             },
             sort_keys=True,
         ),
@@ -826,6 +846,7 @@ def search_all_media(*, media_types, query, request=None, user=None):
         "results": results,
         "completed_media_types": completed,
         "unavailable_media_types": unavailable,
+        "pending_media_types": still_loading,
     }
 
 

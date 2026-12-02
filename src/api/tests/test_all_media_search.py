@@ -113,6 +113,24 @@ class AllMediaSearchTests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE)
         self.assertEqual(response.data["error"]["code"], "provider_unavailable")
 
+    @patch("api.views.media.media_service.search_all_media")
+    def test_quick_search_answers_with_types_still_loading(self, search_all):
+        search_all.return_value = {
+            "results": [],
+            "completed_media_types": [],
+            "unavailable_media_types": [],
+            "pending_media_types": [MediaTypes.MOVIE.value, MediaTypes.BOOK.value],
+        }
+
+        response = self.client.get("/api/v1/media/search/?scope=all&q=dune&quick=1")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(search_all.call_args.kwargs["quick"])
+        self.assertEqual(
+            response.data["pending_media_types"],
+            [MediaTypes.MOVIE.value, MediaTypes.BOOK.value],
+        )
+
     @patch("api.services.media.provider_services.search")
     def test_provider_searches_start_concurrently(self, provider_search):
         barrier = threading.Barrier(2)
@@ -255,6 +273,34 @@ class AllMediaSearchTests(TestCase):
         self.assertEqual(payload["unavailable_media_types"], [MediaTypes.BOOK.value])
         self.assertIn("media_type=book reason=timeout", logs.output[0])
         self.assertNotIn("dune", logs.output[0])
+
+
+    @patch("api.services.media.ALL_MEDIA_QUICK_WAIT", 0.05)
+    @patch("api.services.media.provider_services.search")
+    def test_quick_search_leaves_slow_type_loading_into_the_cache(self, provider_search):
+        release = threading.Event()
+
+        def search(media_type, *_args, **_kwargs):
+            if media_type == MediaTypes.BOOK.value:
+                release.wait(timeout=5)
+                return {"results": [{"media_id": "1", "title": "Dune", "image": "x.jpg"}]}
+            return {"results": []}
+
+        provider_search.side_effect = search
+        media_types = [MediaTypes.MOVIE.value, MediaTypes.BOOK.value]
+        quick = media_service.search_all_media(media_types=media_types, query="dune", quick=True)
+
+        self.assertEqual(quick["completed_media_types"], [MediaTypes.MOVIE.value])
+        self.assertEqual(quick["pending_media_types"], [MediaTypes.BOOK.value])
+        self.assertEqual(quick["unavailable_media_types"], [])
+
+        release.set()
+        full = media_service.search_all_media(media_types=media_types, query="dune")
+
+        self.assertEqual(full["completed_media_types"], media_types)
+        self.assertEqual([result["title"] for result in full["results"]], ["Dune"])
+        # The full search used what the quick one's book fetch cached.
+        self.assertEqual(provider_search.call_count, 2)
 
 
 class AllMediaCandidateCacheTests(TestCase):
