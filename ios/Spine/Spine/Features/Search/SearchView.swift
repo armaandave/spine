@@ -463,7 +463,9 @@ struct HallOfFameSearchView: View {
     }
 }
 
-private struct SearchViewContent: View {
+/// The Search tab's search. Pickers wrap it too (Hall of Fame, backdrops, a list's Add Titles), so every place you
+/// search for a title looks and works the same.
+struct SearchViewContent: View {
     @State private var viewModel: SearchViewModel
     @State private var isSearchActive = false
     @State private var draftText = ""
@@ -488,6 +490,10 @@ private struct SearchViewContent: View {
     let onCancel: (() -> Void)?
     /// A Remove button beside Cancel, for a picker that is changing something already picked.
     let onRemove: (() -> Void)?
+    /// ✓ in the bar, for a picker that picks several titles and closes when you're done.
+    let onDone: (() -> Void)?
+    /// Picking several titles: each row says whether it's picked, and a tap (`onSelect`) picks it or takes it back.
+    let isPicked: ((MediaSummary) -> Bool)?
     let onFeaturedList: (FeaturedListSelection) -> Void
     let onSelect: (MediaSummary) -> Void
     /// A title or list opened from here is on screen: the search stays as it was for coming back to it.
@@ -507,6 +513,8 @@ private struct SearchViewContent: View {
         title: String = "Search",
         onCancel: (() -> Void)? = nil,
         onRemove: (() -> Void)? = nil,
+        onDone: (() -> Void)? = nil,
+        isPicked: ((MediaSummary) -> Bool)? = nil,
         onUnauthorized: @escaping () -> Void,
         onFeaturedList: @escaping (FeaturedListSelection) -> Void = { _ in },
         onSelect: @escaping (MediaSummary) -> Void,
@@ -531,6 +539,8 @@ private struct SearchViewContent: View {
         self.title = title
         self.onCancel = onCancel
         self.onRemove = onRemove
+        self.onDone = onDone
+        self.isPicked = isPicked
         self.onFeaturedList = onFeaturedList
         self.onSelect = onSelect
         self.isShowingPage = isShowingPage
@@ -598,6 +608,7 @@ private struct SearchViewContent: View {
                                 featuredStore: featuredStore,
                                 featuredTop: featuredTop,
                                 enabledMediaTypes: viewModel.mediaTypes,
+                                isPicked: isPicked,
                                 onFeaturedList: onFeaturedList,
                                 onPickKind: pickKind,
                                 onRecentMedia: { media in
@@ -642,6 +653,13 @@ private struct SearchViewContent: View {
                             Button("Remove", role: .destructive, action: onRemove)
                         }
                     }
+                    if let onDone {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(role: .confirm, action: onDone) {
+                                Label("Done", systemImage: "checkmark")
+                            }
+                        }
+                    }
                 }
                 .task {
                     if let supportedMediaTypes {
@@ -683,8 +701,8 @@ private struct SearchViewContent: View {
             }
             .background(Color.black)
         }
-        // A picker (it has Cancel) chooses a title; only Search itself has hold menus on its posters.
-        .environment(\.posterHoldMenusEnabled, onCancel == nil)
+        // A picker (it has Cancel or ✓) chooses a title; only Search itself has hold menus on its posters.
+        .environment(\.posterHoldMenusEnabled, onCancel == nil && onDone == nil)
     }
 
     private var currentTheme: MediaTypeTheme {
@@ -774,6 +792,8 @@ private struct SearchViewContent: View {
     }
 
     private func saveRecentMedia(_ media: MediaSummary) {
+        // Picking several titles isn't opening them: the titles on screen stay where they are under your finger.
+        guard isPicked == nil else { return }
         var mediaItems = RecentMedia.decodeList(from: recentMediaData).filter { $0.ref != media.ref }
         mediaItems.insert(media, at: 0)
         mediaItems = Array(mediaItems.prefix(8))
@@ -825,6 +845,7 @@ private struct SearchResultsSection: View {
     let featuredStore: FeaturedListsStore?
     let featuredTop: FeaturedTopArt
     let enabledMediaTypes: [String]
+    let isPicked: ((MediaSummary) -> Bool)?
     let onFeaturedList: (FeaturedListSelection) -> Void
     let onPickKind: (String) -> Void
     let onRecentMedia: (MediaSummary) -> Void
@@ -853,7 +874,13 @@ private struct SearchResultsSection: View {
         if let error = errorMessage {
             ContentUnavailableView("Search failed", systemImage: "exclamationmark.triangle", description: Text(error))
         } else if !results.isEmpty {
-            SearchResultsList(results: results, query: query, showsMediaTypes: showsMediaTypes, onSelect: onSelect)
+            SearchResultsList(
+                results: results,
+                query: query,
+                showsMediaTypes: showsMediaTypes,
+                isPicked: isPicked,
+                onSelect: onSelect
+            )
         } else {
             SearchEmptyState(
                 query: query,
@@ -865,6 +892,7 @@ private struct SearchResultsSection: View {
                 featuredStore: featuredStore,
                 featuredTop: featuredTop,
                 enabledMediaTypes: enabledMediaTypes,
+                isPicked: isPicked,
                 onFeaturedList: onFeaturedList,
                 onPickKind: onPickKind,
                 onRecentMedia: onRecentMedia
@@ -892,6 +920,7 @@ private struct SearchEmptyState: View {
     let featuredStore: FeaturedListsStore?
     let featuredTop: FeaturedTopArt
     let enabledMediaTypes: [String]
+    let isPicked: ((MediaSummary) -> Bool)?
     let onFeaturedList: (FeaturedListSelection) -> Void
     let onPickKind: (String) -> Void
     let onRecentMedia: (MediaSummary) -> Void
@@ -912,7 +941,13 @@ private struct SearchEmptyState: View {
             ContentUnavailableView("Search Spine", systemImage: "magnifyingglass", description: Text("Enter a title to find media."))
         } else {
             // The titles you opened last, laid out exactly as results are: no heading, starting under the picker.
-            SearchResultsList(results: recentMedia, query: "", showsMediaTypes: showsMediaTypes, onSelect: onRecentMedia)
+            SearchResultsList(
+                results: recentMedia,
+                query: "",
+                showsMediaTypes: showsMediaTypes,
+                isPicked: isPicked,
+                onSelect: onRecentMedia
+            )
         }
     }
 }
@@ -990,6 +1025,7 @@ private struct SearchResultsList: View {
     let results: [MediaSummary]
     let query: String
     let showsMediaTypes: Bool
+    let isPicked: ((MediaSummary) -> Bool)?
     let onSelect: (MediaSummary) -> Void
 
     var body: some View {
@@ -998,7 +1034,12 @@ private struct SearchResultsList: View {
                 Button {
                     onSelect(result)
                 } label: {
-                    SearchResultRichRow(result: result, query: query, showsKind: showsMediaTypes)
+                    SearchResultRichRow(
+                        result: result,
+                        query: query,
+                        showsKind: showsMediaTypes,
+                        accessory: isPicked.map { .selection(isSelected: $0(result)) } ?? .chevron
+                    )
                 }
                 .buttonStyle(.plain)
                 .alignmentGuide(.listRowSeparatorLeading) { _ in SearchResultRichRow.artWidth + 14 }
@@ -1013,89 +1054,11 @@ private struct SearchResultsList: View {
     }
 }
 
+/// What sits at a result row's end: a chevron for a title that opens, or a picker's circle (a plus, or a check once
+/// the title is picked).
 enum SearchResultAccessory {
     case chevron
     case selection(isSelected: Bool)
-}
-
-struct SearchResultRow: View {
-    let result: MediaSummary
-    var usesDiarySize = false
-    var showsMediaType = false
-    var accessory: SearchResultAccessory = .chevron
-
-    var body: some View {
-        HStack(spacing: 14) {
-            MediaArtwork(
-                url: result.displayPosterURL,
-                title: result.title,
-                slot: usesDiarySize ? .diaryRow : .searchRow,
-                mediaType: result.ref.mediaType,
-                orientation: result.posterOrientation
-            )
-            .scaleEffect(usesDiarySize ? 0.75 : 1)
-            .frame(width: usesDiarySize ? 42 : nil, height: usesDiarySize ? 63 : nil)
-            .posterHoldMenu(result)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(result.title)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-
-                if showsMediaType {
-                    MediaTypeChip(mediaType: result.ref.mediaType)
-                }
-
-                if let subtitle {
-                    subtitle
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-
-                if let overview = result.overview?.trimmingCharacters(in: .whitespacesAndNewlines),
-                   !overview.isEmpty {
-                    Text(overview)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .padding(.top, 2)
-                }
-            }
-
-            Spacer(minLength: 8)
-
-            accessoryView
-        }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-    }
-
-    /// Explicit albums lead their subtitle with Apple Music's "E", as Apple Music's own lists do.
-    private var subtitle: Text? {
-        let text = result.searchResultSubtitle
-        guard MusicContentRating.isExplicit(result.contentRating) else { return text.map { Text($0) } }
-        // VoiceOver pauses after "Explicit" instead of running it into the artist's name.
-        return text.map { Text("\(Text.explicitBadge) \($0)").accessibilityLabel("Explicit, \($0)") } ?? Text.explicitBadge
-    }
-
-    @ViewBuilder
-    private var accessoryView: some View {
-        switch accessory {
-        case .chevron:
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary)
-        case let .selection(isSelected):
-            Image(systemName: isSelected ? "checkmark.circle.fill" : "plus.circle")
-                .font(.system(size: 24, weight: .semibold))
-                .foregroundStyle(isSelected ? .green : .white.opacity(0.72))
-                .contentTransition(.symbolEffect(.replace))
-                .accessibilityHidden(true)
-        }
-    }
-
 }
 
 extension Text {

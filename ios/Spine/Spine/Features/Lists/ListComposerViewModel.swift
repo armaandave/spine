@@ -16,7 +16,7 @@ enum ListComposerMode: Identifiable {
 
     var title: String {
         switch self {
-        case let .create(type): type == .people ? "New People List" : "New Media List"
+        case let .create(type): type == .people ? "New People List" : "New List"
         case .edit: "Edit List"
         }
     }
@@ -306,14 +306,81 @@ final class ListComposerViewModel {
     }
 
     /// Uses SwiftUI's move destination semantics: downward destinations refer to the pre-removal array.
+    /// A move keeps a removal's Undo and a failed save's message: a drag moves a row one place at a time.
     func moveItem(from source: Int, to destination: Int) {
         guard draft.items.indices.contains(source), destination >= 0, destination <= draft.items.count else { return }
         let item = draft.items.remove(at: source)
         let insertionIndex = destination > source ? destination - 1 : destination
         draft.items.insert(item, at: min(max(insertionIndex, 0), draft.items.endIndex))
-        removedItem = nil
-        removedPerson = nil
-        clearFailure()
+    }
+
+    /// The hold menu's Move to Top: the title becomes the list's first (and its cover).
+    func moveItemToTop(id: String) {
+        guard let index = draft.items.firstIndex(where: { $0.id == id }) else { return }
+        moveItem(from: index, to: 0)
+    }
+
+    /// The hold menu's Move to Bottom.
+    func moveItemToBottom(id: String) {
+        guard let index = draft.items.firstIndex(where: { $0.id == id }) else { return }
+        moveItem(from: index, to: draft.items.count)
+    }
+
+    func movePersonToTop(entryId: Int) {
+        guard let index = draft.people.firstIndex(where: { $0.entryId == entryId }) else { return }
+        movePerson(from: index, to: 0)
+    }
+
+    func movePersonToBottom(entryId: Int) {
+        guard let index = draft.people.firstIndex(where: { $0.entryId == entryId }) else { return }
+        movePerson(from: index, to: draft.people.count)
+    }
+
+    /// The colors the editor's background is made of: the list's first posters' colors, in order, as one smooth
+    /// gradient. A title with no known color, or one already used, is skipped; a people list has none.
+    func accentColors(limit: Int) -> [String] {
+        guard draft.listType == .media else { return [] }
+        var seen = Set<String>()
+        var result: [String] = []
+        for item in draft.items {
+            guard let hex = item.posterAccentColor?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                  !hex.isEmpty, seen.insert(hex).inserted else { continue }
+            result.append(hex)
+            if result.count == limit { break }
+        }
+        return result
+    }
+
+    /// The list's first pictures (posters, or photos for people), in order; the first is the background when no
+    /// title has a color. A blank or repeated picture is skipped.
+    func artURLs(limit: Int) -> [String] {
+        let urls: [String?] = draft.listType == .people
+            ? draft.people.map(\.profileUrl)
+            : draft.items.map(\.displayPosterURL)
+        var seen = Set<String>()
+        var result: [String] = []
+        for url in urls {
+            guard let url = url?.trimmingCharacters(in: .whitespacesAndNewlines), !url.isEmpty,
+                  seen.insert(url).inserted else { continue }
+            result.append(url)
+            if result.count == limit { break }
+        }
+        return result
+    }
+
+    /// "24 films · Ranked", "3 albums", "No titles yet".
+    var countLine: String {
+        let isPeople = draft.listType == .people
+        let count = isPeople ? draft.people.count : draft.items.count
+        guard count > 0 else { return isPeople ? "No people yet" : "No titles yet" }
+        var mediaTypes: [String] = []
+        for item in draft.items {
+            // Seasons and episodes count as TV, as a list's type icon counts them.
+            let type = ["season", "episode"].contains(item.ref.mediaType) ? "tv" : item.ref.mediaType
+            if !mediaTypes.contains(type) { mediaTypes.append(type) }
+        }
+        let words = ListCountWords.text(count: count, mediaTypes: mediaTypes, isPeople: isPeople)
+        return draft.isRanked ? "\(words) · Ranked" : words
     }
 
     func removePerson(entryId: Int) {
@@ -362,14 +429,12 @@ final class ListComposerViewModel {
         self.removedPerson = nil
     }
 
+    /// Like `moveItem`: keeps a removal's Undo and a failed save's message.
     func movePerson(from source: Int, to destination: Int) {
         guard draft.people.indices.contains(source), destination >= 0, destination <= draft.people.count else { return }
         let person = draft.people.remove(at: source)
         let insertionIndex = destination > source ? destination - 1 : destination
         draft.people.insert(person, at: min(max(insertionIndex, 0), draft.people.endIndex))
-        removedItem = nil
-        removedPerson = nil
-        clearFailure()
     }
 
     func save() async -> Int? {

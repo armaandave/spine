@@ -364,6 +364,10 @@ struct LogTagsSection<Focus: Hashable>: View {
     let focus: FocusState<Focus?>.Binding
     let focusValue: Focus
     let scrollProxy: ScrollViewProxy
+    /// The suggestions to offer in place of the draft's own (the list editor leaves out a Top tag it already has).
+    var suggestions: [DiaryTagSuggestion]?
+    /// A line under the section, such as the list editor's Top tag hint.
+    var footer: String?
 
     private static var fieldID: String { "log-tags-field" }
 
@@ -371,9 +375,13 @@ struct LogTagsSection<Focus: Hashable>: View {
         "log-tag-suggestion-\(name)"
     }
 
+    private var shownSuggestions: [DiaryTagSuggestion] {
+        suggestions ?? draft.suggestions
+    }
+
     /// The last row of the section, to keep in view above the keyboard while typing.
     private var scrollTarget: String {
-        draft.suggestions.last.map { Self.suggestionID($0.name) } ?? Self.fieldID
+        shownSuggestions.last.map { Self.suggestionID($0.name) } ?? Self.fieldID
     }
 
     private var isEditing: Bool {
@@ -458,7 +466,7 @@ struct LogTagsSection<Focus: Hashable>: View {
             }
 
             if isEditing {
-                ForEach(draft.suggestions, id: \.name) { suggestion in
+                ForEach(shownSuggestions, id: \.name) { suggestion in
                     Button {
                         draft.pick(suggestion.name)
                         focus.wrappedValue = focusValue
@@ -477,6 +485,10 @@ struct LogTagsSection<Focus: Hashable>: View {
                     .accessibilityLabel("Add tag \(suggestion.name)")
                     .id(Self.suggestionID(suggestion.name))
                 }
+            }
+        } footer: {
+            if let footer {
+                Text(footer)
             }
         }
         .logRowBackground()
