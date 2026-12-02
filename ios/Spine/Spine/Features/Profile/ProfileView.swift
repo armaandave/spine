@@ -400,6 +400,8 @@ final class ProfileSettingsViewModel {
     var quickWatchDate = "current_date"
     var releaseNotificationsEnabled = true
     var dailyDigestEnabled = true
+    var aiEnabled = false
+    var aiSaveError: String?
     var oldPassword = ""
     var newPassword = ""
     var newPasswordConfirm = ""
@@ -438,6 +440,7 @@ final class ProfileSettingsViewModel {
         quickWatchDate = profile.preferences.quickWatchDate ?? "current_date"
         releaseNotificationsEnabled = profile.preferences.releaseNotificationsEnabled
         dailyDigestEnabled = profile.preferences.dailyDigestEnabled
+        aiEnabled = profile.preferences.aiEnabled ?? false
     }
 
     /// Seeds the form once. Settings' root reappears after every pushed page, and the profile it was
@@ -592,6 +595,30 @@ final class ProfileSettingsViewModel {
         }
     }
 
+    /// Saves the AI switch as soon as it moves, on its own; a failed save puts it back.
+    @discardableResult
+    func setAIEnabled(_ enabled: Bool) async -> UserProfile? {
+        let before = aiEnabled
+        aiEnabled = enabled
+        do {
+            let preferences = try await profileRepository.updatePreferences(PreferencesUpdateRequest(aiEnabled: enabled))
+            guard let updated = profile?.replacingPreferences(preferences) else { return nil }
+            // Only the switch: other pages' unsaved edits stay as they are.
+            profile = updated
+            aiEnabled = preferences.aiEnabled ?? enabled
+            NotificationCenter.default.post(name: .profileDidUpdate, object: nil, userInfo: ["profile": updated])
+            return updated
+        } catch {
+            aiEnabled = before
+            if case APIError.unauthorized = error {
+                onUnauthorized()
+            } else if !(error is CancellationError) {
+                aiSaveError = error.localizedDescription
+            }
+            return nil
+        }
+    }
+
     func changePassword() async -> Bool {
         guard newPassword == newPasswordConfirm else {
             fieldErrors = ["new_password_confirm": "Passwords do not match."]
@@ -722,6 +749,8 @@ struct ProfileView: View {
     private let onUnauthorized: () -> Void
     private let username: String?
     private let isPushedProfile: Bool
+    /// The AI tab has Library's place: Library and Planned open as pages here.
+    private let opensLibraryHere: Bool
 
     private var isOwnProfile: Bool {
         username == nil
@@ -750,6 +779,7 @@ struct ProfileView: View {
         onSelectTab: @escaping (AppTab) -> Void = { _ in },
         username: String? = nil,
         isPushedProfile: Bool = false,
+        opensLibraryHere: Bool = false,
         onUnauthorized: @escaping () -> Void = {}
     ) {
         _viewModel = State(initialValue: ProfileViewModel(
@@ -784,6 +814,7 @@ struct ProfileView: View {
         self.onUnauthorized = onUnauthorized
         self.username = username
         self.isPushedProfile = isPushedProfile
+        self.opensLibraryHere = opensLibraryHere
     }
 
     var body: some View {
@@ -1667,6 +1698,37 @@ struct ProfileView: View {
         .modifier(ProfileMenuGroupSurface(shape: shape))
     }
 
+    /// Library and Planned open the Library tab, or a Library page here when the AI tab has taken Library's place.
+    @ViewBuilder
+    private func libraryLink(_ shelf: LibraryShelf, title: String, count: Int?, showsDivider: Bool) -> some View {
+        if opensLibraryHere {
+            NavigationLink {
+                PushedLibraryView(
+                    shelf: shelf,
+                    mediaRepository: mediaRepository,
+                    trackingRepository: trackingRepository,
+                    diaryRepository: diaryRepository,
+                    listRepository: listRepository,
+                    currentUserId: currentUserId ?? viewModel.profile?.id,
+                    enabledMediaTypes: viewModel.profile?.preferences.enabledMediaTypes,
+                    selectedTab: selectedTab,
+                    onSelectTab: onSelectTab,
+                    onUnauthorized: onUnauthorized
+                )
+            } label: {
+                ProfileMenuRow(title: title, count: count, showsDivider: showsDivider)
+            }
+            .buttonStyle(ProfileMenuRowButtonStyle())
+        } else {
+            Button {
+                onOpenLibrary(shelf)
+            } label: {
+                ProfileMenuRow(title: title, count: count, showsDivider: showsDivider)
+            }
+            .buttonStyle(ProfileMenuRowButtonStyle())
+        }
+    }
+
     @ViewBuilder
     private func profileMenuLink(
         _ destination: ProfileMenuDestination,
@@ -1683,12 +1745,7 @@ struct ProfileView: View {
             }
             .buttonStyle(ProfileMenuRowButtonStyle())
         case .library:
-            Button {
-                onOpenLibrary(.tracked)
-            } label: {
-                ProfileMenuRow(title: destination.title, count: count, showsDivider: showsDivider)
-            }
-            .buttonStyle(ProfileMenuRowButtonStyle())
+            libraryLink(.tracked, title: destination.title, count: count, showsDivider: showsDivider)
         case .diary:
             if isOwnProfile {
                 Button {
@@ -1755,12 +1812,7 @@ struct ProfileView: View {
             }
             .buttonStyle(ProfileMenuRowButtonStyle())
         case .planned:
-            Button {
-                onOpenLibrary(.planning)
-            } label: {
-                ProfileMenuRow(title: destination.title, count: count, showsDivider: showsDivider)
-            }
-            .buttonStyle(ProfileMenuRowButtonStyle())
+            libraryLink(.planning, title: destination.title, count: count, showsDivider: showsDivider)
         case .likes:
             NavigationLink {
                 ProfileLikesView(
@@ -2938,6 +2990,19 @@ private struct ProfileSettingsSheet: View {
                     SettingsDivider()
 
                     NotificationSettingsLink(repository: socialRepository, onUnauthorized: onUnauthorized)
+
+                    SettingsDivider()
+
+                    NavigationLink {
+                        AISettingsView(viewModel: viewModel, onProfileUpdated: onProfileUpdated)
+                    } label: {
+                        SettingsNavigationRow(
+                            title: "AI",
+                            detail: "A chat that logs and finds things for you",
+                            systemName: "sparkles"
+                        )
+                    }
+                    .buttonStyle(.plain)
 
                     SettingsDivider()
 

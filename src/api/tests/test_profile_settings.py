@@ -259,6 +259,16 @@ class ApiProfileSettingsTests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("enabled_media_types", response.data)
 
+    def test_ai_chat_is_off_until_switched_on(self):
+        self.assertFalse(self.client.get("/api/v1/me/").data["preferences"]["ai_enabled"])
+
+        response = self.client.patch("/api/v1/me/preferences/", {"ai_enabled": True}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data["ai_enabled"])
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.ai_enabled)
+
     def test_music_preferences_and_hall_of_fame_are_exposed_when_enabled(self):
         response = self.client.get("/api/v1/me/")
 

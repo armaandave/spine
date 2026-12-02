@@ -61,6 +61,14 @@ struct AppShellView: View {
         return nil
     }
 
+    /// The AI chat is on: its tab takes Library's place in the center, and Library opens from Profile.
+    private var isAIEnabled: Bool {
+        if case let .signedIn(user?) = session.state {
+            return user.aiEnabled == true
+        }
+        return false
+    }
+
     private var currentUserAvatarURL: URL? {
         guard case let .signedIn(user?) = session.state,
               let avatarUrl = user.avatarUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -101,7 +109,7 @@ struct AppShellView: View {
                 onUnauthorized: unauthorized
             )
             .ignoresSafeArea(.container, edges: .bottom)
-            .background { TabBarImageConfigurator() }
+            .background { TabBarImageConfigurator(showsAI: isAIEnabled) }
             .tabItem {
                 Image(systemName: "house")
                     .environment(\.symbolVariants, .none)
@@ -128,36 +136,49 @@ struct AppShellView: View {
                 )
             }
             .ignoresSafeArea(.container, edges: .bottom)
-            .background { TabBarImageConfigurator() }
+            .background { TabBarImageConfigurator(showsAI: isAIEnabled) }
             .tabItem {
                 Image(systemName: "magnifyingglass")
                     .accessibilityLabel("Search")
             }
             .tag(AppTab.search)
 
-            LazyTab(isSelected: selectedTab == .library) {
-                LibraryView(
-                    mediaRepository: session.repositories.media,
-                    trackingRepository: session.repositories.tracking,
-                    diaryRepository: session.repositories.diary,
-                    listRepository: session.repositories.lists,
-                    mediaLensStore: mediaLensStore,
-                    currentUserId: currentUserId,
-                    enabledMediaTypes: currentUserMediaTypes,
-                    requestedShelf: $requestedLibraryShelf,
-                    selectedTab: selectedTab,
-                    onSelectTab: { selectedTab = $0 },
-                    onUnauthorized: unauthorized
-                )
+            if isAIEnabled {
+                LazyTab(isSelected: selectedTab == .ai) {
+                    AIChatView(repository: session.repositories.ai, onUnauthorized: unauthorized)
+                }
+                // The chat's box sits on the tab bar, so this tab keeps the bottom safe area.
+                .background { TabBarImageConfigurator(showsAI: isAIEnabled) }
+                .tabItem {
+                    Image(uiImage: NativeTabImages.spineLogo)
+                        .accessibilityLabel("Ask Spine")
+                }
+                .tag(AppTab.ai)
+            } else {
+                LazyTab(isSelected: selectedTab == .library) {
+                    LibraryView(
+                        mediaRepository: session.repositories.media,
+                        trackingRepository: session.repositories.tracking,
+                        diaryRepository: session.repositories.diary,
+                        listRepository: session.repositories.lists,
+                        mediaLensStore: mediaLensStore,
+                        currentUserId: currentUserId,
+                        enabledMediaTypes: currentUserMediaTypes,
+                        requestedShelf: $requestedLibraryShelf,
+                        selectedTab: selectedTab,
+                        onSelectTab: { selectedTab = $0 },
+                        onUnauthorized: unauthorized
+                    )
+                }
+                .ignoresSafeArea(.container, edges: .bottom)
+                .background { TabBarImageConfigurator(showsAI: isAIEnabled) }
+                .tabItem {
+                    Image(systemName: "books.vertical")
+                        .environment(\.symbolVariants, .none)
+                        .accessibilityLabel("Library")
+                }
+                .tag(AppTab.library)
             }
-            .ignoresSafeArea(.container, edges: .bottom)
-            .background { TabBarImageConfigurator() }
-            .tabItem {
-                Image(systemName: "books.vertical")
-                    .environment(\.symbolVariants, .none)
-                    .accessibilityLabel("Library")
-            }
-            .tag(AppTab.library)
 
             LazyTab(isSelected: selectedTab == .diary) {
                 DiaryView(
@@ -174,7 +195,7 @@ struct AppShellView: View {
                 )
             }
             .ignoresSafeArea(.container, edges: .bottom)
-            .background { TabBarImageConfigurator() }
+            .background { TabBarImageConfigurator(showsAI: isAIEnabled) }
             .tabItem {
                 Image(systemName: "calendar")
                     .environment(\.symbolVariants, .none)
@@ -209,11 +230,12 @@ struct AppShellView: View {
                     },
                     selectedTab: selectedTab,
                     onSelectTab: { selectedTab = $0 },
+                    opensLibraryHere: isAIEnabled,
                     onUnauthorized: unauthorized
                 )
             }
             .ignoresSafeArea(.container, edges: .bottom)
-            .background { TabBarImageConfigurator() }
+            .background { TabBarImageConfigurator(showsAI: isAIEnabled) }
             .tabItem {
                 Image(uiImage: profileTabImage)
                     .accessibilityLabel("Profile")
@@ -265,6 +287,14 @@ struct AppShellView: View {
         }
         .onChange(of: selectedTab, initial: true) {
             appNavigationState.selectedTab = selectedTab
+        }
+        // The center tab changed under you: stay on it.
+        .onChange(of: isAIEnabled) {
+            if selectedTab == .library, isAIEnabled {
+                selectedTab = .ai
+            } else if selectedTab == .ai, !isAIEnabled {
+                selectedTab = .library
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .profileDidUpdate)) { notification in
             guard let profile = notification.userInfo?["profile"] as? UserProfile else { return }
@@ -381,6 +411,7 @@ struct AppShellView: View {
                 onSelectTab: { selectedTab = $0 },
                 username: username == currentUsername ? nil : username,
                 isPushedProfile: true,
+                opensLibraryHere: isAIEnabled,
                 onUnauthorized: unauthorized
             ))
         }
@@ -547,26 +578,34 @@ enum AppTab: Hashable {
     case home
     case search
     case library
+    /// The AI chat, in Library's place when AI is on.
+    case ai
     case diary
     case profile
 }
 
 struct TabBarImageConfigurator: UIViewControllerRepresentable {
+    /// The center tab is the AI chat's.
+    var showsAI = false
+
     func makeUIViewController(context: Context) -> ImageViewController {
         ImageViewController()
     }
 
     func updateUIViewController(_ controller: ImageViewController, context: Context) {
+        controller.showsAI = showsAI
         DispatchQueue.main.async { [weak controller] in
             controller?.configureImages()
         }
     }
 
     final class ImageViewController: UIViewController {
+        var showsAI = false
+
         func configureImages() {
             // SwiftUI must retain its delegate to update selection and load lazy tabs.
             guard let tabBarController else { return }
-            NativeTabImages.configure(items: tabBarController.tabBar.items ?? [])
+            NativeTabImages.configure(items: tabBarController.tabBar.items ?? [], showsAI: showsAI)
         }
 
         override func didMove(toParent parent: UIViewController?) {
@@ -589,10 +628,27 @@ enum NativeTabImages {
         (UIImage(systemName: "books.vertical"), UIImage(systemName: "books.vertical.fill")),
     ]
 
-    static func configure(items: [UITabBarItem]) {
+    /// The Spine vertebra for the AI tab, about as tall as the tab bar's symbols.
+    static let spineLogo: UIImage = {
+        guard let shape = UIImage(named: "HomeLogoShape"), shape.size.height > 0 else {
+            return UIImage(systemName: "sparkles")!
+        }
+        let height: CGFloat = 25
+        let size = CGSize(width: (shape.size.width * height / shape.size.height).rounded(), height: height)
+        return UIGraphicsImageRenderer(size: size).image { _ in
+            shape.draw(in: CGRect(origin: .zero, size: size))
+        }
+        .withRenderingMode(.alwaysTemplate)
+    }()
+
+    static func configure(items: [UITabBarItem], showsAI: Bool = false) {
+        var shown = pairs
+        if showsAI {
+            shown[2] = (image: spineLogo, selectedImage: spineLogo)
+        }
         for (index, item) in items.enumerated() {
-            if index < pairs.count {
-                let pair = pairs[index]
+            if index < shown.count {
+                let pair = shown[index]
                 if item.image != pair.image {
                     item.image = pair.image
                 }
