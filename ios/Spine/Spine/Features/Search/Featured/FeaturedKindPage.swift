@@ -194,11 +194,19 @@ private struct FeaturedKindRowLine: View {
     }
 }
 
-/// A source's icon as a small rounded square; its first letter when it has none or it doesn't load.
+/// A source's icon as a small rounded square (a circle where it stands for an author); its first letter when it
+/// has none or it doesn't load.
 struct FeaturedSourceIcon: View {
     let name: String
     let iconURL: URL?
     var side: CGFloat = 16
+    var isRound = false
+
+    private var shape: RoundedRectangle {
+        isRound
+            ? RoundedRectangle(cornerRadius: side / 2, style: .circular)
+            : RoundedRectangle(cornerRadius: side * 0.28, style: .continuous)
+    }
 
     var body: some View {
         Group {
@@ -220,9 +228,9 @@ struct FeaturedSourceIcon: View {
             }
         }
         .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: side * 0.28, style: .continuous))
+        .clipShape(shape)
         .overlay {
-            RoundedRectangle(cornerRadius: side * 0.28, style: .continuous)
+            shape
                 .strokeBorder(.white.opacity(0.18), lineWidth: 0.5)
         }
         .accessibilityHidden(true)
