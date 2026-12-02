@@ -40,17 +40,6 @@ struct AIChatView: View {
             .background(HomeDesign.Palette.pageBackground.ignoresSafeArea())
             .navigationTitle("Spine")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        viewModel.newChat()
-                    } label: {
-                        Image(systemName: "square.and.pencil")
-                    }
-                    .disabled(viewModel.entries.isEmpty)
-                    .accessibilityLabel("New chat")
-                }
-            }
             .navigationPage(.root)
         }
         // The page is black whatever the phone's setting: grey words and glass have to read on it.

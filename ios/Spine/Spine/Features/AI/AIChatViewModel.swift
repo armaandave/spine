@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// The AI chat: what you sent, its answers as they stream in, the steps it took, and its "which one?" questions.
-/// A chat lives until New Chat; the server keeps it, so the next message carries on from it.
+/// One chat lasts until the app restarts; the server keeps it, so the next message carries on from it.
 @MainActor
 @Observable
 final class AIChatViewModel {
@@ -29,9 +29,6 @@ final class AIChatViewModel {
 
     private var chatID: Int?
     private var nextID = 0
-    /// Bumped by New Chat, so an answer still arriving for the old chat changes nothing.
-    private var generation = 0
-    private var answerTask: Task<Void, Never>?
     private let repository: AIRepository
     private let onUnauthorized: () -> Void
 
@@ -62,42 +59,27 @@ final class AIChatViewModel {
         start(AIChatRequest(chat: chatID, pick: index), question: entryID)
     }
 
-    func newChat() {
-        generation += 1
-        answerTask?.cancel()
-        answerTask = nil
-        entries = []
-        draft = ""
-        chatID = nil
-        openQuestionID = nil
-        isAnswering = false
-    }
-
     /// `question` is the question a tap answers: it opens again if the tap never got through.
     private func start(_ request: AIChatRequest, question: Int? = nil) {
         openQuestionID = nil
         isAnswering = true
-        let generation = generation
-        answerTask = Task { [weak self] in
-            await self?.answer(request, generation: generation, question: question)
+        Task { [weak self] in
+            await self?.answer(request, question: question)
         }
     }
 
-    private func answer(_ request: AIChatRequest, generation: Int, question: Int?) async {
+    private func answer(_ request: AIChatRequest, question: Int?) async {
         var ended = false
         var heard = false
         do {
             for try await event in repository.chat(request) {
-                guard generation == self.generation else { return }
                 heard = true
                 ended = apply(event) || ended
             }
-            guard generation == self.generation else { return }
             if !ended {
                 append(.problem("The answer was cut off. Try again."))
             }
         } catch {
-            guard generation == self.generation else { return }
             if case APIError.unauthorized = error {
                 onUnauthorized()
             } else if !(error is CancellationError) {
