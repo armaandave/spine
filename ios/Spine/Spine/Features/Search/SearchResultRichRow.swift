@@ -56,7 +56,16 @@ struct SearchResultRichRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
         .accessibilityAddTraits(isPicked ? .isSelected : [])
+        .accessibilityHint(pickHint)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+
+    /// What tapping a picker's row does, for VoiceOver (its Selected trait says where it stands); none for a chevron.
+    private var pickHint: String {
+        switch accessory {
+        case .chevron: ""
+        case let .selection(isSelected): isSelected ? "Removes it from the list" : "Adds it to the list"
+        }
     }
 
     @ViewBuilder

@@ -384,6 +384,31 @@ final class SpineTests: XCTestCase {
     }
 
     @MainActor
+    func testListComposerMovingKeepsTheSaveErrorAndTheUndo() async {
+        let viewModel = ListComposerViewModel(
+            mode: .create(.media),
+            listRepository: ScriptedListComposerRepository(failingMediaIDs: ["3"]),
+            onUnauthorized: {}
+        )
+        viewModel.draft.name = "Favorites"
+        for id in ["1", "2", "3"] {
+            viewModel.toggleSelection(composerMedia(id))
+        }
+        _ = await viewModel.save()
+        let ids = viewModel.draft.items.map(\.id)
+
+        // A drag moves a row a place at a time: the failed save's message stays up...
+        viewModel.moveItem(from: 0, to: 2)
+        XCTAssertNotNil(viewModel.errorMessage)
+
+        // ...and so does a removal's Undo.
+        viewModel.removeItem(id: ids[2])
+        viewModel.moveItem(from: 0, to: 2)
+        viewModel.undoRemoval()
+        XCTAssertEqual(viewModel.draft.items.map(\.id), [ids[0], ids[1], ids[2]])
+    }
+
+    @MainActor
     func testListComposerArtIsTheListsFirstPicturesInOrder() {
         let viewModel = ListComposerViewModel(mode: .create(.media), listRepository: ScriptedListComposerRepository(), onUnauthorized: {})
         XCTAssertTrue(viewModel.artURLs(limit: 4).isEmpty)

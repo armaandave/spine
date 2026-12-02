@@ -306,14 +306,12 @@ final class ListComposerViewModel {
     }
 
     /// Uses SwiftUI's move destination semantics: downward destinations refer to the pre-removal array.
+    /// A move keeps a removal's Undo and a failed save's message: a drag moves a row one place at a time.
     func moveItem(from source: Int, to destination: Int) {
         guard draft.items.indices.contains(source), destination >= 0, destination <= draft.items.count else { return }
         let item = draft.items.remove(at: source)
         let insertionIndex = destination > source ? destination - 1 : destination
         draft.items.insert(item, at: min(max(insertionIndex, 0), draft.items.endIndex))
-        removedItem = nil
-        removedPerson = nil
-        clearFailure()
     }
 
     /// The hold menu's Move to Top: the title becomes the list's first (and its cover).
@@ -431,14 +429,12 @@ final class ListComposerViewModel {
         self.removedPerson = nil
     }
 
+    /// Like `moveItem`: keeps a removal's Undo and a failed save's message.
     func movePerson(from source: Int, to destination: Int) {
         guard draft.people.indices.contains(source), destination >= 0, destination <= draft.people.count else { return }
         let person = draft.people.remove(at: source)
         let insertionIndex = destination > source ? destination - 1 : destination
         draft.people.insert(person, at: min(max(insertionIndex, 0), draft.people.endIndex))
-        removedItem = nil
-        removedPerson = nil
-        clearFailure()
     }
 
     func save() async -> Int? {

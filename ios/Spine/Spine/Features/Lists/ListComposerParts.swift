@@ -299,6 +299,8 @@ struct ListComposerTitleRow: View {
 
             ListComposerGrip()
         }
+        // The row's height is fixed: at the largest text sizes its two lines would spill out of it.
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .frame(height: ListComposerRowMetrics.height)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
@@ -355,6 +357,7 @@ struct ListComposerPersonRow: View {
 
             ListComposerGrip()
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .frame(height: ListComposerRowMetrics.height)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)

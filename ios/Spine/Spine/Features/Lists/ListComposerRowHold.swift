@@ -2,8 +2,9 @@ import SwiftUI
 import UIKit
 
 /// Hold anywhere on a list editor row to pick it up, then drag it: the row moves a place each time the finger passes
-/// a row's height, and the list scrolls by itself near its top and bottom edges, so a title can go from the bottom of
-/// a long list to the top in one drag. Letting go without moving reports a hold instead (the row's actions).
+/// a row's height, and once it's moving the list scrolls by itself near its top and bottom edges, so a title can go
+/// from the bottom of a long list to the top in one drag. Letting go before the row has moved a place reports a hold
+/// instead (the row's actions).
 ///
 /// A UIKit long press, as Hall of Fame's handle is a UIKit pan: a SwiftUI drag inside a list loses the touch to the
 /// list's own scrolling. Moving before the press is recognized fails it, so a quick swipe still scrolls the list or
@@ -95,14 +96,23 @@ struct ListComposerRowHold: UIGestureRecognizerRepresentable {
 
         private func report() {
             let travel = contentY() - startY
-            if abs(travel) > 8 {
+            // Half a row is the travel that moves the row a place, so a wobble that moved nothing still opens the
+            // row's actions.
+            if abs(travel) >= ListComposerRowMetrics.height / 2 {
                 moved = true
             }
             onMove(travel)
         }
 
         @objc private func tick() {
-            guard let recognizer, let scrollView else { return }
+            guard let recognizer, recognizer.state == .began || recognizer.state == .changed else {
+                // The press ended without telling us (its row left the screen mid-drag): stop, or the link, which
+                // holds this coordinator, would run on.
+                _ = end()
+                return
+            }
+            // Only a row that's being dragged scrolls the list: holding still near an edge is for its actions.
+            guard moved, let scrollView else { return }
             let finger = recognizer.location(in: scrollView.superview).y
             let frame = scrollView.frame
             let top = frame.minY + scrollView.adjustedContentInset.top
