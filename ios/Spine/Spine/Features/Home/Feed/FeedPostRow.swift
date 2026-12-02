@@ -12,10 +12,12 @@ import SwiftUI
 struct FeedPostRow: View, Equatable {
     let model: FeedCardModel
     let layout: FeedPostLayout
-    /// The row's whole height, the spacing under it included: the cord's fibres run through all of it.
+    /// The row's whole height, the spacing under it included: the spine runs through all of it.
     let rowHeight: CGFloat
-    /// Where the row starts under the page top's bottom edge, which the fibres carry on from.
+    /// Where the row starts under the page top's bottom edge, which the spine carries on from.
     let cordTop: CGFloat
+    /// The feed ends with this row, so the spine does too.
+    let cordEnds: Bool
     /// Takes the item's id, so the tap resolves the current row at tap time and never opens stale data.
     let onOpen: (Int) -> Void
 
@@ -35,19 +37,21 @@ struct FeedPostRow: View, Equatable {
     private let ink = ArtInk.dark
 
     init(
-        model: FeedCardModel, layout: FeedPostLayout, rowHeight: CGFloat, cordTop: CGFloat = 0,
+        model: FeedCardModel, layout: FeedPostLayout, rowHeight: CGFloat, cordTop: CGFloat = 0, cordEnds: Bool = false,
         onOpen: @escaping (Int) -> Void
     ) {
         self.model = model
         self.layout = layout
         self.rowHeight = rowHeight
         self.cordTop = cordTop
+        self.cordEnds = cordEnds
         self.onOpen = onOpen
         _counted = State(initialValue: Self.knownColors(for: model))
     }
 
     static func == (lhs: FeedPostRow, rhs: FeedPostRow) -> Bool {
         lhs.model == rhs.model && lhs.layout == rhs.layout && lhs.rowHeight == rhs.rowHeight && lhs.cordTop == rhs.cordTop
+            && lhs.cordEnds == rhs.cordEnds
     }
 
     var body: some View {
@@ -62,8 +66,8 @@ struct FeedPostRow: View, Equatable {
             posterHeight: endX - startX < 20 ? 30 : layout.posterSize.height, startX: startX, endX: endX
         )
         ZStack(alignment: .topLeading) {
-            // The cord's fibres through this row, and the post's branch to its rail.
-            FeedRowLines(top: cordTop, branch: branch)
+            // The spine through this row, and the post's branch to its rail.
+            FeedRowLines(top: cordTop, height: rowHeight, ends: cordEnds, branch: branch)
             rail
             FeedPostAuthor(username: model.username, avatarURL: model.avatarURL, dayLabel: model.dayLabel)
                 .padding(.top, pad)

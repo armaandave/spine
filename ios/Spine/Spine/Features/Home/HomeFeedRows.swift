@@ -18,7 +18,10 @@ struct HomeFeedRows: View {
         ForEach(rows) { row in
             switch row.kind {
             case let .post(card, layout, cardIndex, _):
-                FeedPostRow(model: card, layout: layout, rowHeight: row.height, cordTop: row.top, onOpen: onOpen)
+                FeedPostRow(
+                    model: card, layout: layout, rowHeight: row.height, cordTop: row.top, cordEnds: row.endsCord,
+                    onOpen: onOpen
+                )
                     .equatable()
                     .frame(height: row.height, alignment: .top)
                     .prefetchingFeedCards(at: cardIndex, in: entries)
