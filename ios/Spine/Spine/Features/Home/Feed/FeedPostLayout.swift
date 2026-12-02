@@ -99,11 +99,16 @@ nonisolated struct FeedPostLayout: Equatable {
     var height: CGFloat { textHeight + 2 * HomeFeedSpec.railPaddingY }
 
     /// The words decide how tall a post is and its art is exactly as tall. The art's width narrows the column, which can
-    /// only make the words take more lines, so this starts from the widest column and lets the art grow until the two
-    /// agree: a round or two, as the words have only a few lines to add.
+    /// only make the words take more lines, so this starts from the art for the fewest lines the words can take (one
+    /// each, often what they do take, so one measuring is enough) and lets the art grow until the two agree.
     static func make(for card: FeedCardModel, width: CGFloat) -> FeedPostLayout {
         let aspect = HomeFeedSpec.artAspect(card.art)
-        var artWidth: CGFloat = 0
+        let fewest = FeedPostLayout(
+            posterSize: .zero, textLeft: 0, textWidth: 0, titleLines: 1, hasMarks: rendersMarks(card.headline),
+            details: card.details.map { Detail(row: $0, lines: 1) },
+            meterHeight: card.meter.map { ProgressMeterMetrics.height(for: $0.kind) }
+        )
+        var artWidth = (fewest.textHeight * aspect).rounded()
         var layout = make(for: card, width: width, artWidth: artWidth)
         for _ in 0 ..< 8 {
             let fits = (layout.textHeight * aspect).rounded()
