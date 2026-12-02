@@ -353,7 +353,7 @@ struct FeedPostRow: View, Equatable {
 
 // MARK: - Pieces
 
-/// The post's poster: one poster (or square art), or the Planning day's fan of up to three, with a half-point bone ring.
+/// The post's poster: one poster (or square art), or a Planning day's fan of two or three, with a half-point bone ring.
 /// No live shadow: a row that repeats draws none.
 struct FeedPostPoster: View {
     let art: FeedCardArtSpec
@@ -367,7 +367,7 @@ struct FeedPostPoster: View {
     private static let fanDim: [Double] = [0, 0.25, 0.45]
 
     var body: some View {
-        if size == HomeFeedSpec.fanSize {
+        if art.fanCount > 1 {
             fan
         } else {
             let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
@@ -393,10 +393,11 @@ struct FeedPostPoster: View {
     }
 
     /// Back to front: the last poster is drawn first, so the first is on top. Each one after the first sits 14 pt
-    /// further right and turns 3.5 degrees more, and is darker.
+    /// further right and turns 3.5 degrees more, and is darker. One poster per title the day counts, blank until the
+    /// titles load.
     private var fan: some View {
         let urls = Array(art.planningPosterURLs.prefix(3))
-        let count = max(urls.count, 1)
+        let count = art.fanCount
         return ZStack(alignment: .topLeading) {
             ForEach(Array((0 ..< count).reversed()), id: \.self) { index in
                 let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)

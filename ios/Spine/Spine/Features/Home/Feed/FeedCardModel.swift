@@ -57,6 +57,9 @@ nonisolated struct FeedCardArtSpec: Equatable, Sendable {
     /// The server's biggest colors of the poster, when the row's media carries them; the bar takes its colors from
     /// these, else from the colors counted on the phone.
     var posterPalette: [PosterSwatch]? = nil
+    /// How many posters a Planning day fans out: one per title added, two or three, known from the day's count before
+    /// its posters load. Zero when the card shows one poster, as a single add does.
+    var fanCount: Int = 0
 }
 
 /// Everything a feed card says, worked out once and compared by value so a row skips drawing when nothing visible
