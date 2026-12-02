@@ -8,16 +8,15 @@ import Foundation
 /// pair of them trading places here and there. Two faint construction lines run down the whole length, the way a drawing
 /// starts.
 ///
-/// The line is the cord's: out of the mark's tail, one soft S into the page's middle, straight down between the two groups
-/// of posters, one long soft S-bend to the left edge, then straight down it through the whole feed. The bones come out of
-/// the tail small, are at their widest between the inner posters and through the bend, and settle to the feed's width down
-/// the left edge. No two are alike: each has its own length, width, tilt, wings, drop and disc, and its own strokes, all
-/// from numbers seeded by its place, so the spine is the same on every launch.
+/// It runs straight down the page's left edge, from just under In progress's heading through the whole feed. Its first
+/// bones come in small and grow to the feed's width over the first few. No two are alike: each has its own length, width,
+/// tilt, wings, drop and disc, and its own strokes, all from numbers seeded by its place, so the spine is the same on every
+/// launch.
 ///
 /// The bones are counted from the page top's bottom edge, on a scale of one bone per pitch (`boundary`): bone 0 starts
-/// there, give or take, the feed's run on down from it and the top's up from it to the mark. So each of the feed's rows,
-/// drawn in its own small canvas, draws the same bones as the rows around it and as the top where they meet, and the
-/// fibres' waves run on a phase that counts the same on both sides of every seam.
+/// there, give or take, the feed's run on down from it and the top's up from it to where the spine starts. So each of
+/// the feed's rows, drawn in its own small canvas, draws the same bones as the rows around it and as the top where they
+/// meet, and the fibres' waves run on a phase that counts the same on both sides of every seam.
 public enum HomeSpine {
     static let tau = CGFloat.pi * 2
     /// The phase at the page top's bottom edge, which is the top edge of the feed's first row; it counts up the feed's y.
@@ -29,7 +28,7 @@ public enum HomeSpine {
     public static let feedPitch: CGFloat = 10
     /// How far a bone's strokes can reach past its own length: a canvas draws every bone within this of its edges.
     public static let reach: CGFloat = 6
-    /// At the feed's end the fibres run on this far past the last bone, gathered, and stop.
+    /// At each end of the spine the fibres run this far past its last bone (or before its first), gathered.
     public static let endRoom: CGFloat = 6
 
     /// A bone's length, with its disc, for its half-width: about twice as long as it is wide, never under 10 points.
@@ -574,198 +573,34 @@ public enum HomeSpine {
 
     // MARK: Width
 
-    /// How wide the spine is: its bones' half-width at `s` points of arc from the line's start, given where the mark's
-    /// tail ends (`tip`), where the bend starts and ends, and where the page top ends (`end`). With the tile closed it is
-    /// 2.2 at the tail, 7.4 from 43 pt under the tail's tip, between the inner posters and through the bend, settling to
-    /// the feed's 5 a little past the bend. With a tile open (`open` 1) it starts at the bend instead (the bottom edge of
-    /// the glass): small bones there, then the same bend and the same feed.
+    /// How wide the spine is: its bones' half-width at `s` points down the page top's spine, which starts at 0 (just under
+    /// In progress's heading) and whose first bone starts at `tip`, given where the page top ends (`end`). The first bones
+    /// come in small (2.2) and reach the feed's 5 over 40 pt, always 30 pt before the page top ends, so the bones that meet
+    /// the feed are the feed's.
     public struct Envelope {
         public var tip: CGFloat
-        public var bendStart: CGFloat
-        public var bendEnd: CGFloat
         public var end: CGFloat
-        /// 0 with the tile closed, 1 with it open.
-        public var open: CGFloat
 
-        public init(tip: CGFloat, bendStart: CGFloat, bendEnd: CGFloat, end: CGFloat, open: CGFloat = 0) {
+        public init(tip: CGFloat, end: CGFloat) {
             self.tip = tip
-            self.bendStart = bendStart
-            self.bendEnd = bendEnd
             self.end = end
-            self.open = open
         }
 
-        static let tail: CGFloat = 2.2
-        static let full: CGFloat = 7.4
-
-        /// Where it has settled to the feed's width: 36 pt past the bend, and always 30 pt before the page top ends, so
-        /// the bones that meet the feed are the feed's.
-        private var settled: CGFloat {
-            max(min(bendEnd + 36, end - 30), bendEnd - 7)
-        }
-
-        var closedKeys: [(at: CGFloat, value: CGFloat)] {
-            monotonic([
-                (tip - 3, Self.tail), (tip + 43, Self.full), (bendStart - 6, Self.full), (bendEnd - 8, Self.full),
-                (settled, HomeSpine.feedHalf),
-            ])
-        }
-
-        var openKeys: [(at: CGFloat, value: CGFloat)] {
-            monotonic([
-                (bendStart, Self.tail), (bendStart + 46, Self.full), (bendEnd - 8, Self.full), (settled, HomeSpine.feedHalf),
-            ])
-        }
-
-        private func monotonic(_ keys: [(at: CGFloat, value: CGFloat)]) -> [(at: CGFloat, value: CGFloat)] {
-            var out = keys
-            for index in out.indices.dropFirst() where out[index].at < out[index - 1].at {
-                out[index].at = out[index - 1].at
-            }
-            return out
-        }
+        static let first: CGFloat = 2.2
+        static let growth: CGFloat = 40
 
         public func half(_ s: CGFloat) -> CGFloat {
-            let closed = HomeSpine.keyframes(s, closedKeys)
-            guard open > 0 else { return closed }
-            return closed + (HomeSpine.keyframes(s, openKeys) - closed) * open
+            let grown = max(min(tip + Self.growth, end - 30), tip + 1)
+            return HomeSpine.keyframes(s, [(tip, Self.first), (grown, HomeSpine.feedHalf)])
         }
-    }
-
-    // MARK: The centre line
-
-    /// The spine's centre line, sampled every `step` points of arc, each sample with its unit tangent (down the line).
-    public struct Line {
-        public var points: [CGPoint]
-        public var tangents: [CGPoint]
-        /// The arcs where the bend starts and ends, and where the page top's bottom edge is (`endY`).
-        public var bendStart: CGFloat
-        public var bendEnd: CGFloat
-        public var end: CGFloat
-
-        /// What is added to an arc to get its phase: `anchor` at the page top's bottom edge.
-        var phaseShift: CGFloat {
-            HomeSpine.anchor - end
-        }
-
-        /// The point, the unit tangent and the normal (to the right, going down) at arc `s`, between samples (`getP`).
-        func frame(at s: CGFloat) -> (point: CGPoint, tangent: CGPoint, normal: CGPoint) {
-            let f = min(max(s / HomeSpine.step, 0), CGFloat(points.count) - 1.001)
-            let i = Int(f.rounded(.down))
-            let t = f - CGFloat(i)
-            let a = points[i]
-            let b = points[i + 1]
-            var tx = tangents[i].x + (tangents[i + 1].x - tangents[i].x) * t
-            var ty = tangents[i].y + (tangents[i + 1].y - tangents[i].y) * t
-            let l = max(hypot(tx, ty), 1e-6)
-            tx /= l
-            ty /= l
-            return (CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t), CGPoint(x: tx, y: ty), CGPoint(x: ty, y: -tx))
-        }
-
-        /// A shape in the spine's own coordinates (x across, y along) placed at arc `s`.
-        func place(_ points: [CGPoint], at s: CGFloat) -> [CGPoint] {
-            let f = frame(at: s)
-            return points.map {
-                CGPoint(
-                    x: f.point.x + f.normal.x * $0.x + f.tangent.x * $0.y,
-                    y: f.point.y + f.normal.y * $0.x + f.tangent.y * $0.y
-                )
-            }
-        }
-    }
-
-    /// How far below the tail's tip the line has settled into the page's middle.
-    static let settleLength: CGFloat = 70
-
-    /// The S-bend's control reaches, as shares of its height: longer at the top, so it keeps to the middle while it passes
-    /// In progress's heading and its small caps (even "Find something" on a 375 pt phone, with 6 pt to spare), shorter at
-    /// the bottom. Its turns are about 28 pt round at the top and 13 pt at the bottom at 430 pt.
-    static let bendTopReach: CGFloat = 0.66
-    static let bendBottomReach: CGFloat = 0.44
-
-    /// The line from `start` (just inside the mark's tail): one gentle S into the page's middle `centerX`, straight down to
-    /// `bendStart`, one long soft S-bend to `edgeX`, ending at `bendEnd`, then straight down `edgeX` past `endY` (the page
-    /// top's bottom edge).
-    public static func line(
-        start: CGPoint, tailY: CGFloat, centerX: CGFloat, edgeX: CGFloat, bendStart: CGFloat, bendEnd: CGFloat, endY: CGFloat
-    ) -> Line {
-        var raw: [CGPoint] = [start]
-        let settled = max(min(tailY + settleLength, bendStart), start.y + 1)
-        let s1 = CGPoint(x: start.x, y: start.y + (settled - start.y) * 0.5)
-        let s2 = CGPoint(x: centerX, y: settled - (settled - start.y) * 0.5)
-        let s3 = CGPoint(x: centerX, y: settled)
-        for index in 1 ... 24 {
-            raw.append(cubic(start, s1, s2, s3, CGFloat(index) / 24))
-        }
-        var y = settled + 2
-        while y < bendStart {
-            raw.append(CGPoint(x: centerX, y: y))
-            y += 2
-        }
-        let height = max(bendEnd - bendStart, 0)
-        let b0 = CGPoint(x: centerX, y: bendStart)
-        let b1 = CGPoint(x: centerX, y: bendStart + height * bendTopReach)
-        let b2 = CGPoint(x: edgeX, y: bendEnd - height * bendBottomReach)
-        let b3 = CGPoint(x: edgeX, y: bendEnd)
-        let bendFirst = raw.count
-        for index in 0 ... 80 {
-            raw.append(cubic(b0, b1, b2, b3, CGFloat(index) / 80))
-        }
-        let bendLast = raw.count - 1
-        y = bendEnd + 2
-        // On past the end, so the bones and fibres that cross the page top's bottom edge have a line under them.
-        while y <= max(endY, bendEnd) + 4 * feedPitch {
-            raw.append(CGPoint(x: edgeX, y: y))
-            y += 2
-        }
-        var cumulative: [CGFloat] = [0]
-        for index in 1 ..< raw.count {
-            cumulative.append(cumulative[index - 1] + hypot(raw[index].x - raw[index - 1].x, raw[index].y - raw[index - 1].y))
-        }
-        let total = cumulative[cumulative.count - 1]
-        var points: [CGPoint] = []
-        var cursor = 1
-        var s: CGFloat = 0
-        while s <= total {
-            while cursor < raw.count - 1, cumulative[cursor] < s {
-                cursor += 1
-            }
-            let span = max(cumulative[cursor] - cumulative[cursor - 1], 1e-6)
-            let t = (s - cumulative[cursor - 1]) / span
-            points.append(CGPoint(
-                x: raw[cursor - 1].x + (raw[cursor].x - raw[cursor - 1].x) * t,
-                y: raw[cursor - 1].y + (raw[cursor].y - raw[cursor - 1].y) * t
-            ))
-            s += step
-        }
-        let tangents = points.indices.map { index -> CGPoint in
-            let a = points[max(index - 1, 0)]
-            let b = points[min(index + 1, points.count - 1)]
-            let length = max(hypot(b.x - a.x, b.y - a.y), 1e-6)
-            return CGPoint(x: (b.x - a.x) / length, y: (b.y - a.y) / length)
-        }
-        // The arc at `endY`: the line is straight down from the bend's end.
-        let end = cumulative[bendLast] + max(endY - bendEnd, 0)
-        return Line(
-            points: points, tangents: tangents, bendStart: cumulative[bendFirst], bendEnd: cumulative[bendLast], end: end
-        )
-    }
-
-    private static func cubic(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint, _ d: CGPoint, _ t: CGFloat) -> CGPoint {
-        let u = 1 - t
-        return CGPoint(
-            x: u * u * u * a.x + 3 * u * u * t * b.x + 3 * u * t * t * c.x + t * t * t * d.x,
-            y: u * u * u * a.y + 3 * u * u * t * b.y + 3 * u * t * t * c.y + t * t * t * d.y
-        )
     }
 
     // MARK: The page top's bones
 
-    /// The page top's bones along a line whose spine is `envelope` wide, from the mark's tail to the one that holds the
-    /// page top's bottom edge, and one more for the fibres there. They are counted up from the bottom edge, each as long as
-    /// its width asks, so the ones there are the feed's own; the top few are stretched a little (or the next one taken in)
-    /// so the first starts right at the tail's tip.
+    /// The page top's bones, `envelope` wide, from where the spine starts to the one that holds the page top's bottom edge,
+    /// and one more for the fibres there. They are counted up from the bottom edge, each as long as its width asks, so the
+    /// ones there are the feed's own; the top few are stretched a little (or the next one taken in) so the first starts
+    /// right at `tip`.
     public static func topBones(envelope: Envelope) -> [Bone] {
         let end = envelope.end
         let tip = envelope.tip
@@ -863,44 +698,41 @@ public enum HomeSpine {
         }
     }
 
-    /// The spine of the page top along `line`, which ends (`line.end`) at the page top's bottom edge, `envelope` wide.
-    /// `from`: draw only what is under this arc (a tile is open and all above the bend has faded out).
-    public static func top(line: Line, envelope: Envelope, from: CGFloat = 0) -> Drawing {
-        let bones = topBones(envelope: envelope)
-        let end = line.end
-        let shift = line.phaseShift
+    /// The page top's spine, straight down `x`: from where it starts (y 0, just under In progress's heading) to `length`
+    /// (the page top's bottom edge, where the feed's rows take it on) and a sample past it. Its fibres and construction
+    /// lines start `endRoom` above the first bone, gathered, the way they end after the feed's last.
+    public static func top(length: CGFloat, x: CGFloat) -> Drawing {
+        let bones = topBones(envelope: Envelope(tip: endRoom, end: length))
         var collector = Collector()
-        // The construction lines and the fibres on the feed's grid (whole points from the bottom edge), one sample past it.
-        let lowest = max(from, 0)
+        // The construction lines and the fibres on the feed's grid (whole points from the bottom edge), their phase counted
+        // from there as the feed's is.
         for (index, guide) in guides.enumerated() {
             var points: [CGPoint] = []
-            var s = end - (((end - lowest) / guideStep).rounded(.down)) * guideStep
-            while s <= end + guideStep + 0.001 {
-                let f = line.frame(at: s)
-                let v = offset(guide: guide, phase: s + shift)
-                points.append(CGPoint(x: f.point.x + f.normal.x * v, y: f.point.y + f.normal.y * v))
-                s += guideStep
+            var y = length - (length / guideStep).rounded(.down) * guideStep
+            while y <= length + guideStep + 0.001 {
+                points.append(CGPoint(x: x + offset(guide: guide, phase: anchor + y - length), y: y))
+                y += guideStep
             }
             collector.add([points], key: index, width: guideWidth, opacity: guide.opacity)
         }
         var lines = [[CGPoint]](repeating: [], count: fibres.count)
         var cursor = 0
-        var s = end - (end - lowest).rounded(.down)
-        while s <= end + 1.001 {
-            let g = spread(at: s, bones: bones, cursor: &cursor)
-            let f = line.frame(at: s)
+        var y = length - length.rounded(.down)
+        while y <= length + 1.001 {
+            let g = spread(at: y, bones: bones, cursor: &cursor)
             for index in fibres.indices {
-                let v = offset(fibre: index, spread: g, phase: s + shift)
-                lines[index].append(CGPoint(x: f.point.x + f.normal.x * v, y: f.point.y + f.normal.y * v))
+                lines[index].append(CGPoint(x: x + offset(fibre: index, spread: g, phase: anchor + y - length), y: y))
             }
-            s += 1
+            y += 1
         }
         for (index, fibre) in fibres.enumerated() {
             collector.add([lines[index]], key: 10 + index, width: fibre.width, opacity: fibre.opacity)
         }
-        // Every bone that starts above the bottom edge's reach (the last one is only there for the fibres).
-        for b in bones.dropLast() where b.a + b.p > from - reach {
-            collector.add(sketch(b)) { line.place($0, at: b.c) }
+        // Every bone but the last, which is only there for the fibres.
+        for b in bones.dropLast() {
+            collector.add(sketch(b)) { points in
+                points.map { CGPoint(x: x + $0.x, y: b.c + $0.y) }
+            }
         }
         return collector.drawing
     }

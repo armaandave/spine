@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// One post of Home's feed, in the Plastinate look: no card and no blurred art. A poster at the content's left with the
-/// like and comment counts under it, and beside it a text column under a one-point rule: the friend's picture, name and
-/// day in small caps, the title (and its tag), the marks line (stars, heart, rewatch, a day's amount, status pills), the
-/// review or the spoiler chip or a quiet line, and the meter. Two or three hairlines run from the cord on the left edge to the poster
-/// (`FeedBranch`).
+/// One post of Home's feed, in the Plastinate look: no card and no blurred art. A poster at the content's left, exactly as
+/// tall as the text column beside it: the friend's picture, name and day in small caps with the like and comment counts
+/// after them, the title (and its tag), the marks line (stars, heart, rewatch, a day's amount, status pills), the review
+/// or the spoiler chip or a quiet line, and the meter. Two or three hairlines run from the cord on the left edge to the
+/// poster (`FeedBranch`).
 ///
 /// Everything it draws is decided by `FeedCardModel` and the row's layout, so a row is cheap to re-evaluate and skips
 /// drawing when they are equal (`.equatable()` at the call site). Positions are paddings from the design's numbers, never
@@ -70,10 +70,12 @@ struct FeedPostRow: View, Equatable {
             // The spine through this row, and the post's branch to its rail.
             FeedRowLines(top: cordTop, height: rowHeight, ends: cordEnds, branch: branch)
             rail
-            FeedPostAuthor(username: model.username, avatarURL: model.avatarURL, dayLabel: model.dayLabel)
-                .padding(.top, padY)
-                .padding(.leading, layout.textLeft)
-                .padding(.trailing, HomeFeedSpec.railRightInset + pad)
+            FeedPostAuthor(
+                username: model.username, avatarURL: model.avatarURL, dayLabel: model.dayLabel, engagement: model.engagement
+            )
+            .padding(.top, padY)
+            .padding(.leading, layout.textLeft)
+            .padding(.trailing, HomeFeedSpec.railRightInset + pad)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .frame(height: rowHeight, alignment: .top)
@@ -92,14 +94,9 @@ struct FeedPostRow: View, Equatable {
         let padY = HomeFeedSpec.railPaddingY
         return Button { onOpen(model.id) } label: {
             ZStack(alignment: .topLeading) {
-                VStack(alignment: .leading, spacing: HomeFeedSpec.countsTop) {
-                    FeedPostPoster(art: model.art, title: model.title, holdMedia: model.holdMedia, size: layout.posterSize)
-                    if let engagement = model.engagement {
-                        FeedPostCounts(engagement: engagement)
-                    }
-                }
-                .padding(.leading, pad)
-                .padding(.top, padY)
+                FeedPostPoster(art: model.art, title: model.title, holdMedia: model.holdMedia, size: layout.posterSize)
+                    .padding(.leading, pad)
+                    .padding(.top, padY)
                 textColumn
                     .padding(.leading, layout.textLeft - HomeFeedSpec.railLeft)
                     .padding(.top, padY)
@@ -399,12 +396,14 @@ struct FeedPostPoster: View {
         }
     }
 
-    /// Back to front: the last poster is drawn first, so the first is on top. Each one after the first sits 14 pt
-    /// further right and turns 3.5 degrees more, and is darker. One poster per title the day counts, blank until the
-    /// titles load.
+    /// Back to front: the last poster is drawn first, so the first is on top. Each one is as tall as the fan, and each
+    /// after the first sits a sixth of that further right, turns 3.5 degrees more, and is darker. One poster per title
+    /// the day counts, blank until the titles load.
     private var fan: some View {
         let urls = Array(art.planningPosterURLs.prefix(3))
         let count = art.fanCount
+        let poster = CGSize(width: size.height * HomeFeedSpec.posterAspect, height: size.height)
+        let step = size.height * HomeFeedSpec.fanStepShare
         return ZStack(alignment: .topLeading) {
             ForEach(Array((0 ..< count).reversed()), id: \.self) { index in
                 let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
@@ -420,12 +419,12 @@ struct FeedPostPoster: View {
                         Color.white.opacity(0.08)
                     }
                 }
-                .frame(width: HomeFeedSpec.fanPoster.width, height: HomeFeedSpec.fanPoster.height)
+                .frame(width: poster.width, height: poster.height)
                 .overlay { Color.black.opacity(Self.fanDim[min(index, 2)]) }
                 .clipShape(shape)
                 .overlay { shape.strokeBorder(HomePlastinate.Ink.ring, lineWidth: 0.5) }
                 .rotationEffect(.degrees(3.5 * Double(index)))
-                .offset(x: HomeFeedSpec.fanStep * CGFloat(index))
+                .offset(x: step * CGFloat(index))
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -433,13 +432,15 @@ struct FeedPostPoster: View {
     }
 }
 
-/// A post's author line: a 16 pt picture, the name in small caps and the day after it. Tapping it opens the person's
-/// profile. It is its own accessibility element (it reads the day too), so the post's tap and VoiceOver action leave it
-/// alone. The link is only as wide as the picture, name and day; the rest of the line opens the post.
+/// A post's author line: a 16 pt picture, the name in small caps, the day after it and then the like and comment
+/// counts. Tapping the picture, name or day opens the person's profile. That link is its own accessibility element (it
+/// reads the day too), so the post's tap and VoiceOver action leave it alone. The link is only as wide as the picture,
+/// name and day; the rest of the line, the counts included, opens the post, whose VoiceOver label reads the counts.
 struct FeedPostAuthor: View {
     let username: String
     let avatarURL: String?
     let dayLabel: String?
+    var engagement: PostEngagement?
 
     static let avatar: CGFloat = FeedCardArt.avatarSize.width
 
@@ -468,6 +469,13 @@ struct FeedPostAuthor: View {
             .buttonStyle(.plain)
             .accessibilityLabel([username, dayLabel].compactMap { $0 }.joined(separator: ", "))
             .accessibilityHint("Opens \(username)'s profile")
+
+            if let engagement {
+                FeedPostCounts(engagement: engagement)
+                    .padding(.leading, HomeFeedSpec.countsGap)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
 
             Spacer(minLength: 0)
         }
@@ -499,7 +507,7 @@ struct FeedPostAuthor: View {
     }
 }
 
-/// The like and comment counts under a post's poster: a heart and a bubble, 9 pt, each with its number, 5 pt apart.
+/// The like and comment counts on a post's author line: a heart and a bubble, 9 pt, each with its number, 5 pt apart.
 struct FeedPostCounts: View {
     let engagement: PostEngagement
 
