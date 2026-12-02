@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 
 /// What a title's share pictures show: the top of its media page (backdrop, logo or title, who made it, the facts, the
-/// poster) over Spine's own ratings box. The design is the share canvas's "Title cards" page, Hero + Ratings, with the
+/// poster) over Spine's own ratings. The design is the share canvas's "Title cards" page, Hero + Ratings, with the
 /// Light matte on the backdrop. A title card doesn't name who shares it.
 struct TitleShareContent {
     let title: String
@@ -276,19 +276,19 @@ private struct TitleShareWords: View {
     }
 }
 
-/// Spine's ratings box from the media page, sized for a picture: the inner light, the average in the poster's color with
-/// white stars and the count, and the glowing line with a white hairline at the average. Without ratings: "No ratings
-/// yet" over a flat line.
+/// Spine's ratings from the media page, sized for a picture and without the page's box: the average in the poster's
+/// color with white stars and the count, and the glowing line with a white hairline at the average. Without ratings:
+/// "No ratings yet" over a flat line. The number and the line's ends line up with the words above.
 private struct TitleShareRatings: View {
     let content: TitleShareContent
     let tint: Color
     let width: CGFloat
     let height: CGFloat
-    /// Where the number sits in the box.
+    /// Where the number sits.
     let numberOrigin: CGPoint
     let numberSize: CGFloat
     let emptySize: CGFloat
-    /// The chart's top in the box, and its own geometry.
+    /// The chart's top, and its own geometry.
     let chartTop: CGFloat
     let peakTop: CGFloat
     let amplitude: CGFloat
@@ -296,7 +296,6 @@ private struct TitleShareRatings: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            innerLight
             TitleShareChart(
                 counts: content.counts,
                 average: shownAverage,
@@ -346,30 +345,6 @@ private struct TitleShareRatings: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Spine rating \(String(format: "%.1f", content.average)) out of 5")
-    }
-
-    /// No stroke and no fill: a soft white light just inside the top and sides, fading out toward the bottom.
-    private var innerLight: some View {
-        let box = CGRect(origin: .zero, size: CGSize(width: width, height: height))
-        return Path { path in
-            path.addRect(box.insetBy(dx: -40, dy: -40))
-            path.addRoundedRect(in: box, cornerSize: CGSize(width: 20, height: 20), style: .circular)
-        }
-        .fill(Color.white.opacity(0.09), style: FillStyle(eoFill: true))
-        .blur(radius: 9)
-        .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .circular))
-        .mask(
-            LinearGradient(
-                stops: [
-                    .init(color: .black, location: 0),
-                    .init(color: .black, location: 0.35),
-                    .init(color: .clear, location: 0.92),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
     }
 
     /// Inter Tight Black, as the media page's number (`RatingsGlowChart.numberFont`), at `size`.
@@ -517,7 +492,7 @@ private struct TitleShareChart: View {
 // MARK: - The cards
 
 /// The title's link card, 1200 x 630 once drawn: the backdrop under the Light matte with a dark side on the left, the
-/// logo or title and the facts over it, the poster on the right, and the ratings box under the words.
+/// logo or title and the facts over it, the poster on the right, and the ratings under the words.
 struct TitleShareLinkCard: View {
     static let size = CGSize(width: 600, height: 315)
 
@@ -529,7 +504,7 @@ struct TitleShareLinkCard: View {
         let posterHeight: CGFloat = content.shape == .square ? 196 : 214
         let posterLeft = Self.size.width - 40 - posterHeight * ratio
         let columnWidth = posterLeft - 28 - 36
-        let boxTop: CGFloat = 130
+        let ratingsTop: CGFloat = 130
         let chartFloor: CGFloat = 8 + 74
 
         ZStack(alignment: .topLeading) {
@@ -572,9 +547,9 @@ struct TitleShareLinkCard: View {
             TitleShareRatings(
                 content: content,
                 tint: art.tint,
-                width: columnWidth + 16,
+                width: columnWidth + 40,
                 height: 72 + chartFloor,
-                numberOrigin: CGPoint(x: 18, y: 9),
+                numberOrigin: CGPoint(x: 20, y: 9),
                 numberSize: 40,
                 emptySize: 16,
                 chartTop: 72,
@@ -582,7 +557,7 @@ struct TitleShareLinkCard: View {
                 amplitude: 74,
                 inset: 20
             )
-            .offset(x: 28, y: boxTop)
+            .offset(x: 16, y: ratingsTop)
 
             TitleShareWords(
                 content: content,
@@ -613,7 +588,7 @@ struct TitleShareLinkCard: View {
 }
 
 /// The title's Story picture, 1080 x 1920 once drawn. With a backdrop: the backdrop clear at the top under the Light
-/// matte, fading into its own blur, the poster on the right with the words beside it, the ratings box under them.
+/// matte, fading into its own blur, the poster on the right with the words beside it, the ratings under them.
 /// Without one: the poster in the middle over its own blur, the words and the box under it.
 struct TitleShareStory: View {
     static let size = CGSize(width: 360, height: 640)
@@ -644,7 +619,7 @@ struct TitleShareStory: View {
         let posterWidth: CGFloat = 108
         let posterHeight = content.shape == .square ? posterWidth : (posterWidth / ratio).rounded()
         let posterTop: CGFloat = 172
-        let boxTop = posterTop + posterHeight + 22
+        let ratingsTop = posterTop + posterHeight + 22
 
         TitleShareBlurredPoster(image: backdrop, blur: 34, saturation: 1.4, brightness: 0.34, size: Self.size)
         TitleShareMattePhoto(image: backdrop, size: CGSize(width: 376, height: 368))
@@ -691,7 +666,7 @@ struct TitleShareStory: View {
         )
         .offset(x: 22, y: posterTop + 8)
 
-        ratings.offset(x: 20, y: boxTop)
+        ratings.offset(x: -2, y: ratingsTop)
     }
 
     @ViewBuilder
@@ -732,16 +707,16 @@ struct TitleShareStory: View {
         )
         .offset(x: 22, y: columnTop)
 
-        ratings.offset(x: 20, y: columnTop + columnHeight + 22)
+        ratings.offset(x: -2, y: columnTop + columnHeight + 22)
     }
 
     private var ratings: some View {
         TitleShareRatings(
             content: content,
             tint: art.tint,
-            width: 320,
+            width: 364,
             height: 182,
-            numberOrigin: CGPoint(x: 22, y: 10),
+            numberOrigin: CGPoint(x: 24, y: 10),
             numberSize: 44,
             emptySize: 17,
             chartTop: 80,
