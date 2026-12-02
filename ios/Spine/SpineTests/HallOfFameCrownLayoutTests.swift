@@ -217,6 +217,24 @@ final class HallOfFameCrownLayoutTests: XCTestCase {
         XCTAssertEqual(HallOfFameCrownLayout.visualSize(for: slots(["movie"])[0], cardSize: cardSize), cardSize)
     }
 
+    func testNeighborsNeverOverlapWhateverMixOfAlbumsAndPosters() {
+        // An album at a crown's end hung straight down onto its tilted neighbor.
+        for count in 2...8 {
+            let mixes = [
+                Array(repeating: "movie", count: count),
+                Array(repeating: "music", count: count),
+                (0..<count).map { $0.isMultiple(of: 2) ? "music" : "movie" },
+                (0..<count).map { $0.isMultiple(of: 2) ? "movie" : "music" },
+            ]
+            for mix in mixes {
+                let cards = drawnCards(slots(mix))
+                for (index, pair) in zip(cards, cards.dropFirst()).enumerated() {
+                    XCTAssertGreaterThan(gap(pair.0, pair.1), 0, "cards \(index) and \(index + 1) of \(mix)")
+                }
+            }
+        }
+    }
+
     func testAvatarTopClearanceIsTheSameForEveryArrangement() {
         XCTAssertEqual(HallOfFameCrownLayout.avatarTopClearance(collapseProgress: 0), 99.3, accuracy: 0.001)
         XCTAssertEqual(HallOfFameCrownLayout.avatarTopClearance(collapseProgress: 0.5), 49.65, accuracy: 0.001)
@@ -310,5 +328,41 @@ final class HallOfFameCrownLayoutTests: XCTestCase {
         ids.enumerated().map { index, id in
             FavoriteSlot(id: id, title: id.capitalized, item: media(index: index, mediaType: id))
         }
+    }
+
+    /// Each card's four corners as the crown draws them, from the crown's center.
+    private func drawnCards(_ slots: [FavoriteSlot]) -> [[CGPoint]] {
+        let placements = HallOfFameCrownLayout.placements(count: slots.count, avatarDiameter: 128, position: .belowAvatar)
+
+        return zip(slots, placements).map { slot, placement in
+            let size = HallOfFameCrownLayout.visualSize(for: slot, cardSize: HallOfFameCrownLayout.cardSize)
+            let offset = HallOfFameCrownLayout.cardOffset(for: size, at: placement)
+            let lift = HallOfFameCardLift(
+                size: size,
+                scale: placement.scale,
+                rotation: placement.rotation,
+                anchor: HallOfFameCrownPosition.belowAvatar.transformAnchor
+            )
+            let corners = [CGPoint.zero, CGPoint(x: size.width, y: 0), CGPoint(x: size.width, y: size.height), CGPoint(x: 0, y: size.height)]
+            return corners.map { corner in
+                let drawn = corner.applying(lift.transform)
+                return CGPoint(x: drawn.x + offset.width - size.width / 2, y: drawn.y + offset.height - size.height / 2)
+            }
+        }
+    }
+
+    /// How far apart two cards are along the edge direction that best separates them; negative when they overlap.
+    private func gap(_ first: [CGPoint], _ second: [CGPoint]) -> CGFloat {
+        [first, second].flatMap { card in
+            card.indices.map { index in
+                let start = card[index]
+                let end = card[(index + 1) % card.count]
+                let length = hypot(end.x - start.x, end.y - start.y)
+                let along = { (point: CGPoint) in (point.x * (end.y - start.y) - point.y * (end.x - start.x)) / length }
+                let a = first.map(along)
+                let b = second.map(along)
+                return max(b.min()! - a.max()!, a.min()! - b.max()!)
+            }
+        }.max()!
     }
 }
