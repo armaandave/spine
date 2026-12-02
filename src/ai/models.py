@@ -1,0 +1,72 @@
+import hashlib
+import secrets
+from datetime import timedelta
+
+from django.conf import settings
+from django.db import models
+from django.utils import timezone
+
+# Keys start with this, so a leaked one is easy to recognize.
+KEY_PREFIX = "spine_mcp_"
+# How stale last_used_at may get before a request writes it again.
+LAST_USED_STEP = timedelta(minutes=1)
+
+
+def hash_key(key):
+    """Return the stored form of a key: its SHA-256, in hex."""
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+class McpToken(models.Model):
+    """A long-lived key that lets an agent use Spine's tools as one person, over MCP.
+
+    Only the key's hash is stored. The key itself is shown once, when it's made.
+    The app's own sign-in tokens last 15 minutes, too short for an agent's config.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="mcp_tokens",
+    )
+    name = models.CharField(max_length=100)
+    key_hash = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        """Name the key and whose it is."""
+        return f"{self.name} ({self.user})"
+
+    @classmethod
+    def issue(cls, user, name):
+        """Make a token for the user; return it and its key, which nothing stores."""
+        key = KEY_PREFIX + secrets.token_urlsafe(32)
+        token = cls.objects.create(user=user, name=name, key_hash=hash_key(key))
+        return token, key
+
+    @classmethod
+    def find(cls, key):
+        """Return the live token for a key, or None when it's unknown or revoked."""
+        return (
+            cls.objects.select_related("user")
+            .filter(key_hash=hash_key(key), revoked_at__isnull=True, user__is_active=True)
+            .first()
+        )
+
+    def touch(self):
+        """Record a use, at most once a minute so busy agents don't write every call."""
+        now = timezone.now()
+        if self.last_used_at is None or now - self.last_used_at >= LAST_USED_STEP:
+            McpToken.objects.filter(pk=self.pk).update(last_used_at=now)
+            self.last_used_at = now
+
+    def revoke(self):
+        """Stop the key working; the row stays so its uses can still be traced."""
+        if self.revoked_at is None:
+            self.revoked_at = timezone.now()
+            self.save(update_fields=["revoked_at"])

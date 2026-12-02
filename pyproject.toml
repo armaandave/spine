@@ -103,6 +103,18 @@ max-doc-length = 88
   "TRY003",
 ]
 "src/api/tests/**/*.py" = ["S106"]
+"src/ai/**/*.py" = [
+  "ARG001",
+  "ARG002",
+  "D102",
+  "D106",
+  "E501",
+  "EM101",
+  "EM102",
+  "PLR2004",
+  "TRY003",
+]
+"src/ai/tests/**/*.py" = ["S106"]
 "src/config/**/*.py" = ["ALL"]
 "src/events/**/*.py" = ["ALL"]
 "src/integrations/**/*.py" = ["ALL"]
