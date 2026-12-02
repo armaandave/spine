@@ -1,10 +1,9 @@
 import SwiftUI
 
 /// Making or editing a list, as the log sheet's sibling: a full-screen sheet with the log's ✕ and ✓, made of the list
-/// itself (its first posters blur into the background and stack beside its name) and its titles in one card. Hold a
-/// title anywhere to pick it up and drag it (the numbers follow it), let go without moving for its actions, or swipe
-/// it left to remove it. Add Titles opens the Search tab's search at half height, so the list stays in view and each
-/// pick lands where you can see it.
+/// itself (its first posters' colors are the background and the posters stack beside its name) and its titles in one
+/// card. Hold a title anywhere to pick it up and drag it (the numbers follow it), let go without moving for its
+/// actions, or swipe it left to remove it. Add Titles opens the Search tab's search in a full sheet.
 struct ListComposerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var viewModel: ListComposerViewModel
@@ -26,11 +25,6 @@ struct ListComposerView: View {
         case description
         case tags
     }
-
-    private static let addRowID = "list-composer-add"
-    /// While the search sheet is up, the editor's safe area ends at the half-height sheet's top (it rises to about
-    /// mid-screen), so the list's end scrolls to just above the sheet and even a short new list can scroll that far.
-    private static let sheetRoom: CGFloat = 470
 
     init(
         mode: ListComposerMode,
@@ -67,7 +61,14 @@ struct ListComposerView: View {
                             .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))
                     }
 
+                    // The log sheet's review title over its review: the list's name over its description.
                     Section {
+                        TextField("List name", text: $viewModel.draft.name)
+                            .focused($focusedField, equals: .name)
+                            .submitLabel(.next)
+                            .onSubmit { focusedField = .description }
+                            .accessibilityIdentifier("list-composer.name")
+
                         TextField("Add a description…", text: $viewModel.draft.description, axis: .vertical)
                             .lineLimit(1...6)
                             .focused($focusedField, equals: .description)
@@ -107,22 +108,13 @@ struct ListComposerView: View {
                 .listSectionSpacing(.compact)
                 .scrollContentBackground(.hidden)
                 .scrollDismissesKeyboard(.interactively)
-                .safeAreaPadding(.bottom, presentedSheet == nil ? 0 : Self.sheetRoom)
                 .disabled(viewModel.isSaving)
-                .onChange(of: presentedSheet) { _, sheet in
-                    if sheet != nil {
-                        // Once the sheet has risen: scrolling while it presents doesn't stick.
-                        revealEnd(proxy, after: .milliseconds(500))
-                    }
-                }
-                .onChange(of: entryCount) { oldCount, newCount in
-                    if presentedSheet != nil, newCount > oldCount {
-                        revealEnd(proxy)
-                    }
-                }
             }
             .background(alignment: .top) {
-                ListComposerGround(urls: viewModel.artURLs(limit: 4))
+                ListComposerGround(
+                    colors: viewModel.accentColors(limit: 4),
+                    fallbackURL: viewModel.artURLs(limit: 1).first
+                )
             }
             .navigationTitle(viewModel.mode.title)
             .navigationBarTitleDisplayMode(.inline)
@@ -176,9 +168,6 @@ struct ListComposerView: View {
         }
         .sheet(item: $presentedSheet) { sheet in
             picker(for: sheet)
-                .presentationDetents([.medium, .large])
-                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
-                .presentationContentInteraction(.scrolls)
         }
         .sensoryFeedback(trigger: entryCount) { oldCount, newCount in
             newCount > oldCount ? SensoryFeedback.impact(weight: .light) : .selection
@@ -196,24 +185,20 @@ struct ListComposerView: View {
 
     // MARK: - Header
 
-    /// The log sheet's poster and title, for a list: its first three titles as the cover, its name, and its count.
+    /// The log sheet's poster and title, for a list: its first three titles as the cover, its name (typed in the box
+    /// below, as a log's review title is), and its count.
     private var header: some View {
         HStack(alignment: .bottom, spacing: 16) {
             ListComposerCover(entries: coverEntries, isPeople: isPeople, onAdd: presentPicker)
 
             VStack(alignment: .leading, spacing: 4) {
                 // Explicit colors: the header sits in a section header, which dims .primary.
-                TextField(
-                    "List name",
-                    text: $viewModel.draft.name,
-                    prompt: Text("List name").foregroundStyle(.white.opacity(0.32))
-                )
-                .font(.title2.weight(.bold))
-                .foregroundStyle(.white)
-                .focused($focusedField, equals: .name)
-                .submitLabel(.next)
-                .onSubmit { focusedField = .description }
-                .accessibilityIdentifier("list-composer.name")
+                if !shownName.isEmpty {
+                    Text(shownName)
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(3)
+                }
 
                 Text(viewModel.countLine)
                     .font(.subheadline)
@@ -258,12 +243,10 @@ struct ListComposerView: View {
             Button(action: presentMediaPicker) {
                 ListComposerAddRow(title: "Add Titles")
             }
-            .id(Self.addRowID)
             .accessibilityIdentifier("list-composer.add-titles")
 
             ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 ListComposerTitleRow(item: item, rank: viewModel.draft.isRanked ? index + 1 : nil)
-                    .id(item.id)
                     .modifier(entryControls(
                         id: item.id,
                         title: item.title,
@@ -290,12 +273,10 @@ struct ListComposerView: View {
             Button(action: presentPeoplePicker) {
                 ListComposerAddRow(title: "Add People")
             }
-            .id(Self.addRowID)
             .accessibilityIdentifier("list-composer.add-people")
 
             ForEach(Array(people.enumerated()), id: \.element.entryId) { index, person in
                 ListComposerPersonRow(person: person, rank: viewModel.draft.isRanked ? index + 1 : nil)
-                    .id("person-\(person.entryId)")
                     .modifier(entryControls(
                         id: "person-\(person.entryId)",
                         title: person.name,
@@ -507,20 +488,9 @@ struct ListComposerView: View {
         viewModel.removedItem?.id ?? viewModel.removedPerson?.id
     }
 
-    /// Scrolls the list's last entry to just above the half-height sheet, so a new pick shows where it landed.
-    private func revealEnd(_ proxy: ScrollViewProxy, after delay: Duration = .milliseconds(150)) {
-        let target: String = if isPeople {
-            viewModel.draft.people.last.map { "person-\($0.entryId)" } ?? Self.addRowID
-        } else {
-            viewModel.draft.items.last?.id ?? Self.addRowID
-        }
-        Task { @MainActor in
-            // After the sheet's room is added under the list.
-            try? await Task.sleep(for: delay)
-            withAnimation(.easeOut(duration: 0.3)) {
-                proxy.scrollTo(target, anchor: .bottom)
-            }
-        }
+    /// The name as typed, trimmed, for the header.
+    private var shownName: String {
+        viewModel.draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func requestClose() {

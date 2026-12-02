@@ -86,7 +86,7 @@ struct ListPeoplePickerView: View {
     }
 
     var body: some View {
-        // A sheet over the editor, half height first so the list stays in view.
+        // A full sheet over the editor.
         NavigationStack {
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 12) {

@@ -1,85 +1,77 @@
 import SwiftUI
 
-/// The list editor's background, made of the list: its first four posters (or photos) blurred side by side into
-/// one wash, strongest at the top and faintly tinted to the bottom, as the log sheet's `LogBackdrop` is made of
-/// its title. An empty list starts as a soft neutral glow, and each new title's colors fade in as it's added.
-/// The blur is baked into each cached image, so nothing is re-blurred while the form scrolls or the keyboard
-/// moves. Put it in `.background`, never in a ZStack beside the page (see `LogBackdrop`).
+/// The list editor's background, made of the list: its first posters' colors as one smooth gradient, strongest at
+/// the top and faintly tinted to the bottom, as the log sheet's `LogBackdrop` is made of its title. An empty list
+/// starts as a soft neutral glow, and the colors fade in and shift as titles are added and moved. When no title
+/// has a known color (a people list, say) it is the first picture, blurred, exactly the log sheet's backdrop.
+/// Put it in `.background`, never in a ZStack beside the page (see `LogBackdrop`).
 struct ListComposerGround: View {
-    /// Up to four picture URLs, in the list's order.
-    let urls: [String]
+    /// Up to four poster colors (hex), in the list's order.
+    let colors: [String]
+    /// The first picture, for a list whose titles have no colors.
+    let fallbackURL: String?
 
     var body: some View {
-        ZStack(alignment: .top) {
-            SpinePalette.pageBackground
+        if colors.isEmpty, let fallbackURL {
+            LogBackdrop(url: URL(string: fallbackURL))
+        } else {
+            ZStack(alignment: .top) {
+                SpinePalette.pageBackground
 
-            RadialGradient(
-                colors: [.white.opacity(0.1), .clear],
-                center: .top,
-                startRadius: 0,
-                endRadius: 560
-            )
+                RadialGradient(
+                    colors: [.white.opacity(0.1), .clear],
+                    center: .top,
+                    startRadius: 0,
+                    endRadius: 560
+                )
 
-            GeometryReader { proxy in
-                let count = max(urls.count, 1)
-                let band = proxy.size.width / CGFloat(count)
-                // Each picture is a band wider than its share, faded at both ends, so neighbors melt together.
-                let width = count == 1 ? proxy.size.width : band * 1.9
-                ZStack(alignment: .topLeading) {
-                    ForEach(Array(urls.enumerated()), id: \.element) { index, url in
-                        SpineAsyncImage(
-                            url: URL(string: url),
-                            thumbnailSize: CGSize(width: 40, height: 60),
-                            processors: LogBackdrop.processors
-                        ) { phase in
-                            if case let .success(image) = phase {
-                                image
-                                    .resizable()
-                            } else {
-                                Color.clear
-                            }
-                        }
-                        .frame(width: width, height: proxy.size.height)
-                        .mask(Self.edgeFade(isOn: count > 1))
-                        .offset(x: count == 1 ? 0 : band * (CGFloat(index) + 0.5) - width / 2)
+                if let mesh = Self.meshColors(colors.compactMap { Color(hex: $0) }) {
+                    MeshGradient(width: 3, height: 3, points: Self.points, colors: mesh)
+                        .opacity(0.75)
                         .transition(.opacity)
-                    }
                 }
+
+                LinearGradient(colors: [.white.opacity(0.08), .clear], startPoint: .top, endPoint: .center)
+
+                LinearGradient(
+                    stops: [
+                        .init(color: SpinePalette.pageBackground.opacity(0.2), location: 0),
+                        .init(color: SpinePalette.pageBackground.opacity(0.55), location: 0.35),
+                        .init(color: SpinePalette.pageBackground.opacity(0.8), location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
             }
-            .opacity(0.75)
-            .animation(.easeInOut(duration: 0.6), value: urls)
-
-            LinearGradient(colors: [.white.opacity(0.08), .clear], startPoint: .top, endPoint: .center)
-
-            LinearGradient(
-                stops: [
-                    .init(color: SpinePalette.pageBackground.opacity(0.2), location: 0),
-                    .init(color: SpinePalette.pageBackground.opacity(0.55), location: 0.35),
-                    .init(color: SpinePalette.pageBackground.opacity(0.8), location: 1),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            .animation(.easeInOut(duration: 0.6), value: colors)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 
-    private static func edgeFade(isOn: Bool) -> LinearGradient {
-        LinearGradient(
-            stops: isOn
-                ? [
-                    .init(color: .clear, location: 0),
-                    .init(color: .white, location: 0.28),
-                    .init(color: .white, location: 0.72),
-                    .init(color: .clear, location: 1),
-                ]
-                : [.init(color: .white, location: 0), .init(color: .white, location: 1)],
-            startPoint: .leading,
-            endPoint: .trailing
-        )
+    /// A 3x3 mesh: the top two rows hold the colors, the bottom row is them sunk most of the way into the page.
+    private static let points: [SIMD2<Float>] = [
+        [0, 0], [0.5, 0], [1, 0],
+        [0, 0.45], [0.5, 0.45], [1, 0.45],
+        [0, 1], [0.5, 1], [1, 1],
+    ]
+
+    /// One color fills the top; two run left to right; three and four take the top corners and the middle.
+    private static func meshColors(_ colors: [Color]) -> [Color]? {
+        guard let first = colors.first else { return nil }
+        let second = colors.count > 1 ? colors[1] : first
+        let third = colors.count > 2 ? colors[2] : first
+        let fourth = colors.count > 3 ? colors[3] : second
+        let page = SpinePalette.pageBackground
+        let sunk = { (color: Color) in color.mix(with: page, by: 0.78) }
+        let middle = third.mix(with: fourth, by: 0.5)
+        return [
+            first, first.mix(with: second, by: 0.5), second,
+            third, middle, fourth,
+            sunk(third), sunk(middle), sunk(fourth),
+        ]
     }
 }
 

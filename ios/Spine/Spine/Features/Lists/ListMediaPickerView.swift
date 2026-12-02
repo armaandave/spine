@@ -32,8 +32,7 @@ struct ListMediaPickerView: View {
     }
 
     var body: some View {
-        // A sheet over the editor (half height first, so the list stays in view and each pick lands where you
-        // can see it): the Search tab's own field, type bar and result rows.
+        // A full sheet over the editor: the Search tab's own field, type bar and result rows.
         NavigationStack {
             VStack(spacing: 0) {
                 MediaSearchBar(

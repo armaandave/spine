@@ -338,8 +338,23 @@ final class ListComposerViewModel {
         movePerson(from: index, to: draft.people.count)
     }
 
-    /// The art the editor is made of, in the list's order: the first four posters (or photos) blur together
-    /// into its background, and the first three stack beside its name. A blank or repeated picture is skipped.
+    /// The colors the editor's background is made of: the list's first posters' colors, in order, as one smooth
+    /// gradient. A title with no known color, or one already used, is skipped; a people list has none.
+    func accentColors(limit: Int) -> [String] {
+        guard draft.listType == .media else { return [] }
+        var seen = Set<String>()
+        var result: [String] = []
+        for item in draft.items {
+            guard let hex = item.posterAccentColor?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                  !hex.isEmpty, seen.insert(hex).inserted else { continue }
+            result.append(hex)
+            if result.count == limit { break }
+        }
+        return result
+    }
+
+    /// The list's first pictures (posters, or photos for people), in order; the first is the background when no
+    /// title has a color. A blank or repeated picture is skipped.
     func artURLs(limit: Int) -> [String] {
         let urls: [String?] = draft.listType == .people
             ? draft.people.map(\.profileUrl)

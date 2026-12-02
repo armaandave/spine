@@ -403,6 +403,23 @@ final class SpineTests: XCTestCase {
     }
 
     @MainActor
+    func testListComposerBackgroundIsTheFirstPostersColorsInOrder() {
+        let viewModel = ListComposerViewModel(mode: .create(.media), listRepository: ScriptedListComposerRepository(), onUnauthorized: {})
+        XCTAssertTrue(viewModel.accentColors(limit: 4).isEmpty)
+
+        // A title with no color, and a color two titles share, don't take a place.
+        let accents = ["#AA0000", nil, "#00AA00", "#aa0000", "#0000AA", "#AAAA00", "#00AAAA"]
+        for (index, accent) in accents.enumerated() {
+            viewModel.toggleSelection(composerMedia("\(index)", accent: accent))
+        }
+        XCTAssertEqual(viewModel.accentColors(limit: 4), ["#aa0000", "#00aa00", "#0000aa", "#aaaa00"])
+
+        // The order is the list's: a title moved to the top gives the first color.
+        viewModel.moveItemToTop(id: viewModel.draft.items[6].id)
+        XCTAssertEqual(viewModel.accentColors(limit: 2), ["#00aaaa", "#aa0000"])
+    }
+
+    @MainActor
     func testListComposerStartsWithSelectedMediaAndSavesIt() async {
         let repository = ScriptedListComposerRepository()
         let selected = composerMedia("550")
@@ -8810,7 +8827,8 @@ private func composerMedia(
     _ mediaID: String,
     itemID: Int? = nil,
     mediaType: String = "movie",
-    poster: String? = nil
+    poster: String? = nil,
+    accent: String? = nil
 ) -> MediaSummary {
     MediaSummary(
         ref: MediaRef(
@@ -8823,7 +8841,8 @@ private func composerMedia(
         ),
         title: "Media \(mediaID)",
         posterUrl: poster,
-        posterOrientation: mediaType == "music" ? .square : .portrait
+        posterOrientation: mediaType == "music" ? .square : .portrait,
+        posterAccentColor: accent
     )
 }
 
