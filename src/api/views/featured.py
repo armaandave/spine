@@ -1,4 +1,4 @@
-"""Featured-list discovery: the legacy flat endpoint, shelves, and the health report.
+"""Featured-list discovery: the legacy endpoint, shelves, source pages, health.
 
 Every response here runs a fixed number of queries however many lists are featured.
 """
@@ -369,6 +369,8 @@ def card_payload(featured, request, *, items_count, previews=None, people=None, 
             # The name and icon Search shows ("NYT" for "The New York Times").
             "short_name": short_name or None,
             "icon_url": sources.icon_url(icon, request),
+            # The key of the source's page, lists/featured/sources/<slug>/.
+            "slug": sources.key(source_name) or None,
         },
         "cadence": registry.cadence_label(definition) if definition else "static",
         "period_label": (sync.edition if sync else "") or None,
@@ -398,14 +400,21 @@ def card_payload(featured, request, *, items_count, previews=None, people=None, 
 
 
 def featured_block(custom_list, request, *, items_count):
-    """Return the card fields (no previews) for one featured list, or None."""
+    """Return the card fields (no previews) for one featured list, or None.
+
+    A list below its bar has no ``source.slug``: its source's page shows only the lists
+    Search shows, so it may not exist.
+    """
     if not custom_list.is_featured or custom_list.visibility != CustomList.Visibility.PUBLIC:
         return None
     now = timezone.now()
     cards = featured_cards(now, [custom_list])
     if not cards:
         return None
-    return card_payload(cards[0], request, items_count=items_count, now=now)
+    payload = card_payload(cards[0], request, items_count=items_count, now=now)
+    if is_partial(cards[0].definition, cards[0].sync, items_count):
+        payload["source"]["slug"] = None
+    return payload
 
 
 def _key(featured):
@@ -649,6 +658,41 @@ class FeaturedShelvesView(APIView):
             "generated_at": now,
             "media_type": media_type,
             "shelves": media_type_shelves(request, cards, media_type, counts),
+        })
+
+
+class FeaturedSourceView(APIView):
+    """Return a source's page: its name and icon, then every list Search shows from it.
+
+    The lists have a user's lists' shape, which the app shows as on its Lists page. Live
+    lists come first, then the rest by position (which groups them by media type).
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses=OpenApiTypes.OBJECT)
+    def get(self, request, slug):
+        cards, _ = shelf_cards(timezone.now())
+        made = sorted(
+            (
+                card
+                for card in cards
+                if card.definition is not None
+                and card.definition.source_name
+                and sources.key(card.definition.source_name) == slug
+            ),
+            key=lambda card: (card.live_status != "live", card.position, card.custom_list.name, card.custom_list.id),
+        )
+        if not made:
+            return Response(status=404)
+        shown = [sources.shown(card.definition.source_name) for card in made]
+        icon = next((icon for _, icon in shown if icon), "")
+        return Response({
+            "slug": slug,
+            "name": shown[0][0],
+            "icon_url": sources.icon_url(icon, request),
+            "count": len(made),
+            "lists": list_payloads([card.custom_list for card in made], request),
         })
 
 
