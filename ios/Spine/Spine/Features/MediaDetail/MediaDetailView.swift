@@ -2342,6 +2342,7 @@ private struct MediaDetailPageView: View {
     @State private var presentedSong: MusicSongSelection?
     @State private var presentedFriend: UserSummary?
     @State private var isPosterPickerPresented = false
+    @State private var isSharing = false
     @State private var isBackdropPickerPresented = false
     @State private var isLogoPickerPresented = false
     @State private var isReviewsPresented = false
@@ -2756,6 +2757,9 @@ private struct MediaDetailPageView: View {
                 )
             }
         }
+        .sheet(isPresented: $isSharing) {
+            shareSheet
+        }
         .fullScreenCover(isPresented: $isPosterPickerPresented, onDismiss: applyPendingPosterSave) {
             if let detail = viewModel.detail {
                 PosterPickerView(
@@ -3032,6 +3036,24 @@ private struct MediaDetailPageView: View {
         showsTitleLogo = true
     }
 
+    /// The share sheet over the page's own picture: the title's Hero + Ratings link card and Story.
+    @ViewBuilder
+    private var shareSheet: some View {
+        if let detail = viewModel.detail {
+            let content = TitleShareContent(detail: detail)
+            ShareSheet(
+                subject: content.title,
+                imageTitle: "\(content.title) on Spine",
+                backdropURL: (detail.displayBackdropURL ?? detail.displayPosterURL).flatMap(URL.init(string:)),
+                accentHex: detail.posterAccentColor,
+                draw: { await TitleSharePicture.pictures(for: content) },
+                makeLinkRequest: { card in
+                    try await mediaRepository.share(ref: detail.ref, card: card)
+                }
+            )
+        }
+    }
+
     private var topButtons: some View {
         GlassEffectContainer {
             HStack {
@@ -3041,6 +3063,10 @@ private struct MediaDetailPageView: View {
                 }
                 Spacer()
                 if let detail = viewModel.detail {
+                    CircleIconButton(systemName: "square.and.arrow.up", label: "Share") {
+                        dismissRatingPicker()
+                        isSharing = true
+                    }
                     moreMenu(detail)
                 }
             }
