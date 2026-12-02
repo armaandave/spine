@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A day's label ("Today", "Yesterday", "Monday", "Nov 18") in small caps like the counts under the headings, standing
+/// A day's label ("Today", "Yesterday", "Monday", "Nov 18") in the small label like the counts under the headings, standing
 /// alone: no rule and no line to it, only the cord running past on the left.
 struct FeedDayWord: View {
     let label: String
@@ -11,9 +11,7 @@ struct FeedDayWord: View {
         ZStack(alignment: .topLeading) {
             FeedRowLines(top: cordTop)
             Text(label)
-                .font(HomePlastinate.Text.caps)
-                .tracking(HomePlastinate.Text.capsTracking)
-                .textCase(.uppercase)
+                .font(HomePlastinate.Text.label)
                 .foregroundStyle(HomePlastinate.Ink.ink2)
                 .lineLimit(1)
                 .frame(height: HomePlastinate.Text.dayLabelLine)

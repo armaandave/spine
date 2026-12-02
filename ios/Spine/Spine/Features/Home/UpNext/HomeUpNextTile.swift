@@ -68,7 +68,7 @@ private enum UpNextPlateSpec {
     /// "UP NEXT ›" sits this far in from the plate's right edge, its foot level with the posters' feet.
     static let labelRightInset: CGFloat = 14
     static let labelBottomInset = (plateHeight - poster.height) / 2
-    static let labelChevronSize: CGFloat = 9
+    static let labelChevronSize: CGFloat = 11
     static let labelChevronGap: CGFloat = 3
     /// The branch's landings spread as a rail's do: it is only 14 pt from the cord.
     static let branchSpread: CGFloat = 30
@@ -121,9 +121,8 @@ private struct UpNextPlateFace: View {
         .frame(height: UpNextPlateSpec.plateHeight)
         .overlay(alignment: .bottomTrailing) {
             HStack(spacing: UpNextPlateSpec.labelChevronGap) {
-                Text("UP NEXT")
-                    .font(HomePlastinate.Text.caps)
-                    .tracking(HomePlastinate.Text.capsTracking)
+                Text("Up next")
+                    .font(HomePlastinate.Text.label)
                 Image(systemName: "chevron.right")
                     .font(.system(size: UpNextPlateSpec.labelChevronSize, weight: .bold))
             }
