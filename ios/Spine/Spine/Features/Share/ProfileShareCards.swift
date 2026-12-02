@@ -98,11 +98,12 @@ struct ProfileShareCrown: View {
                     .resizable()
                     .scaledToFill()
             } else {
-                Image(systemName: "person.fill")
-                    .font(.system(size: Self.avatar * 0.4, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.6))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(.white.opacity(0.12))
+                // The profile header's own placeholder, on solid ground: the picture would show through it.
+                Image(systemName: "person.crop.circle.fill")
+                    .resizable()
+                    .foregroundStyle(.white.opacity(0.36))
+                    .padding(10)
+                    .background(Color(white: 0.1))
             }
         }
         .frame(width: Self.avatar, height: Self.avatar)
