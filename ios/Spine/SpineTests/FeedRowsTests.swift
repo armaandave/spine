@@ -57,7 +57,7 @@ final class FeedRowsTests: XCTestCase {
         XCTAssertEqual(layout.textWidth, 270, "the column runs to 12 pt inside the rail, which ends at the margin")
         XCTAssertTrue(layout.hasCounts)
         XCTAssertEqual(layout.posterColumnHeight, 96 + 6 + 11, "the counts sit 6 pt under the poster")
-        XCTAssertEqual(layout.height, max(113, layout.textHeight) + 24, "the rail is the taller of the two and 12 pt of padding above and below")
+        XCTAssertEqual(layout.height, max(113, layout.textHeight) + 12, "the rail is the taller of the two and 6 pt of padding above and below")
         // Its author, title, marks: 16 + 2 + 18 + (3 + 20).
         XCTAssertEqual(layout.textHeight, 59 + (layout.meterHeight.map { 12 + $0 } ?? 0)
             + layout.details.enumerated().reduce(0) { $0 + ($1.offset == 0 ? 5 : 3) + $1.element.height })
