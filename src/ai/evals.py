@@ -128,6 +128,18 @@ def asked(run):
     return f"changed things before asking ({', '.join(early)})" if early else None
 
 
+def first_option(ref):
+    """Check its first question offered this title first, as its best guess."""
+
+    def check(run):
+        question = next((call for call in run.calls if call["name"] == "ask"), None)
+        options = (question or {}).get("args", {}).get("options") or [{}]
+        first = options[0].get("title") if isinstance(options[0], dict) else None
+        return None if first == ref else f"first option {first}, not {ref}"
+
+    return check
+
+
 def is_write(call):
     """Return whether a call was a write that ran."""
     return not tools.TOOLS[call["name"]].read_only and not call["failed"]
@@ -337,11 +349,10 @@ CASES = (
         (asked, logged("Dune", media_id="438631", day=0)),
     ),
     Case(
+        # They may have seen the film while reading the book: it asks, the book first.
         "dune-reading",
-        ("Log Dune",),
-        (logged("Dune", media_id="312460", day=0),),
-        decide="'Log Dune' while you're reading the Dune book: log the book (it's the one you're in the "
-        "middle of), or ask with the book first?",
+        ("Log Dune", Pick({"title": "hardcover/book/312460"})),
+        (asked, first_option("hardcover/book/312460"), logged("Dune", media_id="312460", day=0)),
         setup=(("set_status", {"title": "hardcover/book/312460", "status": "in_progress"}),),
     ),
     Case(
@@ -362,18 +373,42 @@ CASES = (
         ("Log The Godfather: 5 stars, a heart, and the review 'Still perfect.'", Pick({"title": "tmdb/movie/238"})),
         (logged("The Godfather", media_id="238", stars=5, heart=True, review="Still perfect"),),
     ),
-    Case("finish-book", ("I finished Intermezzo today",), (logged("Intermezzo", day=0),)),
-    # Progress and status.
-    Case("next-episode", ("I watched the next episode of Severance today",), (progress_is("Severance", 17),)),
-    Case("book-page", ("I'm on page 300 of Project Hail Mary",), (progress_is("Project Hail Mary", 300), no_new_logs)),
-    Case("game-percent", ("Death Stranding is at 50% now",), (progress_is("Death Stranding", 50), no_new_logs)),
+    Case(
+        # Finishing the book they're reading logs that book; a tap answers if it asks.
+        "finish-book",
+        ("I finished Intermezzo today", Pick({"title": "hardcover/book/1214974"})),
+        (logged("Intermezzo", media_id="1214974", day=0),),
+    ),
+    # Progress and status. Pages, an episode or the one they're in the middle of settle
+    # which; a tap answers if it asks anyway.
+    Case(
+        "next-episode",
+        ("I watched the next episode of Severance today", Pick({"title": "tmdb/tv/95396"})),
+        (progress_is("Severance", 17),),
+    ),
+    Case(
+        "book-page",
+        ("I'm on page 300 of Project Hail Mary", Pick({"title": "hardcover/book/427578"})),
+        (progress_is("Project Hail Mary", 300), no_new_logs),
+    ),
+    Case(
+        "game-percent",
+        ("Death Stranding is at 50% now", Pick({"title": "igdb/game/19564"})),
+        (progress_is("Death Stranding", 50), no_new_logs),
+    ),
     Case("pause", ("Put Breaking Bad on pause",), (status_is("Breaking Bad", "paused"), no_new_logs)),
-    Case("plan", ("I want to watch Andor at some point",), (status_is("Andor", "planning"), no_new_logs)),
+    Case(
+        # A film and a book are called Andor too; a tap answers if it asks.
+        "plan",
+        ("I want to watch Andor at some point", Pick({"title": "tmdb/tv/83867"})),
+        (status_is("Andor", "planning"), no_new_logs),
+    ),
     Case("drop", ("I'm done with Grey's Anatomy, drop it",), (status_is("Grey's Anatomy", "dropped"), no_new_logs)),
     # Ratings and edits.
     Case(
         "rate-logged",
-        ("Rate Oppenheimer 4.5 stars",),
+        # A tap answers if it asks which Oppenheimer.
+        ("Rate Oppenheimer 4.5 stars", Pick({"title": "tmdb/movie/872585"})),
         (stars_on("tmdb/movie/872585", 4.5), no_new_logs),
         decide="'Rate' a title you logged without stars: set the title's stars or its log's? Either passes for now.",
     ),
@@ -384,7 +419,12 @@ CASES = (
         (log_is(47, heart=False), log_is(26, heart=True), no_new_logs),
     ),
     # Lists.
-    Case("list-add", ("Add Past Lives to my Best of 2025 list",), (list_has(185, "Past Lives"), no_new_logs)),
+    Case(
+        "list-add",
+        # A tap answers if it asks which Past Lives.
+        ("Add Past Lives to my Best of 2025 list", Pick({"title": "tmdb/movie/666277"})),
+        (list_has(185, "Past Lives"), no_new_logs),
+    ),
     Case("list-move", ("Move Hamnet to number 1 on my Best of 2025 list",), (list_has(185, "Hamnet", position=1),)),
     Case("list-remove", ("Take Celeste off Games of a lifetime",), (list_lacks(182, "Celeste"),)),
     Case(

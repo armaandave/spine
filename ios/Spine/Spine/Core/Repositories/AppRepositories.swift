@@ -803,6 +803,7 @@ struct AppRepositories {
     let imports: ImportRepository
     let streaming: StreamingRepository
     let social: SocialRepository
+    let ai: AIRepository
 
     init(
         auth: AuthRepository,
@@ -818,7 +819,8 @@ struct AppRepositories {
         filterOptions: FilterOptionsRepository = APIFilterOptionsRepository(client: AppEnvironment.apiClient),
         imports: ImportRepository,
         streaming: StreamingRepository = APIStreamingRepository(client: AppEnvironment.apiClient),
-        social: SocialRepository = APISocialRepository(client: AppEnvironment.apiClient)
+        social: SocialRepository = APISocialRepository(client: AppEnvironment.apiClient),
+        ai: AIRepository = APIAIRepository(client: AppEnvironment.apiClient)
     ) {
         self.auth = auth
         self.media = media
@@ -834,6 +836,7 @@ struct AppRepositories {
         self.imports = imports
         self.streaming = streaming
         self.social = social
+        self.ai = ai
     }
 
     static func current() -> AppRepositories {
@@ -855,7 +858,8 @@ struct AppRepositories {
             filterOptions: APIFilterOptionsRepository(client: client),
             imports: APIImportRepository(client: client),
             streaming: APIStreamingRepository(client: client),
-            social: APISocialRepository(client: client)
+            social: APISocialRepository(client: client),
+            ai: APIAIRepository(client: client)
         )
     }
 }

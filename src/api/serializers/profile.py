@@ -157,6 +157,7 @@ def preferences_payload(user):
         "quick_watch_date": user.quick_watch_date,
         "release_notifications_enabled": user.release_notifications_enabled,
         "daily_digest_enabled": user.daily_digest_enabled,
+        "ai_enabled": user.ai_enabled,
     }
 
 
@@ -239,6 +240,8 @@ class PreferencesSerializer(serializers.Serializer):
     quick_watch_date = serializers.ChoiceField(choices=QuickWatchDateChoices.choices, required=False)
     release_notifications_enabled = serializers.BooleanField(required=False)
     daily_digest_enabled = serializers.BooleanField(required=False)
+    # The AI chat: its tab takes the app's center when on.
+    ai_enabled = serializers.BooleanField(required=False)
 
     def validate_enabled_media_types(self, value):
         allowed = set(exposure.media_types()) - {MediaTypes.EPISODE.value}

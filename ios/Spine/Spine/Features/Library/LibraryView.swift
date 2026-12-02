@@ -499,6 +499,8 @@ struct LibraryView: View {
     private let selectedTab: AppTab
     private let onSelectTab: (AppTab) -> Void
     private let onUnauthorized: () -> Void
+    /// Opened from your profile (the AI tab has Library's place): a page on its stack, with a back button.
+    private let isPushed: Bool
 
     @MainActor
     init(
@@ -513,8 +515,10 @@ struct LibraryView: View {
         requestedShelf: Binding<LibraryShelf?> = .constant(nil),
         selectedTab: AppTab = .library,
         onSelectTab: @escaping (AppTab) -> Void = { _ in },
-        onUnauthorized: @escaping () -> Void = {}
+        onUnauthorized: @escaping () -> Void = {},
+        isPushed: Bool = false
     ) {
+        self.isPushed = isPushed
         _requestedShelf = requestedShelf
         self.mediaRepository = mediaRepository
         self.trackingRepository = trackingRepository
@@ -537,7 +541,7 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        LibraryNavigation(isPushed: isPushed) {
             ZStack(alignment: .top) {
                 // Black like Home and Lists: the posters bring the color.
                 HomeDesign.Palette.pageBackground
@@ -577,7 +581,8 @@ struct LibraryView: View {
                 plate
                     .padding(.horizontal, 14)
             }
-            .toolbar(.hidden, for: .navigationBar)
+            // Pushed, the bar keeps its back button; the plate sits under it.
+            .toolbar(isPushed ? .visible : .hidden, for: .navigationBar)
             .sensoryFeedback(.selection, trigger: viewModel.shelf)
             .task {
                 consumeRequestedShelf()
@@ -645,7 +650,7 @@ struct LibraryView: View {
                     onUnauthorized: onUnauthorized
                 )
             }
-            .navigationPage(.root)
+            .navigationPage(isPushed ? .page : .root)
         }
     }
 
@@ -1011,6 +1016,77 @@ struct LibraryView: View {
             selectedTab: selectedTab,
             onSelectTab: onSelectTab,
             onUnauthorized: onUnauthorized
+        )
+    }
+}
+
+/// Library's own navigation stack as a tab; none when it's a page pushed on another stack.
+private struct LibraryNavigation<Content: View>: View {
+    let isPushed: Bool
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if isPushed {
+            content()
+        } else {
+            NavigationStack {
+                content()
+            }
+        }
+    }
+}
+
+/// Library as a page on your profile, for when the AI tab has taken Library's place. It opens on a status, once.
+struct PushedLibraryView: View {
+    @State private var requestedShelf: LibraryShelf?
+
+    private let mediaRepository: MediaRepository
+    private let trackingRepository: TrackingRepository
+    private let diaryRepository: DiaryRepository
+    private let listRepository: ListRepository
+    private let currentUserId: Int?
+    private let enabledMediaTypes: [String]?
+    private let selectedTab: AppTab
+    private let onSelectTab: (AppTab) -> Void
+    private let onUnauthorized: () -> Void
+
+    init(
+        shelf: LibraryShelf,
+        mediaRepository: MediaRepository,
+        trackingRepository: TrackingRepository,
+        diaryRepository: DiaryRepository,
+        listRepository: ListRepository,
+        currentUserId: Int?,
+        enabledMediaTypes: [String]?,
+        selectedTab: AppTab,
+        onSelectTab: @escaping (AppTab) -> Void,
+        onUnauthorized: @escaping () -> Void
+    ) {
+        _requestedShelf = State(initialValue: shelf)
+        self.mediaRepository = mediaRepository
+        self.trackingRepository = trackingRepository
+        self.diaryRepository = diaryRepository
+        self.listRepository = listRepository
+        self.currentUserId = currentUserId
+        self.enabledMediaTypes = enabledMediaTypes
+        self.selectedTab = selectedTab
+        self.onSelectTab = onSelectTab
+        self.onUnauthorized = onUnauthorized
+    }
+
+    var body: some View {
+        LibraryView(
+            mediaRepository: mediaRepository,
+            trackingRepository: trackingRepository,
+            diaryRepository: diaryRepository,
+            listRepository: listRepository,
+            currentUserId: currentUserId,
+            enabledMediaTypes: enabledMediaTypes,
+            requestedShelf: $requestedShelf,
+            selectedTab: selectedTab,
+            onSelectTab: onSelectTab,
+            onUnauthorized: onUnauthorized,
+            isPushed: true
         )
     }
 }

@@ -436,7 +436,8 @@ private extension AuthUser {
             displayName: profile.displayName,
             isPrivate: profile.isPrivate,
             avatarUrl: profile.avatarUrl,
-            enabledMediaTypes: profile.preferences.enabledMediaTypes
+            enabledMediaTypes: profile.preferences.enabledMediaTypes,
+            aiEnabled: profile.preferences.aiEnabled
         )
     }
 }

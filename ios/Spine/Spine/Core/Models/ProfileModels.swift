@@ -202,6 +202,8 @@ struct UserPreferences: Codable {
     let quickWatchDate: String?
     let releaseNotificationsEnabled: Bool
     let dailyDigestEnabled: Bool
+    /// The AI chat is on: its tab takes the center. Nil from servers before it.
+    var aiEnabled: Bool? = nil
 }
 
 struct ProfileUpdateRequest: Encodable, Equatable {
@@ -221,6 +223,7 @@ struct PreferencesUpdateRequest: Encodable, Equatable {
     var quickWatchDate: String?
     var releaseNotificationsEnabled: Bool?
     var dailyDigestEnabled: Bool?
+    var aiEnabled: Bool?
 }
 
 struct AvatarUploadResponse: Decodable {
