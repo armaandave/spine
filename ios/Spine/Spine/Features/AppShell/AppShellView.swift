@@ -150,7 +150,7 @@ struct AppShellView: View {
                 // The chat's box sits on the tab bar, so this tab keeps the bottom safe area.
                 .background { TabBarImageConfigurator(showsAI: isAIEnabled) }
                 .tabItem {
-                    Image(uiImage: NativeTabImages.spineLogo)
+                    Image("TabSpine")
                         .accessibilityLabel("Ask Spine")
                 }
                 .tag(AppTab.ai)
@@ -628,23 +628,18 @@ enum NativeTabImages {
         (UIImage(systemName: "books.vertical"), UIImage(systemName: "books.vertical.fill")),
     ]
 
-    /// The Spine vertebra for the AI tab, about as tall as the tab bar's symbols.
-    static let spineLogo: UIImage = {
-        guard let shape = UIImage(named: "HomeLogoShape"), shape.size.height > 0 else {
-            return UIImage(systemName: "sparkles")!
-        }
-        let height: CGFloat = 25
-        let size = CGSize(width: (shape.size.width * height / shape.size.height).rounded(), height: height)
-        return UIGraphicsImageRenderer(size: size).image { _ in
-            shape.draw(in: CGRect(origin: .zero, size: size))
-        }
-        .withRenderingMode(.alwaysTemplate)
-    }()
+    /// The AI tab's Spine vertebra. Selecting it inverts the fill inside one outline, like the house and its door: the
+    /// body and arms are open and the circle solid, then the body and arms are solid and the circle open. The arms are a
+    /// little thicker than the logo's, so there is room for them to be open.
+    private static let aiPair: (image: UIImage?, selectedImage: UIImage?) = (
+        UIImage(named: "TabSpine")?.withRenderingMode(.alwaysTemplate),
+        UIImage(named: "TabSpineFilled")?.withRenderingMode(.alwaysTemplate)
+    )
 
     static func configure(items: [UITabBarItem], showsAI: Bool = false) {
         var shown = pairs
         if showsAI {
-            shown[2] = (image: spineLogo, selectedImage: spineLogo)
+            shown[2] = aiPair
         }
         for (index, item) in items.enumerated() {
             if index < shown.count {

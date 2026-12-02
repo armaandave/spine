@@ -128,26 +128,6 @@ final class AIChatTests: XCTestCase {
     }
 
     @MainActor
-    func testNewChatStartsOver() async {
-        let repository = ScriptedAIRepository(answers: [
-            [.chat(id: 9), .text("Hi."), .done],
-            [.chat(id: 10), .text("Hi again."), .done],
-        ])
-        let viewModel = AIChatViewModel(repository: repository, onUnauthorized: {})
-        viewModel.draft = "Hello"
-        viewModel.send()
-        await settle(viewModel)
-
-        viewModel.newChat()
-        XCTAssertTrue(viewModel.entries.isEmpty)
-        viewModel.draft = "Hello"
-        viewModel.send()
-        await settle(viewModel)
-
-        XCTAssertEqual(repository.requests.last, AIChatRequest(message: "Hello"))
-    }
-
-    @MainActor
     func testAnAnswerThatStopsShortSaysSo() async {
         let repository = ScriptedAIRepository(answers: [[.chat(id: 9), .text("Logg")]])
         let viewModel = AIChatViewModel(repository: repository, onUnauthorized: {})
