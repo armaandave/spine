@@ -353,7 +353,8 @@ private struct FriendsRailWash: View {
 }
 
 /// One glass card per friend: photo and name, their marks, then what they wrote, when they logged, or how far they are.
-/// In the rail every card is 104 tall: 244 wide with a short review, else 104 wide with just the photo, name and marks.
+/// In the rail every card is 104 tall: 244 wide with a short review, else 117 wide (two of them and the gap are one
+/// review card) with just the photo, name and marks.
 /// On the full list it is the page's width with all of it.
 private struct MediaFriendCard: View {
     let friend: MediaFriend
@@ -411,9 +412,10 @@ private struct MediaFriendCard: View {
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
-            HStack(spacing: 5) {
+            // At 8 pt every mark at once (five stars, heart, rewatch and spoiler, about 94 pt) fits the 101 pt inside.
+            HStack(spacing: 4) {
                 if !marks.isEmpty {
-                    marksRow(marks, size: 10, spacing: 5)
+                    marksRow(marks, size: 8, spacing: 4)
                 }
                 if let note {
                     Text(note)
@@ -431,7 +433,7 @@ private struct MediaFriendCard: View {
             .frame(height: 14)
         }
         .padding(.horizontal, 8)
-        .frame(width: 104, height: Self.railHeight)
+        .frame(width: 117, height: Self.railHeight)
     }
 
     /// The top edge's catch of light: white in the middle, clear at both ends, 20 pt in from the corners.
