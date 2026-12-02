@@ -2259,7 +2259,7 @@ private struct ProfileSection<Content: View>: View {
                         HStack(spacing: 3) {
                             sectionTitle
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 6, weight: .bold))
+                                .font(.system(size: 8, weight: .bold))
                                 .foregroundStyle(.white.opacity(0.58))
                         }
                     }
@@ -2284,9 +2284,9 @@ private struct ProfileSection<Content: View>: View {
 
     /// The bundled Inter Tight has no italic face, so the heading is slanted through the font's matrix.
     private static var italicFont: Font {
-        let upright = HomePlastinate.Display.uiFont(size: 9, weight: HomePlastinate.Text.friendsWeight)
+        let upright = HomePlastinate.Display.uiFont(size: 12, weight: HomePlastinate.Text.friendsWeight)
         let slant = CGAffineTransform(a: 1, b: 0, c: 0.2, d: 1, tx: 0, ty: 0)
-        return Font(UIFont(descriptor: upright.fontDescriptor.withMatrix(slant), size: 9))
+        return Font(UIFont(descriptor: upright.fontDescriptor.withMatrix(slant), size: 12))
     }
 }
 
