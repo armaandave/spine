@@ -4,6 +4,8 @@ import XCTest
 final class ShareLinkInboxTests: XCTestCase {
     func testOnlyShareLinksAreKept() {
         XCTAssertTrue(ShareLinkInbox.isShareLink(URL(string: "https://api.spine-api.com/@armaan/film/dune-part-two")!))
+        XCTAssertTrue(ShareLinkInbox.isShareLink(URL(string: "https://api.spine-api.com/@armaan")!))
+        XCTAssertFalse(ShareLinkInbox.isShareLink(URL(string: "https://api.spine-api.com/@armaan/film")!))
         XCTAssertTrue(ShareLinkInbox.isShareLink(URL(string: "https://api.spine-api.com/@armaan/show/severance-season-2?s=x7Kq2")!))
         XCTAssertFalse(ShareLinkInbox.isShareLink(URL(string: "https://api.spine-api.com/@armaan/film/dune/card.jpg")!))
         XCTAssertFalse(ShareLinkInbox.isShareLink(URL(string: "https://api.spine-api.com/api/v1/health/")!))
@@ -18,7 +20,14 @@ final class ShareLinkInboxTests: XCTestCase {
         let resolution = try JSONDecoder.api.decode(ShareLinkResolution.self, from: Data(json.utf8))
 
         XCTAssertEqual(resolution.entryId, 7)
-        XCTAssertFalse(resolution.canView)
+        XCTAssertEqual(resolution.canView, false)
         XCTAssertEqual(resolution.user?.username, "saiuri")
+    }
+
+    func testResolutionDecodesTheProfileALinkOpens() throws {
+        let resolution = try JSONDecoder.api.decode(ShareLinkResolution.self, from: Data(#"{"profile": "saiuri"}"#.utf8))
+
+        XCTAssertEqual(resolution.profile, "saiuri")
+        XCTAssertNil(resolution.entryId)
     }
 }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A share link the app was opened with (`/@armaan/film/dune-part-two`), kept until someone is signed in to open it,
+/// A share link the app was opened with (`/@armaan`, `/@armaan/film/dune-part-two`), kept until someone is signed in to open it,
 /// the way a tapped push waits in `PushNotifications.pendingRoute`.
 @MainActor
 @Observable
@@ -12,11 +12,11 @@ final class ShareLinkInbox {
         pendingURL = url
     }
 
-    /// A share link's path is /@user/kind/slug.
+    /// A share link's path is /@user (a profile) or /@user/kind/slug (a log).
     nonisolated static func isShareLink(_ url: URL) -> Bool {
         let parts = url.pathComponents.filter { $0 != "/" }
         return ["http", "https"].contains(url.scheme?.lowercased() ?? "")
-            && parts.count == 3
+            && (parts.count == 1 || parts.count == 3)
             && parts[0].hasPrefix("@")
             && parts[0].count > 1
     }

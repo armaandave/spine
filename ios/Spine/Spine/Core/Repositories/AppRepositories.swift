@@ -575,11 +575,17 @@ protocol ProfileRepository {
     func changePassword(_ request: PasswordChangeRequest) async throws
     /// Replaces the Hall of Fame with these picks, in crown order.
     func saveHallOfFame(refs: [MediaRef]) async throws -> [MediaSummary]
+    /// Gives the profile its share link, keeping `card` (the link card, a JPEG) when it's your own.
+    func share(username: String, card: Data?) async throws -> ShareLinkResponse
 }
 
 extension ProfileRepository {
     func profile(username: String) async throws -> UserProfile {
         fatalError("Not implemented")
+    }
+
+    func share(username _: String, card _: Data?) async throws -> ShareLinkResponse {
+        throw APIError.invalidResponse
     }
 
     func likedMedia() async throws -> [MediaSummary] {
@@ -1965,6 +1971,22 @@ struct APIProfileRepository: ProfileRepository {
 
     func updateProfile(_ request: ProfileUpdateRequest) async throws -> UserProfile {
         try await client.patch("/me/", body: request, authenticated: true)
+    }
+
+    func share(username: String, card: Data?) async throws -> ShareLinkResponse {
+        let path = "/users/\(username.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? username)/share/"
+        guard let card else {
+            return try await client.post(path, body: EmptyResponse(), authenticated: true)
+        }
+        return try await client.uploadMultipart(
+            path,
+            formFields: [:],
+            fileFieldName: "picture",
+            fileName: "card.jpg",
+            fileData: card,
+            mimeType: "image/jpeg",
+            authenticated: true
+        )
     }
 
     func uploadAvatar(imageData: Data, fileName: String, mimeType: String) async throws -> String? {

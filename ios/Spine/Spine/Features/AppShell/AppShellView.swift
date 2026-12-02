@@ -317,14 +317,20 @@ struct AppShellView: View {
         openedPushRoute = route
     }
 
-    /// Opens a share link: the log when you can see it, else the card it was sent with.
+    /// Opens a share link: a profile; a log when you can see it, else the card it was sent with.
     private func openPendingLink() {
         guard let url = links.pendingURL, currentUserId != nil else { return }
         links.pendingURL = nil
         Task {
             do {
                 let resolution = try await session.repositories.diary.resolveShareLink(url)
-                openedPushRoute = resolution.canView ? .log(entryId: resolution.entryId) : .sharedLog(resolution)
+                if let username = resolution.profile {
+                    openedPushRoute = .profile(username: username)
+                } else if let entryId = resolution.entryId {
+                    openedPushRoute = resolution.canView == true ? .log(entryId: entryId) : .sharedLog(resolution)
+                } else {
+                    linkProblem = "This link doesn't open anything you can see."
+                }
             } catch APIError.unauthorized {
                 unauthorized()
             } catch let APIError.httpStatus(code, _) where code == 410 {

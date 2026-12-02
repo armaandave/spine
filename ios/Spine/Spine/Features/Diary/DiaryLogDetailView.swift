@@ -285,12 +285,19 @@ struct DiaryLogDetailView: View {
         }
         .sheet(isPresented: $isSharing) {
             if let entry = viewModel.entry {
-                LogShareSheet(
-                    content: LogShareContent(entry: entry, detail: viewModel.mediaDetail),
-                    entryId: entry.id,
-                    repository: diaryRepository,
+                let content = LogShareContent(entry: entry, detail: viewModel.mediaDetail)
+                ShareSheet(
+                    subject: "\(content.username)'s log of \(content.title)",
+                    imageTitle: "\(content.title) · \(content.username)’s log",
                     backdropURL: pageArtURL,
-                    accentHex: pageAccentHex
+                    accentHex: pageAccentHex,
+                    draw: {
+                        let art = await LogShareArt.load(for: content)
+                        return (LogSharePicture.linkCard(content, art: art), LogSharePicture.story(content, art: art))
+                    },
+                    makeLinkRequest: { card in
+                        try await diaryRepository.share(entryId: entry.id, card: card)
+                    }
                 )
             }
         }

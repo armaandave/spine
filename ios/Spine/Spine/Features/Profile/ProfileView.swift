@@ -690,6 +690,7 @@ struct ProfileView: View {
     @State private var selectedRef: MediaRef?
     @State private var selectedPerson: PersonRef?
     @State private var isSettingsPresented = false
+    @State private var isSharing = false
     @State private var isHallOfFameEditorPresented = false
     /// Only the hero reads it, so scrolling redraws the header, not the whole page.
     @State private var heroScroll = ProfileHeroScroll()
@@ -863,6 +864,9 @@ struct ProfileView: View {
                     onUnauthorized: onUnauthorized
                 )
             }
+            .sheet(isPresented: $isSharing) {
+                shareSheet
+            }
             .sheet(isPresented: $isSettingsPresented) {
                 if let importCoordinator,
                    let storygraphImportCoordinator,
@@ -1030,15 +1034,25 @@ struct ProfileView: View {
             }
 
             if isOwnProfile {
-                settingsButton
-                    .padding(.top, topSafeAreaInset + 6)
-                    .padding(.trailing, 16)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                HStack(spacing: 8) {
+                    if canShare {
+                        shareButton
+                    }
+                    settingsButton
+                }
+                .padding(.top, topSafeAreaInset + 6)
+                .padding(.trailing, 16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             } else if let profile = viewModel.profile {
-                moreMenu(profile)
-                    .padding(.top, topSafeAreaInset + 6)
-                    .padding(.trailing, 16)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                HStack(spacing: 8) {
+                    if canShare {
+                        shareButton
+                    }
+                    moreMenu(profile)
+                }
+                .padding(.top, topSafeAreaInset + 6)
+                .padding(.trailing, 16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
         }
         // The status bar's real height, for where the backdrop's picture starts. (`topSafeAreaInset` reads 0 here,
@@ -1057,6 +1071,45 @@ struct ProfileView: View {
             get: { viewModel.hofErrorMessage != nil && !isHallOfFameEditorPresented },
             set: { if !$0 { viewModel.hofErrorMessage = nil } }
         )
+    }
+
+    /// Your own profile, public or private; someone else's only while it's public.
+    private var canShare: Bool {
+        guard let profile = viewModel.profile else { return false }
+        if isOwnProfile { return true }
+        return !profile.isPrivate && !profile.isRestricted && !profile.viewerRelationship.blocked
+    }
+
+    private var shareButton: some View {
+        Button {
+            isSharing = true
+        } label: {
+            Image(systemName: "square.and.arrow.up")
+                .font(.system(size: 16, weight: .bold))
+                .frame(width: 38, height: 38)
+        }
+        .buttonStyle(.plain)
+        .contentShape(.circle)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .accessibilityLabel("Share")
+    }
+
+    /// The share sheet over the profile's own picture: its Crown link card and Story.
+    @ViewBuilder
+    private var shareSheet: some View {
+        if let profile = viewModel.profile {
+            let content = ProfileShareContent(profile: profile)
+            ShareSheet(
+                subject: "\(content.name)'s profile",
+                imageTitle: "\(content.name) (@\(content.username)) on Spine",
+                backdropURL: content.backdropURL,
+                accentHex: nil,
+                draw: { await ProfileSharePicture.pictures(for: content) },
+                makeLinkRequest: { card in
+                    try await profileRepository.share(username: profile.username, card: card)
+                }
+            )
+        }
     }
 
     private var settingsButton: some View {
@@ -1292,11 +1345,7 @@ struct ProfileView: View {
     }
 
     private func profileBackdropURL(from profile: UserProfile) -> String? {
-        if let profileBackdropUrl = profile.profileBackdropUrl?.trimmedNonEmpty {
-            return profileBackdropUrl
-        }
-        guard let movie = profile.hallOfFamePicks.first(where: { $0.ref.mediaType == "movie" }) else { return nil }
-        return movie.displayBackdropURL
+        ProfileFavorites.backdropURL(for: profile)
     }
 
     private func applyProfileBackdrop(_ response: ProfileBackdropSaveResponse) {
@@ -1823,6 +1872,15 @@ struct ProfileView: View {
 }
 
 enum ProfileFavorites {
+    /// The profile's picture: the one they chose, else their Hall of Fame film's backdrop.
+    static func backdropURL(for profile: UserProfile) -> String? {
+        if let profileBackdropUrl = profile.profileBackdropUrl?.trimmedNonEmpty {
+            return profileBackdropUrl
+        }
+        guard let movie = profile.hallOfFamePicks.first(where: { $0.ref.mediaType == "movie" }) else { return nil }
+        return movie.displayBackdropURL
+    }
+
     /// The types a Hall of Fame pick can be, in the order pickers list them.
     static let mediaTypes = ["movie", "tv", "anime", "manga", "game", "book", "comic", "music"]
 

@@ -233,11 +233,13 @@ struct ShareLinkResponse: Decodable, Equatable {
     let title: String
 }
 
-/// What a share link the app was opened with shows (`GET share/resolve/`): the log, when you may see it in the
-/// app; else the card the link was sent with.
+/// What a share link the app was opened with shows (`GET share/resolve/`): a profile; or a log, when you may see it
+/// in the app, else the card the link was sent with.
 struct ShareLinkResolution: Decodable, Equatable {
-    let entryId: Int
-    let canView: Bool
+    /// A profile's link: whose profile it opens.
+    var profile: String? = nil
+    var entryId: Int? = nil
+    var canView: Bool? = nil
     var title: String? = nil
     var user: UserSummary? = nil
     var pictureUrl: String? = nil
