@@ -125,6 +125,63 @@ final class HomeTilesStateTests: XCTestCase {
         XCTAssertEqual(state.restIndex(.inProgress), 0, "the rest only moves when the tile closes")
     }
 
+    // MARK: Swiping from the closed row
+
+    func testASwipeFromTheClosedRowStartsWhereTheTileRestsAndGlidesOntoATitle() {
+        let state = state(["a", "b", "c", "d"])
+        state.openTile(.inProgress)
+        state.focus(id("c"))
+        state.close()
+        state.finishClosing()
+
+        XCTAssertTrue(state.beginSwipe(.inProgress))
+        XCTAssertEqual(state.swipingTile, .inProgress)
+        XCTAssertEqual(state.swipeDrivenTile, .inProgress)
+        XCTAssertEqual(state.swipeOpenedTile, .inProgress)
+        XCTAssertEqual(state.swipe?.rest, 2)
+        XCTAssertEqual(state.swipe?.position, 2)
+
+        state.moveSwipe(to: 2.5)
+        XCTAssertEqual(state.swipe?.position, 2.5)
+
+        state.endSwipe(speed: 0.4)
+        XCTAssertNil(state.swipingTile, "the closed half lets the finger go as it lifts")
+        XCTAssertEqual(state.swipeDrivenTile, .inProgress, "the row glides on")
+        XCTAssertEqual(state.swipe?.glide?.landing, 3)
+        state.moveSwipe(to: 3.2)
+        XCTAssertEqual(state.swipe?.position, 2.5, "a swipe that has let go no longer moves")
+
+        state.finishSwipe()
+        XCTAssertNil(state.swipe)
+        XCTAssertNil(state.swipeDrivenTile)
+        XCTAssertEqual(state.swipeOpenedTile, .inProgress, "the posters keep the finger's place until the tile closes")
+    }
+
+    func testNoSwipeStartsUnderAnOpenTileOrOnAnEmptyOneAndClosingOrNotOpeningEndsOne() {
+        let state = state(["a", "b", "c"])
+        XCTAssertFalse(state.beginSwipe(.trending), "Trending has no titles")
+        state.openTile(.inProgress)
+        XCTAssertFalse(state.beginSwipe(.inProgress))
+        XCTAssertNil(state.swipe)
+        XCTAssertNil(state.swipingTile)
+
+        state.close()
+        state.sync([id("t")], for: .trending)
+        XCTAssertTrue(state.beginSwipe(.trending))
+        state.close()
+        XCTAssertNil(state.swipe)
+        XCTAssertNil(state.swipingTile)
+        XCTAssertNil(state.swipeDrivenTile)
+        XCTAssertNil(state.swipeOpenedTile)
+
+        XCTAssertTrue(state.beginSwipe(.trending))
+        state.cancelSwipe()
+        XCTAssertNil(state.swipe)
+        XCTAssertNil(state.swipingTile)
+        XCTAssertNil(state.swipeDrivenTile)
+        XCTAssertNil(state.swipeOpenedTile)
+    }
+
     // MARK: Rest
 
     func testATileRestsOnItsFirstTitleUntilItIsClosedOnAnother() {

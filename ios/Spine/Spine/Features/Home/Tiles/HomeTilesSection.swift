@@ -4,7 +4,7 @@ import SwiftUI
 /// screen, split by the seam, each side with its title over it. Tap a half and it opens to 410 pt: the other half slides
 /// away, the tile's posters fly out of the strip into a row you swipe through, the seam glides to the edge, the glow
 /// behind the page follows the poster you are on, and a panel at the bottom says where that title stands and offers its
-/// buttons.
+/// buttons. Swipe a half sideways and it opens the same way, its row already following the finger.
 ///
 /// Give it the page's content width (the screen less the 16 pt margins). The row spans the screen, so it draws 16 pt
 /// past the section on each side. It reads the model and the state only inside its own views, so a swipe, a quick
@@ -269,7 +269,8 @@ private struct HomeTile: View {
     }
 
     /// The closed row's half on this tile's side of the seam is one button, from the screen's edge to the seam: it
-    /// opens, or (for an empty tile) offers what to do about it.
+    /// opens, or (for an empty tile) offers what to do about it. A sideways swipe on it opens it too, with its row
+    /// following the finger; the half keeps that finger until it lifts, though the tile has opened under it by then.
     @ViewBuilder
     private func tapTarget(face: TileFace) -> some View {
         switch face {
@@ -284,7 +285,8 @@ private struct HomeTile: View {
                 }
                 .buttonStyle(TileTapStyle())
                 .modifier(TileSlice(tile: tile, role: role, roles: titles.count, contentWidth: contentWidth))
-                .allowsHitTesting(state.open == nil)
+                .gesture(TileSidewaysPan(onBegan: beginSwipe, onChanged: moveSwipe, onEnded: endSwipe))
+                .allowsHitTesting(state.open == nil || state.swipingTile == tile)
                 .accessibilityHidden(state.open != nil)
                 .accessibilityLabel(
                     role == 0
@@ -351,6 +353,28 @@ private struct HomeTile: View {
         case .inProgress: actions.onFindSomething()
         case .trending: actions.onFindPeople()
         }
+    }
+
+    // MARK: Swiping from the closed row
+
+    private func beginSwipe() {
+        guard state.beginSwipe(tile) else { return }
+        onOpen(state.restIndex(tile))
+        // Opening mounts the posters at once and opens a frame later (or opens at once); a tile that did neither drops
+        // the swipe.
+        if state.open != tile, state.mounted != tile { state.cancelSwipe() }
+    }
+
+    private func moveSwipe(_ travel: CGFloat) {
+        guard state.swipingTile == tile, let swipe = state.swipe else { return }
+        state.moveSwipe(to: TileGeometry.swipePosition(
+            rest: swipe.rest, travel: travel, count: state.ids[tile]?.count ?? 0
+        ))
+    }
+
+    private func endSwipe(_ velocity: CGFloat) {
+        guard state.swipingTile == tile else { return }
+        state.endSwipe(speed: TileGeometry.swipeSpeed(velocity: velocity))
     }
 }
 
