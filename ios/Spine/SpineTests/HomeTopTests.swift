@@ -412,11 +412,10 @@ final class HomeTopTests: XCTestCase {
     func testTheGapsUnderTheClosedRowAreTightened() {
         XCTAssertEqual(HomeSectionSpec.rowToNext, 44)
         XCTAssertEqual(HomeSectionSpec.upNextToFriends, 28)
-        XCTAssertEqual(HomeFeedSpec.friendsToFirstDay, 16)
-        XCTAssertEqual(HomeFeedSpec.dayWordToPost, 10)
-        XCTAssertEqual(HomeFeedSpec.postGap, 10, "between rails")
-        // A day's last rail to the next day's label.
-        XCTAssertEqual(HomeFeedSpec.postGap + HomeFeedSpec.dayEndGap, 22)
+        XCTAssertEqual(HomeFeedSpec.friendsToFirstPost, 16)
+        XCTAssertEqual(HomeFeedSpec.postGap, 6, "between rails")
+        // A day's last rail to the next day's first.
+        XCTAssertEqual(HomeFeedSpec.postGap + HomeFeedSpec.dayEndGap, 18)
         XCTAssertEqual(HomeFeedSpec.railLeft, 44)
         // Up next's plate: 11 + 54 + 11.
         XCTAssertEqual(HomeSectionSpec.upNextHeight, 76)
