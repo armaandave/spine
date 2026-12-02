@@ -16,8 +16,17 @@ struct ProfileShareContent {
     let backdropURL: URL?
     /// The crown's cards: the picks of the owner's turned-on types, in crown order, as the profile shows them.
     let picks: [Pick]
+    /// The Logs number the profile shows.
+    let logs: Int
+    /// The ratings signature's steps, half a star to five; nil before they've rated anything.
+    let ratingCounts: [Int]?
+    /// The signature's color: the profile picture's, as beside the @handle on the profile, else white.
+    let lineTint: Color
 
-    init(profile: UserProfile) {
+    init(profile: UserProfile, ratings: StatsRatings?) {
+        logs = profile.counts.diaryEntries
+        ratingCounts = ratings.flatMap { ProfileSignatureGeometry.shows($0) ? ProfileSignatureGeometry.counts($0) : nil }
+        lineTint = MediaPageTint.known(ProfileFavorites.backdropURL(for: profile)) ?? .white
         name = profile.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? profile.username
             : profile.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -166,7 +175,8 @@ struct ProfileShareCrown: View {
     }
 }
 
-/// The name, big and heavy, with the @handle under it.
+/// The name, big and heavy; under it the @handle with the ratings signature after it, as on the profile, and the
+/// number of logs.
 private struct ProfileShareName: View {
     let content: ProfileShareContent
     let size: CGFloat
@@ -182,12 +192,47 @@ private struct ProfileShareName: View {
                 .lineSpacing(-3)
                 .lineLimit(2)
                 .multilineTextAlignment(alignment == .center ? .center : .leading)
-            Text("@\(content.username)")
-                .font(.system(size: handleSize, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.62))
-                .lineLimit(1)
+            HStack(spacing: handleSize * 0.4) {
+                Text("@\(content.username)")
+                    .font(.system(size: handleSize, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.62))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                if let counts = content.ratingCounts {
+                    ProfileShareSignature(counts: counts, tint: content.lineTint, height: handleSize * 0.82)
+                }
+            }
+            Text("\(content.logs.formatted()) \(content.logs == 1 ? "log" : "logs")")
+                .font(.system(size: handleSize * 0.8, weight: .medium))
+                .foregroundStyle(.white.opacity(0.55))
         }
         .shadow(color: .black.opacity(0.32), radius: 7, y: 2)
+    }
+}
+
+/// The profile's ratings signature, drawn whole for a picture: the same line and glow as beside the @handle on the
+/// profile (`ProfileRatingsLine`), at `height`.
+private struct ProfileShareSignature: View {
+    let counts: [Int]
+    let tint: Color
+    let height: CGFloat
+
+    var body: some View {
+        let geometry = ProfileSignatureGeometry.self
+        let scale = height / geometry.size.height
+        let width = geometry.size.width * scale
+        let ys = geometry.ys(counts: counts).map { $0 * scale }
+        let curve = geometry.path(ys: ys, width: width)
+        ZStack {
+            curve.stroke(tint, style: StrokeStyle(lineWidth: 2.4 * scale, lineCap: .round, lineJoin: .round))
+                .blur(radius: 3 * scale)
+                .opacity(0.45)
+            curve.stroke(tint, style: StrokeStyle(lineWidth: 1.75 * scale, lineCap: .round, lineJoin: .round))
+                .blur(radius: 2 * scale)
+                .opacity(0.45)
+            curve.stroke(tint, style: StrokeStyle(lineWidth: 1.75 * scale, lineCap: .round, lineJoin: .round))
+        }
+        .frame(width: width, height: height)
     }
 }
 
@@ -242,8 +287,8 @@ struct ProfileShareLinkCard: View {
                 handleSize: 20,
                 alignment: .leading
             )
-            .frame(width: 222, height: Self.size.height, alignment: .leading)
-            .offset(x: 338)
+            .frame(width: 204, height: Self.size.height, alignment: .leading)
+            .offset(x: 356)
 
             LogShareSpineMark(iconSize: 20, fontSize: 14)
                 .padding(.top, 18)
@@ -258,11 +303,16 @@ struct ProfileShareLinkCard: View {
 }
 
 /// The profile's Story picture, 1080 x 1920 once drawn: the top of the profile page as a picture. Its picture blurred
-/// behind everything and clear at the top, the crown and photo in the middle, the name under them, the Spine mark at the
-/// bottom.
+/// behind everything and clear at the top, the photo where the profile puts it (on the picture's fading lower edge), the
+/// crown under it, then the name, the Spine mark at the bottom.
 struct ProfileShareStory: View {
     static let size = CGSize(width: 360, height: 640)
     private static let crownScale: CGFloat = 0.85
+    /// The photo's top, as far down the picture as on the profile page (about 30 percent of the screen).
+    private static let avatarTop: CGFloat = 195
+    /// The clear picture at the top: as tall as the profile's (about 47 percent of the screen), fading out under the
+    /// photo.
+    private static let pictureHeight: CGFloat = 300
 
     let content: ProfileShareContent
     let art: ProfileShareArt
@@ -270,10 +320,7 @@ struct ProfileShareStory: View {
     var body: some View {
         let bounds = ProfileShareCrown.bounds(for: content)
         let nameSize = content.nameSize(short: 34, medium: 30, long: 27)
-        let lines = min(2, max(1, ceil(CGFloat(content.name.count) * nameSize * 0.6 / 312)))
-        let nameHeight = lines * nameSize * 1.08 + 6 + 18
-        let total = bounds.maxY * Self.crownScale + 18 + nameHeight
-        let crownTop = max(64, (292 - total / 2).rounded())
+        let crownTop = Self.avatarTop
         let crownLeft = (Self.size.width - (bounds.maxX - bounds.minX) * Self.crownScale) / 2
             - bounds.minX * Self.crownScale
 
@@ -289,7 +336,7 @@ struct ProfileShareStory: View {
                 Image(uiImage: backdrop)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: Self.size.width, height: 420)
+                    .frame(width: Self.size.width, height: Self.pictureHeight)
                     .clipped()
                     .overlay {
                         LinearGradient(
@@ -302,7 +349,7 @@ struct ProfileShareStory: View {
                         LinearGradient(
                             stops: [
                                 .init(color: .black, location: 0),
-                                .init(color: .black, location: 0.42),
+                                .init(color: .black, location: 0.55),
                                 .init(color: .clear, location: 1),
                             ],
                             startPoint: .top,

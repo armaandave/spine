@@ -1098,7 +1098,7 @@ struct ProfileView: View {
     @ViewBuilder
     private var shareSheet: some View {
         if let profile = viewModel.profile {
-            let content = ProfileShareContent(profile: profile)
+            let content = ProfileShareContent(profile: profile, ratings: viewModel.ratings?.ratings)
             ShareSheet(
                 subject: "\(content.name)'s profile",
                 imageTitle: "\(content.name) (@\(content.username)) on Spine",
