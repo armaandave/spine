@@ -2149,8 +2149,8 @@ private struct ProfileSection<Content: View>: View {
                         HStack(spacing: 5) {
                             sectionTitle
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(.white)
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(HomePlastinate.Ink.ink2)
                         }
                     }
                     .buttonStyle(.plain)
@@ -2167,8 +2167,9 @@ private struct ProfileSection<Content: View>: View {
 
     private var sectionTitle: some View {
         Text(title)
-            .font(HomePlastinate.Text.label)
-            .foregroundStyle(.white)
+            .font(HomePlastinate.Display.font(size: HomePlastinate.Text.friendsSize, weight: HomePlastinate.Text.friendsWeight))
+            .tracking(HomePlastinate.Text.friendsTracking)
+            .foregroundStyle(HomePlastinate.Ink.bone)
     }
 }
 
