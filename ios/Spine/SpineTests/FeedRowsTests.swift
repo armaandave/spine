@@ -61,6 +61,18 @@ final class FeedRowsTests: XCTestCase {
             + layout.details.enumerated().reduce(0) { $0 + ($1.offset == 0 ? 5 : 3) + $1.element.height })
     }
 
+    func testAPlanningDayFansOnePosterPerTitleUpToThreeAndASingleAddKeepsAPostsPoster() throws {
+        func layout(count: Int) throws -> FeedPostLayout {
+            let card = FeedCardPresenter.model(for: try FeedTestItems.planningRow(count: count), isNewestOfTitle: true)
+            return FeedPostLayout.make(for: card, width: 430)
+        }
+        let one = try layout(count: 1)
+        XCTAssertEqual(one.posterSize, CGSize(width: 64, height: 96), "a single add is drawn like any other post")
+        XCTAssertEqual(one.textLeft, 132)
+        XCTAssertEqual(try layout(count: 2).posterSize, CGSize(width: 70, height: 84), "no room for a third poster")
+        XCTAssertEqual(try layout(count: 6).posterSize, CGSize(width: 84, height: 84), "three at most, before they load")
+    }
+
     func testTextColumnsFollowThePhonesWidth() throws {
         let card = try XCTUnwrap(cards(["2026-11-07"]).first)
         XCTAssertEqual(FeedPostLayout.make(for: card, width: 393).textWidth, 233)

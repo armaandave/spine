@@ -311,13 +311,16 @@ enum FeedCardPresenter {
         let face = item.media == nil ? nil : art(for: item)
         let square = item.object.mediaType == "music" || face?.isSquare == true
         let facePoster = face?.posterURL
+        // One poster per title, up to three; a single add keeps its one poster, as the Activity list does.
+        let fanCount = min(count ?? posters.count, 3)
         let spec = FeedCardArtSpec(
             posterURL: posters.first ?? facePoster,
             backgroundURL: posters.first ?? facePoster,
             accentHex: face?.accentHex,
             guessInk: face?.guessInk ?? .dark,
             isSquare: square,
-            planningPosterURLs: Array(posters)
+            planningPosterURLs: Array(posters),
+            fanCount: fanCount > 1 ? fanCount : 0
         )
         return FeedCardModel(
             id: item.id,

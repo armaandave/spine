@@ -461,9 +461,8 @@ private struct TileLabel: View, Animatable {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { setWidth($0, \.title) }
                 .offset(x: rightAligned ? left + TileGeometry.labelWidth - widths.title : left, y: TileGeometry.titleClosedTop)
                 .opacity(opacity)
-            Text(subtitle.uppercased())
-                .font(HomePlastinate.Text.caps)
-                .tracking(HomePlastinate.Text.capsTracking)
+            Text(subtitle)
+                .font(HomePlastinate.Text.label)
                 .foregroundStyle(HomePlastinate.Ink.ink2)
                 .lineLimit(1)
                 .contentTransition(.identity)
