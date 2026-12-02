@@ -2150,7 +2150,7 @@ private struct ProfileSection<Content: View>: View {
                             sectionTitle
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(.white.opacity(0.74))
+                                .foregroundStyle(.white)
                         }
                     }
                     .buttonStyle(.plain)
@@ -2166,9 +2166,9 @@ private struct ProfileSection<Content: View>: View {
     }
 
     private var sectionTitle: some View {
-        Text(title)
+        Text(title.uppercased())
             .font(HomePlastinate.Text.label)
-            .foregroundStyle(.white.opacity(0.74))
+            .foregroundStyle(.white)
     }
 }
 
