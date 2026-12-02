@@ -15,6 +15,12 @@ struct SearchResultRichRow: View {
     private static let inProgressBlue = Color(red: 0.61, green: 0.86, blue: 1)
     /// Friends shown as faces; more than this adds "+N".
     private static let faces = 3
+    /// Library's poster pill drawn against this poster as Library's grid poster draws it: 56 of 80 pt, so five stars
+    /// and a heart (48 pt) fit inside the 3.5 pt inset.
+    private static let pillScale = PosterSlot.libraryRow.size.width / PosterSlot.tagGrid.size.width
+    private static let pillInset = 5 * pillScale
+    /// One height for the stars pill and the word pill, so every row's pill sits the same.
+    private static let pillHeight: CGFloat = 14
 
     var body: some View {
         HStack(spacing: 14) {
@@ -27,6 +33,12 @@ struct SearchResultRichRow: View {
             )
             .posterHoldMenu(result)
             .shadow(color: .black.opacity(0.4), radius: 7, y: 5)
+            .overlay(alignment: .bottom) {
+                standingView
+                    .padding(Self.pillInset)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             .frame(width: Self.artWidth)
 
             VStack(alignment: .leading, spacing: 3) {
@@ -36,12 +48,9 @@ struct SearchResultRichRow: View {
 
                 SearchRowMadeByLine(result: result, showsKind: showsKind)
 
-                if standing != nil || friends != nil {
-                    HStack(spacing: 8) {
-                        standingView
-                        friendsView
-                    }
-                    .padding(.top, 5)
+                if friends != nil {
+                    friendsView
+                        .padding(.top, 5)
                 }
             }
             // The words take the row's width before the spacer does, so the line under the title is measured against
@@ -129,24 +138,32 @@ struct SearchResultRichRow: View {
         return friends
     }
 
+    /// Your standing on the poster's foot: Library's stars-and-heart pill, or the status word in the same glass.
     @ViewBuilder
     private var standingView: some View {
         switch standing {
         case let .rated(stars, liked):
-            LogRatingMarks(summary: DiaryEntrySummary(stars: stars, liked: liked, hasReview: false), isRepeat: false, repeatLabel: "")
-                .standingPill()
+            marksPill(LibraryPosterMarks.marks(rating: stars, liked: liked))
         case let .status(word):
+            // 8 pt heavy: the widest word ("Watching", 41 pt) and its padding fit the 49 pt inside the inset.
             Text(word)
-                .font(.system(size: 12, weight: .heavy))
-                .foregroundStyle(["Watching", "Reading", "Playing", "Listening"].contains(word) ? Self.inProgressBlue : .white)
-                .standingPill()
+                .font(.system(size: 8, weight: .heavy))
+                .foregroundStyle(["Watching", "Reading", "Playing", "Listening"].contains(word) ? Self.inProgressBlue : .primary)
+                .lineLimit(1)
+                .padding(.horizontal, 4)
+                .frame(height: Self.pillHeight)
+                .glassEffect(.regular.tint(.black.opacity(0.3)), in: .capsule)
         case .liked:
-            Image(systemName: "heart.fill")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(.pink)
-                .standingPill()
+            marksPill(LibraryPosterMarks.marks(rating: nil, liked: true))
         case nil:
             EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func marksPill(_ marks: LibraryPosterMarks?) -> some View {
+        if let marks {
+            PosterMarksPill(marks: marks, scale: Self.pillScale, height: Self.pillHeight)
         }
     }
 
@@ -156,7 +173,7 @@ struct SearchResultRichRow: View {
         if let friends {
             let shown = friends.people.prefix(Self.faces)
             HStack(spacing: 5) {
-                HStack(spacing: -5) {
+                HStack(spacing: -2) {
                     ForEach(shown) { person in
                         UserAvatar(urlString: person.avatarUrl, size: 20)
                             .overlay(Circle().stroke(.black, lineWidth: 1.5))
@@ -246,14 +263,5 @@ private struct SearchRowMadeByLine: View {
                     .fixedSize()
             }
         }
-    }
-}
-
-private extension View {
-    /// The small capsule your standing sits in.
-    func standingPill() -> some View {
-        padding(.horizontal, 8)
-            .frame(height: 22)
-            .background(.white.opacity(0.08), in: Capsule())
     }
 }
