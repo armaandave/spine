@@ -84,6 +84,8 @@ struct FeaturedKindPlate<Title: View>: View {
 /// A list on a type's page: its first cover, its name, and where it's from with its period (LIVE while it's live).
 struct FeaturedKindRow: View {
     let card: FeaturedListCard
+    /// False on a source's own page, where every row would repeat its name.
+    var showsSource = true
 
     var body: some View {
         HStack(spacing: 14) {
@@ -96,7 +98,7 @@ struct FeaturedKindRow: View {
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.leading)
                     .lineLimit(2)
-                FeaturedKindRowLine(card: card)
+                FeaturedKindRowLine(card: card, showsSource: showsSource)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .padding(.trailing, 16)
@@ -142,6 +144,7 @@ struct FeaturedKindRow: View {
 /// "[icon] NYT · Week of Dec 6, 2026", LIVE in red while live, and the count for a list with no source or period.
 private struct FeaturedKindRowLine: View {
     let card: FeaturedListCard
+    let showsSource: Bool
 
     var body: some View {
         if card.live != nil {
@@ -155,21 +158,28 @@ private struct FeaturedKindRowLine: View {
     }
 
     private func line(_ badge: FeaturedBadge) -> some View {
-        let source = card.source.map(\.shownName).flatMap { $0.isEmpty ? nil : $0 }
+        let source = showsSource ? card.source.map(\.shownName).flatMap { $0.isEmpty ? nil : $0 } : nil
+        let period: String? = switch badge {
+        case let .period(period): period
+        default: nil
+        }
         return HStack(spacing: 6) {
-            if let url = card.source?.iconURL {
+            if showsSource, let url = card.source?.iconURL {
                 FeaturedSourceIcon(name: source ?? "", iconURL: url)
             }
-            // The source gives way to the period when space runs out; " · " keeps even space on both sides.
-            HStack(spacing: 0) {
-                if let source {
-                    Text(source)
-                        .lineLimit(1)
-                }
-                if case let .period(period) = badge {
-                    Text(source == nil ? period : " · \(period)")
-                        .lineLimit(1)
-                        .layoutPriority(1)
+            // The source gives way to the period when space runs out; " · " keeps even space on both sides. Without
+            // either it's left out, so no gap comes before LIVE or the count.
+            if source != nil || period != nil {
+                HStack(spacing: 0) {
+                    if let source {
+                        Text(source)
+                            .lineLimit(1)
+                    }
+                    if let period {
+                        Text(source == nil ? period : " · \(period)")
+                            .lineLimit(1)
+                            .layoutPriority(1)
+                    }
                 }
             }
             switch badge {
@@ -194,11 +204,19 @@ private struct FeaturedKindRowLine: View {
     }
 }
 
-/// A source's icon as a small rounded square; its first letter when it has none or it doesn't load.
+/// A source's icon as a small rounded square (a circle where it stands for an author); its first letter when it
+/// has none or it doesn't load.
 struct FeaturedSourceIcon: View {
     let name: String
     let iconURL: URL?
     var side: CGFloat = 16
+    var isRound = false
+
+    private var shape: RoundedRectangle {
+        isRound
+            ? RoundedRectangle(cornerRadius: side / 2, style: .circular)
+            : RoundedRectangle(cornerRadius: side * 0.28, style: .continuous)
+    }
 
     var body: some View {
         Group {
@@ -220,9 +238,9 @@ struct FeaturedSourceIcon: View {
             }
         }
         .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: side * 0.28, style: .continuous))
+        .clipShape(shape)
         .overlay {
-            RoundedRectangle(cornerRadius: side * 0.28, style: .continuous)
+            shape
                 .strokeBorder(.white.opacity(0.18), lineWidth: 0.5)
         }
         .accessibilityHidden(true)

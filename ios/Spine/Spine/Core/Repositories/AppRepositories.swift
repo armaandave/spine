@@ -683,6 +683,8 @@ protocol ListRepository {
     func featuredShelves() async throws -> FeaturedShelvesResponse
     /// One media type's featured lists, one shelf per kind (`"mixed"` for Across Media).
     func featuredShelves(mediaType: String) async throws -> FeaturedShelvesResponse
+    /// A source's page: its name, icon and every featured list it made (`FeaturedSource.slug`).
+    func featuredSource(slug: String) async throws -> FeaturedSourceProfile
     func detail(id: Int) async throws -> CustomListDetail
     /// The lists of the user `owner` (a username) that carry `tag`: the list page's tag links.
     func tagged(_ tag: String, owner: String, page: String?) async throws -> PagedResponse<CustomListSummary>
@@ -738,6 +740,11 @@ extension ListRepository {
 
     func featuredShelves(mediaType: String) async throws -> FeaturedShelvesResponse {
         FeaturedShelvesResponse.legacy(try await featured(), mediaType: mediaType)
+    }
+
+    /// Without source pages, a source has none (as an older server answers).
+    func featuredSource(slug: String) async throws -> FeaturedSourceProfile {
+        throw APIError.httpStatus(404, nil)
     }
 }
 
@@ -2134,6 +2141,10 @@ struct APIListRepository: ListRepository {
         } catch APIError.httpStatus(404, _) {
             return FeaturedShelvesResponse.legacy(try await featured(), mediaType: mediaType)
         }
+    }
+
+    func featuredSource(slug: String) async throws -> FeaturedSourceProfile {
+        try await client.get("/lists/featured/sources/\(slug)/", authenticated: true)
     }
 
     func create(_ request: CustomListWriteRequest) async throws -> CustomListSummary {

@@ -129,12 +129,15 @@ nonisolated struct FeaturedSource: Codable, Hashable {
     /// The name Search shows ("NYT" for "The New York Times"), from servers that send it.
     let shortName: String?
     let iconUrl: String?
+    /// The key of the source's page (`GET /lists/featured/sources/<slug>/`), from servers that have source pages.
+    let slug: String?
 
-    init(name: String, url: String? = nil, shortName: String? = nil, iconUrl: String? = nil) {
+    init(name: String, url: String? = nil, shortName: String? = nil, iconUrl: String? = nil, slug: String? = nil) {
         self.name = name
         self.url = url
         self.shortName = shortName
         self.iconUrl = iconUrl
+        self.slug = slug
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -142,6 +145,7 @@ nonisolated struct FeaturedSource: Codable, Hashable {
         case url
         case shortName
         case iconUrl
+        case slug
     }
 
     init(from decoder: Decoder) throws {
@@ -150,6 +154,7 @@ nonisolated struct FeaturedSource: Codable, Hashable {
         url = container.lenient(String.self, forKey: .url)
         shortName = container.lenient(String.self, forKey: .shortName)?.nilIfBlank
         iconUrl = container.lenient(String.self, forKey: .iconUrl)?.nilIfBlank
+        slug = container.lenient(String.self, forKey: .slug)?.nilIfBlank
     }
 
     /// The name a list shows for where it's from: the short one when the server sends it.
@@ -445,6 +450,36 @@ nonisolated struct FeaturedShelfSource: Codable, Hashable, Identifiable {
         self.name = name
         iconUrl = container.lenient(String.self, forKey: .iconUrl)?.nilIfBlank
         lists = container.lenient(Int.self, forKey: .lists) ?? 1
+    }
+}
+
+/// A source's page (`GET /lists/featured/sources/<slug>/`): its name and icon, then every featured list it made.
+nonisolated struct FeaturedSourceProfile: Decodable, Hashable {
+    let slug: String
+    let name: String
+    let iconUrl: String?
+    let count: Int
+    let lists: [FeaturedListCard]
+
+    private enum CodingKeys: String, CodingKey {
+        case slug
+        case name
+        case iconUrl
+        case count
+        case lists
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        slug = container.lenient(String.self, forKey: .slug) ?? ""
+        name = container.lenient(String.self, forKey: .name) ?? ""
+        iconUrl = container.lenient(String.self, forKey: .iconUrl)?.nilIfBlank
+        lists = container.lenient(FeaturedLossyArray<FeaturedListCard>.self, forKey: .lists)?.elements ?? []
+        count = container.lenient(Int.self, forKey: .count) ?? lists.count
+    }
+
+    var iconURL: URL? {
+        iconUrl.flatMap(URL.init(string:))
     }
 }
 

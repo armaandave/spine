@@ -284,6 +284,21 @@ final class FeaturedListsDecodingTests: XCTestCase {
         XCTAssertNil(try decodeDetail(featured: #""oops""#).featured)
     }
 
+    /// A source names its page by slug (no slug, no page), and the page decodes its lists, dropping a broken one.
+    func testSourcePageDecodesItsListsAndASourceItsSlug() throws {
+        let card = try decodeCard(#"{"id": 1, "name": "Top 10", "source": {"name": "Netflix", "slug": "netflix"}}"#)
+        XCTAssertEqual(card.source?.slug, "netflix")
+        XCTAssertNil(try decodeCard(#"{"id": 1, "name": "Top 10", "source": {"name": "Netflix", "slug": ""}}"#).source?.slug)
+
+        let page = try JSONDecoder.api.decode(FeaturedSourceProfile.self, from: Data("""
+        {"slug": "netflix", "name": "Netflix", "icon_url": "https://example.com/netflix.png", "count": 1,
+         "lists": [\(FeaturedFixtures.cardJSON(id: 4, kind: "chart")), {"name": "No id"}]}
+        """.utf8))
+        XCTAssertEqual(page.name, "Netflix")
+        XCTAssertEqual(page.iconURL, URL(string: "https://example.com/netflix.png"))
+        XCTAssertEqual(page.lists.map(\.id), [4])
+    }
+
     private func decodeDetail(featured: String?) throws -> CustomListDetail {
         let featuredJSON = featured.map { #", "featured": \#($0)"# } ?? ""
         let json = """

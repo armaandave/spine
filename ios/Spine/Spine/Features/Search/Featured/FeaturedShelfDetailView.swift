@@ -31,6 +31,19 @@ struct FeaturedShelfDetailView: View {
 final class FeaturedTopArt {
     var url: URL?
     let scroll = LibraryScroll()
+
+    /// The first cover (or a people list's first photo) among `cards`.
+    static func firstArtURL(_ cards: [FeaturedListCard]) -> URL? {
+        for card in cards {
+            if let poster = card.previews.first?.media.displayPosterURL, let url = URL(string: poster) {
+                return url
+            }
+            if let person = card.stackPeople.first, let url = FeaturedPersonPhoto.url(for: person) {
+                return url
+            }
+        }
+        return nil
+    }
 }
 
 enum FeaturedKindLayout {
@@ -117,16 +130,7 @@ struct FeaturedTypeLayer: View {
 
     /// The art at the top: the first cover (or a people list's first photo) of the kind shown.
     private func artURL(_ response: FeaturedShelvesResponse?) -> URL? {
-        guard let shelf = shown(response) else { return nil }
-        for card in shelf.lists {
-            if let poster = card.previews.first?.media.displayPosterURL, let url = URL(string: poster) {
-                return url
-            }
-            if let person = card.stackPeople.first, let url = FeaturedPersonPhoto.url(for: person) {
-                return url
-            }
-        }
-        return nil
+        shown(response).flatMap { FeaturedTopArt.firstArtURL($0.lists) }
     }
 
     private func content(_ response: FeaturedShelvesResponse) -> some View {
