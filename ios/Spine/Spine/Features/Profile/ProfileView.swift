@@ -2343,6 +2343,50 @@ enum RecentActivityBadge {
     }
 }
 
+/// The pill on an In progress poster: how far through the title its owner is, as a percent (SW-703). A title with no
+/// total to count toward (a book read by pages with no page count, a manga or comic still coming out, a game with only
+/// hours) keeps Library's grid badge, and a title Library gives no badge has no pill.
+enum InProgressPosterBadge {
+    static func text(for item: LibraryItem) -> String? {
+        guard let place = LibraryPosterBadge.gridText(for: item) else { return nil }
+        return percent(for: item).map { "\(ProgressPercent.text($0))%" } ?? place
+    }
+
+    /// A book read by percent and a game's completion as saved; pages, chapters, issues and episodes as their share of
+    /// the total.
+    static func percent(for item: LibraryItem) -> Decimal? {
+        let tracking = item.tracking
+        switch item.media.ref.mediaType {
+        case "book":
+            guard let progress = tracking.progress else { return nil }
+            if progress.mode == .percentage || ProgressDisplayPreferences.mode(for: item.media.ref) == .percentage {
+                return progress.savedPercentage
+            }
+            return share(progress.value(in: .pages), of: progress.max)
+        case "manga", "comic":
+            return share(tracking.progress?.value, of: tracking.progress?.max)
+        case "tv":
+            return share(tracking.tv?.watchedCount.map { Decimal($0) }, of: tracking.tv?.airedCount.map { Decimal($0) })
+        case "anime":
+            return share(tracking.anime?.watchedCount.map { Decimal($0) }, of: tracking.anime?.airedCount.map { Decimal($0) })
+        case "game":
+            return tracking.game?.currentPlaythrough?.completion.flatMap { $0 > 0 ? $0 : nil }
+        default:
+            return nil
+        }
+    }
+
+    /// A whole percent, rounded down and kept from 1 to 99, so a started title never reads 0% and an unfinished one
+    /// never reads 100%.
+    private static func share(_ place: Decimal?, of total: Decimal?) -> Decimal? {
+        guard let place, let total, place > 0, total > 0 else { return nil }
+        var exact = place * 100 / total
+        var whole = Decimal()
+        NSDecimalRound(&whole, &exact, 0, .down)
+        return min(99, max(1, whole))
+    }
+}
+
 private struct RecentActivityRail: View {
     let items: [ActivityItem]
     let action: (ProfileRecentActivityRailItem) -> Void
@@ -2415,18 +2459,28 @@ private struct InProgressPoster: View {
     let action: () -> Void
 
     var body: some View {
+        let badge = InProgressPosterBadge.text(for: item)
         Button(action: action) {
-            MediaArtwork(
-                url: item.media.displayPosterURL,
-                title: item.media.title,
-                slot: .profileRail,
-                mediaType: item.media.ref.mediaType,
-                orientation: item.media.posterOrientation
-            )
-            .posterHoldMenu(item.media, viewer: viewer)
+            ZStack(alignment: .bottom) {
+                MediaArtwork(
+                    url: item.media.displayPosterURL,
+                    title: item.media.title,
+                    slot: .profileRail,
+                    mediaType: item.media.ref.mediaType,
+                    orientation: item.media.posterOrientation
+                )
+                .posterHoldMenu(item.media, viewer: viewer)
+
+                if let badge {
+                    PosterBadgeLabel(text: badge)
+                        .lineLimit(1)
+                        .padding(5)
+                        .allowsHitTesting(false)
+                }
+            }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("View \(item.media.title)")
+        .accessibilityLabel(badge.map { "View \(item.media.title), \($0)" } ?? "View \(item.media.title)")
     }
 }
 
