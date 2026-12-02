@@ -22,12 +22,17 @@ nonisolated enum HomeFeedSpec {
     static let railRadius: CGFloat = 20
     static let railPadding: CGFloat = 12
 
-    /// A post's poster, the square art of an album or a game, and the Planning day's fan of posters 56 x 84.
+    /// A post's poster, the square art of an album or a game, and a Planning day's fan of two or three posters 56 x 84.
     static let posterSize = CGSize(width: 64, height: 96)
     static let squareSize = CGSize(width: 64, height: 64)
     static let fanPoster = CGSize(width: 56, height: 84)
     static let fanStep: CGFloat = 14
-    static let fanSize = CGSize(width: 56 + 2 * 14, height: 84)
+
+    /// A fan of `count` posters, each 14 pt right of the one before: only as wide as the posters it shows.
+    static func fanSize(count: Int) -> CGSize {
+        CGSize(width: fanPoster.width + fanStep * CGFloat(max(count, 1) - 1), height: fanPoster.height)
+    }
+
     static let posterRadius: CGFloat = 4
     /// The poster and the text column are this far apart.
     static let textGap: CGFloat = 12
@@ -94,13 +99,10 @@ nonisolated struct FeedPostLayout: Equatable {
     /// The rail's height: the poster or the text, whichever is taller, and the padding above and below.
     var height: CGFloat { max(posterSize.height, textHeight) + 2 * HomeFeedSpec.railPadding }
 
-    /// Whether the poster is the Planning day's fan.
-    var isFan: Bool { posterSize == HomeFeedSpec.fanSize }
-
     static func make(for card: FeedCardModel, width: CGFloat) -> FeedPostLayout {
         let poster: CGSize
-        if card.kind == .planning || !card.art.planningPosterURLs.isEmpty {
-            poster = HomeFeedSpec.fanSize
+        if card.art.fanCount > 1 {
+            poster = HomeFeedSpec.fanSize(count: card.art.fanCount)
         } else {
             poster = card.art.isSquare ? HomeFeedSpec.squareSize : HomeFeedSpec.posterSize
         }
