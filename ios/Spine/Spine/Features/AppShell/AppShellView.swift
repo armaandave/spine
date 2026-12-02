@@ -628,9 +628,8 @@ enum NativeTabImages {
         (UIImage(systemName: "books.vertical"), UIImage(systemName: "books.vertical.fill")),
     ]
 
-    /// The AI tab's Spine vertebra. Selecting it inverts the fill inside one outline, like the house and its door: the
-    /// body and arms are open and the circle solid, then the body and arms are solid and the circle open. The arms are a
-    /// little thicker than the logo's, so there is room for them to be open.
+    /// The AI tab's Spine vertebra: only its outline until selected, then filled to the same edge with the circle open.
+    /// The arms are a little thicker than the logo's, so there is room for them to be hollow.
     private static let aiPair: (image: UIImage?, selectedImage: UIImage?) = (
         UIImage(named: "TabSpine")?.withRenderingMode(.alwaysTemplate),
         UIImage(named: "TabSpineFilled")?.withRenderingMode(.alwaysTemplate)
