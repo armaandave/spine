@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The search field, with the media type picker under it when `showsMediaLens` is on. The field is a Liquid Glass
-/// capsule with only the magnifier and the words in it; a clear button shows once something is typed, and while
-/// searching a round glass ✕ slides out of the field to leave the search.
+/// capsule with only the magnifier and the words in it; while searching a round glass ✕ slides out of the field to
+/// leave the search (it also clears what was typed).
 struct MediaSearchBar: View {
     @FocusState private var isFocused: Bool
     @Namespace private var glass
@@ -92,21 +92,8 @@ struct MediaSearchBar: View {
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .onSubmit(performSearch)
-
-            if !text.isEmpty {
-                Button(action: clear) {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 17))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 28, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
         }
-        .padding(.leading, 14)
-        .padding(.trailing, text.isEmpty ? 14 : 8)
+        .padding(.horizontal, 14)
         .frame(minHeight: 44)
         .glassEffect(.regular, in: .capsule)
         .glassEffectID("field", in: glass)
