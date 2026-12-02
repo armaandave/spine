@@ -67,13 +67,14 @@ struct SearchResultRichRow: View {
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.tertiary)
         case let .selection(isSelected):
-            // The log sheet's glass toggles: clear glass with a plus; picked, it fills green and the check pops in.
+            // The log sheet's glass toggles: clear glass with a plus; picked, it fills a muted green (the system green
+            // through 60% of the glass; full green glared on Search's black) and the check pops in.
             // Two fixed symbols over the glass (a changing symbol, or one inside the glass, crossfades): the one
             // going out is gone in two frames and the one coming in springs up from small, so they never overlap.
             // Plain glass, not interactive: the whole row is the button.
             Color.clear
                 .frame(width: 30, height: 30)
-                .glassEffect(isSelected ? .regular.tint(.green) : .regular, in: .circle)
+                .glassEffect(isSelected ? .regular.tint(.green.opacity(0.6)) : .regular, in: .circle)
                 .animation(.snappy(duration: 0.25), value: isSelected)
                 .overlay {
                     ZStack {
