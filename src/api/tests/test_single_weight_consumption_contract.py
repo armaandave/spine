@@ -606,7 +606,9 @@ class SingleWeightAPITests(TestCase):
         self.assertEqual(community.status_code, 200)
         self.assertEqual(community.data["diary_count"], 1)
         self.assertEqual(community.data["liked_count"], 1)
-        self.assertEqual(community.data["average_rating"], "4.00")
+        # The private account's 5 stars count in the average;
+        # its log, heart and review don't show.
+        self.assertEqual(community.data["average_rating"], "4.50")
         self.assertEqual(reviews.status_code, 200)
         self.assertEqual(reviews.data["count"], 1)
         self.assertEqual(reviews.data["results"][0]["id"], public_entry.id)

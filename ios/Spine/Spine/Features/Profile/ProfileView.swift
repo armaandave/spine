@@ -1280,8 +1280,8 @@ struct ProfileView: View {
                         }
                     }
                     if profile.isPrivate {
-                        Label("Private", systemImage: "lock.fill")
-                            .labelStyle(.titleAndIcon)
+                        Image(systemName: "lock.fill")
+                            .accessibilityLabel("Private")
                     }
                 }
                 .font(.system(size: 14, weight: .semibold))
