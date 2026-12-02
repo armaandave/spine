@@ -70,11 +70,15 @@ extension MediaFriend {
         return progressLabel.map(FriendCardLine.detail)
     }
 
-    /// The card the rail draws: a wide one for a review to read, else a slim one whose marks say the rest.
+    /// The card the rail draws: a wide one for a review (a spoiler's words blurred), else a slim one whose marks say the
+    /// rest.
     func railCard(for ref: MediaRef) -> FriendRailCard {
+        if hidesReview {
+            return .review(title: reviewTitle.flatMap { $0.isEmpty ? nil : $0 }, text: review, isSpoiler: true)
+        }
         switch cardLine(for: ref) {
         case let .review(title, text)?:
-            return .review(title: title, text: text)
+            return .review(title: title, text: text, isSpoiler: false)
         case let .status(word, progress)? where status != "Completed":
             // In progress says how far; paused and stopped say so.
             return .slim(note: status == "In progress" ? progress ?? word : word)
@@ -89,7 +93,8 @@ extension MediaFriend {
 
 /// A card in the rail. Every card is the rail's height; only a review takes the full width.
 enum FriendRailCard: Equatable {
-    case review(title: String?, text: String)
+    /// A spoiler's words are blurred; its log has them behind a reveal.
+    case review(title: String?, text: String, isSpoiler: Bool)
     /// Photo, name and marks. `note` says where someone who hasn't finished stands: "5 of 10 episodes", "Paused".
     case slim(note: String?)
 }
@@ -380,10 +385,17 @@ private struct MediaFriendCard: View {
     private var card: some View {
         if isCompact {
             switch friend.railCard(for: ref) {
-            case let .review(title, text):
+            case let .review(title, text, isSpoiler):
                 VStack(alignment: .leading, spacing: 8) {
-                    topRow(avatarSize: 32, nameSize: 14, markSize: 11)
-                    lineView(.review(title: title, text: text))
+                    topRow(marks: railMarks, avatarSize: 32, nameSize: 14, markSize: 11)
+                    if isSpoiler {
+                        lineView(.review(title: title, text: text))
+                            .blur(radius: 5)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Review contains spoilers")
+                    } else {
+                        lineView(.review(title: title, text: text))
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 13)
@@ -393,7 +405,7 @@ private struct MediaFriendCard: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 12) {
-                topRow(avatarSize: 40, nameSize: 15, markSize: 12)
+                topRow(marks: friend.cardMarks, avatarSize: 40, nameSize: 15, markSize: 12)
                 if let line = friend.cardLine(for: ref) {
                     lineView(line)
                 }
@@ -403,16 +415,24 @@ private struct MediaFriendCard: View {
         }
     }
 
+    /// Their marks without the spoiler eye: in the rail a spoiler shows as blurred words instead.
+    private var railMarks: FriendCardMarks {
+        var marks = friend.cardMarks
+        marks.spoiler = false
+        return marks
+    }
+
     /// Photo, name, then their marks, where they stand, or the eye when they finished it with no marks.
     private func slimCard(note: String?) -> some View {
-        let marks = friend.cardMarks
+        let marks = railMarks
         return VStack(spacing: 6) {
             UserAvatar(urlString: friend.user.avatarUrl, size: 36)
             Text(friend.user.displayName)
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(.white)
                 .lineLimit(1)
-            // At 8 pt every mark at once (five stars, heart, rewatch and spoiler, about 94 pt) fits the 101 pt inside.
+            // At 8 pt every mark at once (five stars, heart and rewatch, about 79 pt) fits the 101 pt inside. A spoiler
+            // review gets the wide card, so no spoiler eye comes here.
             HStack(spacing: 4) {
                 if !marks.isEmpty {
                     marksRow(marks, size: 8, spacing: 4)
@@ -456,9 +476,8 @@ private struct MediaFriendCard: View {
             .accessibilityHidden(true)
     }
 
-    private func topRow(avatarSize: CGFloat, nameSize: CGFloat, markSize: CGFloat) -> some View {
-        let marks = friend.cardMarks
-        return HStack(spacing: avatarSize < 40 ? 10 : 12) {
+    private func topRow(marks: FriendCardMarks, avatarSize: CGFloat, nameSize: CGFloat, markSize: CGFloat) -> some View {
+        HStack(spacing: avatarSize < 40 ? 10 : 12) {
             UserAvatar(urlString: friend.user.avatarUrl, size: avatarSize)
             VStack(alignment: .leading, spacing: avatarSize < 40 ? 3 : 4) {
                 Text(friend.user.displayName)

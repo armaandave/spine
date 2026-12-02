@@ -233,10 +233,17 @@ final class RatingsGlowChartTests: XCTestCase {
     func testOnlyAReviewGetsAWideRailCard() {
         let movie = ref("movie")
         let tv = ref("tv")
-        XCTAssertEqual(friend(diaryEntryId: 1, review: "Words.").railCard(for: movie), .review(title: nil, text: "Words."))
+        XCTAssertEqual(
+            friend(diaryEntryId: 1, review: "Words.").railCard(for: movie),
+            .review(title: nil, text: "Words.", isSpoiler: false)
+        )
+        // A spoiler review is wide too, its words blurred.
+        XCTAssertEqual(
+            friend(diaryEntryId: 1, reviewTitle: "Twist", review: "He dies.", containsSpoilers: true).railCard(for: movie),
+            .review(title: "Twist", text: "He dies.", isSpoiler: true)
+        )
         // Logged, finished, or just rated: the marks (or the eye) say it all.
         XCTAssertEqual(friend(diaryEntryId: 1, consumedAt: "2024-03-02", rating: "4", isRewatch: true).railCard(for: movie), .slim(note: nil))
-        XCTAssertEqual(friend(diaryEntryId: 1, review: "He dies.", containsSpoilers: true).railCard(for: movie), .slim(note: nil))
         XCTAssertEqual(friend(status: "Completed").railCard(for: movie), .slim(note: nil))
         XCTAssertEqual(friend(rating: "4").railCard(for: movie), .slim(note: nil))
         // Not finished: how far, or the status when there's no progress or they stopped.
