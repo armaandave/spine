@@ -127,32 +127,19 @@ final class HomeTilesStateTests: XCTestCase {
 
     // MARK: Swiping from the closed row
 
-    func testASwipeFromTheClosedRowStartsWhereTheTileRestsAndGlidesOntoATitle() {
+    func testASwipeHoldsTheClosedHalfUntilTheFingerLiftsAndTheRowUntilItSettles() {
         let state = state(["a", "b", "c", "d"])
-        state.openTile(.inProgress)
-        state.focus(id("c"))
-        state.close()
-        state.finishClosing()
 
         XCTAssertTrue(state.beginSwipe(.inProgress))
         XCTAssertEqual(state.swipingTile, .inProgress)
         XCTAssertEqual(state.swipeDrivenTile, .inProgress)
         XCTAssertEqual(state.swipeOpenedTile, .inProgress)
-        XCTAssertEqual(state.swipe?.rest, 2)
-        XCTAssertEqual(state.swipe?.position, 2)
 
-        state.moveSwipe(to: 2.5)
-        XCTAssertEqual(state.swipe?.position, 2.5)
-
-        state.endSwipe(speed: 0.4)
+        state.endSwipe()
         XCTAssertNil(state.swipingTile, "the closed half lets the finger go as it lifts")
         XCTAssertEqual(state.swipeDrivenTile, .inProgress, "the row glides on")
-        XCTAssertEqual(state.swipe?.glide?.landing, 3)
-        state.moveSwipe(to: 3.2)
-        XCTAssertEqual(state.swipe?.position, 2.5, "a swipe that has let go no longer moves")
 
         state.finishSwipe()
-        XCTAssertNil(state.swipe)
         XCTAssertNil(state.swipeDrivenTile)
         XCTAssertEqual(state.swipeOpenedTile, .inProgress, "the posters keep the finger's place until the tile closes")
     }
@@ -162,21 +149,19 @@ final class HomeTilesStateTests: XCTestCase {
         XCTAssertFalse(state.beginSwipe(.trending), "Trending has no titles")
         state.openTile(.inProgress)
         XCTAssertFalse(state.beginSwipe(.inProgress))
-        XCTAssertNil(state.swipe)
         XCTAssertNil(state.swipingTile)
+        XCTAssertNil(state.swipeDrivenTile)
 
         state.close()
         state.sync([id("t")], for: .trending)
         XCTAssertTrue(state.beginSwipe(.trending))
         state.close()
-        XCTAssertNil(state.swipe)
         XCTAssertNil(state.swipingTile)
         XCTAssertNil(state.swipeDrivenTile)
         XCTAssertNil(state.swipeOpenedTile)
 
         XCTAssertTrue(state.beginSwipe(.trending))
         state.cancelSwipe()
-        XCTAssertNil(state.swipe)
         XCTAssertNil(state.swipingTile)
         XCTAssertNil(state.swipeDrivenTile)
         XCTAssertNil(state.swipeOpenedTile)
@@ -527,6 +512,31 @@ final class HomeTilesStateTests: XCTestCase {
         state.finishClosing()
         state.syncGlow(glow, model: model)
         XCTAssertNil(glow.focused, "the glow lets go once the posters have flown home")
+    }
+
+    func testTheGlowKeepsASwipesPaceOnlyWhileTheTileTheSwipeOpenedIsOpen() {
+        let model = HomeTilesModel()
+        model.inProgress = [item("a"), item("b")]
+        let state = HomeTilesState()
+        state.sync(model.ids(for: .inProgress), for: .inProgress)
+        let glow = HomeGlowModel()
+
+        state.openTile(.inProgress)
+        state.syncGlow(glow, model: model)
+        XCTAssertFalse(glow.isSwipeOpen, "a tapped tile opens at its own pace")
+        state.close()
+        state.finishClosing()
+
+        XCTAssertTrue(state.beginSwipe(.inProgress))
+        state.syncGlow(glow, model: model)
+        XCTAssertFalse(glow.isSwipeOpen, "not before the tile opens")
+        state.openTile(.inProgress)
+        state.syncGlow(glow, model: model)
+        XCTAssertTrue(glow.isSwipeOpen)
+
+        state.close()
+        state.syncGlow(glow, model: model)
+        XCTAssertFalse(glow.isSwipeOpen, "the close keeps the usual pace")
     }
 
     func testTheGlowFollowsTheTrendingTile() {

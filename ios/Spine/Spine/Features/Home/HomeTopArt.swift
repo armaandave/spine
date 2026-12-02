@@ -260,7 +260,7 @@ struct HomeTopArtView: View {
     var body: some View {
         // On the open's own sweep, so the picture fades back in all through a close and the glow's colors never cut out.
         let open = glow.isOpen
-        let fade = TileMotion.openProgress(reduceMotion: reduceMotion)
+        let fade = TileMotion.openProgress(swiped: glow.isSwipeOpen, reduceMotion: reduceMotion)
         let backdrop = art.art?.backdrop
         let inset = glow.contentTopInset ?? GlowSpec.estimatedTopInset
         let width = glow.screenWidth

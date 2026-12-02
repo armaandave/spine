@@ -64,15 +64,12 @@ final class HomeTilesState {
     /// The tile a finger is swiping sideways from the closed row, from when the swipe is recognized until the finger
     /// lifts: its closed half keeps the finger meanwhile, though the tile has opened under it. Changes only then.
     private(set) var swipingTile: HomeTileID?
-    /// The tile whose row a swipe is moving, from when the swipe is recognized until the row has settled on a title: its
-    /// carousel doesn't snap to a poster meanwhile. Changes only then.
+    /// The tile whose row a swipe is moving (`TileSwipeDrive`), from when the swipe is recognized until the row has
+    /// settled on a title: its carousel doesn't snap to a poster meanwhile. Changes only then.
     private(set) var swipeDrivenTile: HomeTileID?
-    /// The tile a swipe opened, until it closes: as its posters fly out of the closed row, they move with the finger.
-    /// Changes only then.
+    /// The tile a swipe opened, until it closes: as its posters fly out of the closed row, they move with the finger, and
+    /// everything about its open runs at the swipe's pace (`TileMotion.swipeOpenSpeed`). Changes only then.
     private(set) var swipeOpenedTile: HomeTileID?
-    /// The swipe as the swiped tile's carousel follows it. Written on every frame of the swipe and read only by that
-    /// carousel (`TileSwipeFollower`), so nothing else is redrawn by it.
-    private(set) var swipe: TileSwipe?
 
     /// The title each tile rests on, with its place in the list as last known. A tile that has never closed on a
     /// title has none and rests on its first.
@@ -233,48 +230,32 @@ final class HomeTilesState {
         swipingTile = nil
         swipeDrivenTile = nil
         swipeOpenedTile = nil
-        swipe = nil
     }
 
     // MARK: Swiping from the closed row
 
-    /// A sideways swipe on `tile`'s half of the closed row has been recognized: its row starts where the tile rests. The
-    /// caller opens the tile as a tap does, on that title, and the carousel follows the finger from there. Returns false,
-    /// and starts nothing, while a tile is open or for a tile with no titles.
+    /// A sideways swipe on `tile`'s half of the closed row has been recognized. The caller opens the tile as a tap does,
+    /// on the title it rests on, and its carousel follows the finger from there (`TileSwipeDrive`). Returns false, and
+    /// starts nothing, while a tile is open or for a tile with no titles. Where the finger is never comes here: it would
+    /// redraw what reads this state on every frame of the swipe.
     @discardableResult
     func beginSwipe(_ tile: HomeTileID) -> Bool {
         guard open == nil, restID(tile) != nil else { return false }
-        let rest = restIndex(tile)
         swipingTile = tile
         swipeDrivenTile = tile
         swipeOpenedTile = tile
-        swipe = TileSwipe(tile: tile, rest: rest, position: Double(rest))
         return true
     }
 
-    /// Where the finger has taken the row, in titles (`TileGeometry.swipePosition`).
-    func moveSwipe(to position: Double) {
-        guard swipe != nil, swipe?.glide == nil else { return }
-        swipe?.position = position
-    }
-
-    /// The finger has lifted with the row moving at `speed` (titles a second): it glides onto the title a scroll view's
-    /// deceleration would bring it to.
-    func endSwipe(speed: Double) {
+    /// The finger has lifted: the closed half lets it go, and the row glides on.
+    func endSwipe() {
         swipingTile = nil
-        guard var swipe, swipe.glide == nil else { return }
-        let landing = TileGeometry.swipeLanding(
-            position: swipe.position, speed: speed, count: ids[swipe.tile]?.count ?? 0
-        )
-        swipe.glide = TileGeometry.SwipeGlide(from: swipe.position, speed: speed, landing: landing)
-        self.swipe = swipe
     }
 
     /// The row has settled on its title, or the person has taken hold of it: the carousel is theirs again.
     func finishSwipe() {
         swipingTile = nil
         swipeDrivenTile = nil
-        swipe = nil
     }
 
     /// Drops a swipe whose tile didn't open.
@@ -318,6 +299,8 @@ final class HomeTilesState {
     /// the picture fades back in over it, so the colors never cut out.
     func syncGlow(_ glow: HomeGlowModel, model: HomeTilesModel) {
         let isOpen = open != nil
+        let isSwipeOpen = isOpen && swipeOpenedTile == open
+        if glow.isSwipeOpen != isSwipeOpen { glow.isSwipeOpen = isSwipeOpen }
         if glow.isOpen != isOpen { glow.isOpen = isOpen }
         let media = focusedMedia(model: model)
         let closing = open == nil && mounted != nil

@@ -473,6 +473,16 @@ enum TileMotion {
         .timingCurve(0.25, 0.1, 0.25, 1.0, duration: duration)
     }
 
+    /// A tile opened by a swipe on the closed row (`HomeTilesState.swipeOpenedTile`) opens this many times as fast as a
+    /// tapped one, every part of it: the finger is already moving the row, so the section comes in at once (0.3 s for
+    /// the open's sweep, not 0.75). Its close keeps the usual pace.
+    static let swipeOpenSpeed = 2.5
+
+    /// `animation`, at a swipe's pace when the tile was opened by one.
+    private static func paced(_ animation: Animation, swiped: Bool, reduceMotion: Bool) -> Animation {
+        swiped && !reduceMotion ? animation.speed(swipeOpenSpeed) : animation
+    }
+
     /// The section's height, the tile's frame and its art: 0.62 s.
     static func frame(reduceMotion: Bool) -> Animation {
         HomeDesign.Motion.tileHeight(reduceMotion: reduceMotion)
@@ -480,8 +490,11 @@ enum TileMotion {
 
     /// The tile's frame opening or closing: the same length and curve both ways, so the open is the close played
     /// backwards.
-    static func frame(closing _: Bool, reduceMotion: Bool) -> Animation {
-        HomeDesign.Motion.closing(duration: HomeDesign.Motion.closeFrameDuration, reduceMotion: reduceMotion)
+    static func frame(closing _: Bool, swiped: Bool = false, reduceMotion: Bool) -> Animation {
+        paced(
+            HomeDesign.Motion.closing(duration: HomeDesign.Motion.closeFrameDuration, reduceMotion: reduceMotion),
+            swiped: swiped, reduceMotion: reduceMotion
+        )
     }
 
     /// The other tile's slide and shrink: 0.5 s.
@@ -490,8 +503,11 @@ enum TileMotion {
     }
 
     /// The other tile's slide and shrink, opening or closing: at the pace of the tile, the same both ways.
-    static func slide(closing _: Bool, reduceMotion: Bool) -> Animation {
-        HomeDesign.Motion.closing(duration: HomeDesign.Motion.closeSlideDuration, reduceMotion: reduceMotion)
+    static func slide(closing _: Bool, swiped: Bool = false, reduceMotion: Bool) -> Animation {
+        paced(
+            HomeDesign.Motion.closing(duration: HomeDesign.Motion.closeSlideDuration, reduceMotion: reduceMotion),
+            swiped: swiped, reduceMotion: reduceMotion
+        )
     }
 
     /// The other tile's fade: 0.32 s.
@@ -500,8 +516,11 @@ enum TileMotion {
     }
 
     /// The other tile's fade, opening or closing: the same both ways.
-    static func fade(closing _: Bool, reduceMotion: Bool) -> Animation {
-        reduceMotion ? HomeDesign.Motion.reduced : ease(HomeDesign.Motion.closeTileFadeDuration)
+    static func fade(closing _: Bool, swiped: Bool = false, reduceMotion: Bool) -> Animation {
+        paced(
+            reduceMotion ? HomeDesign.Motion.reduced : ease(HomeDesign.Motion.closeTileFadeDuration),
+            swiped: swiped, reduceMotion: reduceMotion
+        )
     }
 
     /// The baked art's fade: 0.5 s.
@@ -525,15 +544,15 @@ enum TileMotion {
     }
 
     /// The detail panel rising in: 0.319 s, after 0.191 s.
-    static func panelRise(reduceMotion: Bool) -> Animation {
+    static func panelRise(swiped: Bool = false, reduceMotion: Bool) -> Animation {
         guard !reduceMotion else { return HomeDesign.Motion.reduced }
-        return HomeDesign.Motion.panelRise(reduceMotion: false).delay(0.191)
+        return paced(HomeDesign.Motion.panelRise(reduceMotion: false).delay(0.191), swiped: swiped, reduceMotion: false)
     }
 
     /// The Close button popping in, after 0.191 s.
-    static func closePop(reduceMotion: Bool) -> Animation {
+    static func closePop(swiped: Bool = false, reduceMotion: Bool) -> Animation {
         guard !reduceMotion else { return HomeDesign.Motion.reduced }
-        return HomeDesign.Motion.pop(reduceMotion: false).delay(0.191)
+        return paced(HomeDesign.Motion.pop(reduceMotion: false).delay(0.191), swiped: swiped, reduceMotion: false)
     }
 
     /// How long a closed tile keeps all its posters mounted so the flight home can finish: the close's whole sweep

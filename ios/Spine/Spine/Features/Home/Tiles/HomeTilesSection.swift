@@ -23,6 +23,7 @@ struct HomeTilesSection: View {
     var body: some View {
         let _ = PerfCounters.bump(.tilesBody)
         let open = state.open != nil
+        let swiped = state.swipeOpenedTile != nil
         // The section takes the width the page offers and measures that; the tiles draw in an overlay that never
         // sizes it. Each tile is as wide as the measured width, so if they sized the section, a phone narrower than
         // the stand-in width would keep the stand-in for good.
@@ -30,7 +31,7 @@ struct HomeTilesSection: View {
             .frame(maxWidth: .infinity)
             // 140 closed and 410 open, on the same sweep of progress as the header, the posters and the strands.
             .modifier(SectionHeight(p: open ? 1 : 0))
-            .animation(TileMotion.openProgress(reduceMotion: reduceMotion), value: open)
+            .animation(TileMotion.openProgress(swiped: swiped, reduceMotion: reduceMotion), value: open)
             .overlay(alignment: .topLeading) {
                 ZStack(alignment: .topLeading) {
                     ForEach(HomeTileID.allCases, id: \.self) { tile in
@@ -96,7 +97,7 @@ struct HomeTilesSection: View {
         state.requestOpen(
             tile,
             posterCount: posters.count,
-            animation: TileMotion.frame(closing: false, reduceMotion: reduceMotion),
+            animation: TileMotion.frame(closing: false, swiped: state.swipeOpenedTile == tile, reduceMotion: reduceMotion),
             defersMount: !reduceMotion,
             focusing: rest
         )
@@ -165,11 +166,15 @@ private struct HomeTile: View {
     let onClose: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Moves the carousel for a swipe from the closed row.
+    @State private var swipeDrive = TileSwipeDrive()
 
     var body: some View {
         let isOpen = state.open == tile
         // Nothing open: the tiles are closing (or at rest), and everything that moves does so at the close's pace.
         let closing = state.open == nil
+        // A swipe opened the tile: everything moves at the swipe's pace.
+        let swiped = state.swipeOpenedTile != nil
         let frame = TileGeometry.frame(tile: tile.index, open: state.open?.index)
         // What the data says, and what the tile shows: titles stay behind the loading look until revealed.
         let dataFace = model.face(for: tile)
@@ -187,18 +192,18 @@ private struct HomeTile: View {
                         .offset(y: OpenPose.chromeTopLocal)
                         .transition(.asymmetric(
                             insertion: .scale(scale: 0.5).combined(with: .opacity)
-                                .animation(TileMotion.closePop(reduceMotion: reduceMotion)),
+                                .animation(TileMotion.closePop(swiped: swiped, reduceMotion: reduceMotion)),
                             removal: .opacity.animation(.easeOut(duration: 0.077))
                         ))
                 }
             }
             .frame(width: contentWidth, height: frame.height, alignment: .topLeading)
             .overlay(alignment: .topLeading) { tapTarget(face: face) }
-            .animation(TileMotion.frame(closing: closing, reduceMotion: reduceMotion), value: frame.height)
+            .animation(TileMotion.frame(closing: closing, swiped: swiped, reduceMotion: reduceMotion), value: frame.height)
             .offset(x: frame.slide)
-            .animation(TileMotion.slide(closing: closing, reduceMotion: reduceMotion), value: frame.slide)
+            .animation(TileMotion.slide(closing: closing, swiped: swiped, reduceMotion: reduceMotion), value: frame.slide)
             .opacity(frame.opacity)
-            .animation(TileMotion.fade(closing: closing, reduceMotion: reduceMotion), value: frame.opacity)
+            .animation(TileMotion.fade(closing: closing, swiped: swiped, reduceMotion: reduceMotion), value: frame.opacity)
             .zIndex(frame.z)
             .allowsHitTesting(frame.hitTestable)
             // The escape action goes on a container. On a plain view it stretches its child buttons' accessibility
@@ -234,6 +239,7 @@ private struct HomeTile: View {
                     state: state,
                     glow: glow,
                     contentWidth: contentWidth,
+                    swipeDrive: swipeDrive,
                     onOpenTitle: openTitle,
                     holdState: holdState(in: tile)
                 )
@@ -255,13 +261,16 @@ private struct HomeTile: View {
                 contentWidth: contentWidth,
                 p: state.open != nil ? 1 : 0
             )
-            .animation(TileMotion.openProgress(reduceMotion: reduceMotion), value: state.open != nil)
+            .animation(
+                TileMotion.openProgress(swiped: state.swipeOpenedTile != nil, reduceMotion: reduceMotion),
+                value: state.open != nil
+            )
             if isOpen {
                 TileDetailPanel(tile: tile, model: model, state: state, actions: actions)
                     .modifier(TilePanelPlacement(tile: tile, contentWidth: contentWidth))
                     .transition(.asymmetric(
                         insertion: .offset(y: 12).combined(with: .opacity)
-                            .animation(TileMotion.panelRise(reduceMotion: reduceMotion)),
+                            .animation(TileMotion.panelRise(swiped: state.swipeOpenedTile != nil, reduceMotion: reduceMotion)),
                         removal: .opacity.animation(.easeOut(duration: 0.077))
                     ))
             }
@@ -359,22 +368,23 @@ private struct HomeTile: View {
 
     private func beginSwipe() {
         guard state.beginSwipe(tile) else { return }
-        onOpen(state.restIndex(tile))
+        let rest = state.restIndex(tile)
+        swipeDrive.begin(tile, rest: rest, count: state.ids[tile]?.count ?? 0, state: state)
+        onOpen(rest)
         // Opening mounts the posters at once and opens a frame later (or opens at once); a tile that did neither drops
         // the swipe.
         if state.open != tile, state.mounted != tile { state.cancelSwipe() }
     }
 
     private func moveSwipe(_ travel: CGFloat) {
-        guard state.swipingTile == tile, let swipe = state.swipe else { return }
-        state.moveSwipe(to: TileGeometry.swipePosition(
-            rest: swipe.rest, travel: travel, count: state.ids[tile]?.count ?? 0
-        ))
+        guard state.swipingTile == tile else { return }
+        swipeDrive.move(travel: travel)
     }
 
     private func endSwipe(_ velocity: CGFloat) {
         guard state.swipingTile == tile else { return }
-        state.endSwipe(speed: TileGeometry.swipeSpeed(velocity: velocity))
+        state.endSwipe()
+        swipeDrive.release(speed: TileGeometry.swipeSpeed(velocity: velocity))
     }
 }
 

@@ -43,7 +43,7 @@ struct HomeTopLines: View {
         OpenLines(
             p: open ? 1 : 0, model: model, state: state, glow: glow, markColor: tint.color, reduceMotion: reduceMotion
         )
-        .animation(TileMotion.openProgress(reduceMotion: reduceMotion), value: open)
+        .animation(TileMotion.openProgress(swiped: state.swipeOpenedTile != nil, reduceMotion: reduceMotion), value: open)
         .opacity(hidden ? 0 : 1)
         .animation(hidden ? nil : .easeOut(duration: 0.6), value: hidden)
         .allowsHitTesting(false)

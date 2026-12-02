@@ -2,20 +2,6 @@ import QuartzCore
 import SwiftUI
 import UIKit
 
-/// A sideways swipe that began on Home's closed row. It opens that half's tile, as a tap does, and moves the tile's row
-/// with the finger from the start, the way any carousel scrolls: a finger moving left brings the next title in, moving
-/// right the one before. When the finger lifts, the row glides on at its speed and settles on a title
-/// (`TileGeometry.SwipeGlide`).
-struct TileSwipe: Equatable {
-    let tile: HomeTileID
-    /// The title the tile rested on when the swipe began: where the row starts.
-    let rest: Int
-    /// Where the finger has taken the row, in titles from the first (1.5 is halfway from the second to the third).
-    var position: Double
-    /// Once the finger has lifted: how the row settles.
-    var glide: TileGeometry.SwipeGlide?
-}
-
 /// A sideways drag on the closed row. A UIKit pan, so the page's scrolling waits for it: it starts only on a drag more
 /// sideways than up or down, and an up or down drag fails it at once and scrolls the page. (A SwiftUI drag here would
 /// take the page's own scrolling with it.)
@@ -74,104 +60,129 @@ struct TileSidewaysPan: UIGestureRecognizerRepresentable {
     }
 }
 
-/// Moves a tile's carousel with a swipe from the closed row (`HomeTilesState.swipe`): with the finger while it is down,
-/// then a frame at a time along its glide onto the title it lands on. The tile opens a frame or two after the swipe
-/// begins (its posters mount first), and the row waits for it. A modifier of its own, so a frame of the swipe redraws
-/// this and never the carousel or its posters.
+/// Moves a tile's carousel for a swipe that began on Home's closed row, the way any carousel scrolls: a finger moving
+/// left brings the next title in, moving right the one before. It follows the finger while it is down, then glides on at
+/// the finger's speed and settles on a title (`TileGeometry.SwipeGlide`). The tile opens a frame or two after the swipe
+/// begins (its posters mount first), and the row waits for it.
 ///
-/// Meanwhile the carousel's scroll target layout is off (`TileCarousel`): with it on, every move would snap to a poster.
-struct TileSwipeFollower: ViewModifier {
-    let tile: HomeTileID
-    let count: Int
-    let state: HomeTilesState
+/// It moves the carousel's scroll view itself (`TileScrollViewProbe` finds it), once a frame on the screen's own frames.
+/// So a swipe costs what a finger scrolling the open row does: the posters and the strands follow the scroll as they do
+/// then, no view's body runs for the swipe itself, and the tile's open keeps every frame of its animation. (Moving it
+/// through SwiftUI state redrew views on every touch, and the open stuttered at a few frames a second.)
+///
+/// One per tile, kept by the tile; the state says which tile a swipe is moving (`HomeTilesState.swipeDrivenTile`), and the
+/// drive lets go as soon as that is no longer its tile: the row settled, the person took hold of it, or the tile closed.
+final class TileSwipeDrive: NSObject {
+    /// The carousel's scroll view.
+    weak var scrollView: UIScrollView?
 
-    @State private var position = ScrollPosition()
-    @State private var glider = TileSwipeGlider()
-
-    private struct Step: Equatable {
-        var isOpen: Bool
-        var swipe: TileSwipe?
-    }
-
-    func body(content: Content) -> some View {
-        // Read here, so each move of the glide (which changes nothing else) runs this again.
-        let position = position
-        content
-            // Only this sets the position. The scroll view writes back where it is a frame or two late, and a write
-            // that landed after a newer move put the row back a step for a frame.
-            .scrollPosition(Binding(get: { position }, set: { _ in }))
-            .onChange(of: Step(isOpen: state.open == tile, swipe: state.swipe)) { _, step in
-                follow(step)
-            }
-            .onDisappear { glider.stop() }
-    }
-
-    private func follow(_ step: Step) {
-        guard step.isOpen, let swipe = step.swipe, swipe.tile == tile, count > 0 else {
-            // The swipe is over: it settled, the tile closed, or the person took hold of the row.
-            glider.stop()
-            return
-        }
-        guard let glide = swipe.glide else { return scroll(to: swipe.position) }
-        guard !glider.isRunning else { return }
-        glider.run(glide, onFrame: { scroll(to: $0) }, onDone: { [state] in state.finishSwipe() })
-    }
-
-    private func scroll(to place: Double) {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        // The scroll distance from the first title in the middle, not from the content's edge.
-        withTransaction(transaction) {
-            position.scrollTo(x: CGFloat(place) * TileGeometry.step)
-        }
-    }
-}
-
-/// Plays a `TileGeometry.SwipeGlide` on the screen's own frames, handing each frame's place to `onFrame`, and the landing
-/// title's exact place on the last.
-final class TileSwipeGlider: NSObject {
-    private var link: CADisplayLink?
+    private var tile: HomeTileID?
+    private weak var state: HomeTilesState?
+    private var count = 0
+    private var rest = 0
+    /// Where the finger has taken the row, in titles from the first (1.5 is halfway from the second to the third).
+    private var position: Double = 0
+    /// Once the finger has lifted: how the row settles, and when its first frame was.
     private var glide: TileGeometry.SwipeGlide?
-    private var start: CFTimeInterval?
-    private var onFrame: ((Double) -> Void)?
-    private var onDone: (() -> Void)?
+    private var glideStart: CFTimeInterval?
+    private var link: CADisplayLink?
 
-    var isRunning: Bool { link != nil }
-
-    func run(_ glide: TileGeometry.SwipeGlide, onFrame: @escaping (Double) -> Void, onDone: @escaping () -> Void) {
+    /// A swipe on `tile`'s closed row has begun. The row starts on `rest`, the title the tile rests on, of `count`.
+    func begin(_ tile: HomeTileID, rest: Int, count: Int, state: HomeTilesState) {
         stop()
-        self.glide = glide
-        self.onFrame = onFrame
-        self.onDone = onDone
-        start = nil
-        let link = CADisplayLink(target: self, selector: #selector(tick))
+        self.tile = tile
+        self.state = state
+        self.rest = rest
+        self.count = count
+        position = Double(rest)
+        let link = CADisplayLink(target: self, selector: #selector(advance))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         self.link = link
     }
 
-    /// Ends the glide where it is. The display link holds this object until then.
+    /// The finger has moved `travel` points sideways since the swipe began. The row takes it on the next frame.
+    func move(travel: CGFloat) {
+        guard link != nil, glide == nil else { return }
+        position = TileGeometry.swipePosition(rest: rest, travel: travel, count: count)
+    }
+
+    /// The finger has lifted with the row moving at `speed` titles a second: it glides onto the title a scroll view's own
+    /// deceleration would bring it to.
+    func release(speed: Double) {
+        guard link != nil, glide == nil else { return }
+        let landing = TileGeometry.swipeLanding(position: position, speed: speed, count: count)
+        glide = TileGeometry.SwipeGlide(from: position, speed: speed, landing: landing)
+    }
+
+    /// Lets go of the row where it is. The display link holds this object until then.
     func stop() {
         link?.invalidate()
         link = nil
         glide = nil
-        onFrame = nil
-        onDone = nil
+        glideStart = nil
     }
 
-    @objc private func tick(_ link: CADisplayLink) {
-        guard let glide else { return stop() }
-        // Time from the first frame, at the moment this frame will be on screen.
-        let start = start ?? link.timestamp
-        self.start = start
+    @objc private func advance(_ link: CADisplayLink) {
+        guard let tile, let state, state.swipeDrivenTile == tile else { return stop() }
+        // Its posters mount a frame or two before the tile opens.
+        guard state.open == tile else { return }
+        guard let glide else { return place(position) }
+        // Time from the glide's first frame, at the moment this frame will be on screen.
+        let start = glideStart ?? link.timestamp
+        glideStart = start
         let time = link.targetTimestamp - start
-        guard !glide.isDone(at: time) else {
-            let done = onDone
-            onFrame?(Double(glide.landing))
-            stop()
-            done?()
-            return
+        guard glide.isDone(at: time) else { return place(glide.position(at: time)) }
+        place(Double(glide.landing))
+        stop()
+        state.finishSwipe()
+    }
+
+    /// Puts title `place` (fractional) in the middle of the carousel. The scroll distance counts from the first title in
+    /// the middle, so the room the content leaves before it (its inset) comes off.
+    private func place(_ place: Double) {
+        guard let scrollView else { return }
+        let x = CGFloat(place) * TileGeometry.step - scrollView.adjustedContentInset.left
+        if scrollView.contentOffset.x != x { scrollView.contentOffset.x = x }
+    }
+}
+
+/// Finds the UIKit scroll view behind the SwiftUI scroll view it is placed in (in its content) and hands it to `drive`.
+/// Nothing of it is drawn or touched.
+struct TileScrollViewProbe: UIViewRepresentable {
+    let drive: TileSwipeDrive
+
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.drive = drive
+        return probe
+    }
+
+    func updateUIView(_ probe: Probe, context: Context) {
+        probe.drive = drive
+    }
+
+    final class Probe: UIView {
+        weak var drive: TileSwipeDrive?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isHidden = true
+            isUserInteractionEnabled = false
         }
-        onFrame?(glide.position(at: time))
+
+        required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            var view = superview
+            while let current = view {
+                if let scrollView = current as? UIScrollView {
+                    drive?.scrollView = scrollView
+                    return
+                }
+                view = current.superview
+            }
+        }
     }
 }

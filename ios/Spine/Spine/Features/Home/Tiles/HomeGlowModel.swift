@@ -18,6 +18,9 @@ final class HomeGlowModel {
     var focused: MediaSummary?
     /// A tile is open (not closing): the picture and the header's colors cross over on this, on the open's own sweep.
     var isOpen = false
+    /// The open tile was opened by a swipe, so the glow and the picture keep the swipe's faster pace
+    /// (`TileMotion.swipeOpenSpeed`).
+    var isSwipeOpen = false
     /// Points the page has scrolled down; negative while it is pulled past the top.
     var scrollOffset: CGFloat = 0
     /// Whether today's picture covers the top of the page at rest. Without one the page is plain black there and the

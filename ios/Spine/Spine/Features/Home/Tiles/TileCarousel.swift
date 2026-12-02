@@ -353,7 +353,7 @@ private struct TilePosterCell: View {
         .modifier(PosterOpenFold(gain: isOpen ? 1 : 0, glow: glow))
         // Everything that moves as a tile opens or closes runs on the one sweep of progress, so the poster, its strand and
         // the header always agree.
-        .animation(TileMotion.openProgress(reduceMotion: reduceMotion), value: anyOpen)
+        .animation(TileMotion.openProgress(swiped: state.swipeOpenedTile != nil, reduceMotion: reduceMotion), value: anyOpen)
         .zIndex(isOpen ? 20 - Double(abs(index - focus)) : fan.z)
         .accessibilityHidden(true)
     }
@@ -367,7 +367,7 @@ private final class RestingIndex {
 
 /// A tile's posters in one horizontal scroll view, so they follow the finger exactly. Closed, the same posters sit in
 /// the fan and the view cannot be scrolled or touched; open, they spring into a row that snaps one poster at a time.
-/// A swipe on the closed row opens the tile and moves this row with the finger (`TileSwipeFollower`).
+/// A swipe on the closed row opens the tile and moves this row with the finger (`TileSwipeDrive`).
 ///
 /// The tile reports only a whole poster number: `onScrollGeometryChange` turns the offset into the nearest poster's
 /// index and acts when that number changes. No offset is stored anywhere.
@@ -377,6 +377,8 @@ struct TileCarousel: View {
     let state: HomeTilesState
     let glow: HomeGlowModel
     let contentWidth: CGFloat
+    /// Moves this row for a swipe from the closed row; it is handed the row's scroll view here.
+    let swipeDrive: TileSwipeDrive
     /// The focused poster was tapped: open its title.
     let onOpenTitle: (TilePoster) -> Void
     /// Your state for a poster's title, for its hold menu; nil while it isn't known yet (a Trending title loading).
@@ -415,8 +417,11 @@ struct TileCarousel: View {
                         }
                     }
                 }
-                // Off while a swipe from the closed row moves the row, which would otherwise snap to a poster on every
-                // move; the swipe settles it on one.
+                .background(alignment: .topLeading) {
+                    TileScrollViewProbe(drive: swipeDrive)
+                        .frame(width: 1, height: 1)
+                }
+                // Off while a swipe from the closed row moves the row: the swipe settles it on a poster itself.
                 .scrollTargetLayout(isEnabled: state.swipeDrivenTile != tile)
                 .padding(.top, TileGeometry.top)
             }
@@ -425,7 +430,6 @@ struct TileCarousel: View {
             .scrollIndicators(.hidden)
             .scrollClipDisabled()
             .scrollDisabled(!isOpen)
-            .modifier(TileSwipeFollower(tile: tile, count: count, state: state))
             .onScrollPhaseChange { _, phase in
                 let moving = phase.isScrolling
                 if state.isCarouselMoving != moving { state.isCarouselMoving = moving }
@@ -503,7 +507,7 @@ struct TileCarousel: View {
 
     // MARK: Focus
 
-    /// A swipe from the closed row is moving this carousel (`TileSwipeFollower`): nothing else places it meanwhile. Read
+    /// A swipe from the closed row is moving this carousel (`TileSwipeDrive`): nothing else places it meanwhile. Read
     /// only in actions, never in the body.
     private var isSwiped: Bool {
         state.swipeDrivenTile == tile
