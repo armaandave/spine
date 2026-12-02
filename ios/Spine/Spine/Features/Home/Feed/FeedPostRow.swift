@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// One post of Home's feed, in the Plastinate look: no card and no blurred art. A poster at the content's left, and beside
-/// it a text column under a one-point rule: the friend's picture, name and day in small caps, the title (and its tag), the
-/// marks line (stars, heart, rewatch, a day's amount, status pills), the review or the spoiler chip or a quiet line, the
-/// meter, and the like and comment counts. Two or three hairlines run from the cord on the left edge to the poster
+/// One post of Home's feed, in the Plastinate look: no card and no blurred art. A poster at the content's left with the
+/// like and comment counts under it, and beside it a text column under a one-point rule: the friend's picture, name and
+/// day in small caps, the title (and its tag), the marks line (stars, heart, rewatch, a day's amount, status pills), the
+/// review or the spoiler chip or a quiet line, and the meter. Two or three hairlines run from the cord on the left edge to the poster
 /// (`FeedBranch`).
 ///
 /// Everything it draws is decided by `FeedCardModel` and the row's layout, so a row is cheap to re-evaluate and skips
@@ -86,9 +86,14 @@ struct FeedPostRow: View, Equatable {
         let pad = HomeFeedSpec.railPadding
         return Button { onOpen(model.id) } label: {
             ZStack(alignment: .topLeading) {
-                FeedPostPoster(art: model.art, title: model.title, holdMedia: model.holdMedia, size: layout.posterSize)
-                    .padding(.leading, pad)
-                    .padding(.top, pad)
+                VStack(alignment: .leading, spacing: HomeFeedSpec.countsTop) {
+                    FeedPostPoster(art: model.art, title: model.title, holdMedia: model.holdMedia, size: layout.posterSize)
+                    if let engagement = model.engagement {
+                        FeedPostCounts(engagement: engagement)
+                    }
+                }
+                .padding(.leading, pad)
+                .padding(.top, pad)
                 textColumn
                     .padding(.leading, layout.textLeft - HomeFeedSpec.railLeft)
                     .padding(.top, pad)
@@ -138,10 +143,6 @@ struct FeedPostRow: View, Equatable {
             if let meter = model.meter {
                 meterView(meter)
                     .padding(.top, HomeFeedSpec.meterTop)
-            }
-            if let engagement = model.engagement {
-                FeedPostCounts(engagement: engagement)
-                    .padding(.top, HomeFeedSpec.countsTop)
             }
         }
         .frame(width: layout.textWidth, alignment: .topLeading)
@@ -492,22 +493,22 @@ struct FeedPostAuthor: View {
     }
 }
 
-/// The like and comment counts under a post: a heart and a bubble, 12 pt, each with its number, 12 pt apart.
+/// The like and comment counts under a post's poster: a heart and a bubble, 9 pt, each with its number, 5 pt apart.
 struct FeedPostCounts: View {
     let engagement: PostEngagement
 
-    private static let icon: CGFloat = 12
-    private static let rim: CGFloat = 1.2
+    private static let icon: CGFloat = 9
+    private static let rim: CGFloat = 1
 
     var body: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 4) {
+        HStack(spacing: 5) {
+            HStack(spacing: 2.5) {
                 heart
                     .padding(Self.rim / 2)
                     .frame(width: Self.icon, height: Self.icon)
                 Text(FeedCountsPill.countText(engagement.likeCount))
             }
-            HStack(spacing: 4) {
+            HStack(spacing: 2.5) {
                 CommentBubbleShape()
                     .stroke(HomePlastinate.Ink.ink2, style: StrokeStyle(lineWidth: Self.rim, lineJoin: .round))
                     .padding(Self.rim / 2)
@@ -515,9 +516,11 @@ struct FeedPostCounts: View {
                 Text(FeedCountsPill.countText(engagement.commentCount))
             }
         }
-        .font(.system(size: 11.5, weight: .semibold))
+        .font(.system(size: 9, weight: .semibold))
         .monospacedDigit()
         .foregroundStyle(HomePlastinate.Ink.ink2)
+        .lineLimit(1)
+        .fixedSize()
         .frame(height: HomeFeedSpec.countsHeight)
     }
 
