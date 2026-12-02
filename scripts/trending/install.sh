@@ -22,6 +22,8 @@ case "${1:-}" in
     chmod 700 "$(dirname "$token_file")"
     read -rs -p "Paste the token from claude setup-token: " token
     echo
+    # A token copied from a wrapped terminal line picks up spaces; a token has none.
+    token=${token//[[:space:]]/}
     [ -n "$token" ] || { echo "No token given; nothing saved." >&2; exit 1; }
     (umask 077 && printf '%s\n' "$token" > "$token_file")
     echo "Saved. The job's Claude runs use it from now on."
