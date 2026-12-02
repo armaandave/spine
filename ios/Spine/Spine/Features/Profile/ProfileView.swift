@@ -2150,7 +2150,7 @@ private struct ProfileSection<Content: View>: View {
                             sectionTitle
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(HomePlastinate.Ink.ink2)
+                                .foregroundStyle(.white.opacity(0.58))
                         }
                     }
                     .buttonStyle(.plain)
@@ -2169,7 +2169,7 @@ private struct ProfileSection<Content: View>: View {
         Text(title)
             .font(HomePlastinate.Display.font(size: 18, weight: HomePlastinate.Text.friendsWeight))
             .tracking(-0.4)
-            .foregroundStyle(HomePlastinate.Ink.bone)
+            .foregroundStyle(.white.opacity(0.58))
     }
 }
 
