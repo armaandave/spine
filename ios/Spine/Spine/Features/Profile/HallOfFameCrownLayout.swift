@@ -95,6 +95,17 @@ struct HallOfFameCrownLayout {
         return isSquare ? CGSize(width: cardSize.width, height: cardSize.width) : cardSize
     }
 
+    /// Where a card's frame goes, from the crown's center. A square album card takes the middle of a poster's place
+    /// along its tilt: moved straight down instead, it would slide onto its neighbor where the crown's ends tilt.
+    static func cardOffset(for size: CGSize, at placement: HallOfFameCrownPlacement) -> CGSize {
+        let inset = (cardSize.height - size.height) / 2
+        let tilt = placement.rotation.radians
+        return CGSize(
+            width: placement.x - inset * placement.scale * sin(tilt),
+            height: placement.y - inset + inset * placement.scale * cos(tilt)
+        )
+    }
+
     /// Room kept above the avatar on every profile (an album card's height at a full crown's gap), so the avatar
     /// sits in the same place whatever the favorites.
     static func avatarTopClearance(collapseProgress: CGFloat) -> CGFloat {
@@ -110,7 +121,7 @@ struct HallOfFameCrownLayout {
 
         return zip(slots, placements).map { slot, placement in
             let size = visualSize(for: slot, cardSize: cardSize)
-            let top = crownHeight / 2 + placement.y - size.height / 2
+            let top = crownHeight / 2 + cardOffset(for: size, at: placement).height - size.height / 2
             let tilt = abs(placement.rotation.radians)
             return top + placement.scale * (size.height * cos(tilt) + size.width / 2 * sin(tilt))
         }.max() ?? 0
