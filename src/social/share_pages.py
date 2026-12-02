@@ -5,6 +5,7 @@ iPhones Spine opens these links.
 """
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_not_required
 from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import render
@@ -76,9 +77,52 @@ def share_card(request, username, kind, slug):
 
 @login_not_required
 @require_GET
+def profile_page(request, username):
+    """Show a shared profile: its card (or photo, name and handle) and Get Spine."""
+    context = {"get_app_url": settings.SPINE_GET_APP_URL, "is_profile": True}
+    user = get_user_model().objects.filter(username=username).first()
+    if user is None:
+        return render(request, PAGE, {**context, "state": "missing"}, status=404)
+    link = sharing.profile_link_for(user)
+    if not sharing.profile_opens_for(link, request.GET.get("s", "")):
+        return render(request, PAGE, {**context, "state": "private"}, status=404)
+    name = (user.display_name or "").strip() or user.username
+    context.update(
+        {
+            "state": "open",
+            "title": name,
+            "preview_title": sharing.profile_preview_title(user),
+            "description": f"@{user.username} on Spine",
+            "image_url": sharing.profile_card_or_photo_url(link, request),
+            "is_card": sharing.profile_has_fresh_picture(link),
+            "page_url": sharing.profile_url(link, request),
+            "username": user.username,
+        },
+    )
+    return render(request, PAGE, context)
+
+
+@login_not_required
+@require_GET
+def profile_card(request, username):
+    """Send a profile's card, to anyone the link opens for."""
+    link = sharing.ProfileShare.objects.filter(user__username=username).first()
+    key = request.GET.get("s", "")
+    if link is None or not link.picture or not sharing.profile_opens_for(link, key):
+        raise Http404
+    response = FileResponse(link.picture.open("rb"), content_type="image/jpeg")
+    public = sharing.profile_is_public(link.user)
+    response["Cache-Control"] = "public, max-age=300" if public else "private, no-store"
+    return response
+
+
+@login_not_required
+@require_GET
 def apple_app_site_association(request):  # noqa: ARG001
     """Tell iPhones Spine opens share links (/@...); their cards stay on the web."""
-    card = {"/": "/@*/*/*/card.jpg", "exclude": True, "comment": "A link's card"}
-    log = {"/": "/@*", "comment": "A shared log"}
-    details = {"appIDs": list(settings.SHARE_APP_IDS), "components": [card, log]}
+    card = {"/": "/@*/*/*/card.jpg", "exclude": True, "comment": "A log link's card"}
+    profile_card = {"/": "/@*/card.jpg", "exclude": True, "comment": "A profile's card"}
+    link = {"/": "/@*", "comment": "A shared log or profile"}
+    components = [card, profile_card, link]
+    details = {"appIDs": list(settings.SHARE_APP_IDS), "components": components}
     return JsonResponse({"applinks": {"details": [details]}})

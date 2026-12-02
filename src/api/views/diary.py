@@ -1,3 +1,4 @@
+from django.contrib.auth import get_user_model
 from django.db.models import Prefetch, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import status
@@ -322,12 +323,16 @@ class ShareResolveView(APIView):
     """Say what a share link the app was opened with shows.
 
     The log, when the viewer may see it in the app; else the card the link was sent
-    with, when the link opens; else 404 (410 for a deleted log).
+    with, when the link opens; else 404 (410 for a deleted log). A profile's link
+    names the profile, which the app opens as it would any profile.
     """
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        parsed = sharing.parse_url(request.query_params.get("url"))
+        if parsed is not None and parsed[1] is None:
+            return self.profile(request, parsed[0])
         link, key = sharing.find_by_url(request.query_params.get("url"))
         if link is None or not not_blocked(request.user, link.user):
             return Response({"detail": "not_found"}, status=status.HTTP_404_NOT_FOUND)
@@ -348,6 +353,15 @@ class ShareResolveView(APIView):
                 "picture_url": sharing.card_or_poster_url(link, request),
             }
         )
+
+
+    @staticmethod
+    def profile(request, username):
+        """Name the profile a link opens, unless a block hides it."""
+        owner = get_user_model().objects.filter(username=username).first()
+        if owner is None or not not_blocked(request.user, owner):
+            return Response({"detail": "not_found"}, status=status.HTTP_404_NOT_FOUND)
+        return Response({"profile": owner.username})
 
 
 def not_blocked(viewer, owner):

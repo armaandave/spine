@@ -35,6 +35,9 @@ urlpatterns = [
     # Share links (api.services.sharing): the page a link opens, its card, and the file that lets
     # iPhones open them in Spine. Before the app's routes, which never start with "@".
     path(".well-known/apple-app-site-association", share_pages.apple_app_site_association),
+    path("@<str:username>", share_pages.profile_page, name="share-profile"),
+    path("@<str:username>/", share_pages.profile_page),
+    path("@<str:username>/card.jpg", share_pages.profile_card, name="share-profile-card"),
     path("@<str:username>/<slug:kind>/<slug:slug>", share_pages.share_page, name="share-page"),
     path("@<str:username>/<slug:kind>/<slug:slug>/", share_pages.share_page),
     path("@<str:username>/<slug:kind>/<slug:slug>/card.jpg", share_pages.share_card, name="share-card"),

@@ -186,3 +186,55 @@ class ShareLinkTests(TestCase):
         details = response.json()["applinks"]["details"][0]
         self.assertEqual(details["appIDs"], ["9996G8V95S.com.armaan.Spine"])
         self.assertEqual(details["components"][-1]["/"], "/@*")
+
+
+@override_settings(MEDIA_ROOT=MEDIA, SHARE_BASE_URL="https://share.test")
+class ProfileShareTests(TestCase):
+    """Profile links, /@<user>: saiuri's profile, shared by her or by armaan."""
+
+    def setUp(self):
+        user_model = get_user_model()
+        self.owner = user_model.objects.create_user(username="saiuri", password="pw-123456789")
+        self.viewer = user_model.objects.create_user(username="armaan", password="pw-123456789")
+        self.client = APIClient()
+
+    def share(self, viewer=None, picture=None):
+        self.client.force_authenticate(viewer or self.owner)
+        data = {"picture": picture} if picture else {}
+        return self.client.post("/api/v1/users/saiuri/share/", data, format="multipart")
+
+    def page(self, url):
+        self.client.force_authenticate(None)
+        return self.client.get(url.removeprefix("https://share.test"))
+
+    def make_private(self):
+        self.owner.profile_private = True
+        self.owner.save(update_fields=["profile_private"])
+
+    def test_anyone_shares_a_public_profile_and_a_private_one_only_its_owner(self):
+        self.assertEqual(self.share(self.viewer).data["url"], "https://share.test/@saiuri")
+
+        self.make_private()
+        Follow.objects.create(from_user=self.viewer, to_user=self.owner, status=FollowStatus.ACCEPTED)
+        self.assertEqual(self.share(self.viewer).status_code, status.HTTP_404_NOT_FOUND)
+        url = self.share().data["url"]
+        self.assertIn("/@saiuri?s=", url)
+        self.assertEqual(self.page(url).status_code, status.HTTP_200_OK)
+        self.assertEqual(self.page(url.split("?")[0]).status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_only_the_owners_card_shows_until_the_profile_changes(self):
+        url = self.share(self.viewer, picture=card()).data["url"]
+        self.assertNotContains(self.page(url), "card.jpg")
+
+        self.share(picture=card())
+        self.assertContains(self.page(url), "/@saiuri/card.jpg")
+        self.owner.display_name = "Saiuri Chan"
+        self.owner.save(update_fields=["display_name"])
+        self.assertNotContains(self.page(url), "card.jpg")
+
+    def test_the_app_opens_the_profile_a_link_names(self):
+        url = self.share().data["url"]
+        self.client.force_authenticate(self.viewer)
+        resolved = self.client.get("/api/v1/share/resolve/", {"url": url})
+
+        self.assertEqual(resolved.data, {"profile": "saiuri"})

@@ -558,3 +558,22 @@ class ShareLink(models.Model):
                 name="share_link_unique_address",
             ),
         ]
+
+
+class ProfileShare(models.Model):
+    """A profile's share link, /@<user>, and the card its owner's app drew.
+
+    A private account's link carries `key` (?s=...), so only the people it was sent
+    to see the card. `picture_fingerprint` is what the profile showed when the card
+    was drawn; a profile that has changed since shows no card until a new one comes.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="profile_share",
+    )
+    key = models.CharField(max_length=32)
+    picture = models.ImageField(upload_to="share-cards/", blank=True, default="")
+    picture_fingerprint = models.CharField(max_length=64, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)

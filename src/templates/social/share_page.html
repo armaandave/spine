@@ -25,7 +25,7 @@
 {% elif state == "deleted" %}
 <title>This log was deleted · Spine</title>
 {% elif state == "private" %}
-<title>This log is private · Spine</title>
+<title>{% if is_profile %}This account is private{% else %}This log is private{% endif %} · Spine</title>
 {% else %}
 <title>Spine</title>
 {% endif %}
@@ -42,6 +42,7 @@
   main { position: relative; z-index: 1; width: 100%; max-width: 600px; display: flex; flex-direction: column;
     align-items: center; gap: 28px; text-align: center; }
   .card { width: 100%; height: auto; aspect-ratio: 1200 / 630; border-radius: 18px; box-shadow: 0 24px 60px rgba(0,0,0,0.55), 0 0 0 0.5px rgba(255,255,255,0.16); display: block; }
+  .photo { width: 140px; height: 140px; border-radius: 50%; object-fit: cover; box-shadow: 0 24px 60px rgba(0,0,0,0.55), 0 0 0 0.5px rgba(255,255,255,0.2); }
   .poster { width: 52%; max-width: 260px; height: auto; border-radius: 10px; box-shadow: 0 24px 60px rgba(0,0,0,0.55), 0 0 0 0.5px rgba(255,255,255,0.16); }
   h1 { margin: 0; font-size: 26px; line-height: 1.15; font-weight: 700; letter-spacing: -0.01em; }
   .line { margin: 6px 0 0; font-size: 16px; color: rgba(255,255,255,0.66); }
@@ -57,6 +58,12 @@
 <main>
   {% if is_card %}
   <img class="card" src="{{ image_url }}" alt="{{ preview_title }}" width="1200" height="630">
+  {% elif is_profile %}
+  <img class="photo" src="{{ image_url }}" alt="{{ title }}">
+  <div>
+    <h1>{{ title }}</h1>
+    <p class="line">@{{ username }}</p>
+  </div>
   {% else %}
   <img class="poster" src="{{ image_url }}" alt="{{ title }}">
   <div>
@@ -69,7 +76,7 @@
 </main>
 {% else %}
 <main>
-  <p class="message">{% if state == "deleted" %}This log was deleted.{% elif state == "private" %}This log is private.{% else %}This link doesn’t go anywhere.{% endif %}</p>
+  <p class="message">{% if state == "deleted" %}This log was deleted.{% elif state == "private" %}{% if is_profile %}This account is private.{% else %}This log is private.{% endif %}{% else %}This link doesn’t go anywhere.{% endif %}</p>
   <a class="get" href="{{ get_app_url }}">Get Spine on iPhone</a>
 </main>
 {% endif %}

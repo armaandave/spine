@@ -91,6 +91,7 @@ from api.views.profile import (
     PasswordChangeView,
     PreferencesView,
     ProfileBackdropView,
+    ProfileShareView,
     PublicProfileView,
     UserHOFView,
     UserSearchView,
@@ -342,6 +343,7 @@ urlpatterns = [
     path("exports/csv/", ExportCSVView.as_view(), name="api-export-csv"),
     path("users/search/", UserSearchView.as_view(), name="api-user-search"),
     path("users/<str:username>/", PublicProfileView.as_view(), name="api-user-profile"),
+    path("users/<str:username>/share/", ProfileShareView.as_view(), name="api-user-share"),
     path("users/<str:username>/hof/", UserHOFView.as_view(), name="api-user-hof"),
     path("users/<str:username>/stats/summary/", UserStatsSummaryView.as_view(), name="api-user-stats"),
     path(
