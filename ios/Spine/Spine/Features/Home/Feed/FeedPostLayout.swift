@@ -47,7 +47,7 @@ nonisolated enum HomeFeedSpec {
     static let meterTop: CGFloat = 12
     /// The like and comment counts sit under the poster, this far below it.
     static let countsTop: CGFloat = 6
-    static let countsHeight: CGFloat = 14
+    static let countsHeight: CGFloat = 11
 
     // Fonts are read-only once made.
     nonisolated(unsafe) static let titleFont = UIFont.systemFont(ofSize: 15, weight: .bold)

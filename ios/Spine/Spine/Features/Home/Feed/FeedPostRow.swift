@@ -493,22 +493,22 @@ struct FeedPostAuthor: View {
     }
 }
 
-/// The like and comment counts under a post's poster: a heart and a bubble, 12 pt, each with its number, 7 pt apart.
+/// The like and comment counts under a post's poster: a heart and a bubble, 9 pt, each with its number, 5 pt apart.
 struct FeedPostCounts: View {
     let engagement: PostEngagement
 
-    private static let icon: CGFloat = 12
-    private static let rim: CGFloat = 1.2
+    private static let icon: CGFloat = 9
+    private static let rim: CGFloat = 1
 
     var body: some View {
-        HStack(spacing: 7) {
-            HStack(spacing: 3) {
+        HStack(spacing: 5) {
+            HStack(spacing: 2.5) {
                 heart
                     .padding(Self.rim / 2)
                     .frame(width: Self.icon, height: Self.icon)
                 Text(FeedCountsPill.countText(engagement.likeCount))
             }
-            HStack(spacing: 3) {
+            HStack(spacing: 2.5) {
                 CommentBubbleShape()
                     .stroke(HomePlastinate.Ink.ink2, style: StrokeStyle(lineWidth: Self.rim, lineJoin: .round))
                     .padding(Self.rim / 2)
@@ -516,7 +516,7 @@ struct FeedPostCounts: View {
                 Text(FeedCountsPill.countText(engagement.commentCount))
             }
         }
-        .font(.system(size: 11.5, weight: .semibold))
+        .font(.system(size: 9, weight: .semibold))
         .monospacedDigit()
         .foregroundStyle(HomePlastinate.Ink.ink2)
         .lineLimit(1)
