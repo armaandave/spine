@@ -1,3 +1,4 @@
+import SketchedSpine
 import SwiftUI
 import XCTest
 @testable import Spine
@@ -142,7 +143,7 @@ final class FeedBranchTests: XCTestCase {
     func testTheCordBendsOnceFromBetweenThePostersToTheLeftEdge() {
         let layout = HomeHeaderLayout(width: 430, topInset: 0)
         let start = CGPoint(x: layout.tail.x, y: layout.tail.y - 2.5)
-        let line = CordBundle.line(
+        let line = HomeSpine.line(
             start: start, tailY: layout.tail.y, centerX: layout.centerX, edgeX: HomeSectionSpec.cordX,
             bendStart: 587, bendEnd: 681, endY: 1500
         )
@@ -154,7 +155,7 @@ final class FeedBranchTests: XCTestCase {
         XCTAssertEqual(line.points.last?.x ?? 0, HomeSectionSpec.cordX, accuracy: 0.01)
         // It is straight down the middle at the bend's start, and straight down the left edge at its end.
         func point(atArc arc: CGFloat) -> CGPoint {
-            line.points[Int((arc / CordBundle.step).rounded())]
+            line.points[Int((arc / HomeSpine.step).rounded())]
         }
         XCTAssertEqual(point(atArc: line.bendStart).x, layout.centerX, accuracy: 0.5)
         XCTAssertEqual(point(atArc: line.bendStart).y, 587, accuracy: 4)

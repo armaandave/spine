@@ -196,9 +196,11 @@ nonisolated struct FeedRowModel: Identifiable, Equatable {
     /// The row's whole height, the spacing under it included, so rows meet with no gap and the lines through them are
     /// continuous.
     let height: CGFloat
-    /// Where the row starts under the first row's top (the page top's bottom edge), so the cord's fibres in it carry on from
-    /// the row before.
+    /// Where the row starts under the first row's top (the page top's bottom edge), so the spine in it carries on from the
+    /// row before.
     var top: CGFloat = 0
+    /// The feed's last row: the spine ends with it.
+    var endsCord = false
 }
 
 nonisolated enum FeedRows {
@@ -225,6 +227,7 @@ nonisolated enum FeedRows {
                 height: layout.height + HomeFeedSpec.postGap + (endsDay ? HomeFeedSpec.dayEndGap : 0)
             ))
         }
+        if !rows.isEmpty { rows[rows.count - 1].endsCord = true }
         return rows
     }
 }

@@ -44,6 +44,11 @@ final class FeedRowsTests: XCTestCase {
         XCTAssertEqual(posts[3].2, posts[3].0.height + 6, "nor does the feed's last post")
     }
 
+    func testOnlyTheFeedsLastRowEndsTheSpine() throws {
+        let rows = FeedRows.make(entries: try cards(["2026-11-07", "2026-11-06", "2026-11-05"]), width: 430)
+        XCTAssertEqual(rows.map(\.endsCord), [false, false, true])
+    }
+
     func testAPostIsAsTallAsItsPosterAndCountsOrItsTextWhicheverIsTaller() throws {
         let card = try XCTUnwrap(cards(["2026-11-07"]).first)
         let layout = FeedPostLayout.make(for: card, width: 430)

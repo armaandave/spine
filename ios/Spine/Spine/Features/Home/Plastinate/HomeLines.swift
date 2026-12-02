@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import SketchedSpine
 import SwiftUI
 
 /// One hairline: a single cubic from `start` to `end`, in one of the four looks the lines cycle through.
@@ -25,31 +26,6 @@ nonisolated enum HomeLineStyle {
 
     static func look(_ index: Int) -> (width: CGFloat, opacity: Double) {
         looks[((index % looks.count) + looks.count) % looks.count]
-    }
-}
-
-/// The design's seeded random numbers (`round-3/FIBER.js` `rng`, a mulberry32 started from `seed * 2654435761`), so a
-/// post draws the same lines on every launch and every phone.
-nonisolated struct FiberRandom {
-    private var state: UInt32
-
-    init(seed: UInt32) {
-        // JavaScript multiplies in doubles, then keeps the low 32 bits of the integer that results.
-        let product = Double(seed) * 2_654_435_761.0
-        state = UInt32(truncatingIfNeeded: UInt64(product))
-    }
-
-    mutating func next() -> Double {
-        state = state &+ 0x6D2B_79F5
-        var t = state
-        t = (t ^ (t >> 15)) &* (t | 1)
-        t ^= t &+ ((t ^ (t >> 7)) &* (t | 61))
-        return Double(t ^ (t >> 14)) / 4_294_967_296.0
-    }
-
-    /// The design's string hash: h = 7, then h = h * 31 + each UTF-16 unit, kept to 32 bits.
-    static func hash(_ text: String) -> UInt32 {
-        text.utf16.reduce(into: UInt32(7)) { $0 = $0 &* 31 &+ UInt32($1) }
     }
 }
 
@@ -120,12 +96,6 @@ nonisolated enum HomeLineGeometry {
     static let rightAngles: [Double] = [0.80, 0.92, 1.04]
     static let controlShare: CGFloat = 0.42
 
-    /// The S-bend's control reaches, as shares of its height: longer at the top, so it keeps to the middle while it passes
-    /// In progress's heading and its small caps (even "Find something" on a 375 pt phone, with 6 pt to spare), shorter at
-    /// the bottom. Its turns are about 28 pt round at the top and 13 pt at the bottom at 430 pt.
-    static let bendTopReach: CGFloat = 0.66
-    static let bendBottomReach: CGFloat = 0.44
-
     /// How far inside the mark a strand starts, so it comes out from under the prong with no visible start.
     static let insideMark: CGFloat = 2.5
 
@@ -161,7 +131,4 @@ nonisolated enum HomeLineGeometry {
             wingLine(from: wing, angle: (left ? leftAngles : rightAngles)[index], to: landing, index: index, taut: taut)
         }
     }
-
-    /// How far below the tail's tip the cord has settled into the page's middle.
-    static let settleLength: CGFloat = 70
 }
