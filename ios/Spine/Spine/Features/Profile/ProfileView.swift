@@ -2166,7 +2166,7 @@ private struct ProfileSection<Content: View>: View {
     }
 
     private var sectionTitle: some View {
-        Text(title.uppercased())
+        Text(title)
             .font(HomePlastinate.Text.label)
             .foregroundStyle(.white)
     }
