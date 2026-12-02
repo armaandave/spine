@@ -98,8 +98,9 @@ struct MediaSearchBar: View {
         .padding(.horizontal, 14)
         .frame(minHeight: 44)
         .glassEffect(.regular, in: .capsule)
-        .overlay { SearchLoadingRing(isActive: isLoading) }
         .glassEffectID("field", in: glass)
+        // On top of the glass, which would otherwise wash it out.
+        .overlay { SearchLoadingRing(isActive: isLoading) }
     }
 
     private var searchPlaceholder: String {
@@ -147,7 +148,10 @@ private struct SearchLoadingRing: View {
 
     var body: some View {
         TimelineView(.animation(paused: !isActive || reduceMotion)) { context in
-            let turn = Angle.degrees(context.date.timeIntervalSinceReferenceDate * Self.degreesPerSecond)
+            // Kept within one turn: the raw clock in degrees is too big for the gradient to stay exact.
+            let turn = Angle.degrees(
+                (context.date.timeIntervalSinceReferenceDate * Self.degreesPerSecond).truncatingRemainder(dividingBy: 360)
+            )
             let colors = AngularGradient(
                 colors: Self.colors,
                 center: .center,
@@ -156,11 +160,11 @@ private struct SearchLoadingRing: View {
             )
             ZStack {
                 Capsule()
-                    .strokeBorder(colors, lineWidth: 3)
-                    .blur(radius: 6)
-                    .opacity(0.6)
+                    .strokeBorder(colors, lineWidth: 4)
+                    .blur(radius: 7)
+                    .opacity(0.85)
                 Capsule()
-                    .strokeBorder(colors, lineWidth: 1.25)
+                    .strokeBorder(colors, lineWidth: 1.5)
             }
         }
         .opacity(isActive ? 1 : 0)
