@@ -443,16 +443,12 @@ struct FeedPostAuthor: View {
                 HStack(spacing: 6) {
                     face
                     Text(username)
-                        .font(.system(size: 10.5, weight: .bold))
-                        .tracking(10.5 * 0.1)
-                        .textCase(.uppercase)
+                        .font(HomePlastinate.Text.label)
                         .lineLimit(1)
                         .foregroundStyle(HomePlastinate.Ink.bone)
                     if let dayLabel {
                         Text(dayLabel)
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .tracking(10.5 * 0.1)
-                            .textCase(.uppercase)
+                            .font(HomePlastinate.Text.label)
                             .lineLimit(1)
                             .foregroundStyle(HomePlastinate.Ink.ink2)
                             .fixedSize(horizontal: true, vertical: false)

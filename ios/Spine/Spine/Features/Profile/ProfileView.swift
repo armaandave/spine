@@ -1522,7 +1522,7 @@ struct ProfileView: View {
     }
 
     private var activitySection: some View {
-        ProfileSection(title: "Recent Activity") {
+        ProfileSection(title: "Recent activity") {
             Group {
                 if viewModel.isLoadingActivity, viewModel.recentActivityItems.isEmpty {
                     ProfileRailLoadingView()
@@ -1550,7 +1550,7 @@ struct ProfileView: View {
     @ViewBuilder
     private var pinnedListsSection: some View {
         if let lists = viewModel.pinnedLists, !lists.isEmpty || isOwnProfile {
-            ProfileSection(title: "Pinned Lists") {
+            ProfileSection(title: "Pinned lists") {
                 if lists.isEmpty {
                     EmptyProfileCard(title: "Tag a list “profile” to pin it here", systemName: "pin")
                 } else {
@@ -1775,7 +1775,7 @@ struct ProfileView: View {
     }
 
     private var inProgressSection: some View {
-        ProfileSection(title: "In Progress") {
+        ProfileSection(title: "In progress") {
             Group {
                 if viewModel.isLoadingInProgress, viewModel.inProgressItems.isEmpty {
                     ProfileRailLoadingView()
@@ -2149,8 +2149,8 @@ private struct ProfileSection<Content: View>: View {
                         HStack(spacing: 5) {
                             sectionTitle
                             Image(systemName: "chevron.right")
-                                .font(.system(size: 10, weight: .black))
-                                .foregroundStyle(.white.opacity(0.58))
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.74))
                         }
                     }
                     .buttonStyle(.plain)
@@ -2166,10 +2166,9 @@ private struct ProfileSection<Content: View>: View {
     }
 
     private var sectionTitle: some View {
-        Text(title.uppercased())
-            .font(.system(size: 13, weight: .black))
-            .foregroundStyle(.white.opacity(0.58))
-            .tracking(0.8)
+        Text(title)
+            .font(HomePlastinate.Text.label)
+            .foregroundStyle(.white.opacity(0.74))
     }
 }
 
