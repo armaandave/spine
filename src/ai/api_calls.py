@@ -43,6 +43,13 @@ class ApiError(Exception):
 
 def describe(data):
     """Turn an API error body into one line."""
+    # TV and anime errors: {"error": {"code", "message", "fields", "request_id"}}.
+    while isinstance(data, dict) and isinstance(data.get("error"), dict):
+        data = data["error"]
+    if isinstance(data, dict) and data.get("message"):
+        return f"{describe(data['message'])} {describe(data.get('fields'))}".strip()
+    if isinstance(data, dict) and list(data) == ["detail"]:
+        data = data["detail"]
     if data is None:
         return ""
     if isinstance(data, str):
@@ -50,8 +57,6 @@ def describe(data):
     if isinstance(data, list):
         return " ".join(describe(value) for value in data)
     if isinstance(data, dict):
-        if "detail" in data and len(data) == 1:
-            return describe(data["detail"])
         return " ".join(
             f"{key}: {describe(value)}" if key not in {"detail", "non_field_errors"} else describe(value)
             for key, value in data.items()

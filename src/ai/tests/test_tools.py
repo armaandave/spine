@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from ai import tools
@@ -125,6 +126,9 @@ class FakeContext:
         self.sent.append((method, path, data))
         return {}
 
+    def get(self, path, **params):
+        return {}
+
     def today(self):
         return self._today
 
@@ -165,3 +169,23 @@ class BriefTests(TestCase):
         )
         self.assertEqual((season["id"], season["season"]), ("tmdb/tv/1399", 2))
         self.assertEqual((episode["id"], episode["season"], episode["episode"]), ("tmdb/tv/1399", 2, 5))
+
+    def test_a_tv_log_names_its_show(self):
+        media = {
+            "ref": {"source": "trakt", "media_type": "episode", "media_id": "1399", "season_number": 2, "episode_number": 5},
+            "title": "Game of Thrones",
+            "show_title": "Game of Thrones",
+            "episode_title": "The Ghost",
+        }
+        row = tools.brief(media)
+        self.assertEqual((row["title"], row["episode_title"]), ("Game of Thrones", "The Ghost"))
+
+
+class DayTextTests(TestCase):
+    """A stored calendar day keeps its day; a moment lands on the person's calendar."""
+
+    def test_calendar_day_and_moment(self):
+        with timezone.override(ZoneInfo("America/New_York")):
+            self.assertEqual(tools.day_text(datetime(2026, 12, 1, tzinfo=UTC)), "2026-12-01")
+            self.assertEqual(tools.day_text("2026-12-02T03:30:00Z"), "2026-12-01")
+            self.assertEqual(tools.day_text(date(2026, 12, 1)), "2026-12-01")

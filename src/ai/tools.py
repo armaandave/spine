@@ -16,6 +16,7 @@ from time import monotonic
 
 from django.db import transaction
 from django.utils import timezone
+from django.utils.dateparse import parse_date, parse_datetime
 
 from ai import api_calls
 from api.serializers.common import find_item
@@ -52,8 +53,8 @@ OVERVIEW_LIMIT = 700
 REVIEW_LIMIT = 400
 NESTED_LIST_LIMIT = 12
 NESTED_DEPTH_LIMIT = 6
-# Keys the model never needs: pictures and colors.
-DROPPED_WORDS = ("url", "image", "poster", "backdrop", "logo", "palette", "color", "avatar")
+# Keys the model never needs: pictures, colors, and the app's drill-down links.
+DROPPED_WORDS = ("url", "image", "poster", "backdrop", "logo", "palette", "color", "avatar", "drill")
 # A title's summary keys that brief() already covers or drops.
 SUMMARY_KEYS = {
     "ref",
@@ -417,8 +418,23 @@ def year_of(value):
 
 
 def day_text(value):
-    """Return a date or datetime as its day, "2026-12-01", or None."""
-    return str(value)[:10] if value else None
+    """Return a date or moment as the person's calendar day, like "2026-12-01".
+
+    A UTC midnight is a stored calendar day, not a moment, as the server reads it
+    (single_weight.is_calendar_datetime). A moment's day is on the current timezone,
+    which run() sets to the person's calendar.
+    """
+    if not value:
+        return None
+    if isinstance(value, str):
+        value = parse_datetime(value) or parse_date(value) or value
+    if isinstance(value, datetime):
+        if timezone.is_naive(value) or single_weight.is_calendar_datetime(value):
+            return value.date().isoformat()
+        return timezone.localtime(value).date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    return str(value)[:10]
 
 
 def clip(text, limit):
@@ -440,7 +456,8 @@ def brief(media):
     ref = media.get("ref") or {}
     row = {
         "id": title_id(ref),
-        "title": media.get("display_title") or media.get("title"),
+        # A TV log's media is its season or episode; the diary adds the show's name.
+        "title": media.get("show_title") or media.get("display_title") or media.get("title"),
         "type": ref.get("media_type"),
     }
     if ref.get("media_type") in ("season", "episode"):
@@ -448,6 +465,8 @@ def brief(media):
         row["season"] = ref.get("season_number")
     if ref.get("media_type") == "episode":
         row["episode"] = ref.get("episode_number")
+        if media.get("show_title") and media.get("episode_title"):
+            row["episode_title"] = media["episode_title"]
     year = media.get("year") or year_of(media.get("release_date"))
     if year:
         row["year"] = year
@@ -493,12 +512,14 @@ def tracking_facts(state):
     """Return the parts of a tracking state worth reading."""
     if not isinstance(state, dict):
         return {}
+    finished = state.get("status") == STATUSES["completed"]
     row = {
         "status": state.get("status"),
         "your_stars": stars_value(state.get("rating")),
         "progress": progress_text(state.get("progress")),
         "started": day_text(state.get("start_date")),
-        "finished": day_text(state.get("end_date")),
+        # TV keeps its latest watch here while partway, which isn't a finish.
+        "finished": day_text(state.get("end_date")) if finished else None,
         "hearted": state.get("liked") or None,
     }
     return {key: value for key, value in row.items() if value is not None}
@@ -516,7 +537,7 @@ def log_row(entry):
     title = brief(entry.get("media") or {})
     row = {
         "log_id": entry.get("id"),
-        **{key: title[key] for key in ("id", "title", "type", "season", "episode", "year") if key in title},
+        **{key: title[key] for key in ("id", "title", "type", "season", "episode", "episode_title", "year") if key in title},
         "date": day_text(entry.get("consumed_at")),
         "stars": stars_value(entry.get("rating")),
         "hearted": entry.get("liked") or None,
@@ -549,7 +570,7 @@ def detail_values(details):
     """Return a title's details that read as text: runtime, genres, pages and so on."""
     values = {}
     for key, value in details.items():
-        if any(word in key for word in DROPPED_WORDS) or isinstance(value, bool):
+        if any(word in key for word in DROPPED_WORDS) or key.endswith(("_id", "_ids")) or isinstance(value, bool):
             continue
         if isinstance(value, (int, float)) or (isinstance(value, str) and value):
             values[key] = clip(value, 200) if isinstance(value, str) else value
@@ -960,7 +981,9 @@ def edit_log(context, args):
     "rate",
     "Rate a title",
     "Set your stars or heart on a title without logging it. stars 0 takes your stars off. "
-    "For TV, pass season to rate one season.",
+    "For TV, pass season to rate one season. A show, season or anime you're partway "
+    "through takes stars only through log; on one you haven't started, stars also mark "
+    "it watched.",
     {"title": TITLE, "season": SEASON, "stars": STARS, "heart": LOG_FIELDS["heart"]},
     ["title"],
     writes=True,
@@ -1063,7 +1086,9 @@ def tv_progress(context, ref, args, day):
         ref,
         f"seasons/{numbers['season_number']}/episodes/{numbers['episode_number']}/watch/",
     )
-    return context.send("POST", path, {"watched_at": watched_at.isoformat()})
+    context.send("POST", path, {"watched_at": watched_at.isoformat()})
+    # That route answers with the season; answer with the show, as the others do.
+    return context.get(tracking_path(ref))
 
 
 def anime_progress(context, ref, args, day):
