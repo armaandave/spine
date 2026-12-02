@@ -120,6 +120,9 @@ struct PosterOpenPose: ViewModifier, Animatable {
         var closed: OpenPose.Closed
         /// How much of its 120 x 180 frame the art leaves above itself: a square album sits in the middle.
         var lift: CGFloat
+        /// While a swipe opens its tile (`HomeTilesState.swipeOpenedTile`), its place from the title the tile rests on.
+        /// The swipe moves the closed row too, so the posters are under the finger from the start as they fly out of it.
+        var followFrom: CGFloat?
 
         /// The poster `d` places from the middle at progress `p`, and where in the tile it is (its top center), in the
         /// tile's own coordinates.
@@ -128,6 +131,9 @@ struct PosterOpenPose: ViewModifier, Animatable {
             let wing = OpenPose.mapped(
                 tile == .inProgress ? layout.leftWing : layout.rightWing, header: header, layout: layout
             )
+            var closed = closed
+            // How far the swipe has moved the row from the rest title: the row is `d` from the middle, `followFrom` at rest.
+            if let followFrom { closed.top.x += (d - followFrom) * TileGeometry.step }
             let poster = OpenPose.poster(p: p, d: d, active: active, closed: closed, wing: wing, layout: layout)
             let local = CGPoint(x: poster.top.x - HomeDesign.Metric.pageMargin, y: poster.top.y - header.height)
             return (poster, local)
@@ -137,6 +143,8 @@ struct PosterOpenPose: ViewModifier, Animatable {
     let spec: Spec
     /// The art's size, for the look.
     let artSize: CGSize
+    /// The closed row's scroll pull, drawn inside the slot so it never moves the space the distance is measured in.
+    let pull: PosterPull
 
     var animatableData: CGFloat {
         get { p }
@@ -169,6 +177,7 @@ struct PosterOpenPose: ViewModifier, Animatable {
                 onScreenRadius: OpenPose.lerp(HomeDesign.Metric.stripCorner, HomeDesign.Metric.posterRadius, share),
                 artSize: artSize
             ))
+            .modifier(pull)
             .frame(width: TileGeometry.posterSize.width, height: TileGeometry.posterSize.height)
             .visualEffect { view, proxy in
                 let d = Self.distance(proxy, fallback: spec.fallback)
@@ -190,6 +199,11 @@ struct PosterOpenPose: ViewModifier, Animatable {
 /// tied) and fading out over the last of its way, starting after its own delay in a ripple from the cord outward. The
 /// strands are drawn from the same function (`HomeTopLines`). Only transforms and an opacity: nothing is laid out again.
 ///
+/// It is drawn inside the poster's slot, under the open pose (`PosterOpenPose`), which then scales the slot to the closed
+/// row's size: so the poster shrinks about its own top center, and its offset is divided by that scale. Outside the slot,
+/// its scale and offset would also move the space the open pose measures the carousel in, and the poster slid sideways off
+/// its strand as it shrank.
+///
 /// Its `gain` is 1 on a closed tile and 0 on an open one (and under Reduce Motion), and animates with the pose, so a
 /// tile that closes onto a scrolled page reels back out as it lands. At 0 it reads no scroll.
 struct PosterPull: ViewModifier, Animatable {
@@ -198,8 +212,8 @@ struct PosterPull: ViewModifier, Animatable {
     let tile: Int
     let slot: Int
     let contentWidth: CGFloat
-    /// Where the poster's top center sits in its 120 x 180 frame, as a fraction of it.
-    let anchor: UnitPoint
+    /// The poster's scale in the closed row, which the open pose draws its slot at.
+    let rowScale: CGFloat
 
     var animatableData: CGFloat {
         get { gain }
@@ -210,9 +224,10 @@ struct PosterPull: ViewModifier, Animatable {
         let layout = HomeHeaderLayout(width: glow.screenWidth, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
         let progress = gain == 0 ? 0 : gain * ClosedRowPull.progress(scroll: glow.scrollOffset, layout: layout)
         let pull = ClosedRowPull.poster(tile: tile, slot: slot, progress: progress, layout: layout, contentWidth: contentWidth)
+        let rowScale = max(rowScale, 0.01)
         content
-            .scaleEffect(pull.scale, anchor: anchor)
-            .offset(x: pull.offset.width, y: pull.offset.height)
+            .scaleEffect(pull.scale, anchor: .top)
+            .offset(x: pull.offset.width / rowScale, y: pull.offset.height / rowScale)
             .opacity(pull.opacity)
     }
 }
@@ -302,13 +317,6 @@ private struct TilePosterCell: View {
             dim: 1 - fan.brightness
         )
         let art = TilePosterArt.size(for: media)
-        // The poster's top center in its frame: the pull shrinks the poster toward it, where its strand is tied.
-        let fanRest = TileGeometry.fanPose(tile: tile.index, index: index, rest: rest, count: count, contentWidth: contentWidth)
-        let fanHeight = fan.height
-        let pullAnchor = UnitPoint(
-            x: 0.5 + fanRest.offsetX / TileGeometry.posterSize.width,
-            y: 0.5 + (fanRest.offsetY - fanHeight / 2) / TileGeometry.posterSize.height
-        )
         let hold: UserMediaState?? = isFocused ? holdState() : nil
         Button(action: onTap) {
             MediaArtwork(
@@ -333,18 +341,19 @@ private struct TilePosterCell: View {
                 contentWidth: contentWidth,
                 layout: layout,
                 closed: closed,
-                lift: (TileGeometry.posterSize.height - art.height) / 2
+                lift: (TileGeometry.posterSize.height - art.height) / 2,
+                followFrom: state.swipeOpenedTile == tile ? CGFloat(index - rest) : nil
             ),
-            artSize: art
-        ))
-        .modifier(PosterPull(
-            gain: anyOpen || reduceMotion || role == .hidden ? 0 : 1, glow: glow, tile: tile.index, slot: role.slot,
-            contentWidth: contentWidth, anchor: pullAnchor
+            artSize: art,
+            pull: PosterPull(
+                gain: anyOpen || reduceMotion || role == .hidden ? 0 : 1, glow: glow, tile: tile.index, slot: role.slot,
+                contentWidth: contentWidth, rowScale: closed.scale
+            )
         ))
         .modifier(PosterOpenFold(gain: isOpen ? 1 : 0, glow: glow))
         // Everything that moves as a tile opens or closes runs on the one sweep of progress, so the poster, its strand and
         // the header always agree.
-        .animation(TileMotion.openProgress(reduceMotion: reduceMotion), value: anyOpen)
+        .animation(TileMotion.openProgress(swiped: state.swipeOpenedTile != nil, reduceMotion: reduceMotion), value: anyOpen)
         .zIndex(isOpen ? 20 - Double(abs(index - focus)) : fan.z)
         .accessibilityHidden(true)
     }
@@ -358,6 +367,7 @@ private final class RestingIndex {
 
 /// A tile's posters in one horizontal scroll view, so they follow the finger exactly. Closed, the same posters sit in
 /// the fan and the view cannot be scrolled or touched; open, they spring into a row that snaps one poster at a time.
+/// A swipe on the closed row opens the tile and moves this row with the finger (`TileSwipeDrive`).
 ///
 /// The tile reports only a whole poster number: `onScrollGeometryChange` turns the offset into the nearest poster's
 /// index and acts when that number changes. No offset is stored anywhere.
@@ -367,6 +377,8 @@ struct TileCarousel: View {
     let state: HomeTilesState
     let glow: HomeGlowModel
     let contentWidth: CGFloat
+    /// Moves this row for a swipe from the closed row; it is handed the row's scroll view here.
+    let swipeDrive: TileSwipeDrive
     /// The focused poster was tapped: open its title.
     let onOpenTitle: (TilePoster) -> Void
     /// Your state for a poster's title, for its hold menu; nil while it isn't known yet (a Trending title loading).
@@ -405,7 +417,12 @@ struct TileCarousel: View {
                         }
                     }
                 }
-                .scrollTargetLayout()
+                .background(alignment: .topLeading) {
+                    TileScrollViewProbe(drive: swipeDrive)
+                        .frame(width: 1, height: 1)
+                }
+                // Off while a swipe from the closed row moves the row: the swipe settles it on a poster itself.
+                .scrollTargetLayout(isEnabled: state.swipeDrivenTile != tile)
                 .padding(.top, TileGeometry.top)
             }
             .contentMargins(.horizontal, TileGeometry.carouselPadding(contentWidth: contentWidth), for: .scrollContent)
@@ -416,6 +433,8 @@ struct TileCarousel: View {
             .onScrollPhaseChange { _, phase in
                 let moving = phase.isScrolling
                 if state.isCarouselMoving != moving { state.isCarouselMoving = moving }
+                // Taking hold of the row as it glides from a swipe stops the glide: the row is the finger's again.
+                if phase == .interacting, isSwiped { state.finishSwipe() }
             }
             .onScrollGeometryChange(for: Int.self) { geometry in
                 TileGeometry.focusIndex(
@@ -454,6 +473,10 @@ struct TileCarousel: View {
             .onChange(of: state.focusID) { _, _ in
                 syncScroll(proxy: proxy)
             }
+            // A reload while a swipe moved the row waited for it to settle.
+            .onChange(of: state.swipeDrivenTile == tile) { _, swiped in
+                if !swiped { syncScroll(proxy: proxy) }
+            }
             .onChange(of: posters.map(\.id)) { _, _ in
                 syncScroll(proxy: proxy)
                 placeAtRest(proxy: proxy)
@@ -488,6 +511,12 @@ struct TileCarousel: View {
 
     // MARK: Focus
 
+    /// A swipe from the closed row is moving this carousel (`TileSwipeDrive`): nothing else places it meanwhile. Read
+    /// only in actions, never in the body.
+    private var isSwiped: Bool {
+        state.swipeDrivenTile == tile
+    }
+
     private var focusedPoster: TilePoster? {
         guard let focusID = state.focusID else { return nil }
         return posters.first { $0.id == focusID }
@@ -502,7 +531,7 @@ struct TileCarousel: View {
     /// A reload moved the focused title to another place, or moved the focus to a neighbor: put the carousel on it
     /// again, at once. A scroll the person made has already told `resting`, so it does nothing then.
     private func syncScroll(proxy: ScrollViewProxy) {
-        guard state.open == tile, let focusID = state.focusID, let index = state.focusIndex,
+        guard !isSwiped, state.open == tile, let focusID = state.focusID, let index = state.focusIndex,
               index != resting.value else { return }
         resting.value = index
         proxy.scrollTo(focusID, anchor: .center)
@@ -511,7 +540,7 @@ struct TileCarousel: View {
     /// A tile that is not open sits scrolled to the title it rests on (the fan is drawn from there), and a tile that is
     /// about to open starts there. At once, and not at all when it is already so.
     private func placeAtRest(proxy: ScrollViewProxy) {
-        guard let id = state.restID(tile) else { return }
+        guard !isSwiped, let id = state.restID(tile) else { return }
         // While open, the focus rules; the rest place only matters again once the tile has closed and its posters have
         // flown home.
         if state.open == tile, state.focusID != id { return }
@@ -526,6 +555,7 @@ struct TileCarousel: View {
 
     /// An open starts on the focused title, at once: the posters are in the closed row then, so nothing is seen to move.
     private func placeAtFocus(proxy: ScrollViewProxy) {
+        guard !isSwiped else { return }
         guard let id = state.focusID, let index = state.focusIndex else { return placeAtRest(proxy: proxy) }
         resting.value = index
         var transaction = Transaction()
@@ -550,6 +580,8 @@ struct TileCarousel: View {
         if poster.id == state.focusID {
             onOpenTitle(poster)
         } else {
+            // A tap while the row still glides from a swipe takes it from there.
+            if isSwiped { state.finishSwipe() }
             withAnimation(HomeDesign.Motion.transform(reduceMotion: reduceMotion)) {
                 proxy.scrollTo(poster.id, anchor: .center)
             }
@@ -560,6 +592,7 @@ struct TileCarousel: View {
         guard let index = state.focusIndex else { return }
         let target = min(max(index + delta, 0), posters.count - 1)
         guard target != index else { return }
+        if isSwiped { state.finishSwipe() }
         withAnimation(HomeDesign.Motion.transform(reduceMotion: reduceMotion)) {
             proxy.scrollTo(posters[target].id, anchor: .center)
         }

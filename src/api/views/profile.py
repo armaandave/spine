@@ -27,6 +27,7 @@ from api.serializers.profile import (
     preferences_payload,
     profile_payload,
 )
+from api.services import sharing
 from api.services import tracking as tracking_service
 from app import anime_tracking, book_tracking, exposure, tv_tracking
 from app.curation import prime_curated_artwork
@@ -328,6 +329,43 @@ class PublicProfileView(APIView):
         restricted = not can_view_user_profile(request.user, user)
         return Response(
             profile_payload(user, request=request, viewer=request.user, restricted=restricted, with_activity=True),
+        )
+
+
+class ProfileShareView(APIView):
+    """Share a profile: its lasting link, keeping the card its owner's app drew.
+
+    Anyone may share a public profile and gets its link; a private account only its
+    own. Only the owner's ``picture`` is kept, so nobody else sets what it shows.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, username):
+        user = get_object_or_404(get_user_model(), username=username)
+        viewer = request.user
+        if (
+            user_blocks(user, viewer)
+            or not can_view_user_profile(viewer, user)
+            or not sharing.can_share_profile(user, viewer)
+        ):
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        picture = request.FILES.get("picture") if user.id == viewer.id else None
+        if picture is not None:
+            problem = sharing.check_picture(picture)
+            if problem:
+                return Response(
+                    {"picture": [problem]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        link = sharing.profile_link_for(user)
+        if picture is not None:
+            sharing.save_profile_picture(link, picture)
+        return Response(
+            {
+                "url": sharing.profile_url(link, request),
+                "title": sharing.profile_preview_title(user),
+            },
         )
 
 

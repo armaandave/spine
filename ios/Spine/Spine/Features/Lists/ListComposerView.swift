@@ -1,10 +1,18 @@
 import SwiftUI
 
+/// Making or editing a list, as the log sheet's sibling: a full-screen sheet with the log's ✕ and ✓, made of the list
+/// itself (its first posters' colors are the background and the posters stack beside its name) and its titles in one
+/// card. Hold a title anywhere to pick it up and drag it (the numbers follow it), let go without moving for its
+/// actions, or swipe it left to remove it. Add Titles opens the Search tab's search in a full sheet.
 struct ListComposerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var viewModel: ListComposerViewModel
     @State private var presentedSheet: ListComposerSheet?
     @State private var showsDiscardConfirmation = false
+    /// The row being held: picked up, and being dragged if the finger moves.
+    @State private var lift: ListComposerLift?
+    /// The row whose actions are showing, after a hold that didn't move.
+    @State private var actionsEntryID: String?
     @FocusState private var focusedField: Field?
 
     private let mediaRepository: MediaRepository
@@ -17,8 +25,6 @@ struct ListComposerView: View {
         case description
         case tags
     }
-
-    private static let tagsRowID = "list-composer-tags"
 
     init(
         mode: ListComposerMode,
@@ -44,87 +50,127 @@ struct ListComposerView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            SpinePageBackground()
-
-            VStack(spacing: 0) {
-                topBar
-
-                ScrollViewReader { proxy in
-                    List {
-                        detailsSection
-                            .listRowInsets(EdgeInsets(top: 16, leading: 16, bottom: 9, trailing: 16))
-                            .listRowSeparator(.hidden)
-
-                        settingsSection
-                            .listRowInsets(EdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 16))
-                            .listRowSeparator(.hidden)
-
-                        if viewModel.canEditTags {
-                            tagsSection(proxy: proxy)
-                                .id(Self.tagsRowID)
-                                .listRowInsets(EdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 16))
-                                .listRowSeparator(.hidden)
-                        }
-
-                        itemsSection
-
-                        errorSection
-                            .listRowInsets(EdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 16))
-                            .listRowSeparator(.hidden)
+        NavigationStack {
+            ScrollViewReader { proxy in
+                Form {
+                    // A section header, not a row: rows clip to the card's corners (as the log sheet's header).
+                    Section {
+                    } header: {
+                        header
+                            .textCase(nil)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 8, trailing: 0))
                     }
-                    .listStyle(.plain)
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                    .scrollContentBackground(.hidden)
-                    .scrollDismissesKeyboard(.interactively)
-                    .contentMargins(.bottom, 19, for: .scrollContent)
-                    .environment(\.defaultMinListRowHeight, 1)
-                    .environment(\.editMode, .constant(.active))
+
+                    // The log sheet's review title over its review: the list's name over its description.
+                    Section {
+                        TextField("List name", text: $viewModel.draft.name)
+                            .focused($focusedField, equals: .name)
+                            .submitLabel(.next)
+                            .onSubmit { focusedField = .description }
+                            .accessibilityIdentifier("list-composer.name")
+
+                        TextField("Add a description…", text: $viewModel.draft.description, axis: .vertical)
+                            .lineLimit(1...6)
+                            .focused($focusedField, equals: .description)
+                            .accessibilityIdentifier("list-composer.description")
+                    }
+                    .logRowBackground()
+
+                    Section {
+                        Toggle("Ranked", isOn: $viewModel.draft.isRanked)
+                            .tint(.green)
+                        Picker("Visibility", selection: $viewModel.draft.visibility) {
+                            Text("Public").tag("public")
+                            Text("Private").tag("private")
+                        }
+                    }
+                    .logRowBackground()
+
+                    if viewModel.canEditTags {
+                        LogTagsSection(
+                            draft: viewModel.tagDraft,
+                            focus: $focusedField,
+                            focusValue: .tags,
+                            scrollProxy: proxy,
+                            suggestions: viewModel.tagSuggestions,
+                            footer: viewModel.showsTopTagHint
+                                ? "Tag it \(viewModel.topTags[0]) or topalltime to show it as your Top in Stats."
+                                : nil
+                        )
+                    }
+
+                    if isPeople {
+                        peopleSection
+                    } else {
+                        titlesSection
+                    }
+                }
+                .listSectionSpacing(.compact)
+                .scrollContentBackground(.hidden)
+                .scrollDismissesKeyboard(.interactively)
+                .disabled(viewModel.isSaving)
+            }
+            .background(alignment: .top) {
+                ListComposerGround(
+                    colors: viewModel.accentColors(limit: 4),
+                    fallbackURL: viewModel.artURLs(limit: 1).first
+                )
+            }
+            .navigationTitle(viewModel.mode.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .close) {
+                        requestClose()
+                    } label: {
+                        Label("Close", systemImage: "xmark")
+                    }
                     .disabled(viewModel.isSaving)
+                    .accessibilityLabel("Close list editor")
+                }
+
+                ToolbarItem(placement: .confirmationAction) {
+                    if viewModel.isSaving {
+                        ProgressView()
+                    } else {
+                        Button(role: .confirm) {
+                            Task { await save() }
+                        } label: {
+                            Label(viewModel.primaryActionTitle, systemImage: "checkmark")
+                        }
+                        .disabled(!viewModel.canSave)
+                        .accessibilityLabel(viewModel.primaryActionTitle)
+                        .accessibilityIdentifier("list-composer.save")
+                    }
+                }
+
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") {
+                        focusedField = nil
+                    }
                 }
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                statusBanner
+            }
+            .overlay(alignment: .bottom) {
+                undoToast
+            }
+            .animation(.easeInOut(duration: 0.2), value: removedEntryID)
         }
+        .preferredColorScheme(.dark)
         .task {
             await viewModel.loadTagLibrary()
         }
         .onChange(of: viewModel.suggestsTopTags) {
             viewModel.refreshTagSuggestions()
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if focusedField == nil {
-                actionFooter
-            }
+        .sheet(item: $presentedSheet) { sheet in
+            picker(for: sheet)
         }
-        .overlay(alignment: .bottom) {
-            if let removedItem = viewModel.removedItem {
-                undoBanner(removedItem)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, focusedField == nil ? 92 : 14)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if let removedPerson = viewModel.removedPerson {
-                undoBanner(removedPerson)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, focusedField == nil ? 92 : 14)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(.easeInOut(duration: 0.18), value: removedEntryID)
-        .fullScreenCover(item: $presentedSheet) { sheet in
-            switch sheet {
-            case .mediaPicker:
-                ListMediaPickerView(
-                    viewModel: viewModel,
-                    mediaRepository: mediaRepository,
-                    onUnauthorized: onUnauthorized
-                )
-            case .peoplePicker:
-                ListPeoplePickerView(
-                    viewModel: viewModel,
-                    peopleRepository: peopleRepository,
-                    onUnauthorized: onUnauthorized
-                )
-            }
+        .sensoryFeedback(trigger: entryCount) { oldCount, newCount in
+            newCount > oldCount ? SensoryFeedback.impact(weight: .light) : .selection
         }
         .interactiveDismissDisabled(viewModel.requiresDiscardConfirmation || viewModel.isSaving)
         .alert("Discard Changes?", isPresented: $showsDiscardConfirmation) {
@@ -135,457 +181,316 @@ struct ListComposerView: View {
         } message: {
             Text(viewModel.discardConfirmationMessage)
         }
-        .preferredColorScheme(.dark)
     }
 
-    private var topBar: some View {
-        HStack(spacing: 14) {
-            Button(action: requestClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 15, weight: .bold))
-                    .frame(width: 40, height: 40)
-            }
-            .buttonStyle(.plain)
-            .contentShape(.circle)
-            .glassEffect(.regular.interactive(), in: .circle)
-            .disabled(viewModel.isSaving)
-            .accessibilityLabel("Close list editor")
+    // MARK: - Header
 
-            Text(viewModel.mode.title)
-                .font(.system(size: 22, weight: .heavy, design: .rounded))
-                .foregroundStyle(.white)
+    /// The log sheet's poster and title, for a list: its first three titles as the cover, its name (typed in the box
+    /// below, as a log's review title is), and its count.
+    private var header: some View {
+        HStack(alignment: .bottom, spacing: 16) {
+            ListComposerCover(entries: coverEntries, isPeople: isPeople, onAdd: presentPicker)
 
-            Spacer(minLength: 8)
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
-    }
-
-    private var detailsSection: some View {
-        composerSurface {
-            VStack(alignment: .leading, spacing: 10) {
-                TextField("Name", text: $viewModel.draft.name)
-                    .textFieldStyle(.plain)
-                    .focused($focusedField, equals: .name)
-                    .font(.system(size: 16, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white)
-                    .submitLabel(.next)
-                    .onSubmit { focusedField = .description }
-
-                Divider().overlay(.white.opacity(0.1))
-
-                TextField("Description", text: $viewModel.draft.description, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .focused($focusedField, equals: .description)
-                    .lineLimit(3...6)
-                    .font(.system(size: 16, weight: .regular, design: .rounded))
-                    .foregroundStyle(.white)
-            }
-        }
-    }
-
-    private var settingsSection: some View {
-        composerSurface {
-            HStack(spacing: 12) {
-                Text("Visibility")
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-
-                Spacer(minLength: 8)
-
-                Picker("Visibility", selection: $viewModel.draft.visibility) {
-                    Text("Public").tag("public")
-                    Text("Private").tag("private")
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .tint(.white)
-            }
-
-            Divider().overlay(.white.opacity(0.1))
-
-            Toggle("Ranked", isOn: $viewModel.draft.isRanked)
-                .font(.system(size: 15, weight: .semibold, design: .rounded))
-                .tint(.white)
-        }
-    }
-
-    /// Tags, with the log sheet's chips: tap a chip to remove it; return or a comma adds what's typed.
-    /// Suggestions show while typing, inside the card, so their taps work in the always-editing list.
-    private func tagsSection(proxy: ScrollViewProxy) -> some View {
-        let tagDraft = viewModel.tagDraft
-        return composerSurface {
-            Text("Tags")
-                .font(.system(size: 15, weight: .semibold, design: .rounded))
-
-            if !tagDraft.tags.isEmpty {
-                FlowLayout(spacing: 8) {
-                    ForEach(tagDraft.tags, id: \.self) { tag in
-                        Button {
-                            tagDraft.remove(tag)
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text(tag)
-                                Image(systemName: "xmark")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .font(.subheadline)
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(Color(.tertiarySystemFill), in: Capsule())
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Remove tag \(tag)")
-                    }
-                }
-            }
-
-            if tagDraft.isFull {
-                Text("A list can have up to \(ListTagRules.maximumCount) tags.")
-                    .font(.system(size: 15, weight: .regular, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.5))
-            } else {
-                TextField("Add tags", text: Bindable(tagDraft).query, axis: .vertical)
-                    .lineLimit(1...3)
-                    .textFieldStyle(.plain)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .focused($focusedField, equals: .tags)
-                    .font(.system(size: 16, weight: .regular, design: .rounded))
-                    .foregroundStyle(.white)
-                    .onChange(of: tagDraft.query) { _, text in
-                        if LogTagDraft.containsSeparator(text) {
-                            tagDraft.updateQuery(text)
-                        }
-                    }
-                    .onSubmit {
-                        tagDraft.commitQuery()
-                        focusedField = .tags
-                    }
-            }
-
-            let suggestions = viewModel.tagSuggestions
-            if focusedField == .tags, !tagDraft.isFull, !suggestions.isEmpty {
-                VStack(spacing: 0) {
-                    ForEach(suggestions, id: \.name) { suggestion in
-                        Divider().overlay(.white.opacity(0.1))
-                        Button {
-                            tagDraft.pick(suggestion.name)
-                            focusedField = .tags
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "number")
-                                    .foregroundStyle(.secondary)
-                                Text(suggestion.name)
-                                    .foregroundStyle(.primary)
-                                Spacer(minLength: 8)
-                                if suggestion.usageCount > 0 {
-                                    Text("\(suggestion.usageCount)")
-                                        .monospacedDigit()
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                            .font(.system(size: 15, weight: .regular, design: .rounded))
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Add tag \(suggestion.name)")
-                    }
-                }
-            }
-
-            if viewModel.showsTopTagHint {
-                Text("Tag it \(viewModel.topTags[0]) or topalltime to show it as your Top in Stats.")
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.5))
-            }
-        }
-        .sensoryFeedback(trigger: tagDraft.tags.count) { oldCount, newCount in
-            newCount > oldCount ? SensoryFeedback.impact(weight: .light) : .selection
-        }
-        .onChange(of: focusedField) { oldField, newField in
-            if oldField == .tags, newField != .tags {
-                // Done, a swipe or another field: keep what was typed as a tag.
-                tagDraft.commitQuery()
-            }
-            guard newField == .tags else { return }
-            // The suggestions and the keyboard arrive after focus does.
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(350))
-                withAnimation(.easeOut(duration: 0.2)) {
-                    proxy.scrollTo(Self.tagsRowID, anchor: .bottom)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var itemsSection: some View {
-        if viewModel.draft.listType == .people {
-            peopleHeader
-                .listRowInsets(EdgeInsets(top: 9, leading: 18, bottom: 6, trailing: 18))
-                .listRowSeparator(.hidden)
-
-            if viewModel.draft.people.isEmpty {
-                emptyPeopleState
-                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 9, trailing: 16))
-                    .listRowSeparator(.hidden)
-            } else {
-                ForEach(Array(viewModel.draft.people.enumerated()), id: \.element.entryId) { index, person in
-                    ListComposerPersonRow(
-                        person: person,
-                        rank: viewModel.draft.isRanked ? index + 1 : nil,
-                        onRemove: { viewModel.removePerson(entryId: person.entryId) }
-                    )
-                    .frame(height: 79)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                    .listRowSeparator(.hidden)
-                }
-                .onMove { source, destination in
-                    guard let sourceIndex = source.first else { return }
-                    viewModel.movePerson(from: sourceIndex, to: destination)
-                }
-            }
-        } else {
-            mediaItemsHeader
-                .listRowInsets(EdgeInsets(top: 9, leading: 18, bottom: 6, trailing: 18))
-                .listRowSeparator(.hidden)
-
-            if viewModel.draft.items.isEmpty {
-                emptyItemsState
-                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 9, trailing: 16))
-                    .listRowSeparator(.hidden)
-            } else {
-                ForEach(Array(viewModel.draft.items.enumerated()), id: \.element.id) { index, item in
-                    ListComposerItemRow(
-                        item: item,
-                        rank: viewModel.draft.isRanked ? index + 1 : nil,
-                        onRemove: { viewModel.removeItem(id: item.id) }
-                    )
-                    .frame(height: 79)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
-                    .listRowSeparator(.hidden)
-                }
-                .onMove { source, destination in
-                    guard let sourceIndex = source.first else { return }
-                    viewModel.moveItem(from: sourceIndex, to: destination)
-                }
-            }
-        }
-    }
-
-    private var mediaItemsHeader: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Your Items")
-                    .font(.system(size: 16, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white)
-                Text("\(viewModel.draft.items.count) selected")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.46))
-            }
-
-            Spacer()
-
-            Button(action: presentMediaPicker) {
-                Label("Add Media", systemImage: "plus")
-                    .font(.system(size: 13, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 12)
-                    .frame(height: 36)
-                    .background(.white, in: Capsule())
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
-    private var peopleHeader: some View {
-        HStack {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Your People")
-                    .font(.system(size: 16, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white)
-                Text("\(viewModel.draft.people.count) selected")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.46))
+                // Explicit colors: the header sits in a section header, which dims .primary.
+                if !shownName.isEmpty {
+                    Text(shownName)
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(3)
+                }
+
+                Text(viewModel.countLine)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.6))
+                    .contentTransition(.numericText())
+                    .animation(.snappy, value: viewModel.countLine)
             }
+            .padding(.bottom, 4)
 
-            Spacer()
+            Spacer(minLength: 0)
+        }
+    }
 
+    private var coverEntries: [ListComposerCoverEntry] {
+        if isPeople {
+            return viewModel.draft.people.prefix(3).map { person in
+                ListComposerCoverEntry(
+                    id: "person-\(person.entryId)",
+                    url: person.profileUrl,
+                    title: person.name,
+                    mediaType: nil,
+                    orientation: nil
+                )
+            }
+        }
+        return viewModel.draft.items.prefix(3).map { item in
+            ListComposerCoverEntry(
+                id: item.id,
+                url: item.displayPosterURL,
+                title: item.title,
+                mediaType: item.ref.mediaType,
+                orientation: item.posterOrientation
+            )
+        }
+    }
+
+    // MARK: - Titles
+
+    private var titlesSection: some View {
+        let items = viewModel.draft.items
+        return Section {
+            Button(action: presentMediaPicker) {
+                ListComposerAddRow(title: "Add Titles")
+            }
+            .accessibilityIdentifier("list-composer.add-titles")
+
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                ListComposerTitleRow(item: item, rank: viewModel.draft.isRanked ? index + 1 : nil)
+                    .modifier(entryControls(
+                        id: item.id,
+                        title: item.title,
+                        index: index,
+                        count: items.count,
+                        toTop: { viewModel.moveItemToTop(id: item.id) },
+                        toBottom: { viewModel.moveItemToBottom(id: item.id) },
+                        remove: { viewModel.removeItem(id: item.id) }
+                    ))
+            }
+        } footer: {
+            if items.isEmpty {
+                Text("Add a title to save the list.")
+            }
+        }
+        .logRowBackground()
+    }
+
+    // MARK: - People
+
+    private var peopleSection: some View {
+        let people = viewModel.draft.people
+        return Section {
             Button(action: presentPeoplePicker) {
-                Label("Add People", systemImage: "plus")
-                    .font(.system(size: 13, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 12)
-                    .frame(height: 36)
-                    .background(.white, in: Capsule())
+                ListComposerAddRow(title: "Add People")
             }
-            .buttonStyle(.plain)
+            .accessibilityIdentifier("list-composer.add-people")
+
+            ForEach(Array(people.enumerated()), id: \.element.entryId) { index, person in
+                ListComposerPersonRow(person: person, rank: viewModel.draft.isRanked ? index + 1 : nil)
+                    .modifier(entryControls(
+                        id: "person-\(person.entryId)",
+                        title: person.name,
+                        index: index,
+                        count: people.count,
+                        toTop: { viewModel.movePersonToTop(entryId: person.entryId) },
+                        toBottom: { viewModel.movePersonToBottom(entryId: person.entryId) },
+                        remove: { viewModel.removePerson(entryId: person.entryId) }
+                    ))
+            }
+        }
+        .logRowBackground()
+    }
+
+    /// Everything a title or person row does: hold it to pick it up and drag it, let go without moving for its
+    /// actions, swipe it left to remove it. VoiceOver gets the same moves as actions.
+    private func entryControls(
+        id: String,
+        title: String,
+        index: Int,
+        count: Int,
+        toTop: @escaping () -> Void,
+        toBottom: @escaping () -> Void,
+        remove: @escaping () -> Void
+    ) -> ListComposerEntryControls {
+        ListComposerEntryControls(
+            title: title,
+            isLifted: lift?.id == id,
+            showsActions: Binding(
+                get: { actionsEntryID == id },
+                set: { if !$0, actionsEntryID == id { actionsEntryID = nil } }
+            ),
+            canMoveUp: index > 0,
+            canMoveDown: index < count - 1,
+            hold: ListComposerRowHold(
+                onLift: { liftEntry(id: id) },
+                onMove: { travel in dragEntry(id: id, travel: travel) },
+                onDrop: { moved in dropEntry(id: id, moved: moved) }
+            ),
+            moveUp: { moveEntry(id: id, by: -1) },
+            moveDown: { moveEntry(id: id, by: 1) },
+            toTop: {
+                withAnimation(.snappy) { toTop() }
+                UISelectionFeedbackGenerator().selectionChanged()
+            },
+            toBottom: {
+                withAnimation(.snappy) { toBottom() }
+                UISelectionFeedbackGenerator().selectionChanged()
+            },
+            remove: {
+                withAnimation { remove() }
+            }
+        )
+    }
+
+    // MARK: - Holding and dragging
+
+    private func liftEntry(id: String) {
+        guard let index = entryIndex(of: id) else { return }
+        lift = ListComposerLift(id: id, startIndex: index)
+        focusedField = nil
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    /// The held row moves a place each time the finger travels a row's height, counting from where it was lifted.
+    private func dragEntry(id: String, travel: CGFloat) {
+        guard let lift, lift.id == id, let current = entryIndex(of: id) else { return }
+        let steps = Int((travel / ListComposerRowMetrics.height).rounded())
+        let target = min(max(lift.startIndex + steps, 0), entryCount - 1)
+        guard target != current else { return }
+        withAnimation(.snappy(duration: 0.22)) {
+            placeEntry(id: id, from: current, at: target)
+        }
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+
+    private func dropEntry(id: String, moved: Bool) {
+        guard lift?.id == id else { return }
+        withAnimation(.easeOut(duration: 0.2)) {
+            lift = nil
+        }
+        if moved {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        } else {
+            // Held without moving: the row's actions.
+            actionsEntryID = id
         }
     }
 
-    private var emptyPeopleState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "person.crop.circle.badge.plus")
-                .font(.system(size: 30, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.54))
-            Text("No people added yet")
-                .font(.system(size: 17, weight: .heavy, design: .rounded))
-                .foregroundStyle(.white)
-            Text("Search for people or add them from any person page.")
-                .font(.system(size: 13, weight: .medium, design: .rounded))
-                .foregroundStyle(.white.opacity(0.5))
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 24)
-        .padding(.vertical, 30)
-        .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(.white.opacity(0.07))
+    private func moveEntry(id: String, by offset: Int) {
+        guard let current = entryIndex(of: id) else { return }
+        let target = min(max(current + offset, 0), entryCount - 1)
+        guard target != current else { return }
+        withAnimation(.snappy) {
+            placeEntry(id: id, from: current, at: target)
         }
     }
 
-    private var emptyItemsState: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "rectangle.stack.badge.plus")
-                .font(.system(size: 30, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.54))
-            Text("No media added yet")
-                .font(.system(size: 17, weight: .heavy, design: .rounded))
-                .foregroundStyle(.white)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 24)
-        .padding(.vertical, 30)
-        .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(.white.opacity(0.07))
+    /// Moves an entry so it ends up at `target` (the view model takes SwiftUI's move destinations).
+    private func placeEntry(id: String, from current: Int, at target: Int) {
+        let destination = target > current ? target + 1 : target
+        if isPeople {
+            viewModel.movePerson(from: current, to: destination)
+        } else {
+            viewModel.moveItem(from: current, to: destination)
         }
     }
+
+    private func entryIndex(of id: String) -> Int? {
+        if isPeople {
+            return viewModel.draft.people.firstIndex { "person-\($0.entryId)" == id }
+        }
+        return viewModel.draft.items.firstIndex { $0.id == id }
+    }
+
+    // MARK: - Bottom: saving, errors, undo
 
     @ViewBuilder
-    private var errorSection: some View {
+    private var statusBanner: some View {
         if let error = viewModel.errorMessage {
-            VStack(alignment: .leading, spacing: 8) {
-                Label("Could not finish saving", systemImage: "exclamationmark.triangle.fill")
-                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+            VStack(alignment: .leading, spacing: 4) {
                 Text(error)
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.red)
                 if !viewModel.failedItemTitles.isEmpty {
                     Text(viewModel.failedItemTitles.joined(separator: ", "))
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .font(.footnote)
                         .foregroundStyle(.white.opacity(0.64))
                 }
             }
-            .foregroundStyle(.red.opacity(0.94))
-            .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-    }
-
-    private var actionFooter: some View {
-        VStack(spacing: 7) {
-            Button {
-                Task { await save() }
-            } label: {
-                HStack(spacing: 10) {
-                    if viewModel.isSaving {
-                        ProgressView().tint(.black)
-                    }
-                    Text(viewModel.isSaving ? viewModel.phaseLabel : viewModel.primaryActionTitle)
-                        .font(.system(size: 16, weight: .heavy, design: .rounded))
-                }
-                .spineContentTransition(value: viewModel.isSaving)
-                .foregroundStyle(.black)
-                .frame(maxWidth: .infinity)
-                .frame(height: 52)
-                .background(viewModel.canSave ? .white : .white.opacity(0.28), in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(!viewModel.canSave)
-
-            if viewModel.draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text("Add a list name to continue")
-            } else if viewModel.draft.listType == .media, viewModel.draft.items.isEmpty {
-                Text("Add at least one media item to continue")
-            }
-        }
-        .font(.system(size: 11, weight: .semibold, design: .rounded))
-        .foregroundStyle(.white.opacity(0.48))
-        .padding(.horizontal, 18)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
-        .background(.ultraThinMaterial)
-    }
-
-    private func undoBanner(_ removedItem: RemovedListComposerItem) -> some View {
-        HStack(spacing: 12) {
-            Text("Removed \(removedItem.item.title)")
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .glassEffect(.regular, in: .rect(cornerRadius: 18))
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+            .accessibilityIdentifier("list-composer.save-error")
+        } else if viewModel.isSaving, !viewModel.phaseLabel.isEmpty {
+            Text(viewModel.phaseLabel)
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(.white)
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            Button("Undo") {
-                viewModel.undoRemoval()
-            }
-            .font(.system(size: 13, weight: .heavy, design: .rounded))
-            .foregroundStyle(.white)
-        }
-        .padding(.horizontal, 15)
-        .frame(height: 48)
-        .background(.black.opacity(0.94), in: Capsule())
-        .overlay { Capsule().stroke(.white.opacity(0.14)) }
-        .task(id: removedItem.id) {
-            try? await Task.sleep(for: .seconds(5))
-            guard !Task.isCancelled else { return }
-            viewModel.clearUndo()
+                .padding(.horizontal, 16)
+                .frame(height: 36)
+                .glassEffect(.regular, in: .capsule)
+                .padding(.bottom, 8)
         }
     }
 
-    private func undoBanner(_ removedPerson: RemovedListComposerPerson) -> some View {
-        HStack(spacing: 12) {
-            Text("Removed \(removedPerson.person.name)")
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            Button("Undo") {
-                viewModel.undoPersonRemoval()
+    @ViewBuilder
+    private var undoToast: some View {
+        if let removedItem = viewModel.removedItem {
+            ListComposerUndoToast(text: "Removed \(removedItem.item.title)") {
+                withAnimation { viewModel.undoRemoval() }
             }
-            .font(.system(size: 13, weight: .heavy, design: .rounded))
-            .foregroundStyle(.white)
+            .task(id: removedItem.id) {
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { return }
+                viewModel.clearUndo()
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if let removedPerson = viewModel.removedPerson {
+            ListComposerUndoToast(text: "Removed \(removedPerson.person.name)") {
+                withAnimation { viewModel.undoPersonRemoval() }
+            }
+            .task(id: removedPerson.id) {
+                try? await Task.sleep(for: .seconds(5))
+                guard !Task.isCancelled else { return }
+                viewModel.clearUndo()
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
         }
-        .padding(.horizontal, 15)
-        .frame(height: 48)
-        .background(.black.opacity(0.94), in: Capsule())
-        .overlay { Capsule().stroke(.white.opacity(0.14)) }
-        .task(id: removedPerson.id) {
-            try? await Task.sleep(for: .seconds(5))
-            guard !Task.isCancelled else { return }
-            viewModel.clearUndo()
+    }
+
+    // MARK: - Pickers
+
+    @ViewBuilder
+    private func picker(for sheet: ListComposerSheet) -> some View {
+        switch sheet {
+        case .mediaPicker:
+            ListMediaPickerView(
+                viewModel: viewModel,
+                mediaRepository: mediaRepository,
+                onUnauthorized: onUnauthorized
+            )
+        case .peoplePicker:
+            ListPeoplePickerView(
+                viewModel: viewModel,
+                peopleRepository: peopleRepository,
+                onUnauthorized: onUnauthorized
+            )
         }
+    }
+
+    // MARK: - Helpers
+
+    private var isPeople: Bool {
+        viewModel.draft.listType == .people
+    }
+
+    private var entryCount: Int {
+        isPeople ? viewModel.draft.people.count : viewModel.draft.items.count
     }
 
     private var removedEntryID: UUID? {
         viewModel.removedItem?.id ?? viewModel.removedPerson?.id
     }
 
-    private func composerSurface<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 14, content: content)
-            .padding(15)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.black.opacity(0.24), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(.white.opacity(0.09))
-            }
+    /// The name as typed, trimmed, for the header.
+    private var shownName: String {
+        viewModel.draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private func requestClose() {
@@ -598,9 +503,21 @@ struct ListComposerView: View {
     }
 
     private func save() async {
+        focusedField = nil
         if let listID = await viewModel.save() {
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
             onSaved(listID, viewModel.draft)
             dismiss()
+        } else if viewModel.errorMessage != nil {
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+        }
+    }
+
+    private func presentPicker() {
+        if isPeople {
+            presentPeoplePicker()
+        } else {
+            presentMediaPicker()
         }
     }
 
@@ -623,116 +540,6 @@ private enum ListComposerSheet: Identifiable {
         switch self {
         case .mediaPicker: "media-picker"
         case .peoplePicker: "people-picker"
-        }
-    }
-}
-
-private struct ListComposerPersonRow: View {
-    let person: PersonListEntry
-    let rank: Int?
-    let onRemove: () -> Void
-
-    var body: some View {
-        HStack(spacing: 12) {
-            if let rank {
-                Text("#\(rank)")
-                    .font(.system(size: 13, weight: .heavy, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.56))
-                    .frame(width: 30)
-            }
-
-            PersonArtwork(urlString: person.profileUrl, name: person.name, size: 48)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(person.name)
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.94))
-                    .lineLimit(2)
-                if let department = person.knownForDepartment {
-                    Text(department)
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.46))
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer(minLength: 6)
-
-            Button(role: .destructive, action: onRemove) {
-                Image(systemName: "minus.circle.fill")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.red.opacity(0.82))
-                    .frame(width: 38, height: 44)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Remove \(person.name)")
-        }
-        .padding(.horizontal, 11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(.white.opacity(0.075))
-        }
-    }
-}
-
-private struct ListComposerItemRow: View {
-    let item: MediaSummary
-    let rank: Int?
-    let onRemove: () -> Void
-
-    var body: some View {
-        HStack(spacing: 12) {
-            if let rank {
-                Text("#\(rank)")
-                    .font(.system(size: 13, weight: .heavy, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.56))
-                    .frame(width: 30)
-            }
-
-            MediaArtwork(
-                url: item.displayPosterURL,
-                title: item.title,
-                slot: .diaryRow,
-                mediaType: item.ref.mediaType,
-                orientation: item.posterOrientation
-            )
-            .scaleEffect(0.75)
-            .frame(width: 42, height: 63)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item.title)
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.94))
-                    .lineLimit(2)
-                if let subtitle = item.subtitle ?? item.releaseDate {
-                    Text(subtitle)
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.46))
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer(minLength: 6)
-
-            Button(role: .destructive, action: onRemove) {
-                Image(systemName: "minus.circle.fill")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(.red.opacity(0.82))
-                    .frame(width: 38, height: 44)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Remove \(item.title)")
-        }
-        .padding(.horizontal, 11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(.white.opacity(0.075))
         }
     }
 }

@@ -27,6 +27,7 @@ from api.services import completion as completion_service
 from api.services import diary as diary_service
 from api.services import filters as filter_service
 from api.services import media as media_service
+from api.services import sharing
 from api.services import tracking as tracking_service
 from api.throttling import SearchRateThrottle
 from api.views.mixins import MediaExposureMixin
@@ -910,6 +911,45 @@ class MediaPosterPreferenceView(MediaExposureMixin, APIView):
             )
         except ValueError as error:
             return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+
+
+class MediaShareView(MediaExposureMixin, APIView):
+    """Share a title: its lasting link, keeping the card the sharer's app drew.
+
+    Anyone signed in may share any title; the latest card sent is the one kept.
+    Seasons and episodes name themselves by ``season_number`` and ``episode_number``,
+    in the body or the query.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, source, media_type, media_id):
+        numbers = {}
+        for field in ("season_number", "episode_number"):
+            value = request.data.get(field, request.query_params.get(field))
+            try:
+                numbers[field] = None if value in (None, "") else int(value)
+            except (TypeError, ValueError):
+                return Response({field: ["Send a number."]}, status=status.HTTP_400_BAD_REQUEST)
+        item = media_service.item_for_sharing(
+            source=source,
+            media_type=media_type,
+            media_id=media_id,
+            **numbers,
+        )
+        if item is None:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        picture = request.FILES.get("picture")
+        if picture is not None:
+            problem = sharing.check_picture(picture)
+            if problem:
+                return Response({"picture": [problem]}, status=status.HTTP_400_BAD_REQUEST)
+        link = sharing.title_link_for(item)
+        if picture is not None:
+            sharing.save_title_picture(link, picture, request.user)
+        return Response(
+            {"url": sharing.title_url(link, request), "title": sharing.title_preview_title(item)},
+        )
 
 
 class MediaBackdropsView(MediaExposureMixin, APIView):

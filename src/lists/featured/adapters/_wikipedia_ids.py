@@ -17,8 +17,10 @@
    | book | P2969 (Goodreads edition) through Hardcover's ``book_mappings``; else P648 | ``hardcover`` / ``olid`` |
 
    Hardcover maps Goodreads *book* (edition) IDs, which Wikidata keeps in P2969; the
-   Goodreads *work* ID (P8383) never matches there. An Open Library work becomes its
-   cover edition through one batched ``search.json`` request.
+   Goodreads *work* ID (P8383) never matches there. Without a Goodreads match, the P648
+   Open Library IDs go through Hardcover's Open Library mappings (the most-read book
+   wins); only when Hardcover has none does an Open Library work become its cover
+   edition through one batched ``search.json`` request.
 
 A TV season's item (``Breaking Bad season 5``) without IDs of its own takes its series'
 (P179): Spine stores whole TV series. Anime seasons are separate MAL entries, so they
@@ -37,6 +39,7 @@ import requests
 from django.conf import settings
 
 from app.providers import musicbrainz, services
+from lists.featured.adapters.wikidata import hardcover_books as hardcover_openlibrary_books
 from lists.featured.helpers import get_json, post_json, sanitize
 from lists.featured.text import creators_match, normalize_title
 from lists.featured.types import AdapterError
@@ -280,6 +283,10 @@ def openlibrary_editions(work_ids):
     return found
 
 
+def _openlibrary_path(olid):
+    return f"/books/{olid}" if olid.endswith("M") else f"/works/{olid}"
+
+
 def _book_ids(claims_by_qid):
     goodreads = {qid: _all(claims.get("P2969", [])) for qid, claims in claims_by_qid.items()}
     mapped = hardcover_books(value for values in goodreads.values() for value in values)
@@ -294,6 +301,14 @@ def _book_ids(claims_by_qid):
         for qid, claims in claims_by_qid.items()
         if qid not in result
     }
+    paths = {qid: [_openlibrary_path(value) for value in values] for qid, values in olids.items()}
+    mapped = hardcover_openlibrary_books([path for values in paths.values() for path in values])
+    for qid, values in paths.items():
+        books = [mapped[path] for path in values if path in mapped]
+        if books:
+            book = max(books, key=lambda item: item["users_count"])
+            result[qid] = ({"hardcover": book["id"]}, book["image"])
+            del olids[qid]
     works = sorted({value for values in olids.values() for value in values if value.endswith("W")})
     editions = openlibrary_editions(works) if works else {}
     for qid, values in olids.items():

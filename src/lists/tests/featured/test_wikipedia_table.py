@@ -549,6 +549,33 @@ class WikidataIdTests(SimpleTestCase):
         self.assertEqual(showgirl.ids, {"mbid_rg": "rg-album", "wikidata": "Q8"})
 
     @override_settings(HARDCOVER_API="test-key")
+    def test_open_library_ids_go_through_hardcover_before_an_edition(self):
+        def hardcover(url, params):  # noqa: ARG001
+            mappings = {
+                "/works/OL1W": [{"id": 8, "title": "A Dance with Dragons", "cached_image": "https://i/8", "users_count": 9}],
+                "/books/OL3M": [
+                    {"id": 5, "title": "Room", "cached_image": "https://i/5", "users_count": 2},
+                    {"id": 6, "title": "Room", "cached_image": "https://i/6", "users_count": 40},
+                ],
+            }
+            rows = [
+                {"external_id": key, "book": book}
+                for key in params["variables"]["ids"]
+                for book in mappings.get(key, [])
+            ]
+            return {"data": {"book_mappings": rows}}
+
+        openlibrary = {"docs": [{"key": "/works/OL2W", "cover_edition_key": "OL20M", "cover_i": 7}]}
+        rows = [("Q1", "P648", "OL1W"), ("Q2", "P648", "OL2W"), ("Q3", "P648", "OL3M")]
+        with api_routes({SPARQL: sparql(rows), HARDCOVER: hardcover, OPENLIBRARY: openlibrary}) as mocked:
+            result = wikidata.provider_ids("book", {"Q1", "Q2", "Q3"})
+        self.assertEqual(result["Q1"], ({"hardcover": "8"}, "https://i/8"))
+        self.assertEqual(result["Q2"], ({"olid": "OL20M"}, "https://covers.openlibrary.org/b/id/7-L.jpg"))
+        self.assertEqual(result["Q3"], ({"hardcover": "6"}, "https://i/6"))  # the most-read book
+        openlibrary_call = next(call for call in mocked.call_args_list if OPENLIBRARY in call.args[2])
+        self.assertNotIn("OL1W", openlibrary_call.kwargs["params"]["q"])  # Q1 is on Hardcover
+
+    @override_settings(HARDCOVER_API="test-key")
     def test_hardcover_errors_stop_the_run(self):
         with (
             api_routes({SPARQL: sparql([("Q1", "P2969", "1")]), HARDCOVER: {"errors": [{"message": "x"}]}}),

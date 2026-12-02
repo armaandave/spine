@@ -13,7 +13,15 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from app.models import DiaryEntry, Item, MediaTypes, Sources
-from social.models import Follow, FollowStatus, ShareLink
+from lists.models import CustomList, CustomListItem
+from social.models import (
+    Block,
+    Follow,
+    FollowStatus,
+    ProfileShare,
+    ShareLink,
+    TitleShare,
+)
 
 MEDIA = tempfile.mkdtemp()
 
@@ -186,3 +194,322 @@ class ShareLinkTests(TestCase):
         details = response.json()["applinks"]["details"][0]
         self.assertEqual(details["appIDs"], ["9996G8V95S.com.armaan.Spine"])
         self.assertEqual(details["components"][-1]["/"], "/@*")
+
+
+@override_settings(MEDIA_ROOT=MEDIA, SHARE_BASE_URL="https://share.test")
+class ProfileShareTests(TestCase):
+    """Profile links, /@<user>: saiuri's profile, shared by her or by armaan."""
+
+    def setUp(self):
+        user_model = get_user_model()
+        self.owner = user_model.objects.create_user(username="saiuri", password="pw-123456789")
+        self.viewer = user_model.objects.create_user(username="armaan", password="pw-123456789")
+        self.client = APIClient()
+
+    def share(self, viewer=None, picture=None):
+        self.client.force_authenticate(viewer or self.owner)
+        data = {"picture": picture} if picture else {}
+        return self.client.post("/api/v1/users/saiuri/share/", data, format="multipart")
+
+    def page(self, url):
+        self.client.force_authenticate(None)
+        return self.client.get(url.removeprefix("https://share.test"))
+
+    def make_private(self):
+        self.owner.profile_private = True
+        self.owner.save(update_fields=["profile_private"])
+
+    def test_anyone_shares_a_public_profile_and_a_private_one_only_its_owner(self):
+        self.assertEqual(self.share(self.viewer).data["url"], "https://share.test/@saiuri")
+
+        self.make_private()
+        Follow.objects.create(from_user=self.viewer, to_user=self.owner, status=FollowStatus.ACCEPTED)
+        self.assertEqual(self.share(self.viewer).status_code, status.HTTP_404_NOT_FOUND)
+        url = self.share().data["url"]
+        self.assertIn("/@saiuri?s=", url)
+        self.assertEqual(self.page(url).status_code, status.HTTP_200_OK)
+        self.assertEqual(self.page(url.split("?")[0]).status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_only_the_owners_card_shows_until_the_profile_changes(self):
+        url = self.share(self.viewer, picture=card()).data["url"]
+        self.assertNotContains(self.page(url), "card.jpg")
+
+        self.share(picture=card())
+        self.assertContains(self.page(url), "/@saiuri/card.jpg")
+        self.owner.display_name = "Saiuri Chan"
+        self.owner.save(update_fields=["display_name"])
+        self.assertNotContains(self.page(url), "card.jpg")
+
+    def test_a_deleted_account_takes_its_card_with_it(self):
+        self.share(picture=card())
+        picture = ProfileShare.objects.get().picture
+
+        self.owner.delete()
+
+        self.assertFalse(picture.storage.exists(picture.name))
+
+    def test_opening_a_profile_that_was_never_shared_saves_nothing(self):
+        self.make_private()
+
+        self.assertEqual(self.page("/@saiuri").status_code, status.HTTP_404_NOT_FOUND)
+        self.assertFalse(ProfileShare.objects.exists())
+
+    def test_the_app_opens_the_profile_a_link_names(self):
+        url = self.share().data["url"]
+        self.client.force_authenticate(self.viewer)
+        resolved = self.client.get("/api/v1/share/resolve/", {"url": url})
+
+        self.assertEqual(resolved.data, {"profile": "saiuri"})
+
+
+@override_settings(MEDIA_ROOT=MEDIA, SHARE_BASE_URL="https://share.test")
+class TitleShareTests(TestCase):
+    """Title links, /<kind>/<slug>: shared by any signed-in user."""
+
+    def setUp(self):
+        user_model = get_user_model()
+        self.sharer = user_model.objects.create_user(username="saiuri", password="pw-123456789")
+        self.other = user_model.objects.create_user(username="armaan", password="pw-123456789")
+        self.client = APIClient()
+
+    def item(self, media_type=MediaTypes.MOVIE.value, title="Dune", media_id=None, **fields):
+        return Item.objects.create(
+            source=Sources.MANUAL.value,
+            media_type=media_type,
+            media_id=media_id or title.lower(),
+            title=title,
+            image="https://example.com/poster.jpg",
+            **fields,
+        )
+
+    def share(self, item, viewer=None, picture=None, **numbers):
+        self.client.force_authenticate(viewer or self.sharer)
+        data = {**numbers, **({"picture": picture} if picture else {})}
+        path = f"/api/v1/media/{item.source}/{item.media_type}/{item.media_id}/share/"
+        return self.client.post(path, data, format="multipart" if picture else "json")
+
+    def test_a_title_keeps_its_readable_address_and_a_namesake_takes_its_year(self):
+        first = self.item(title="Dune", media_id="1", release_year=1984)
+        second = self.item(title="Dune", media_id="2", release_year=2021)
+        third = self.item(title="Dune", media_id="3", release_year=2021)
+
+        url = self.share(first).data["url"]
+        self.assertEqual(url, "https://share.test/film/dune")
+        self.assertEqual(self.share(first, self.other).data["url"], url)
+        self.assertEqual(self.share(second).data["url"], "https://share.test/film/dune-2021")
+        self.assertEqual(self.share(third).data["url"], "https://share.test/film/dune-2")
+        self.assertEqual(self.share(first).data["title"], "Dune on Spine")
+
+    def test_a_season_and_an_episode_name_their_show(self):
+        self.item(MediaTypes.TV.value, title="Severance", media_id="sev")
+        season = self.item(MediaTypes.SEASON.value, title="Season 2", media_id="sev", season_number=2)
+        episode = self.item(
+            MediaTypes.EPISODE.value,
+            title="Hello",
+            media_id="sev",
+            season_number=2,
+            episode_number=3,
+        )
+
+        # Numbers come in the JSON body, or the form beside a picture.
+        shared = self.share(season, season_number=2)
+        self.assertEqual(shared.data["url"], "https://share.test/show/severance-season-2")
+        self.assertEqual(shared.data["title"], "Severance, Season 2 on Spine")
+        episode_url = self.share(episode, picture=card(), season_number=2, episode_number=3).data["url"]
+        self.assertEqual(episode_url, "https://share.test/show/severance-s2e3")
+        self.assertEqual(self.share(episode).status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self.share(episode, season_number=2).status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_any_sharers_card_is_kept_and_the_latest_wins(self):
+        item = self.item()
+        self.share(item, picture=card())
+        first = TitleShare.objects.get().picture.name
+        self.share(item, self.other, picture=card())
+
+        link = TitleShare.objects.get()
+        self.assertEqual(link.picture_by, self.other)
+        self.assertNotEqual(link.picture.name, first)
+        self.assertFalse(link.picture.storage.exists(first))
+        self.assertEqual(self.share(item, picture=SimpleUploadedFile("x.jpg", b"no")).status_code, 400)
+
+    def test_the_page_is_public_with_the_card_else_the_poster_and_the_app_opens_it(self):
+        item = self.item()
+        url = self.share(item).data["url"].removeprefix("https://share.test")
+        self.client.force_authenticate(None)
+
+        page = self.client.get(url)
+        self.assertEqual(page.status_code, status.HTTP_200_OK)
+        self.assertEqual(page["Cache-Control"], "public, max-age=300")
+        self.assertContains(page, "https://example.com/poster.jpg")
+        self.assertContains(page, "Dune on Spine")
+        self.assertEqual(self.client.get(f"{url}/card.jpg").status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self.client.get("/film/nothing-here").status_code, status.HTTP_404_NOT_FOUND)
+
+        self.share(item, picture=card())
+        self.client.force_authenticate(None)
+        self.assertContains(self.client.get(url), f"{url}/card.jpg")
+        self.assertEqual(self.client.get(f"{url}/card.jpg")["Content-Type"], "image/jpeg")
+
+        self.client.force_authenticate(self.other)
+        resolved = self.client.get("/api/v1/share/resolve/", {"url": f"https://share.test{url}"})
+        self.assertEqual(
+            resolved.data["media"],
+            {
+                "source": "manual",
+                "media_type": "movie",
+                "media_id": "dune",
+                "season_number": None,
+                "episode_number": None,
+                "item_id": item.id,
+            },
+        )
+
+    def test_iphones_open_title_links_but_not_their_cards(self):
+        self.client.force_authenticate(None)
+        rules = self.client.get("/.well-known/apple-app-site-association").json()
+        components = rules["applinks"]["details"][0]["components"]
+        paths = [component["/"] for component in components]
+
+        self.assertLess(paths.index("/film/*/card.jpg"), paths.index("/film/*"))
+        self.assertTrue(next(c for c in components if c["/"] == "/film/*/card.jpg")["exclude"])
+        self.assertIn("/@*", paths)
+        self.assertIn("/@*/*/*/card.jpg", paths)
+
+
+@override_settings(MEDIA_ROOT=MEDIA, SHARE_BASE_URL="https://share.test")
+class ListShareTests(TestCase):
+    """List links, /@<owner>/list/<slug>: saiuri's lists, seen by armaan."""
+
+    def setUp(self):
+        user_model = get_user_model()
+        self.owner = user_model.objects.create_user(username="saiuri", password="pw-123456789")
+        self.viewer = user_model.objects.create_user(username="armaan", password="pw-123456789")
+        self.client = APIClient()
+
+    def make(self, name="Best of 2025", visibility="public", slug=""):
+        return CustomList.objects.create(
+            owner=self.owner,
+            name=name,
+            visibility=visibility,
+            slug=slug,
+        )
+
+    def share(self, custom_list, viewer=None, picture=None):
+        self.client.force_authenticate(viewer or self.owner)
+        data = {"picture": picture} if picture else {}
+        return self.client.post(f"/api/v1/lists/{custom_list.id}/share/", data, format="multipart")
+
+    def resolve(self, url, viewer=None):
+        self.client.force_authenticate(viewer or self.viewer)
+        return self.client.get("/api/v1/share/resolve/", {"url": url})
+
+    def page(self, url):
+        self.client.force_authenticate(None)
+        return self.client.get(url.removeprefix("https://share.test"))
+
+    def test_the_address_comes_from_the_name_once_and_survives_a_rename(self):
+        custom_list = self.make()
+        first = self.share(custom_list)
+        self.assertEqual(first.data["url"], "https://share.test/@saiuri/list/best-of-2025")
+        self.assertEqual(first.data["title"], "Best of 2025 · saiuri's list")
+
+        custom_list.name = "Best of the year"
+        custom_list.save()
+        self.assertEqual(self.share(custom_list).data["url"], first.data["url"])
+        self.assertEqual(self.share(self.make(slug="again")).data["url"], "https://share.test/@saiuri/list/best-of-2025-2")
+
+    def test_others_share_only_a_public_list_on_a_public_account_and_the_rest_carry_a_key(self):
+        public = self.make()
+        unlisted = self.make("Unlisted", "unlisted")
+
+        self.assertEqual(self.share(public, self.viewer).status_code, status.HTTP_200_OK)
+        self.assertEqual(self.share(unlisted, self.viewer).status_code, status.HTTP_404_NOT_FOUND)
+        self.assertIn("?s=", self.share(unlisted).data["url"])
+        self.assertNotIn("?s=", self.share(public).data["url"])
+
+        self.owner.profile_private = True
+        self.owner.save()
+        self.assertEqual(self.share(public, self.viewer).status_code, status.HTTP_404_NOT_FOUND)
+        self.assertIn("?s=", self.share(public).data["url"])
+        Block.objects.create(blocker=self.owner, blocked=self.viewer)
+        self.owner.profile_private = False
+        self.owner.save()
+        self.assertEqual(self.share(public, self.viewer).status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_the_page_opens_for_public_by_key_otherwise_and_says_when_deleted(self):
+        public = self.make()
+        unlisted = self.make("Unlisted", "unlisted")
+        public_url = self.share(public).data["url"]
+        unlisted_url = self.share(unlisted).data["url"]
+        path = unlisted_url.split("?")[0]
+
+        self.assertContains(self.page(public_url), "Best of 2025 · saiuri&#x27;s list")
+        self.assertEqual(self.page(path).status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self.page(unlisted_url).status_code, status.HTTP_200_OK)
+        public.delete()
+        gone = self.page(public_url)
+        self.assertEqual(gone.status_code, status.HTTP_410_GONE)
+        self.assertContains(gone, "This list was deleted.", status_code=410)
+
+    def test_only_the_owners_card_shows_until_the_list_changes(self):
+        custom_list = self.make()
+        url = self.share(custom_list, self.viewer, picture=card()).data["url"]
+        self.assertFalse(ShareLink.objects.get().picture)
+
+        self.share(custom_list, picture=card())
+        picture = ShareLink.objects.get().picture
+        self.assertContains(self.page(url), "/@saiuri/list/best-of-2025/card.jpg")
+        self.assertTrue(picture.storage.exists(picture.name))
+
+        CustomList.objects.filter(id=custom_list.id).update(
+            updated_at=custom_list.updated_at + timedelta(seconds=5),
+        )
+        self.assertNotContains(self.page(url), "card.jpg")
+        custom_list.delete()
+        self.assertFalse(picture.storage.exists(picture.name))
+
+    def test_a_stale_card_gives_way_to_the_first_titles_poster(self):
+        custom_list = self.make()
+        item = Item.objects.create(
+            source=Sources.MANUAL.value,
+            media_type=MediaTypes.MOVIE.value,
+            media_id="dune",
+            title="Dune",
+            image="https://example.com/first.jpg",
+        )
+        CustomListItem.objects.create(custom_list=custom_list, item=item)
+        url = self.share(custom_list).data["url"]
+
+        self.assertContains(self.page(url), "https://example.com/first.jpg")
+
+    def test_the_app_opens_a_list_it_may_see_else_the_card_a_key_link_opens(self):
+        public = self.make()
+        unlisted = self.make("Unlisted", "unlisted")
+        private = self.make("Mine", "private")
+        public_url = self.share(public).data["url"]
+        unlisted_url = self.share(unlisted, picture=card()).data["url"]
+        private_url = self.share(private, picture=card()).data["url"]
+
+        self.assertEqual(self.resolve(public_url).data, {"list_id": public.id, "can_view": True})
+        self.assertTrue(self.resolve(unlisted_url).data["can_view"])
+        shown = self.resolve(private_url).data
+        self.assertFalse(shown["can_view"])
+        self.assertEqual(shown["title"], "Mine")
+        self.assertEqual(shown["user"]["username"], "saiuri")
+        self.assertIn("card.jpg", shown["picture_url"])
+        self.assertEqual(self.resolve(private_url.split("?")[0]).status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self.resolve(private_url, self.owner).data["list_id"], private.id)
+        Block.objects.create(blocker=self.owner, blocked=self.viewer)
+        self.assertEqual(self.resolve(public_url).status_code, status.HTTP_404_NOT_FOUND)
+        public.delete()
+        self.assertEqual(self.resolve(public_url, self.owner).status_code, status.HTTP_410_GONE)
+
+    def test_the_list_says_whether_the_viewer_may_share_it(self):
+        custom_list = self.make()
+        self.client.force_authenticate(self.viewer)
+        self.assertTrue(self.client.get(f"/api/v1/lists/{custom_list.id}/").data["can_share"])
+        custom_list.visibility = "unlisted"
+        custom_list.save()
+        self.assertFalse(self.client.get(f"/api/v1/lists/{custom_list.id}/").data["can_share"])
+        self.client.force_authenticate(self.owner)
+        self.assertTrue(self.client.get(f"/api/v1/lists/{custom_list.id}/").data["can_share"])

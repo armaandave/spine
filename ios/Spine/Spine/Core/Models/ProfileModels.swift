@@ -236,11 +236,23 @@ struct ShareLinkResponse: Decodable, Equatable {
     let title: String
 }
 
-/// What a share link the app was opened with shows (`GET share/resolve/`): the log, when you may see it in the
-/// app; else the card the link was sent with.
+/// Which season or episode of a show a title's share link is for (`POST media/.../share/`); nil for the rest.
+struct TitleSharePlace: Encodable, Equatable {
+    let seasonNumber: Int?
+    let episodeNumber: Int?
+}
+
+/// What a share link the app was opened with shows (`GET share/resolve/`): a profile; or a log, when you may see it
+/// in the app, else the card the link was sent with.
 struct ShareLinkResolution: Decodable, Equatable {
-    let entryId: Int
-    let canView: Bool
+    /// A profile's link: whose profile it opens.
+    var profile: String? = nil
+    /// A title's link: the media page it opens.
+    var media: MediaRef? = nil
+    /// A list's link, when you may see the list in the app.
+    var listId: Int? = nil
+    var entryId: Int? = nil
+    var canView: Bool? = nil
     var title: String? = nil
     var user: UserSummary? = nil
     var pictureUrl: String? = nil

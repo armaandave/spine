@@ -7,6 +7,7 @@ struct SearchResultRichRow: View {
     var query = ""
     /// The kind leads the line under the title when the search covers every kind.
     var showsKind = true
+    var accessory: SearchResultAccessory = .chevron
 
     /// The art column's width, so the list can start its separators where the text starts.
     static var artWidth: CGFloat { PosterSlot.libraryRow.size.width }
@@ -14,6 +15,12 @@ struct SearchResultRichRow: View {
     private static let inProgressBlue = Color(red: 0.61, green: 0.86, blue: 1)
     /// Friends shown as faces; more than this adds "+N".
     private static let faces = 3
+    /// Library's poster pill drawn against this poster as Library's grid poster draws it: 56 of 80 pt, so five stars
+    /// and a heart (48 pt) fit inside the 3.5 pt inset.
+    private static let pillScale = PosterSlot.libraryRow.size.width / PosterSlot.tagGrid.size.width
+    private static let pillInset = 5 * pillScale
+    /// One height for the stars pill and the word pill, so every row's pill sits the same.
+    private static let pillHeight: CGFloat = 14
 
     var body: some View {
         HStack(spacing: 14) {
@@ -26,6 +33,12 @@ struct SearchResultRichRow: View {
             )
             .posterHoldMenu(result)
             .shadow(color: .black.opacity(0.4), radius: 7, y: 5)
+            .overlay(alignment: .bottom) {
+                standingView
+                    .padding(Self.pillInset)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             .frame(width: Self.artWidth)
 
             VStack(alignment: .leading, spacing: 3) {
@@ -35,12 +48,9 @@ struct SearchResultRichRow: View {
 
                 SearchRowMadeByLine(result: result, showsKind: showsKind)
 
-                if standing != nil || friends != nil {
-                    HStack(spacing: 8) {
-                        standingView
-                        friendsView
-                    }
-                    .padding(.top, 5)
+                if friends != nil {
+                    friendsView
+                        .padding(.top, 5)
                 }
             }
             // The words take the row's width before the spacer does, so the line under the title is measured against
@@ -49,14 +59,62 @@ struct SearchResultRichRow: View {
 
             Spacer(minLength: 8)
 
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary)
+            accessoryView
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
+        .accessibilityAddTraits(isPicked ? .isSelected : [])
+        .accessibilityHint(pickHint)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+
+    /// What tapping a picker's row does, for VoiceOver (its Selected trait says where it stands); none for a chevron.
+    private var pickHint: String {
+        switch accessory {
+        case .chevron: ""
+        case let .selection(isSelected): isSelected ? "Removes it from the list" : "Adds it to the list"
+        }
+    }
+
+    @ViewBuilder
+    private var accessoryView: some View {
+        switch accessory {
+        case .chevron:
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        case let .selection(isSelected):
+            // The log sheet's glass toggles: clear glass with a plus; picked, it fills a muted green (the system green
+            // through 60% of the glass; full green glared on Search's black) and the check pops in.
+            // Two fixed symbols over the glass (a changing symbol, or one inside the glass, crossfades): the one
+            // going out is gone in two frames and the one coming in springs up from small, so they never overlap.
+            // Plain glass, not interactive: the whole row is the button.
+            Color.clear
+                .frame(width: 30, height: 30)
+                .glassEffect(isSelected ? .regular.tint(.green.opacity(0.6)) : .regular, in: .circle)
+                .animation(.snappy(duration: 0.25), value: isSelected)
+                .overlay {
+                    ZStack {
+                        pickSymbol("plus", shown: !isSelected)
+                        pickSymbol("checkmark", shown: isSelected)
+                    }
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white)
+                }
+        }
+    }
+
+    private var isPicked: Bool {
+        if case .selection(isSelected: true) = accessory { return true }
+        return false
+    }
+
+    private func pickSymbol(_ name: String, shown: Bool) -> some View {
+        Image(systemName: name)
+            .opacity(shown ? 1 : 0)
+            .scaleEffect(shown ? 1 : 0.4)
+            .animation(shown ? .snappy(duration: 0.3, extraBounce: 0.25) : .linear(duration: 0.06), value: shown)
     }
 
     private var title: Text {
@@ -80,24 +138,32 @@ struct SearchResultRichRow: View {
         return friends
     }
 
+    /// Your standing on the poster's foot: Library's stars-and-heart pill, or the status word in the same glass.
     @ViewBuilder
     private var standingView: some View {
         switch standing {
         case let .rated(stars, liked):
-            LogRatingMarks(summary: DiaryEntrySummary(stars: stars, liked: liked, hasReview: false), isRepeat: false, repeatLabel: "")
-                .standingPill()
+            marksPill(LibraryPosterMarks.marks(rating: stars, liked: liked))
         case let .status(word):
+            // 8 pt heavy: the widest word ("Watching", 41 pt) and its padding fit the 49 pt inside the inset.
             Text(word)
-                .font(.system(size: 12, weight: .heavy))
-                .foregroundStyle(["Watching", "Reading", "Playing", "Listening"].contains(word) ? Self.inProgressBlue : .white)
-                .standingPill()
+                .font(.system(size: 8, weight: .heavy))
+                .foregroundStyle(["Watching", "Reading", "Playing", "Listening"].contains(word) ? Self.inProgressBlue : .primary)
+                .lineLimit(1)
+                .padding(.horizontal, 4)
+                .frame(height: Self.pillHeight)
+                .glassEffect(.regular.tint(.black.opacity(0.3)), in: .capsule)
         case .liked:
-            Image(systemName: "heart.fill")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(.pink)
-                .standingPill()
+            marksPill(LibraryPosterMarks.marks(rating: nil, liked: true))
         case nil:
             EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private func marksPill(_ marks: LibraryPosterMarks?) -> some View {
+        if let marks {
+            PosterMarksPill(marks: marks, scale: Self.pillScale, height: Self.pillHeight)
         }
     }
 
@@ -107,7 +173,7 @@ struct SearchResultRichRow: View {
         if let friends {
             let shown = friends.people.prefix(Self.faces)
             HStack(spacing: 5) {
-                HStack(spacing: -5) {
+                HStack(spacing: -2) {
                     ForEach(shown) { person in
                         UserAvatar(urlString: person.avatarUrl, size: 20)
                             .overlay(Circle().stroke(.black, lineWidth: 1.5))
@@ -197,14 +263,5 @@ private struct SearchRowMadeByLine: View {
                     .fixedSize()
             }
         }
-    }
-}
-
-private extension View {
-    /// The small capsule your standing sits in.
-    func standingPill() -> some View {
-        padding(.horizontal, 8)
-            .frame(height: 22)
-            .background(.white.opacity(0.08), in: Capsule())
     }
 }

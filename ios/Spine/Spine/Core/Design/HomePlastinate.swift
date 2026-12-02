@@ -88,8 +88,6 @@ nonisolated enum HomePlastinate {
         static let friendsWeight: CGFloat = 800
         static let friendsLine: CGFloat = 26
         static let friendsTracking: CGFloat = -0.5
-        /// A day's label in `label`, on a 16 pt line.
-        static let dayLabelLine: CGFloat = 16
         /// The app's small label, in sentence case with no extra tracking: "5 titles", "Up next", a day, a username,
         /// Profile's section headings.
         static let label = Font.system(size: 13, weight: .semibold)

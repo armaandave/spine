@@ -1,8 +1,9 @@
 import XCTest
 @testable import Spine
 
-/// The feed's rows in Plastinate: a day word before each day's first post, and a height for every row worked out before
-/// anything is drawn, so the lazy stack only ever moves known sizes and the cord through the rows is continuous.
+/// The feed's rows in Plastinate: one per post, with a little more room after each day's last post, and a height for every
+/// row worked out before anything is drawn, so the lazy stack only ever moves known sizes and the cord through the rows is
+/// continuous.
 @MainActor
 final class FeedRowsTests: XCTestCase {
     private var now: Date { ISO8601DateFormatter().date(from: "2026-11-07T16:00:00Z")! }
@@ -17,47 +18,43 @@ final class FeedRowsTests: XCTestCase {
         return FeedEntries.make(items: items, now: now, calendar: calendar)
     }
 
-    func testADayWordComesBeforeTheFirstPostOfEachDay() throws {
+    func testEachPostIsOneRowWithNoDayWordsBetween() throws {
         let rows = FeedRows.make(
             entries: try cards(["2026-11-07", "2026-11-07", "2026-11-06", "2026-11-05"]), width: 430
         )
         let kinds = rows.map { row -> String in
             switch row.kind {
-            case let .day(label): "day \(label)"
             case let .post(card, _, _, _): "post \(card.id)"
             }
         }
-        XCTAssertEqual(kinds, ["day Today", "post 1", "post 2", "day Yesterday", "post 3", "day Thursday", "post 4"])
+        XCTAssertEqual(kinds, ["post 1", "post 2", "post 3", "post 4"])
         XCTAssertEqual(Set(rows.map(\.id)).count, rows.count, "stable, unique ids")
     }
 
-    func testADaysLastPostAddsRoomBeforeTheNextDayWordAndTheLastPostOfTheFeedDoesNot() throws {
-        let rows = FeedRows.make(entries: try cards(["2026-11-07", "2026-11-07", "2026-11-06"]), width: 430)
+    func testADaysLastPostAddsASmallGapAndAPostWithNoDayOrTheFeedsLastPostDoesNot() throws {
+        let rows = FeedRows.make(entries: try cards(["2026-11-07", "2026-11-07", "2026-11-06", nil]), width: 430)
         let posts = rows.compactMap { row -> (FeedPostLayout, Bool, CGFloat)? in
             if case let .post(_, layout, _, endsDay) = row.kind { return (layout, endsDay, row.height) }
             return nil
         }
-        XCTAssertEqual(posts.map(\.1), [false, true, false])
-        XCTAssertEqual(posts[0].2, posts[0].0.height + 10)
-        XCTAssertEqual(posts[1].2, posts[1].0.height + 10 + 12)
-        XCTAssertEqual(posts[2].2, posts[2].0.height + 10)
-        XCTAssertEqual(rows.first?.height, 24, "a day label is a 14 pt line with the first post 10 pt under it")
+        XCTAssertEqual(posts.map(\.1), [false, true, false, false])
+        XCTAssertEqual(posts[0].2, posts[0].0.height + 6, "6 pt between a day's rails")
+        XCTAssertEqual(posts[1].2, posts[1].0.height + 6 + 12, "18 pt between one day and the next")
+        XCTAssertEqual(posts[2].2, posts[2].0.height + 6, "a post with no day after it gets no extra room")
+        XCTAssertEqual(posts[3].2, posts[3].0.height + 6, "nor does the feed's last post")
     }
 
-    func testAPostWithNoDayFollowsThePostBeforeItWithoutAWordOfItsOwn() throws {
-        let rows = FeedRows.make(entries: try cards(["2026-11-07", nil]), width: 430)
-        XCTAssertEqual(rows.count, 3)
-    }
-
-    func testAPostIsAsTallAsItsPosterOrItsTextWhicheverIsTaller() throws {
+    func testAPostIsAsTallAsItsPosterAndCountsOrItsTextWhicheverIsTaller() throws {
         let card = try XCTUnwrap(cards(["2026-11-07"]).first)
         let layout = FeedPostLayout.make(for: card, width: 430)
         XCTAssertEqual(layout.posterSize, CGSize(width: 64, height: 96))
         XCTAssertEqual(layout.textLeft, 132, "the rail at 44, 12 of padding, the 64 pt poster and 12 more")
         XCTAssertEqual(layout.textWidth, 270, "the column runs to 12 pt inside the rail, which ends at the margin")
-        XCTAssertEqual(layout.height, max(96, layout.textHeight) + 24, "the rail is the taller of the two and 12 pt of padding above and below")
-        // Its author, title, marks, counts: 16 + 2 + 18 + (3 + 20) + (8 + 14).
-        XCTAssertEqual(layout.textHeight, 81 + (layout.meterHeight.map { 12 + $0 } ?? 0)
+        XCTAssertTrue(layout.hasCounts)
+        XCTAssertEqual(layout.posterColumnHeight, 96 + 6 + 11, "the counts sit 6 pt under the poster")
+        XCTAssertEqual(layout.height, max(113, layout.textHeight) + 24, "the rail is the taller of the two and 12 pt of padding above and below")
+        // Its author, title, marks: 16 + 2 + 18 + (3 + 20).
+        XCTAssertEqual(layout.textHeight, 59 + (layout.meterHeight.map { 12 + $0 } ?? 0)
             + layout.details.enumerated().reduce(0) { $0 + ($1.offset == 0 ? 5 : 3) + $1.element.height })
     }
 

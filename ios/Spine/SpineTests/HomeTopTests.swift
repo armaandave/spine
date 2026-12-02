@@ -326,7 +326,12 @@ final class HomeTopTests: XCTestCase {
             .deletingLastPathComponent()
             .appendingPathComponent("Spine/Features/Home", isDirectory: true)
         let top = try String(contentsOf: sources.appendingPathComponent("HomeTop.swift"), encoding: .utf8)
-        XCTAssertTrue(top.contains("TileMotion.openProgress(reduceMotion: reduceMotion)"), "on the one sweep of progress, opening and closing")
+        XCTAssertTrue(
+            top.contains(
+                "TileMotion.openProgress(swiped: viewModel.tilesState.swipeOpenedTile != nil, reduceMotion: reduceMotion)"
+            ),
+            "on the one sweep of progress, opening and closing, at a swipe's pace when a swipe opened the tile"
+        )
         XCTAssertTrue(top.contains("layout.openHeight") || top.contains("OpenPose.header"), "open, the header keeps only its top row's room")
         // HomeTop's own body does not read the open tile, or opening one would redraw the whole page top.
         let body = try XCTUnwrap(top.range(of: "var body: some View {"))
@@ -412,11 +417,10 @@ final class HomeTopTests: XCTestCase {
     func testTheGapsUnderTheClosedRowAreTightened() {
         XCTAssertEqual(HomeSectionSpec.rowToNext, 44)
         XCTAssertEqual(HomeSectionSpec.upNextToFriends, 28)
-        XCTAssertEqual(HomeFeedSpec.friendsToFirstDay, 16)
-        XCTAssertEqual(HomeFeedSpec.dayWordToPost, 10)
-        XCTAssertEqual(HomeFeedSpec.postGap, 10, "between rails")
-        // A day's last rail to the next day's label.
-        XCTAssertEqual(HomeFeedSpec.postGap + HomeFeedSpec.dayEndGap, 22)
+        XCTAssertEqual(HomeFeedSpec.friendsToFirstPost, 16)
+        XCTAssertEqual(HomeFeedSpec.postGap, 6, "between rails")
+        // A day's last rail to the next day's first.
+        XCTAssertEqual(HomeFeedSpec.postGap + HomeFeedSpec.dayEndGap, 18)
         XCTAssertEqual(HomeFeedSpec.railLeft, 44)
         // Up next's plate: 11 + 54 + 11.
         XCTAssertEqual(HomeSectionSpec.upNextHeight, 76)

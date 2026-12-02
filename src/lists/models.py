@@ -454,3 +454,36 @@ class FeaturedListSnapshot(models.Model):
     def __str__(self):
         """Return the list key and date."""
         return f"{self.sync.key} {self.taken_on}"
+
+
+class TrendingPick(models.Model):
+    """One title on one day's Trending list: what a daily web search found biggest.
+
+    ``list_key`` is ``all`` (every media type ranked together) or one media type.
+    ``lists.trending`` writes them and builds each viewer's Trending from them.
+    """
+
+    day = models.DateField()
+    list_key = models.CharField(max_length=10)
+    rank = models.PositiveSmallIntegerField()
+    item = models.ForeignKey(Item, on_delete=models.CASCADE, related_name="+")
+
+    class Meta:
+        """Meta options for Trending picks."""
+
+        ordering = ["-day", "list_key", "rank"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["day", "list_key", "rank"],
+                name="%(app_label)s_trendingpick_unique_rank",
+            ),
+            models.UniqueConstraint(
+                fields=["day", "list_key", "item"],
+                name="%(app_label)s_trendingpick_unique_item",
+            ),
+        ]
+        indexes = [models.Index(fields=["list_key", "day"], name="lists_trending_list_day")]
+
+    def __str__(self):
+        """Return the day, list and rank."""
+        return f"{self.day} {self.list_key} #{self.rank}"

@@ -102,8 +102,8 @@ private struct HomeFriendsRow: View {
         .padding(.trailing, HomeSectionSpec.rightInset)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, hasUpNext ? HomeSectionSpec.upNextToFriends : HomeSectionSpec.rowToNext)
-        // The first day's label sits under the heading.
-        .padding(.bottom, HomeFeedSpec.friendsToFirstDay)
+        // The first post sits under the heading.
+        .padding(.bottom, HomeFeedSpec.friendsToFirstPost)
     }
 }
 
@@ -172,9 +172,12 @@ private struct HomeTopHeader: View {
         }
         // While a tile is open the header keeps only the room of its top row, and the open tile starts under it.
         .modifier(HeaderHeight(p: p, layout: layout))
-        .animation(TileMotion.openProgress(reduceMotion: reduceMotion), value: open)
+        .animation(
+            TileMotion.openProgress(swiped: viewModel.tilesState.swipeOpenedTile != nil, reduceMotion: reduceMotion),
+            value: open
+        )
         // Restarts when the picture changes (and drops the old count). The colors are counted once per picture, off
-        // the main thread; the title is white until the new color is known, then fades to it.
+        // the main thread; the title keeps the color it has until the new one is known, then fades to it.
         .task(id: tintSource) {
             await updateTitleTint(for: tintSource)
         }
@@ -205,10 +208,8 @@ private struct HomeTopHeader: View {
             rememberForLaunch(known, from: source)
             return
         }
-        // Not counted yet: a tile's poster has no colors of the picture's, so the header goes back to white first. The
-        // picture's own colors are kept as they are (the last launch's, from the first frame) until the count lands,
-        // so the word never flashes white.
-        if !source.isPicture { tints = HeaderTints() }
+        // Not counted yet: the header keeps the color it has (the picture's, or the poster the tile was on) until the
+        // count lands, then fades straight to the new one, so the word never flashes white.
         async let counted = store.swatches(server: nil, url: source.colors)
         async let glow = glowStore.swatches(server: nil, url: source.glow)
         let (swatches, glowSwatches) = await (counted, glow)
@@ -448,7 +449,7 @@ struct HomeFeedStatus: View {
 
 // MARK: - Pieces
 
-/// A message in the feed's place: a day word's size of heading, the words under it and, when there is something to do, one
+/// A message in the feed's place: a small heading, the words under it and, when there is something to do, one
 /// outlined button, all at the feed's left edge (the cord runs past it on the left).
 private struct HomeFeedMessage: View {
     let title: String

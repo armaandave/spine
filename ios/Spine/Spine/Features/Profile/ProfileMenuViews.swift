@@ -1634,7 +1634,8 @@ private extension CustomListDetail {
             people: people,
             completion: completion,
             collaborators: collaborators,
-            featured: featured
+            featured: featured,
+            canShare: canShare
         )
     }
 
@@ -1660,7 +1661,8 @@ private extension CustomListDetail {
             people: people,
             completion: completion,
             collaborators: collaborators,
-            featured: featured
+            featured: featured,
+            canShare: canShare
         )
     }
 }
@@ -1673,6 +1675,7 @@ struct ProfileListDetailView: View {
     @State private var selectedMedia: MediaBrowsingSelection?
     @State private var selectedPerson: PersonRef?
     @State private var isDeleteAlertPresented = false
+    @State private var isSharing = false
     @State private var topSafeAreaInset: CGFloat = 0
     @State private var statusBarHeight: CGFloat = 0
     @State private var listHeaderWidth: CGFloat = 0
@@ -1946,6 +1949,9 @@ struct ProfileListDetailView: View {
                 Task { await viewModel.load() }
             }
         }
+        .sheet(isPresented: $isSharing) {
+            shareSheet
+        }
         .alert("Delete List?", isPresented: $isDeleteAlertPresented) {
             Button("Delete", role: .destructive) {
                 Task {
@@ -2005,6 +2011,24 @@ struct ProfileListDetailView: View {
         }
     }
 
+    /// The share sheet over the list's first picture: its Stack link card and Story.
+    @ViewBuilder
+    private var shareSheet: some View {
+        if let list = viewModel.list {
+            let content = ListShareContent(list: list, items: list.items, people: list.people)
+            ShareSheet(
+                subject: "\(content.username)'s list \(content.name)",
+                imageTitle: "\(content.name) · \(content.username)’s list",
+                backdropURL: content.pictureURLs.first,
+                accentHex: list.items.first?.posterAccentColor,
+                draw: { await ListSharePicture.pictures(for: content) },
+                makeLinkRequest: { card in
+                    try await listRepository.share(listId: list.id, card: card)
+                }
+            )
+        }
+    }
+
     private var topButtons: some View {
         GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
@@ -2028,6 +2052,12 @@ struct ProfileListDetailView: View {
                             await viewModel.loadFilteredItems(reset: true)
                         }
                     }
+                    }
+
+                    if list.canShare {
+                        ProfileListCircleIconButton(systemName: "square.and.arrow.up", label: "Share") {
+                            isSharing = true
+                        }
                     }
 
                     if list.canEdit(by: currentUserId) || list.canDelete(by: currentUserId) {
@@ -2126,59 +2156,70 @@ struct ProfileListDetailView: View {
                 FeaturedListLiveBanner(card: featured)
             }
 
-            NavigationLink {
-                ProfileView(
-                    profileRepository: profileRepository,
-                    diaryRepository: diaryRepository,
-                    mediaRepository: mediaRepository,
-                    trackingRepository: trackingRepository,
-                    activityRepository: activityRepository,
-                    listRepository: listRepository,
-                    peopleRepository: peopleRepository,
-                    importCoordinator: importCoordinator,
-                    storygraphImportCoordinator: storygraphImportCoordinator,
-                    goodreadsImportCoordinator: goodreadsImportCoordinator,
-                    marginsImportCoordinator: marginsImportCoordinator,
-                    myAnimeListImportCoordinator: myAnimeListImportCoordinator,
-                    currentUserId: currentUserId,
-                    onLogout: onLogout,
-                    onOpenDiary: onOpenDiary,
-                    onOpenLibrary: onOpenLibrary,
-                    selectedTab: selectedTab,
-                    onSelectTab: onSelectTab,
-                    username: isOwnerCurrentUser ? nil : list.owner.username,
-                    isPushedProfile: true,
-                    onUnauthorized: onUnauthorized
-                )
-            } label: {
-                HStack(spacing: 9) {
-                    SpineAsyncImage(
-                        url: URL(string: list.owner.avatarUrl ?? ""),
-                        thumbnailSize: CGSize(width: 22, height: 22)
-                    ) { phase in
-                        if case let .success(image) = phase {
-                            image
-                                .resizable()
-                                .scaledToFill()
-                        } else {
-                            Image(systemName: "person.fill")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(.white.opacity(0.54))
+            // "Spine & Netflix": a featured list's source sits beside its owner, as a co-author would.
+            HStack(spacing: 8) {
+                NavigationLink {
+                    ProfileView(
+                        profileRepository: profileRepository,
+                        diaryRepository: diaryRepository,
+                        mediaRepository: mediaRepository,
+                        trackingRepository: trackingRepository,
+                        activityRepository: activityRepository,
+                        listRepository: listRepository,
+                        peopleRepository: peopleRepository,
+                        importCoordinator: importCoordinator,
+                        storygraphImportCoordinator: storygraphImportCoordinator,
+                        goodreadsImportCoordinator: goodreadsImportCoordinator,
+                        marginsImportCoordinator: marginsImportCoordinator,
+                        myAnimeListImportCoordinator: myAnimeListImportCoordinator,
+                        currentUserId: currentUserId,
+                        onLogout: onLogout,
+                        onOpenDiary: onOpenDiary,
+                        onOpenLibrary: onOpenLibrary,
+                        selectedTab: selectedTab,
+                        onSelectTab: onSelectTab,
+                        username: isOwnerCurrentUser ? nil : list.owner.username,
+                        isPushedProfile: true,
+                        onUnauthorized: onUnauthorized
+                    )
+                } label: {
+                    HStack(spacing: 9) {
+                        SpineAsyncImage(
+                            url: URL(string: list.owner.avatarUrl ?? ""),
+                            thumbnailSize: CGSize(width: 22, height: 22)
+                        ) { phase in
+                            if case let .success(image) = phase {
+                                image
+                                    .resizable()
+                                    .scaledToFill()
+                            } else {
+                                Image(systemName: "person.fill")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .foregroundStyle(.white.opacity(0.54))
+                            }
                         }
-                    }
-                    .frame(width: 22, height: 22)
-                    .background(.white.opacity(0.12), in: Circle())
-                    .clipShape(Circle())
+                        .frame(width: 22, height: 22)
+                        .background(.white.opacity(0.12), in: Circle())
+                        .clipShape(Circle())
 
-                    Text(list.owner.username)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.78))
-                        .lineLimit(1)
+                        Text(list.owner.username)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.78))
+                            .lineLimit(1)
+                    }
+                    .frame(minHeight: 26)
+                    .contentShape(Rectangle())
                 }
-                .frame(minHeight: 26)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+
+                if let source = featuredCard?.source, source.slug != nil {
+                    Text("&")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .accessibilityHidden(true)
+                    sourceLink(source)
+                }
             }
-            .buttonStyle(.plain)
         } below: {
             // The description comes before the tags.
             if !description.isEmpty {
@@ -2207,6 +2248,49 @@ struct ProfileListDetailView: View {
                 }
             }
         }
+    }
+
+    /// A featured list's source, opening its page of every list it made; each of those opens here as this one did.
+    private func sourceLink(_ source: FeaturedSource) -> some View {
+        NavigationLink {
+            FeaturedSourceView(source: source, listRepository: listRepository, onUnauthorized: onUnauthorized) { list in
+                ProfileListDetailView(
+                    listId: list.id,
+                    profileRepository: profileRepository,
+                    listRepository: listRepository,
+                    peopleRepository: peopleRepository,
+                    mediaRepository: mediaRepository,
+                    trackingRepository: trackingRepository,
+                    diaryRepository: diaryRepository,
+                    activityRepository: activityRepository,
+                    importCoordinator: importCoordinator,
+                    storygraphImportCoordinator: storygraphImportCoordinator,
+                    goodreadsImportCoordinator: goodreadsImportCoordinator,
+                    marginsImportCoordinator: marginsImportCoordinator,
+                    myAnimeListImportCoordinator: myAnimeListImportCoordinator,
+                    currentUserId: currentUserId,
+                    onLogout: onLogout,
+                    onOpenDiary: onOpenDiary,
+                    onOpenLibrary: onOpenLibrary,
+                    selectedTab: selectedTab,
+                    onSelectTab: onSelectTab,
+                    onUnauthorized: onUnauthorized
+                )
+            }
+        } label: {
+            HStack(spacing: 9) {
+                FeaturedSourceIcon(name: source.shownName, iconURL: source.iconURL, side: 22, isRound: true)
+                Text(source.shownName)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.78))
+                    .lineLimit(1)
+            }
+            .frame(minHeight: 26)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("With \(source.shownName)")
+        .accessibilityHint("Shows every list from \(source.shownName)")
     }
 
     /// The list's tags, each opening the owner's lists with that tag, as a log's tags open its tag page. They wrap.

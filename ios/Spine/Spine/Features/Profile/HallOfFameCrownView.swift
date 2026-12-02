@@ -49,6 +49,7 @@ struct HallOfFameCrownView: View {
         let visualSize = HallOfFameCrownLayout.visualSize(for: slot, cardSize: HallOfFameCrownLayout.cardSize)
         let revealIndex = slots.firstIndex(where: { $0.id == slot.id }) ?? placement.index
         let rotation = crownRevealed ? placement.rotation : .zero
+        let offset = HallOfFameCrownLayout.cardOffset(for: visualSize, at: placement)
 
         return HallOfFameCrownCard(
             slot: slot,
@@ -71,8 +72,8 @@ struct HallOfFameCrownView: View {
         ))
         .position(x: crownWidth / 2, y: HallOfFameCrownLayout.crownHeight / 2)
         .offset(
-            x: placement.x,
-            y: crownRevealed ? placement.y : placement.y + position.revealYOffset
+            x: offset.width,
+            y: crownRevealed ? offset.height : offset.height + position.revealYOffset
         )
         .opacity(crownRevealed ? 1 - collapseProgress * 0.45 : 0)
         .zIndex(placement.zIndex)

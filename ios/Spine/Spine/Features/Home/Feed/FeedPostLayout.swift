@@ -2,17 +2,14 @@ import CoreGraphics
 import Foundation
 import UIKit
 
-/// The numbers of the feed's day words and posts, from the design (written at a 430 pt phone; only the width of a post's
-/// text column changes with the phone).
+/// The numbers of the feed's posts, from the design (written at a 430 pt phone; only the width of a post's text column
+/// changes with the phone).
 nonisolated enum HomeFeedSpec {
-    /// From the Friends heading to the first day's label.
-    static let friendsToFirstDay: CGFloat = 16
-    /// A day's label is small caps on a 14 pt line, with the first post 10 pt under it.
-    static let dayWordLine: CGFloat = HomePlastinate.Text.dayLabelLine
-    static let dayWordToPost: CGFloat = 10
-    static let dayRowHeight: CGFloat = dayWordLine + dayWordToPost
-    /// Between rails, and what the last rail of a day adds before the next day label (22 pt in all).
-    static let postGap: CGFloat = 10
+    /// From the Friends heading to the first post.
+    static let friendsToFirstPost: CGFloat = 16
+    /// Between rails, and what the last rail of a day adds before the next day's first (18 pt in all). The gap is all
+    /// that marks a new day: each post says its own day.
+    static let postGap: CGFloat = 6
     static let dayEndGap: CGFloat = 12
 
     /// Each post sits on its own glass rail: its left edge 16 pt right of the cord, its right edge at the page margin, radius
@@ -48,8 +45,9 @@ nonisolated enum HomeFeedSpec {
     static let textLine: CGFloat = 17
     static let chipHeight: CGFloat = 22
     static let meterTop: CGFloat = 12
-    static let countsTop: CGFloat = 8
-    static let countsHeight: CGFloat = 14
+    /// The like and comment counts sit under the poster, this far below it.
+    static let countsTop: CGFloat = 6
+    static let countsHeight: CGFloat = 11
 
     // Fonts are read-only once made.
     nonisolated(unsafe) static let titleFont = UIFont.systemFont(ofSize: 15, weight: .bold)
@@ -84,7 +82,7 @@ nonisolated struct FeedPostLayout: Equatable {
     let meterHeight: CGFloat?
     let hasCounts: Bool
 
-    /// The text column's height: its author, title, marks, words, meter and counts.
+    /// The text column's height: its author, title, marks, words and meter.
     var textHeight: CGFloat {
         var height = HomeFeedSpec.authorHeight + HomeFeedSpec.titleTop + CGFloat(titleLines) * HomeFeedSpec.titleLine
         if hasMarks { height += HomeFeedSpec.marksTop + HomeFeedSpec.marksHeight }
@@ -92,12 +90,16 @@ nonisolated struct FeedPostLayout: Equatable {
             height += (index == 0 ? HomeFeedSpec.detailsTop : HomeFeedSpec.detailsGap) + detail.height
         }
         if let meterHeight { height += HomeFeedSpec.meterTop + meterHeight }
-        if hasCounts { height += HomeFeedSpec.countsTop + HomeFeedSpec.countsHeight }
         return height
     }
 
-    /// The rail's height: the poster or the text, whichever is taller, and the padding above and below.
-    var height: CGFloat { max(posterSize.height, textHeight) + 2 * HomeFeedSpec.railPadding }
+    /// The poster column's height: the poster and the counts under it.
+    var posterColumnHeight: CGFloat {
+        posterSize.height + (hasCounts ? HomeFeedSpec.countsTop + HomeFeedSpec.countsHeight : 0)
+    }
+
+    /// The rail's height: the poster column or the text, whichever is taller, and the padding above and below.
+    var height: CGFloat { max(posterColumnHeight, textHeight) + 2 * HomeFeedSpec.railPadding }
 
     static func make(for card: FeedCardModel, width: CGFloat) -> FeedPostLayout {
         let poster: CGSize
@@ -182,10 +184,9 @@ nonisolated struct FeedPostLayout: Equatable {
     }
 }
 
-/// One row of Home's feed under the page top: a day word or a post.
+/// One row of Home's feed under the page top: a post.
 nonisolated struct FeedRowModel: Identifiable, Equatable {
     enum Kind: Equatable {
-        case day(String)
         /// The card, its layout, where it is in the feed's list of cards, and whether it is the last post of its day.
         case post(FeedCardModel, FeedPostLayout, cardIndex: Int, endsDay: Bool)
     }
@@ -201,11 +202,11 @@ nonisolated struct FeedRowModel: Identifiable, Equatable {
 }
 
 nonisolated enum FeedRows {
-    /// The feed's rows: a day word before the first post of each day, then its posts. A post that has no day (an old
-    /// row with no date) follows the post before it without a word of its own.
+    /// The feed's rows: one per post, with a little more room after the last post of each day. A post that has no day
+    /// (an old row with no date) follows the post before it with no extra room.
     static func make(entries: [FeedCardModel], width: CGFloat) -> [FeedRowModel] {
         var rows: [FeedRowModel] = []
-        rows.reserveCapacity(entries.count * 2)
+        rows.reserveCapacity(entries.count)
         var top: CGFloat = 0
         func append(_ row: FeedRowModel) {
             var row = row
@@ -214,12 +215,8 @@ nonisolated enum FeedRows {
             rows.append(row)
         }
         for (index, card) in entries.enumerated() {
-            let previous = index > 0 ? entries[index - 1] : nil
-            if let label = card.dayLabel, label != previous?.dayLabel {
-                append(FeedRowModel(id: "day|\(card.id)", kind: .day(label), height: HomeFeedSpec.dayRowHeight))
-            }
             let next = index + 1 < entries.count ? entries[index + 1] : nil
-            // A day ends where the next post's day word begins (never after the last post).
+            // A day ends where the next post's day begins (never after the last post).
             let endsDay = next.map { $0.dayLabel != nil && $0.dayLabel != card.dayLabel } ?? false
             let layout = FeedPostLayout.make(for: card, width: width)
             append(FeedRowModel(

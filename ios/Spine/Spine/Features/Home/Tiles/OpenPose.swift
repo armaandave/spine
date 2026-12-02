@@ -330,7 +330,9 @@ nonisolated enum OpenPose {
 extension TileMotion {
     static let openDuration = 0.75
 
-    static func openProgress(reduceMotion: Bool) -> Animation {
-        reduceMotion ? HomeDesign.Motion.reduced : .linear(duration: openDuration)
+    /// A swipe's open (`swiped`) sweeps `swipeOpenSpeed` times as fast.
+    static func openProgress(swiped: Bool = false, reduceMotion: Bool) -> Animation {
+        guard !reduceMotion else { return HomeDesign.Motion.reduced }
+        return .linear(duration: swiped ? openDuration / swipeOpenSpeed : openDuration)
     }
 }

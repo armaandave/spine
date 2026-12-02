@@ -21,7 +21,7 @@ struct HomeGlow: View {
             .frame(height: model.height)
             // It grows to its full height as a tile opens and back as it closes, with the tile.
             .animation(
-                TileMotion.frame(closing: model.focused == nil, reduceMotion: reduceMotion),
+                TileMotion.frame(closing: model.focused == nil, swiped: model.isSwipeOpen, reduceMotion: reduceMotion),
                 value: model.focused != nil
             )
             .overlay(alignment: .top) {

@@ -717,6 +717,7 @@ struct ProfileView: View {
     @State private var selectedRef: MediaRef?
     @State private var selectedPerson: PersonRef?
     @State private var isSettingsPresented = false
+    @State private var isSharing = false
     @State private var isHallOfFameEditorPresented = false
     /// Only the hero reads it, so scrolling redraws the header, not the whole page.
     @State private var heroScroll = ProfileHeroScroll()
@@ -894,6 +895,9 @@ struct ProfileView: View {
                     onUnauthorized: onUnauthorized
                 )
             }
+            .sheet(isPresented: $isSharing) {
+                shareSheet
+            }
             .sheet(isPresented: $isSettingsPresented) {
                 if let importCoordinator,
                    let storygraphImportCoordinator,
@@ -1061,15 +1065,25 @@ struct ProfileView: View {
             }
 
             if isOwnProfile {
-                settingsButton
-                    .padding(.top, topSafeAreaInset + 6)
-                    .padding(.trailing, 16)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                HStack(spacing: 8) {
+                    if canShare {
+                        shareButton
+                    }
+                    settingsButton
+                }
+                .padding(.top, topSafeAreaInset + 6)
+                .padding(.trailing, 16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             } else if let profile = viewModel.profile {
-                moreMenu(profile)
-                    .padding(.top, topSafeAreaInset + 6)
-                    .padding(.trailing, 16)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                HStack(spacing: 8) {
+                    if canShare {
+                        shareButton
+                    }
+                    moreMenu(profile)
+                }
+                .padding(.top, topSafeAreaInset + 6)
+                .padding(.trailing, 16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
         }
         // The status bar's real height, for where the backdrop's picture starts. (`topSafeAreaInset` reads 0 here,
@@ -1088,6 +1102,45 @@ struct ProfileView: View {
             get: { viewModel.hofErrorMessage != nil && !isHallOfFameEditorPresented },
             set: { if !$0 { viewModel.hofErrorMessage = nil } }
         )
+    }
+
+    /// Your own profile, public or private; someone else's only while it's public.
+    private var canShare: Bool {
+        guard let profile = viewModel.profile else { return false }
+        if isOwnProfile { return true }
+        return !profile.isPrivate && !profile.isRestricted && !profile.viewerRelationship.blocked
+    }
+
+    private var shareButton: some View {
+        Button {
+            isSharing = true
+        } label: {
+            Image(systemName: "square.and.arrow.up")
+                .font(.system(size: 16, weight: .bold))
+                .frame(width: 38, height: 38)
+        }
+        .buttonStyle(.plain)
+        .contentShape(.circle)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .accessibilityLabel("Share")
+    }
+
+    /// The share sheet over the profile's own picture: its Crown link card and Story.
+    @ViewBuilder
+    private var shareSheet: some View {
+        if let profile = viewModel.profile {
+            let content = ProfileShareContent(profile: profile, ratings: viewModel.ratings?.ratings)
+            ShareSheet(
+                subject: "\(content.name)'s profile",
+                imageTitle: "\(content.name) (@\(content.username)) on Spine",
+                backdropURL: content.backdropURL,
+                accentHex: nil,
+                draw: { await ProfileSharePicture.pictures(for: content) },
+                makeLinkRequest: { card in
+                    try await profileRepository.share(username: profile.username, card: card)
+                }
+            )
+        }
     }
 
     private var settingsButton: some View {
@@ -1323,11 +1376,7 @@ struct ProfileView: View {
     }
 
     private func profileBackdropURL(from profile: UserProfile) -> String? {
-        if let profileBackdropUrl = profile.profileBackdropUrl?.trimmedNonEmpty {
-            return profileBackdropUrl
-        }
-        guard let movie = profile.hallOfFamePicks.first(where: { $0.ref.mediaType == "movie" }) else { return nil }
-        return movie.displayBackdropURL
+        ProfileFavorites.backdropURL(for: profile)
     }
 
     private func applyProfileBackdrop(_ response: ProfileBackdropSaveResponse) {
@@ -1875,6 +1924,15 @@ struct ProfileView: View {
 }
 
 enum ProfileFavorites {
+    /// The profile's picture: the one they chose, else their Hall of Fame film's backdrop.
+    static func backdropURL(for profile: UserProfile) -> String? {
+        if let profileBackdropUrl = profile.profileBackdropUrl?.trimmedNonEmpty {
+            return profileBackdropUrl
+        }
+        guard let movie = profile.hallOfFamePicks.first(where: { $0.ref.mediaType == "movie" }) else { return nil }
+        return movie.displayBackdropURL
+    }
+
     /// The types a Hall of Fame pick can be, in the order pickers list them.
     static let mediaTypes = ["movie", "tv", "anime", "manga", "game", "book", "comic", "music"]
 
@@ -2219,9 +2277,16 @@ private struct ProfileSection<Content: View>: View {
 
     private var sectionTitle: some View {
         Text(title)
-            .font(HomePlastinate.Display.font(size: 18, weight: HomePlastinate.Text.friendsWeight))
+            .font(Self.italicFont)
             .tracking(-0.4)
             .foregroundStyle(.white.opacity(0.58))
+    }
+
+    /// The bundled Inter Tight has no italic face, so the heading is slanted through the font's matrix.
+    private static var italicFont: Font {
+        let upright = HomePlastinate.Display.uiFont(size: 18, weight: HomePlastinate.Text.friendsWeight)
+        let slant = CGAffineTransform(a: 1, b: 0, c: 0.2, d: 1, tx: 0, ty: 0)
+        return Font(UIFont(descriptor: upright.fontDescriptor.withMatrix(slant), size: 18))
     }
 }
 
@@ -2337,6 +2402,50 @@ enum RecentActivityBadge {
     }
 }
 
+/// The pill on an In progress poster: how far through the title its owner is, as a percent (SW-703). A title with no
+/// total to count toward (a book read by pages with no page count, a manga or comic still coming out, a game with only
+/// hours) keeps Library's grid badge, and a title Library gives no badge has no pill.
+enum InProgressPosterBadge {
+    static func text(for item: LibraryItem) -> String? {
+        guard let place = LibraryPosterBadge.gridText(for: item) else { return nil }
+        return percent(for: item).map { "\(ProgressPercent.text($0))%" } ?? place
+    }
+
+    /// A book read by percent and a game's completion as saved; pages, chapters, issues and episodes as their share of
+    /// the total.
+    static func percent(for item: LibraryItem) -> Decimal? {
+        let tracking = item.tracking
+        switch item.media.ref.mediaType {
+        case "book":
+            guard let progress = tracking.progress else { return nil }
+            if progress.mode == .percentage || ProgressDisplayPreferences.mode(for: item.media.ref) == .percentage {
+                return progress.savedPercentage
+            }
+            return share(progress.value(in: .pages), of: progress.max)
+        case "manga", "comic":
+            return share(tracking.progress?.value, of: tracking.progress?.max)
+        case "tv":
+            return share(tracking.tv?.watchedCount.map { Decimal($0) }, of: tracking.tv?.airedCount.map { Decimal($0) })
+        case "anime":
+            return share(tracking.anime?.watchedCount.map { Decimal($0) }, of: tracking.anime?.airedCount.map { Decimal($0) })
+        case "game":
+            return tracking.game?.currentPlaythrough?.completion.flatMap { $0 > 0 ? $0 : nil }
+        default:
+            return nil
+        }
+    }
+
+    /// A whole percent, rounded down and kept from 1 to 99, so a started title never reads 0% and an unfinished one
+    /// never reads 100%.
+    private static func share(_ place: Decimal?, of total: Decimal?) -> Decimal? {
+        guard let place, let total, place > 0, total > 0 else { return nil }
+        var exact = place * 100 / total
+        var whole = Decimal()
+        NSDecimalRound(&whole, &exact, 0, .down)
+        return min(99, max(1, whole))
+    }
+}
+
 private struct RecentActivityRail: View {
     let items: [ActivityItem]
     let action: (ProfileRecentActivityRailItem) -> Void
@@ -2409,18 +2518,28 @@ private struct InProgressPoster: View {
     let action: () -> Void
 
     var body: some View {
+        let badge = InProgressPosterBadge.text(for: item)
         Button(action: action) {
-            MediaArtwork(
-                url: item.media.displayPosterURL,
-                title: item.media.title,
-                slot: .profileRail,
-                mediaType: item.media.ref.mediaType,
-                orientation: item.media.posterOrientation
-            )
-            .posterHoldMenu(item.media, viewer: viewer)
+            ZStack(alignment: .bottom) {
+                MediaArtwork(
+                    url: item.media.displayPosterURL,
+                    title: item.media.title,
+                    slot: .profileRail,
+                    mediaType: item.media.ref.mediaType,
+                    orientation: item.media.posterOrientation
+                )
+                .posterHoldMenu(item.media, viewer: viewer)
+
+                if let badge {
+                    PosterBadgeLabel(text: badge)
+                        .lineLimit(1)
+                        .padding(5)
+                        .allowsHitTesting(false)
+                }
+            }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("View \(item.media.title)")
+        .accessibilityLabel(badge.map { "View \(item.media.title), \($0)" } ?? "View \(item.media.title)")
     }
 }
 

@@ -86,38 +86,32 @@ struct ListPeoplePickerView: View {
     }
 
     var body: some View {
+        // A full sheet over the editor.
         NavigationStack {
-            ZStack {
-                SpinePageBackground()
-
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 12) {
-                        if !searchViewModel.unavailableSources.isEmpty {
-                            unavailableSourcesWarning
-                        }
-
-                        resultsContent
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 12) {
+                    if !searchViewModel.unavailableSources.isEmpty {
+                        unavailableSourcesWarning
+                            .padding(.horizontal, 16)
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .padding(.bottom, 28)
-                    .frame(maxWidth: .infinity, minHeight: 440, alignment: .top)
+
+                    resultsContent
                 }
-                .scrollDismissesKeyboard(.interactively)
+                .padding(.top, 4)
+                .padding(.bottom, 28)
+                .frame(maxWidth: .infinity, alignment: .top)
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Add People")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarColorScheme(.dark, for: .navigationBar)
-            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done · \(viewModel.draft.people.count)") {
+                    Button(role: .confirm) {
                         dismiss()
+                    } label: {
+                        Label("Done", systemImage: "checkmark")
                     }
-                    .font(.system(size: 13, weight: .heavy, design: .rounded))
-                    .accessibilityLabel(
-                        "Done adding people, \(viewModel.draft.people.count) selected"
-                    )
+                    .accessibilityLabel("Done adding people, \(viewModel.draft.people.count) in the list")
                 }
             }
             .searchable(
@@ -146,11 +140,11 @@ struct ListPeoplePickerView: View {
                 }
                 .buttonStyle(.bordered)
             }
-            .frame(maxWidth: .infinity, minHeight: 420)
+            .frame(maxWidth: .infinity, minHeight: 260)
         } else if searchViewModel.isLoading, searchViewModel.results.isEmpty {
             ProgressView("Searching…")
                 .tint(.white)
-                .frame(maxWidth: .infinity, minHeight: 420)
+                .frame(maxWidth: .infinity, minHeight: 260)
         } else if !searchViewModel.results.isEmpty {
             peopleRows
         } else if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -159,14 +153,14 @@ struct ListPeoplePickerView: View {
                 systemImage: "person.crop.circle.badge.plus",
                 description: Text("Enter a name to add people to this list.")
             )
-            .frame(minHeight: 420)
+            .frame(minHeight: 260)
         } else {
             ContentUnavailableView(
                 "No people found",
                 systemImage: "magnifyingglass",
                 description: Text("Try another name.")
             )
-            .frame(minHeight: 420)
+            .frame(minHeight: 260)
         }
     }
 
@@ -192,7 +186,7 @@ struct ListPeoplePickerView: View {
 
                         VStack(alignment: .leading, spacing: 4) {
                             Text(person.name)
-                                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                                .font(.body.weight(.semibold))
                                 .foregroundStyle(.white)
                                 .lineLimit(2)
 
@@ -201,8 +195,8 @@ struct ListPeoplePickerView: View {
                                     .compactMap { $0 }
                                     .joined(separator: " · ")
                             )
-                                .font(.system(size: 12, weight: .medium, design: .rounded))
-                                .foregroundStyle(.white.opacity(0.5))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
 
@@ -220,7 +214,7 @@ struct ListPeoplePickerView: View {
                         .contentTransition(.symbolEffect(.replace))
                         .accessibilityHidden(true)
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                     .contentShape(Rectangle())
                 }
@@ -232,14 +226,9 @@ struct ListPeoplePickerView: View {
                 if person.id != searchViewModel.results.last?.id {
                     Divider()
                         .overlay(.white.opacity(0.08))
-                        .padding(.leading, 76)
+                        .padding(.leading, 81)
                 }
             }
-        }
-        .background(.black.opacity(0.2), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(.white.opacity(0.08))
         }
     }
 
@@ -248,7 +237,7 @@ struct ListPeoplePickerView: View {
             "Some sources could not be searched: \(searchViewModel.unavailableSources.joined(separator: ", ")).",
             systemImage: "exclamationmark.triangle.fill"
         )
-        .font(.system(size: 12, weight: .semibold, design: .rounded))
+        .font(.footnote.weight(.semibold))
         .foregroundStyle(.yellow.opacity(0.9))
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
