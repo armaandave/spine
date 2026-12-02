@@ -102,8 +102,8 @@ private struct HomeFriendsRow: View {
         .padding(.trailing, HomeSectionSpec.rightInset)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.top, hasUpNext ? HomeSectionSpec.upNextToFriends : HomeSectionSpec.rowToNext)
-        // The first day's label sits under the heading.
-        .padding(.bottom, HomeFeedSpec.friendsToFirstDay)
+        // The first post sits under the heading.
+        .padding(.bottom, HomeFeedSpec.friendsToFirstPost)
     }
 }
 
@@ -446,7 +446,7 @@ struct HomeFeedStatus: View {
 
 // MARK: - Pieces
 
-/// A message in the feed's place: a day word's size of heading, the words under it and, when there is something to do, one
+/// A message in the feed's place: a small heading, the words under it and, when there is something to do, one
 /// outlined button, all at the feed's left edge (the cord runs past it on the left).
 private struct HomeFeedMessage: View {
     let title: String

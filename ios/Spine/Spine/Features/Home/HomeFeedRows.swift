@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The feed's rows under the page top: a day word before each day's first post, then one post per entry. The body is a
+/// The feed's rows under the page top: one post per entry. The body is a
 /// single `ForEach`, which the lazy stack flattens, so each row is its own lazy child with a stable id and a fixed
 /// height (the post's, the spacing under it included, so the cord through the left edge is continuous). This view reads
 /// `HomeFeedModel.entries` and the phone's width and nothing else, so a feed that changes redraws these rows and never
@@ -17,9 +17,6 @@ struct HomeFeedRows: View {
         let rows = FeedRows.make(entries: entries, width: glow.screenWidth)
         ForEach(rows) { row in
             switch row.kind {
-            case let .day(label):
-                FeedDayWord(label: label, cordTop: row.top)
-                    .frame(height: row.height, alignment: .top)
             case let .post(card, layout, cardIndex, _):
                 FeedPostRow(model: card, layout: layout, rowHeight: row.height, cordTop: row.top, onOpen: onOpen)
                     .equatable()
