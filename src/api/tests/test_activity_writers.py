@@ -33,6 +33,8 @@ RELATED = "progress_changes"
 # reads adds a line, and one that writes also needs its day, a behavior test here and a
 # line in WRITERS.
 NAMING = {
+    # Reads only: the AI's undo takes back a save while it's alone on its day.
+    "ai/tools.py",
     "api/serializers/common.py",
     "api/services/activity.py",
     # Reads the planning rows, which ProgressChange.record_planning writes.
