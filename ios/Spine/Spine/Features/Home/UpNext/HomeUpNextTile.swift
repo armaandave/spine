@@ -29,7 +29,7 @@ struct HomeUpNextBlock: View {
                 .accessibilityHint("Shows what's coming up")
                 .accessibilityIdentifier("home.upNext")
                 .padding(.leading, UpNextPlateSpec.left)
-                .padding(.trailing, HomeDesign.Metric.pageMargin)
+                .padding(.trailing, HomeDesign.Metric.pageMargin + UpNextPlateSpec.trim(count: items.count))
                 .background(alignment: .topLeading) { UpNextBranch() }
                 .padding(.top, HomeSectionSpec.rowToNext)
                 .transition(.opacity)
@@ -64,6 +64,11 @@ private enum UpNextPlateSpec {
     /// As tall as the posters and the dates under them were.
     static let poster = CGSize(width: 36, height: 54)
     static let posterGap: CGFloat = 12
+    /// The plate is full width with all five posters, and one poster's room narrower for each one it doesn't have, so
+    /// "Up next ›" keeps the same distance from the last poster.
+    static func trim(count: Int) -> CGFloat {
+        CGFloat(maxPosters - min(max(count, 1), maxPosters)) * (poster.width + posterGap)
+    }
     static let radiusPoster: CGFloat = 4
     /// "UP NEXT ›" sits this far in from the plate's right edge, its foot level with the posters' feet.
     static let labelRightInset: CGFloat = 14
