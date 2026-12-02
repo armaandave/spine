@@ -49,18 +49,38 @@ final class FeedRowsTests: XCTestCase {
         XCTAssertEqual(rows.map(\.endsCord), [false, false, true])
     }
 
-    func testAPostIsAsTallAsItsPosterAndCountsOrItsTextWhicheverIsTaller() throws {
+    func testAPostIsAsTallAsItsWordsAndItsPosterExactlyAsTallBesideThem() throws {
         let card = try XCTUnwrap(cards(["2026-11-07"]).first)
         let layout = FeedPostLayout.make(for: card, width: 430)
-        XCTAssertEqual(layout.posterSize, CGSize(width: 64, height: 96))
-        XCTAssertEqual(layout.textLeft, 132, "the rail at 44, 12 of padding, the 64 pt poster and 12 more")
-        XCTAssertEqual(layout.textWidth, 270, "the column runs to 12 pt inside the rail, which ends at the margin")
-        XCTAssertTrue(layout.hasCounts)
-        XCTAssertEqual(layout.posterColumnHeight, 96 + 6 + 11, "the counts sit 6 pt under the poster")
-        XCTAssertEqual(layout.height, max(113, layout.textHeight) + 12, "the rail is the taller of the two and 6 pt of padding above and below")
         // Its author, title, marks: 16 + 2 + 18 + (3 + 20).
         XCTAssertEqual(layout.textHeight, 59 + (layout.meterHeight.map { 12 + $0 } ?? 0)
             + layout.details.enumerated().reduce(0) { $0 + ($1.offset == 0 ? 5 : 3) + $1.element.height })
+        XCTAssertEqual(layout.height, layout.textHeight + 18, "the words and 9 pt of padding above and below")
+
+        // Whatever the title, the words and the phone: the poster is 2:3 and exactly as tall as the words, and they were
+        // counted in the column left beside it (the rail at 44, 12 of padding, the poster, 12 more, and the column runs
+        // to 12 pt inside the rail, which ends at the margin).
+        let words = "The Long Night at the End of the World and Everything That Came After It".split(separator: " ")
+        let long = String(repeating: "Rocky is the best character I've met in years. ", count: 4)
+        for count in 1 ... words.count {
+            let title = words.prefix(count).joined(separator: " ")
+            for review in [nil, "Loved it.", long] {
+                let item = try FeedTestItems.log(rating: "4", review: review, title: title)
+                let card = FeedCardPresenter.model(for: item, isNewestOfTitle: true)
+                for width in [CGFloat(375), 393, 430, 440] {
+                    let layout = FeedPostLayout.make(for: card, width: width)
+                    let label = "\(title) / \(review ?? "-") at \(width)"
+                    XCTAssertEqual(layout.posterSize.height, layout.textHeight, label)
+                    XCTAssertEqual(layout.posterSize.width, (layout.textHeight * 2 / 3).rounded(), label)
+                    XCTAssertEqual(layout.textLeft, 44 + 12 + layout.posterSize.width + 12, label)
+                    XCTAssertEqual(layout.textWidth, width - 16 - 12 - layout.textLeft, label)
+                }
+            }
+        }
+
+        let album = try FeedTestItems.log(rating: "4", mediaType: "music", source: "musicbrainz", title: "Blonde")
+        let square = FeedPostLayout.make(for: FeedCardPresenter.model(for: album, isNewestOfTitle: true), width: 430)
+        XCTAssertEqual(square.posterSize, CGSize(width: square.textHeight, height: square.textHeight), "square art")
     }
 
     func testAPlanningDayFansOnePosterPerTitleUpToThreeAndASingleAddKeepsAPostsPoster() throws {
@@ -69,16 +89,15 @@ final class FeedRowsTests: XCTestCase {
             return FeedPostLayout.make(for: card, width: 430)
         }
         let one = try layout(count: 1)
-        XCTAssertEqual(one.posterSize, CGSize(width: 64, height: 96), "a single add is drawn like any other post")
-        XCTAssertEqual(one.textLeft, 132)
-        XCTAssertEqual(try layout(count: 2).posterSize, CGSize(width: 70, height: 84), "no room for a third poster")
-        XCTAssertEqual(try layout(count: 6).posterSize, CGSize(width: 84, height: 84), "three at most, before they load")
-    }
-
-    func testTextColumnsFollowThePhonesWidth() throws {
-        let card = try XCTUnwrap(cards(["2026-11-07"]).first)
-        XCTAssertEqual(FeedPostLayout.make(for: card, width: 393).textWidth, 233)
-        XCTAssertEqual(FeedPostLayout.make(for: card, width: 440).textWidth, 280)
+        XCTAssertEqual(one.posterSize.width, (one.textHeight * 2 / 3).rounded(), "a single add is drawn like any other post")
+        // Each poster after the first sits a sixth of the height further right.
+        let two = try layout(count: 2)
+        XCTAssertEqual(two.posterSize.width, (two.textHeight * (2.0 / 3 + 1.0 / 6)).rounded(), "two titles, two posters")
+        let six = try layout(count: 6)
+        XCTAssertEqual(six.posterSize.width, six.textHeight, "three at most, before they load")
+        for fan in [one, two, six] {
+            XCTAssertEqual(fan.posterSize.height, fan.textHeight)
+        }
     }
 
     func testLinesOfTextAreCountedFromTheWidthAndCappedAtTheLimit() {
