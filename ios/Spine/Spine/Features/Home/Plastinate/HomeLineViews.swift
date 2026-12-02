@@ -9,12 +9,12 @@ final class HomeHeaderTintModel {
     var color: Color = .white
 }
 
-/// The lines over the whole of Home's top: three from the mark's left wing to the first three In progress posters, three
-/// from its right wing to the first three Trending ones, and the spine, which starts just under In progress's heading and
-/// runs straight down the left edge to the end of the top (the feed's rows carry it on from there, `FeedRowLines`).
-/// Nothing leaves the mark's tail.
+/// The lines that grow out of the mark's three prongs, over the whole of Home's top: three from the left wing to the
+/// first three In progress posters, three from the right wing to the first three Trending ones, and the tail's cord,
+/// which settles into the page's middle, runs down between the two groups, bends once to the left edge and carries on
+/// down it to the end of the top (the feed's rows carry it on from there, `FeedRowLines`).
 ///
-/// They are drawn behind the word and the mark (this is the page top's background). Each strand starts a few points inside
+/// They are drawn behind the word and the mark (this is the page top's background), each starting a few points inside
 /// its prong so it comes out from under the mark, in the mark's own color and easing to ivory over its first stretch.
 /// As the row scrolls toward the top the strands pull: their ends stay tied to the posters' top centers while the posters
 /// are reeled in (`TileGeometry.pullPose`, the same function the posters move by), and the strands straighten as they go
@@ -22,8 +22,8 @@ final class HomeHeaderTintModel {
 ///
 /// While a tile opens they stay attached (`OpenPose`): the header's prongs rise and shrink with the word, the open tile's
 /// posters (up to ten) each hang on a strand that leaves the mark along its prongs by how far the poster is from the
-/// center and the other tile's strands shorten into its wing, while the spine moves down with the page. The carousel's
-/// position is read here, as it scrolls, so a swipe re-ties the strands with no snapping.
+/// center and the other tile's strands shorten into its wing, while the cord's upper stretch fades out (nothing stays put
+/// as the titles change). The carousel's position is read here, as it scrolls, so a swipe re-ties the strands with no snapping.
 ///
 /// It is drawn into one `Canvas` that is only a background of the page top, so it never takes part in layout: it reads the
 /// posters' places from the same numbers the row lays them out with, and the page's width, so the lines land on the
@@ -95,7 +95,7 @@ struct HomeTopLines: View {
     }
 }
 
-/// The strands and the spine at open progress `p`, drawn into one Canvas. `p` is its animated data, so the lines are
+/// The strands and the cord at open progress `p`, drawn into one Canvas. `p` is its animated data, so the lines are
 /// worked out again on every frame of an open or a close, from the same numbers the header and the posters use.
 private struct OpenLines: View, Animatable {
     var p: CGFloat
@@ -131,6 +131,7 @@ private struct OpenLines: View, Animatable {
         let layout = HomeHeaderLayout(width: width, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
         let contentWidth = width - 2 * HomeDesign.Metric.pageMargin
         let header = OpenPose.header(p: p, layout: layout)
+        let tail = OpenPose.mapped(layout.tail, header: header, layout: layout)
         let leftWing = OpenPose.mapped(layout.leftWing, header: header, layout: layout)
         let rightWing = OpenPose.mapped(layout.rightWing, header: header, layout: layout)
         let inside = HomeLineGeometry.insideMark * header.scale
@@ -151,19 +152,36 @@ private struct OpenLines: View, Animatable {
             layout: layout, contentWidth: contentWidth, pull: pull, header: header, wings: (leftWing, rightWing),
             inside: inside, active: active, position: position, follow: follow
         )
-        // Where the spine starts: just under In progress's heading, moved down with the page as a tile opens.
-        let cordTop = OpenPose.cordTop(p: p, tile: active, layout: layout)
+        let bendStart = HomeSectionSpec.bendStart(rowTop: layout.rowTop)
+        let bendEnd = HomeSectionSpec.bendEnd(rowTop: layout.rowTop)
+        // The bend as the page has moved it, and, once a tile is open, starting at the bottom edge of its glass.
+        let shift = OpenPose.pageShift(p: p, layout: layout)
+        let openBendStart = OpenPose.bendStart(p: p, tile: active, layout: layout)
+        let openBendEnd = max(bendEnd + shift, openBendStart + 24)
+        let above = OpenPose.cordAbove(p: p)
+        let openShare = OpenPose.headerProgress(p)
         let markColor = markColor
+        // The tail's tip, in points along the cord from where it starts (a little inside the mark).
+        let tip = inside + HomeSpineTop.tailLift * header.scale
         Canvas { context, size in
             for strand in drawn {
                 HomeStrand.stroke(
                     strand.line, fadeTo: strand.fadeTo, tint: markColor, restTint: strand.restTint, in: &context
                 )
             }
-            // The spine, straight down the left edge to the page top's bottom edge, where the feed's rows (`FeedRowLines`)
-            // take it on.
-            let spine = HomeSpineTop.layers(length: size.height - cordTop)
-            HomeStrand.strokeSpine(spine, top: cordTop, bottom: size.height, in: &context)
+            // The cord: the spine down one centre line from the tail to the bend and on down the left edge to the page top's
+            // bottom edge, where the feed's rows (`FeedRowLines`) take it on. Opening or closing it is still one spine from
+            // the mark to the bend (so it never breaks), the part above the bend fades out as the tile opens, and the bend
+            // starts at the bottom edge of the tile's glass, so nothing shows through the rail or the buttons.
+            let start = CGPoint(x: tail.x, y: tail.y - inside)
+            let spine = HomeSpineTop.layers(HomeSpineTop.Key(
+                start: start, tip: tip, tailY: tail.y, centerX: layout.centerX, edgeX: HomeSectionSpec.cordX,
+                bendStart: openBendStart, bendEnd: openBendEnd, endY: size.height, open: openShare,
+                fadedAbove: above < 0.002
+            ))
+            HomeStrand.strokeSpine(
+                spine, start: start, cutY: openBendStart, bottom: size.height, above: above, tint: markColor, in: &context
+            )
         }
     }
 
@@ -240,6 +258,8 @@ private struct OpenLines: View, Animatable {
 enum HomeStrand {
     /// A wing's strand has turned ivory this share of the way along it.
     static let wingFadeShare: CGFloat = 0.38
+    /// The spine has turned ivory this far (in points) above the bend.
+    static let spineIvoryAboveBend: CGFloat = 16
 
     /// The gradient's stops from `tint` (nearly opaque, as the mark is) to ivory at `opacity`, eased. `restTint` is how much
     /// of the tint the far end keeps (0 to 1): the centered poster's strand ends halfway between ivory and the mark's color.
@@ -272,18 +292,43 @@ enum HomeStrand {
         return (Double(r), Double(g), Double(b))
     }
 
-    /// The page top's spine, its drawing starting at `top` (where the spine starts) and cut at `bottom` (the page top's
-    /// bottom edge, where the feed's rows take it on): ivory, as it is down the feed.
+    /// The spine of the page top, down to `bottom` (the page top's bottom edge, where the feed's rows take it on): every
+    /// layer in one gradient down the page, the mark's color at `start` (the tail) easing to ivory (half way by 45 % of the
+    /// way) a little above `cutY`, where the bend starts. While a tile opens or closes, all above `cutY` is `above` as
+    /// bright as the rest: it fades out as a tile opens, with a hard edge at `cutY` so the spine starts exactly there.
     static func strokeSpine(
-        _ layers: [HomeSpineTop.Layer], top: CGFloat, bottom: CGFloat, in context: inout GraphicsContext
+        _ layers: [HomeSpineTop.Layer], start: CGPoint, cutY: CGFloat, bottom: CGFloat, above: Double, tint: Color,
+        in context: inout GraphicsContext
     ) {
+        let total = max(cutY - start.y, 1)
+        let ivoryAt = max(total - spineIvoryAboveBend, 1) / total
+        let from = rgb(tint)
+        let ivory = rgb(HomePlastinate.Ink.ivory)
+        let half = (from.0 + (ivory.0 - from.0) * 0.55, from.1 + (ivory.1 - from.1) * 0.55, from.2 + (ivory.2 - from.2) * 0.55)
+        func color(_ rgb: (Double, Double, Double), _ alpha: Double) -> Color {
+            Color(red: rgb.0, green: rgb.1, blue: rgb.2, opacity: alpha)
+        }
+        var stops = [
+            Gradient.Stop(color: color(from, above), location: 0),
+            Gradient.Stop(color: color(half, above), location: 0.45 * ivoryAt),
+            Gradient.Stop(color: color(ivory, above), location: ivoryAt),
+        ]
+        // The spine comes up to full strength over a short way above `cutY` while the stretch above is still fading (no
+        // step of brightness where it splits off), and over one point once that stretch is gone, so it starts exactly at
+        // the glass's edge.
+        let soft = max(1, 60 * CGFloat(above))
+        stops.append(Gradient.Stop(color: color(ivory, above), location: max(ivoryAt, 1 - soft / total)))
+        stops.append(Gradient.Stop(color: color(ivory, 1), location: 1))
+        let shading = GraphicsContext.Shading.linearGradient(
+            Gradient(stops: stops), startPoint: start, endPoint: CGPoint(x: start.x, y: cutY)
+        )
         var spine = context
         spine.clip(to: Path(CGRect(x: -10000, y: -10000, width: 20000, height: bottom + 10000)))
-        spine.translateBy(x: 0, y: top)
         for layer in layers {
-            spine.stroke(
-                layer.path, with: .color(HomePlastinate.Ink.ivory.opacity(layer.opacity)),
-                style: StrokeStyle(lineWidth: layer.width, lineCap: .round, lineJoin: .round)
+            var drawing = spine
+            drawing.opacity = layer.opacity
+            drawing.stroke(
+                layer.path, with: shading, style: StrokeStyle(lineWidth: layer.width, lineCap: .round, lineJoin: .round)
             )
         }
     }
@@ -354,9 +399,12 @@ struct FeedRowLines: View {
     }
 }
 
-/// The page top's spine as paths, from where it starts (y 0), kept for as long as it is as long: the page top is drawn
-/// again on every frame of a scroll's pull and of a tile opening, and the spine only moves with the page through them.
+/// The page top's spine as paths, kept for as long as nothing it is drawn from changes: the page top is drawn again on
+/// every frame of a scroll's pull, and its spine is the same all through it.
 nonisolated enum HomeSpineTop {
+    /// The tail's tip is this far under the point the cord leaves the mark from (`HomeHeaderLayout.tail`'s lift).
+    static let tailLift: CGFloat = 3
+
     /// One of the spine's layers: its strokes as one path, their width and opacity.
     struct Layer {
         var path: Path
@@ -364,12 +412,33 @@ nonisolated enum HomeSpineTop {
         var opacity: Double
     }
 
-    /// The spine `length` long, down to the page top's bottom edge.
-    static func layers(length: CGFloat) -> [Layer] {
-        if let kept = memo.layers(for: length) { return kept }
-        let drawing = HomeSpine.top(length: length, x: HomeSectionSpec.cordX)
+    /// What the page top's spine is drawn from (`HomeSpine.line`, `HomeSpine.Envelope`): `fadedAbove` once all above the
+    /// bend has faded out with a tile open, so it is left out.
+    struct Key: Equatable {
+        var start: CGPoint
+        var tip: CGFloat
+        var tailY: CGFloat
+        var centerX: CGFloat
+        var edgeX: CGFloat
+        var bendStart: CGFloat
+        var bendEnd: CGFloat
+        var endY: CGFloat
+        var open: CGFloat
+        var fadedAbove: Bool
+    }
+
+    static func layers(_ key: Key) -> [Layer] {
+        if let kept = memo.layers(for: key) { return kept }
+        let line = HomeSpine.line(
+            start: key.start, tailY: key.tailY, centerX: key.centerX, edgeX: key.edgeX, bendStart: key.bendStart,
+            bendEnd: key.bendEnd, endY: key.endY
+        )
+        let envelope = HomeSpine.Envelope(
+            tip: key.tip, bendStart: line.bendStart, bendEnd: line.bendEnd, end: line.end, open: key.open
+        )
+        let drawing = HomeSpine.top(line: line, envelope: envelope, from: key.fadedAbove ? line.bendStart - 12 : 0)
         let layers = drawing.layers.map { Layer(path: Path($0.path), width: $0.width, opacity: Double($0.opacity)) }
-        memo.keep(layers, for: length)
+        memo.keep(layers, for: key)
         return layers
     }
 
@@ -378,16 +447,16 @@ nonisolated enum HomeSpineTop {
     /// The last spine drawn, behind a lock (a canvas may draw off the main thread).
     private final class Memo: @unchecked Sendable {
         private let lock = NSLock()
-        private var key: CGFloat?
+        private var key: Key?
         private var layers: [Layer] = []
 
-        func layers(for key: CGFloat) -> [Layer]? {
+        func layers(for key: Key) -> [Layer]? {
             lock.lock()
             defer { lock.unlock() }
             return self.key == key ? layers : nil
         }
 
-        func keep(_ layers: [Layer], for key: CGFloat) {
+        func keep(_ layers: [Layer], for key: Key) {
             lock.lock()
             defer { lock.unlock() }
             self.key = key

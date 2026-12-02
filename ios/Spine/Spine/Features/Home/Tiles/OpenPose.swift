@@ -299,7 +299,7 @@ nonisolated enum OpenPose {
         )
     }
 
-    // MARK: The spine
+    // MARK: The cord
 
     /// The bottom edge of an open tile's glass (Trending's rail, In progress's buttons), in the tile's own coordinates.
     static func panelBottomLocal(tile: HomeTileID) -> CGFloat {
@@ -311,15 +311,18 @@ nonisolated enum OpenPose {
         }
     }
 
-    /// Where the spine starts in the page: just under In progress's heading with the tile closed, moved down with the page
-    /// as the tile opens, and pushed below the bottom edge of its glass while the glass reaches that far, so the spine never
-    /// shows through the rail or the buttons.
-    static func cordTop(p: CGFloat, tile: HomeTileID?, layout: HomeHeaderLayout) -> CGFloat {
-        let base = HomeSectionSpec.cordTop(rowTop: layout.rowTop) + pageShift(p: p, layout: layout)
+    /// Where the cord's S-bend starts in the page: under the closed row's posters with the tile closed (moved with the page
+    /// as the tile opens), and, as the tile opens, down to the bottom edge of its glass, so the line comes out from under
+    /// the rail and never shows through it.
+    static func bendStart(p: CGFloat, tile: HomeTileID?, layout: HomeHeaderLayout) -> CGFloat {
+        let base = HomeSectionSpec.bendStart(rowTop: layout.rowTop) + pageShift(p: p, layout: layout)
         guard let tile else { return base }
         let glass = header(p: p, layout: layout).height + panelBottomLocal(tile: tile)
         return base + max(0, glass - base) * headerProgress(p)
     }
+
+    /// How much of the cord above the S-bend is still there: all of it with the tile closed, none once it has opened.
+    static func cordAbove(p: CGFloat) -> Double { Double(1 - clamp(headerProgress(p) * 3)) }
 }
 
 /// How long an open or a close takes, and its curve: one linear sweep of `p`, whose parts (`OpenPose`) ease themselves. The

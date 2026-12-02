@@ -55,7 +55,7 @@ final class FeedRowsTests: XCTestCase {
         // Its author, title, marks: 16 + 2 + 18 + (3 + 20).
         XCTAssertEqual(layout.textHeight, 59 + (layout.meterHeight.map { 12 + $0 } ?? 0)
             + layout.details.enumerated().reduce(0) { $0 + ($1.offset == 0 ? 5 : 3) + $1.element.height })
-        XCTAssertEqual(layout.height, layout.textHeight + 12, "the words and 6 pt of padding above and below")
+        XCTAssertEqual(layout.height, layout.textHeight + 18, "the words and 9 pt of padding above and below")
 
         // Whatever the title, the words and the phone: the poster is 2:3 and exactly as tall as the words, and they were
         // counted in the column left beside it (the rail at 44, 12 of padding, the poster, 12 more, and the column runs

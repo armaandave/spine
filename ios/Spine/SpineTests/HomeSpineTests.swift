@@ -2,45 +2,51 @@ import SketchedSpine
 import XCTest
 @testable import Spine
 
-/// Home's main cord as a hand-sketched spine: how wide it is along the line, its bones (every one its own, the first where
-/// the spine starts), the fibres parting around the drops, that it runs straight down the left edge, and that the page top
-/// and the feed's rows draw one spine with no seam.
+/// Home's main cord as a hand-sketched spine: how wide it is along the line, its bones (every one its own, the first at the
+/// mark's tail), the fibres parting around the drops, and that the page top and the feed's rows draw one spine with no seam.
 final class HomeSpineTests: XCTestCase {
     private let accuracy: CGFloat = 0.000_1
 
-    /// A page top like Home's at 430 pt: the spine starts under In progress's heading, its first bone `endRoom` down, and
-    /// runs 182 pt to the page top's bottom edge.
-    private let pageTop = HomeSpine.Envelope(tip: HomeSpine.endRoom, end: 182)
+    /// A page top like Home's at 430 pt: the tail's tip 5.5 pt down the line, the bend from 300 to 400, the bottom edge at 700.
+    private func pageTop() -> (line: HomeSpine.Line, envelope: HomeSpine.Envelope) {
+        let line = HomeSpine.line(
+            start: CGPoint(x: 200, y: 100), tailY: 102.5, centerX: 215, edgeX: HomeSectionSpec.cordX,
+            bendStart: 300, bendEnd: 400, endY: 700
+        )
+        let envelope = HomeSpine.Envelope(tip: 5.5, bendStart: line.bendStart, bendEnd: line.bendEnd, end: line.end)
+        return (line, envelope)
+    }
 
     // MARK: Width
 
-    func testTheSpineStartsSmallAndGrowsToTheFeedsWidth() {
-        let envelope = HomeSpine.Envelope(tip: 6, end: 400)
-        XCTAssertEqual(envelope.half(6), 2.2, accuracy: accuracy, "small bones where it starts")
-        XCTAssertEqual(envelope.half(46), 5, accuracy: accuracy, "the feed's width 40 pt on")
-        var last: CGFloat = 0
-        for s in stride(from: CGFloat(6), through: 46, by: 1) {
-            XCTAssertGreaterThanOrEqual(envelope.half(s), last - accuracy, "it only grows")
-            last = envelope.half(s)
+    func testTheSpineIsAsWideAsTheDesignSaysAlongTheLine() {
+        let envelope = HomeSpine.Envelope(tip: 5.5, bendStart: 300, bendEnd: 450, end: 700)
+        XCTAssertEqual(envelope.half(2.5), 2.2, accuracy: accuracy, "small bones out of the tail")
+        XCTAssertEqual(envelope.half(48.5), 7.4, accuracy: accuracy, "full width 43 pt under the tail's tip")
+        for s in stride(from: CGFloat(48.5), through: 442, by: 7) {
+            XCTAssertEqual(envelope.half(s), 7.4, accuracy: accuracy, "between the posters and through the bend")
         }
-        for s in stride(from: CGFloat(46), through: 5000, by: 7) {
-            XCTAssertEqual(envelope.half(s), 5, accuracy: accuracy)
-        }
-        // A short page top still has the feed's width 30 pt before its bottom edge, so the bones there are the feed's.
-        XCTAssertEqual(HomeSpine.Envelope(tip: 6, end: 60).half(30), 5, accuracy: accuracy)
+        XCTAssertEqual(envelope.half(486), 5, accuracy: accuracy, "the feed's width a little past the bend")
+        XCTAssertEqual(envelope.half(5000), 5, accuracy: accuracy)
+        // With a tile open it starts small again at the bend (the glass's bottom edge), then the same bend and feed.
+        var open = envelope
+        open.open = 1
+        XCTAssertEqual(open.half(300), 2.2, accuracy: accuracy)
+        XCTAssertEqual(open.half(400), 7.4, accuracy: accuracy)
+        XCTAssertEqual(open.half(486), 5, accuracy: accuracy)
     }
 
     // MARK: Bones
 
-    func testThePageTopsBonesRunFromWhereTheSpineStartsToItsBottomEdgeOneAfterAnother() {
-        let envelope = pageTop
+    func testThePageTopsBonesRunFromTheTailsTipToItsBottomEdgeOneAfterAnother() {
+        let (_, envelope) = pageTop()
         let bones = HomeSpine.topBones(envelope: envelope)
-        XCTAssertEqual(bones.first?.a ?? 0, HomeSpine.endRoom, accuracy: accuracy, "the first starts right where it should")
+        XCTAssertEqual(bones.first?.a ?? 0, 5.5, accuracy: accuracy, "the first starts right at the tail's tip")
         for (a, b) in zip(bones, bones.dropFirst()) {
             XCTAssertEqual(a.a + a.p, b.a, accuracy: accuracy, "each starts where the one before ends")
             XCTAssertEqual(b.index, a.index + 1)
         }
-        // Each is about as long as its width asks: 10 pt all the way down.
+        // Each is about as long as its width asks: 10 pt at the tail and down the feed, 14.4 between the posters.
         for b in bones {
             let pitch = HomeSpine.pitch(half: envelope.half(b.c))
             XCTAssertGreaterThan(b.p, pitch * 0.6)
@@ -87,31 +93,12 @@ final class HomeSpineTests: XCTestCase {
         XCTAssertGreaterThan(parted, 100, "every bone has its drop")
     }
 
-    // MARK: Straight
-
-    func testThePageTopsSpineRunsStraightDownTheLeftEdgeAsWideAsTheFeeds() {
-        let x = HomeSectionSpec.cordX
-        let feed = (0 ..< 5).flatMap { k in
-            HomeSpine.row(top: CGFloat(k) * 97.5, height: 97.5, x: x).layers.flatMap { $0.lines.flatMap { $0 } }
-        }.map(\.x)
-        let left = feed.min() ?? 0
-        let right = feed.max() ?? 0
-        for length in [CGFloat(60), 182, 400] {
-            let points = HomeSpine.top(length: length, x: x).layers.flatMap { $0.lines.flatMap { $0 } }
-            XCTAssertGreaterThanOrEqual(points.map(\.y).min() ?? -1, -accuracy, "nothing above where it starts")
-            XCTAssertGreaterThan(points.map(\.y).max() ?? 0, length, "on to the feed's first row")
-            for p in points {
-                XCTAssertGreaterThan(p.x, left - 1, "\(length): \(p)")
-                XCTAssertLessThan(p.x, right + 1, "\(length): \(p)")
-            }
-        }
-    }
-
     // MARK: Seams
 
     func testThePageTopsLastBonesAreTheFeedsOwn() {
-        let bones = HomeSpine.topBones(envelope: pageTop)
-        let end = pageTop.end
+        let (line, envelope) = pageTop()
+        let bones = HomeSpine.topBones(envelope: envelope)
+        let end = line.end
         for b in bones where b.a > end - 40 {
             let feed = HomeSpine.feedBone(b.index)
             XCTAssertEqual(b.a - end, feed.a, accuracy: accuracy, "bone \(b.index)")

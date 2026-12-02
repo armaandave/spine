@@ -13,12 +13,12 @@ nonisolated enum HomeFeedSpec {
     static let dayEndGap: CGFloat = 12
 
     /// Each post sits on its own glass rail: its left edge 16 pt right of the cord, its right edge at the page margin, radius
-    /// 20, 12 pt of padding at the sides and 6 pt above and below.
+    /// 20, 12 pt of padding at the sides and 9 pt above and below.
     static let railLeft: CGFloat = HomeSectionSpec.cordX + 16
     static let railRightInset: CGFloat = HomeDesign.Metric.pageMargin
     static let railRadius: CGFloat = 20
     static let railPadding: CGFloat = 12
-    static let railPaddingY: CGFloat = 6
+    static let railPaddingY: CGFloat = 9
 
     /// A post's art is exactly as tall as the words beside it: a poster 2:3, the square art of an album or a game, or a
     /// Planning day's fan of two or three 2:3 posters, each a sixth of the height right of the one before.
