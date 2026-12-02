@@ -23,9 +23,9 @@
 <meta name="twitter:description" content="{{ description }}">
 <meta name="twitter:image" content="{{ image_url }}">
 {% elif state == "deleted" %}
-<title>This log was deleted · Spine</title>
+<title>This {{ noun|default:"log" }} was deleted · Spine</title>
 {% elif state == "private" %}
-<title>{% if is_profile %}This account is private{% else %}This log is private{% endif %} · Spine</title>
+<title>{% if is_profile %}This account is private{% else %}This {{ noun|default:"log" }} is private{% endif %} · Spine</title>
 {% else %}
 <title>Spine</title>
 {% endif %}
@@ -64,11 +64,17 @@
     <h1>{{ title }}</h1>
     <p class="line">@{{ username }}</p>
   </div>
+  {% elif is_title %}
+  <img class="poster" src="{{ image_url }}" alt="{{ title }}">
+  <div>
+    <h1>{{ title }}</h1>
+    <p class="line">{{ subtitle }}</p>
+  </div>
   {% else %}
   <img class="poster" src="{{ image_url }}" alt="{{ title }}">
   <div>
     <h1>{{ title }}</h1>
-    <p class="line">{% if stars %}{{ stars }} · {% endif %}{{ username }}’s log</p>
+    <p class="line">{% if stars %}{{ stars }} · {% endif %}{{ username }}’s {{ noun|default:"log" }}</p>
   </div>
   {% endif %}
   <a class="get" href="{{ get_app_url }}">Get Spine on iPhone</a>
@@ -76,7 +82,7 @@
 </main>
 {% else %}
 <main>
-  <p class="message">{% if state == "deleted" %}This log was deleted.{% elif state == "private" %}{% if is_profile %}This account is private.{% else %}This log is private.{% endif %}{% else %}This link doesn’t go anywhere.{% endif %}</p>
+  <p class="message">{% if state == "deleted" %}This {{ noun|default:"log" }} was deleted.{% elif state == "private" %}{% if is_profile %}This account is private.{% else %}This {{ noun|default:"log" }} is private.{% endif %}{% else %}This link doesn’t go anywhere.{% endif %}</p>
   <a class="get" href="{{ get_app_url }}">Get Spine on iPhone</a>
 </main>
 {% endif %}

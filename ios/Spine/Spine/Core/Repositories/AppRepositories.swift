@@ -41,6 +41,8 @@ protocol MediaRepository {
     func reviews(ref: MediaRef) async throws -> [MediaReview]
     func reviewPage(ref: MediaRef, page: String?) async throws -> PagedResponse<MediaReview>
     func community(ref: MediaRef) async throws -> CommunityStats
+    /// Gives the title its share link, keeping `card` (the link card, a JPEG) as its picture.
+    func share(ref: MediaRef, card: Data?) async throws -> ShareLinkResponse
     func friends(ref: MediaRef) async throws -> MediaFriendsResponse
     func anilistReviews(ref: MediaRef, page: Int) async throws -> AniListReviewPage
     func posters(ref: MediaRef) async throws -> [PosterOption]
@@ -102,6 +104,10 @@ extension PeopleRepository {
 extension MediaRepository {
     func searchAll(query: String) async throws -> MediaSearchResponse {
         MediaSearchResponse(results: try await search(query: query, mediaType: APIConstants.allMedia))
+    }
+
+    func share(ref _: MediaRef, card _: Data?) async throws -> ShareLinkResponse {
+        throw APIError.invalidResponse
     }
 
     func discover(_ request: MediaDiscoverRequest) async throws -> PagedResponse<MediaSummary> {
@@ -706,9 +712,15 @@ protocol ListRepository {
     func addPerson(listId: Int, ref: PersonRef) async throws -> PersonListEntry
     func removePerson(listId: Int, entryId: Int) async throws
     func reorderPeople(listId: Int, entryIds: [Int]) async throws -> CustomListDetail
+    /// Gives the list its share link, keeping `card` (the link card, a JPEG) when it's your own.
+    func share(listId: Int, card: Data?) async throws -> ShareLinkResponse
 }
 
 extension ListRepository {
+    func share(listId _: Int, card _: Data?) async throws -> ShareLinkResponse {
+        throw APIError.invalidResponse
+    }
+
     func list() async throws -> [CustomListSummary] {
         try await list(membershipFor: nil)
     }
@@ -1056,6 +1068,26 @@ struct APIMediaRepository: MediaRepository {
             "/media/\(ref.source)/\(ref.mediaType)/\(ref.mediaId)/community/",
             query: query,
             authenticated: client.tokenProvider.accessToken != nil
+        )
+    }
+
+    func share(ref: MediaRef, card: Data?) async throws -> ShareLinkResponse {
+        let path = "/media/\(ref.source)/\(ref.mediaType)/\(ref.mediaId)/share/"
+        let place = TitleSharePlace(seasonNumber: ref.seasonNumber, episodeNumber: ref.episodeNumber)
+        guard let card else {
+            return try await client.post(path, body: place, authenticated: true)
+        }
+        var fields: [String: String] = [:]
+        if let seasonNumber = ref.seasonNumber { fields["season_number"] = String(seasonNumber) }
+        if let episodeNumber = ref.episodeNumber { fields["episode_number"] = String(episodeNumber) }
+        return try await client.uploadMultipart(
+            path,
+            formFields: fields,
+            fileFieldName: "picture",
+            fileName: "card.jpg",
+            fileData: card,
+            mimeType: "image/jpeg",
+            authenticated: true
         )
     }
 
@@ -2099,6 +2131,21 @@ struct APIListRepository: ListRepository {
         try await client.get(
             "/lists/\(id)/",
             query: [URLQueryItem(name: "include_items", value: "false")],
+            authenticated: true
+        )
+    }
+
+    func share(listId: Int, card: Data?) async throws -> ShareLinkResponse {
+        guard let card else {
+            return try await client.post("/lists/\(listId)/share/", body: EmptyResponse(), authenticated: true)
+        }
+        return try await client.uploadMultipart(
+            "/lists/\(listId)/share/",
+            formFields: [:],
+            fileFieldName: "picture",
+            fileName: "card.jpg",
+            fileData: card,
+            mimeType: "image/jpeg",
             authenticated: true
         )
     }

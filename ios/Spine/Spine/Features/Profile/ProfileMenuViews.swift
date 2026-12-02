@@ -1634,7 +1634,8 @@ private extension CustomListDetail {
             people: people,
             completion: completion,
             collaborators: collaborators,
-            featured: featured
+            featured: featured,
+            canShare: canShare
         )
     }
 
@@ -1660,7 +1661,8 @@ private extension CustomListDetail {
             people: people,
             completion: completion,
             collaborators: collaborators,
-            featured: featured
+            featured: featured,
+            canShare: canShare
         )
     }
 }
@@ -1673,6 +1675,7 @@ struct ProfileListDetailView: View {
     @State private var selectedMedia: MediaBrowsingSelection?
     @State private var selectedPerson: PersonRef?
     @State private var isDeleteAlertPresented = false
+    @State private var isSharing = false
     @State private var topSafeAreaInset: CGFloat = 0
     @State private var statusBarHeight: CGFloat = 0
     @State private var listHeaderWidth: CGFloat = 0
@@ -1946,6 +1949,9 @@ struct ProfileListDetailView: View {
                 Task { await viewModel.load() }
             }
         }
+        .sheet(isPresented: $isSharing) {
+            shareSheet
+        }
         .alert("Delete List?", isPresented: $isDeleteAlertPresented) {
             Button("Delete", role: .destructive) {
                 Task {
@@ -2005,6 +2011,24 @@ struct ProfileListDetailView: View {
         }
     }
 
+    /// The share sheet over the list's first picture: its Stack link card and Story.
+    @ViewBuilder
+    private var shareSheet: some View {
+        if let list = viewModel.list {
+            let content = ListShareContent(list: list, items: list.items, people: list.people)
+            ShareSheet(
+                subject: "\(content.username)'s list \(content.name)",
+                imageTitle: "\(content.name) · \(content.username)’s list",
+                backdropURL: content.pictureURLs.first,
+                accentHex: list.items.first?.posterAccentColor,
+                draw: { await ListSharePicture.pictures(for: content) },
+                makeLinkRequest: { card in
+                    try await listRepository.share(listId: list.id, card: card)
+                }
+            )
+        }
+    }
+
     private var topButtons: some View {
         GlassEffectContainer(spacing: 8) {
             HStack(spacing: 8) {
@@ -2028,6 +2052,12 @@ struct ProfileListDetailView: View {
                             await viewModel.loadFilteredItems(reset: true)
                         }
                     }
+                    }
+
+                    if list.canShare {
+                        ProfileListCircleIconButton(systemName: "square.and.arrow.up", label: "Share") {
+                            isSharing = true
+                        }
                     }
 
                     if list.canEdit(by: currentUserId) || list.canDelete(by: currentUserId) {

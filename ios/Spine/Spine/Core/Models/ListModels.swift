@@ -223,6 +223,8 @@ struct CustomListDetail: Codable, Identifiable, Hashable {
     let collaborators: [UserSummary]
     /// Featured metadata, sent for public featured lists: the card fields without previews.
     let featured: FeaturedListCard?
+    /// Whether you may share the list: it's yours, or it's public on a public account.
+    let canShare: Bool
 
     init(
         id: Int,
@@ -245,7 +247,8 @@ struct CustomListDetail: Codable, Identifiable, Hashable {
         people: [PersonListEntry] = [],
         completion: CompletionProgress? = nil,
         collaborators: [UserSummary] = [],
-        featured: FeaturedListCard? = nil
+        featured: FeaturedListCard? = nil,
+        canShare: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -268,6 +271,7 @@ struct CustomListDetail: Codable, Identifiable, Hashable {
         self.completion = completion
         self.collaborators = collaborators
         self.featured = featured
+        self.canShare = canShare
     }
 
     enum CodingKeys: String, CodingKey {
@@ -292,6 +296,7 @@ struct CustomListDetail: Codable, Identifiable, Hashable {
         case completion
         case collaborators
         case featured
+        case canShare
     }
 
     init(from decoder: Decoder) throws {
@@ -319,6 +324,7 @@ struct CustomListDetail: Codable, Identifiable, Hashable {
         collaborators = (try? container.decodeIfPresent([UserSummary].self, forKey: .collaborators)) ?? []
         // A featured block that can't be decoded is left out rather than failing the list.
         featured = (try? container.decodeIfPresent(FeaturedListCard.self, forKey: .featured)) ?? nil
+        canShare = try container.decodeIfPresent(Bool.self, forKey: .canShare) ?? false
     }
 }
 

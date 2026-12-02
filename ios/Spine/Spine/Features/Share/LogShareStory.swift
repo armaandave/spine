@@ -190,7 +190,7 @@ struct LogShareArt {
     }
 
     /// The poster's average brightness, 0 to 1, from an 8x8 copy of it.
-    private static func averageLuminance(_ image: UIImage) -> Double {
+    static func averageLuminance(_ image: UIImage) -> Double {
         guard let cgImage = image.cgImage else { return 0.5 }
         let side = 8
         var pixels = [UInt8](repeating: 0, count: side * side * 4)

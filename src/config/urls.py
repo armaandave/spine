@@ -12,12 +12,13 @@ from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
 from django.contrib.auth.decorators import login_not_required
-from django.urls import include, path, register_converter
+from django.urls import include, path, re_path, register_converter
 from django.views.static import serve
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from redis.asyncio import Redis as RedisClient
 
 from app.converters import MediaTypeChecker, SourceChecker
+from api.services.sharing import TITLE_KINDS as _KINDS
 from social import share_pages
 
 try:
@@ -28,6 +29,7 @@ except ImportError:
     SUPPORTS_CONFIGURED_HEALTH_CHECKS = False
 
 # Register custom URL path converters used across included apps
+TITLE_KINDS = "|".join(_KINDS)
 register_converter(SourceChecker, "source")
 register_converter(MediaTypeChecker, "media_type")
 
@@ -41,6 +43,12 @@ urlpatterns = [
     path("@<str:username>/<slug:kind>/<slug:slug>", share_pages.share_page, name="share-page"),
     path("@<str:username>/<slug:kind>/<slug:slug>/", share_pages.share_page),
     path("@<str:username>/<slug:kind>/<slug:slug>/card.jpg", share_pages.share_card, name="share-card"),
+    re_path(rf"^(?P<kind>{TITLE_KINDS})/(?P<slug>[-\w]+)/?$", share_pages.title_page, name="share-title"),
+    re_path(
+        rf"^(?P<kind>{TITLE_KINDS})/(?P<slug>[-\w]+)/card\.jpg$",
+        share_pages.title_card,
+        name="share-title-card",
+    ),
     path("api/v1/", include("api.urls")),
     path("api/schema/", SpectacularAPIView.as_view(), name="api-schema"),
     path(

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A share link the app was opened with (`/@armaan`, `/@armaan/film/dune-part-two`), kept until someone is signed in to open it,
+/// A share link the app was opened with (`/@armaan`, `/@armaan/film/dune-part-two`, `/film/dune-part-two`), kept until someone is signed in to open it,
 /// the way a tapped push waits in `PushNotifications.pendingRoute`.
 @MainActor
 @Observable
@@ -12,13 +12,19 @@ final class ShareLinkInbox {
         pendingURL = url
     }
 
-    /// A share link's path is /@user (a profile) or /@user/kind/slug (a log).
+    /// The first part of a title's link: /film/dune-part-two.
+    nonisolated static let titleKinds: Set<String> = [
+        "film", "show", "album", "anime", "manga", "book", "comic", "game", "boardgame",
+    ]
+
+    /// A share link's path is /@user (a profile), /@user/kind/slug (a log or a list) or /kind/slug (a title).
     nonisolated static func isShareLink(_ url: URL) -> Bool {
         let parts = url.pathComponents.filter { $0 != "/" }
-        return ["http", "https"].contains(url.scheme?.lowercased() ?? "")
-            && (parts.count == 1 || parts.count == 3)
-            && parts[0].hasPrefix("@")
-            && parts[0].count > 1
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let first = parts.first else { return false }
+        if parts.count == 2 {
+            return titleKinds.contains(first) && !parts[1].isEmpty
+        }
+        return (parts.count == 1 || parts.count == 3) && first.hasPrefix("@") && first.count > 1
     }
 
     #if DEBUG

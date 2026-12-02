@@ -4561,6 +4561,24 @@ def _customizable_item(
     )
 
 
+def item_for_sharing(*, source, media_type, media_id, season_number=None, episode_number=None):
+    """Return the title's Item, made from its provider if not stored, else None."""
+    if media_type not in (MediaTypes.SEASON.value, MediaTypes.EPISODE.value):
+        season_number = None
+    if media_type != MediaTypes.EPISODE.value:
+        episode_number = None
+    try:
+        return _customizable_item(
+            source=source,
+            media_type=media_type,
+            media_id=media_id,
+            season_number=season_number,
+            episode_number=episode_number,
+        )
+    except (ValueError, KeyError, provider_services.ProviderAPIError):
+        return None
+
+
 def _required_season_number(media_type, season_number):
     if media_type != MediaTypes.SEASON.value:
         return None

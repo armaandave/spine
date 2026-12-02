@@ -322,38 +322,70 @@ class DiaryShareView(APIView):
 class ShareResolveView(APIView):
     """Say what a share link the app was opened with shows.
 
-    The log, when the viewer may see it in the app; else the card the link was sent
-    with, when the link opens; else 404 (410 for a deleted log). A profile's link
+    The log or list, when the viewer may see it in the app; else the card the link was
+    sent with, when the link opens; else 404 (410 for a deleted one). A title's link
+    names the title. A profile's link
     names the profile, which the app opens as it would any profile.
     """
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        parsed = sharing.parse_url(request.query_params.get("url"))
+        url = request.query_params.get("url")
+        title = sharing.parse_title_url(url)
+        if title is not None:
+            return self.title(*title)
+        parsed = sharing.parse_url(url)
         if parsed is not None and parsed[1] is None:
             return self.profile(request, parsed[0])
-        link, key = sharing.find_by_url(request.query_params.get("url"))
+        return self.link(request, url)
+
+    @staticmethod
+    def link(request, url):
+        """Say what a log's or list's link shows the viewer."""
+        link, key = sharing.find_by_url(url)
         if link is None or not not_blocked(request.user, link.user):
             return Response({"detail": "not_found"}, status=status.HTTP_404_NOT_FOUND)
-        entry = link.entry
-        if entry is None:
+        shown = sharing.subject(link)
+        if shown is None:
             gone = {"detail": "deleted", "title": link.title}
             return Response(gone, status=status.HTTP_410_GONE)
-        if viewer_sees(entry, request.user):
-            return Response({"entry_id": entry.id, "can_view": True})
+        if sharing.is_list_link(link):
+            can_view = sharing.list_opens_in_app(shown, request.user)
+            ref = {"list_id": shown.id}
+        else:
+            can_view = viewer_sees(shown, request.user)
+            ref = {"entry_id": shown.id}
+        if can_view:
+            return Response({**ref, "can_view": True})
         if not sharing.opens_for(link, key):
             return Response({"detail": "private"}, status=status.HTTP_404_NOT_FOUND)
         return Response(
             {
-                "entry_id": entry.id,
+                **ref,
                 "can_view": False,
                 "title": link.title,
-                "user": user_summary(entry.user, request),
+                "user": user_summary(link.user, request),
                 "picture_url": sharing.card_or_poster_url(link, request),
             }
         )
 
+    @staticmethod
+    def title(kind, slug):
+        """Name the title a link opens, as the media ref the app opens it by."""
+        link = sharing.find_title(kind, slug)
+        if link is None:
+            return Response({"detail": "not_found"}, status=status.HTTP_404_NOT_FOUND)
+        item = link.item
+        media = {
+            "source": item.source,
+            "media_type": item.media_type,
+            "media_id": item.media_id,
+            "season_number": item.season_number,
+            "episode_number": item.episode_number,
+            "item_id": item.id,
+        }
+        return Response({"media": media})
 
     @staticmethod
     def profile(request, username):
