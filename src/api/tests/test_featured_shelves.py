@@ -94,6 +94,19 @@ class FeaturedApiTestCase(FeaturedTestCase):
         with registry.override_definitions(self.definitions):
             return self.client.get(path, params)
 
+    def add_sourced_lists(self, *sourced):
+        """Sync a two-item list per ``(key, source_name, media_type)`` and serve it."""
+        added = []
+        for index, (key, source_name, media_type) in enumerate(sourced):
+            definition = make_definition(
+                key=key, name=key, position=120 + index, source_name=source_name, media_types=(media_type,),
+            )
+            source = "musicbrainz" if media_type == "music" else "tmdb"
+            with registry.override_definitions([*self.definitions, *added, definition]):
+                self.run_list(definition, movie_entries(key, 2, media_type=media_type, source=source))
+            added.append(definition)
+        self.definitions = [*self.definitions, *added]
+
 
 class LegacyFeaturedEndpointTests(FeaturedApiTestCase):
     """GET /api/v1/lists/featured/ keeps today's shape for installed builds."""
@@ -105,7 +118,10 @@ class LegacyFeaturedEndpointTests(FeaturedApiTestCase):
         self.assertEqual(response.data["count"], 2)
         headline, manual = response.data["results"]
         self.assertEqual(headline["featured"]["kind"], "community")
-        self.assertEqual(headline["featured"]["source"], {"name": None, "url": None, "short_name": None, "icon_url": None})
+        self.assertEqual(
+            headline["featured"]["source"],
+            {"name": None, "url": None, "short_name": None, "icon_url": None, "slug": None},
+        )
         self.assertNotIn("preview_items", headline["featured"])
         self.assertEqual((manual["featured"]["kind"], manual["featured"]["cadence"]), ("editorial", "static"))
         self.assertEqual(headline["preview_items"][0]["title"], "hf 1")
@@ -220,19 +236,6 @@ class ShelvesEndpointTests(FeaturedApiTestCase):
         self.assertEqual(mixed["title"], "Across Media")
         self.assertEqual([card["slug"] for card in mixed["lists"]], ["across"])
 
-    def add_sourced_lists(self, *sourced):
-        """Sync a two-item list per ``(key, source_name, media_type)`` and serve it."""
-        added = []
-        for index, (key, source_name, media_type) in enumerate(sourced):
-            definition = make_definition(
-                key=key, name=key, position=120 + index, source_name=source_name, media_types=(media_type,),
-            )
-            source = "musicbrainz" if media_type == "music" else "tmdb"
-            with registry.override_definitions([*self.definitions, *added, definition]):
-                self.run_list(definition, movie_entries(key, 2, media_type=media_type, source=source))
-            added.append(definition)
-        self.definitions = [*self.definitions, *added]
-
     def test_shelves_name_their_sources_best_known_first(self):
         self.add_sourced_lists(
             ("zine-top", "A Zine", "movie"),
@@ -260,10 +263,13 @@ class ShelvesEndpointTests(FeaturedApiTestCase):
         layer = self.shelves(media_type="movie")
         cards = {card["slug"]: card for shelf in layer["shelves"] for card in shelf["lists"]}
         oscars, blog = cards["oscars-a"]["source"], cards["blog-a"]["source"]
-        self.assertEqual((oscars["name"], oscars["short_name"]), ("The Academy", "Oscars"))
+        self.assertEqual((oscars["name"], oscars["short_name"], oscars["slug"]), ("The Academy", "Oscars", "oscars"))
         self.assertTrue(oscars["icon_url"].endswith("/static/img/sources/oscars.png"))
-        # A source Search has no name or icon for keeps its own name.
-        self.assertEqual((blog["name"], blog["short_name"], blog["icon_url"]), ("B Blog", "B Blog", None))
+        # A source Search has no name or icon for keeps its own name (and page key).
+        self.assertEqual(
+            (blog["name"], blog["short_name"], blog["icon_url"], blog["slug"]),
+            ("B Blog", "B Blog", None, "b-blog"),
+        )
 
     def test_card_shape(self):
         movie = self.shelves()["shelves"][1]
@@ -289,7 +295,7 @@ class ShelvesEndpointTests(FeaturedApiTestCase):
         manual = next(card for card in movie["lists"] if card["slug"] == "staff-picks")
         self.assertEqual(
             (manual["kind"], manual["cadence"], manual["source"]),
-            ("editorial", "static", {"name": None, "url": None, "short_name": None, "icon_url": None}),
+            ("editorial", "static", {"name": None, "url": None, "short_name": None, "icon_url": None, "slug": None}),
         )
 
     def test_chart_previews_carry_movement_notes(self):
@@ -387,6 +393,57 @@ class ShelvesEndpointTests(FeaturedApiTestCase):
 
     def test_requires_authentication(self):
         self.assertEqual(APIClient().get("/api/v1/lists/featured/shelves/").status_code, 401)
+
+
+class SourcePageTests(FeaturedApiTestCase):
+    """GET /api/v1/lists/featured/sources/<slug>/: a source's page."""
+
+    def page(self, slug):
+        response = self.get(f"/api/v1/lists/featured/sources/{slug}/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        return response.data
+
+    def test_page_lists_every_list_the_source_made(self):
+        self.add_sourced_lists(
+            ("netflix-tv", "Netflix", "tv"),
+            ("oscars-a", "The Academy", "movie"),
+            ("netflix-films", "Netflix", "movie"),
+            ("grammys-a", "Recording Academy", "music"),
+            ("grammys-b", "The Recording Academy", "music"),
+        )
+        netflix = self.page("netflix")
+        self.assertEqual((netflix["slug"], netflix["name"], netflix["count"]), ("netflix", "Netflix", 2))
+        self.assertTrue(netflix["icon_url"].endswith("/static/img/sources/netflix.png"))
+        # By position; each card is the one Search shows, previews included.
+        self.assertEqual([card["slug"] for card in netflix["lists"]], ["netflix-tv", "netflix-films"])
+        self.assertEqual(netflix["lists"][1]["source"]["slug"], "netflix")
+        self.assertEqual(len(netflix["lists"][1]["preview_items"]), 2)
+        # Names Search shows alike are one page.
+        grammys = self.page("grammys")
+        self.assertEqual((grammys["name"], [card["slug"] for card in grammys["lists"]]), ("Grammys", ["grammys-a", "grammys-b"]))
+
+    def test_live_lists_come_first(self):
+        self.add_sourced_lists(("netflix-tv", "Netflix", "tv"), ("netflix-films", "Netflix", "movie"))
+        now = timezone.now()
+        window = LiveWindow(starts_at=now - timedelta(hours=1), ends_at=now + timedelta(hours=1))
+        self.definitions = [
+            replace(item, live_windows=(window,)) if item.key == "netflix-films" else item for item in self.definitions
+        ]
+        self.assertEqual([card["slug"] for card in self.page("netflix")["lists"]], ["netflix-films", "netflix-tv"])
+
+    def test_unknown_source_and_signed_out(self):
+        self.add_sourced_lists(("netflix-tv", "Netflix", "tv"))
+        self.assertEqual(self.get("/api/v1/lists/featured/sources/nobody/").status_code, 404)
+        self.assertEqual(APIClient().get("/api/v1/lists/featured/sources/netflix/").status_code, 401)
+
+    def test_query_count_does_not_grow_with_lists(self):
+        self.add_sourced_lists(("netflix-tv", "Netflix", "tv"), ("netflix-films", "Netflix", "movie"))
+        with CaptureQueriesContext(connection) as context:
+            self.page("netflix")
+        self.add_sourced_lists(*[(f"netflix-{number}", "Netflix", "movie") for number in range(6)])
+        with self.assertNumQueries(len(context)):
+            self.assertEqual(self.page("netflix")["count"], 8)
+        self.assertLessEqual(len(context), QUERY_CEILING)
 
 
 class PartialListTests(FeaturedApiTestCase):

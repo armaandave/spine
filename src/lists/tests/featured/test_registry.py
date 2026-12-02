@@ -29,7 +29,11 @@ class RegistryContractTests(SimpleTestCase):
         self.assertEqual(sources.problems(registry.all_definitions()), [])
 
     def test_source_problems_name_typos_missing_icons_and_repeats(self):
-        definitions = [make_definition(source_name="The Academy"), make_definition(key="other", source_name="Pitchfork")]
+        definitions = [
+            make_definition(source_name="The Academy"),
+            make_definition(key="other", source_name="Pitchfork"),
+            make_definition(key="shouting", source_name="OSCARS"),
+        ]
         table = {"The Academy": ("Oscars", "oscars"), "The Acadmy": ("", ""), "Pitchfork": ("", "no-such-icon")}
         with patch.object(sources, "SOURCES", table), patch.object(sources, "LEAD", ("Oscars", "Oscars", "Grammys")):
             found = sources.problems(definitions)
@@ -40,6 +44,8 @@ class RegistryContractTests(SimpleTestCase):
                 "SOURCES['Pitchfork']: no icon file no-such-icon.png",
                 "LEAD: repeated names",
                 "LEAD: no source shows as 'Grammys'",
+                # Two shown names whose pages would have one url.
+                "'OSCARS' and 'Oscars' share the page key 'oscars'",
             ],
         )
 
