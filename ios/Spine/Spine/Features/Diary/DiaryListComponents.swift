@@ -219,7 +219,8 @@ private struct DiaryCleanTop: ViewModifier {
                         Rectangle()
                     }
                     .padding(.top, max(0, proxy.safeAreaInsets.top - Self.fade))
-                    .ignoresSafeArea(edges: .top)
+                    // Past the bottom too: the page still scrolls under the tab bar.
+                    .ignoresSafeArea(edges: .vertical)
                 }
             }
     }
