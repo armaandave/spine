@@ -523,16 +523,25 @@ class SocialAuditLog(models.Model):
 
 
 class ShareLink(models.Model):
-    """A log's address for sharing, /@<user>/<kind>/<slug>, and its link card.
+    """A log's or list's address for sharing, /@<user>/<kind>/<slug>, and its link card.
+
+    A log has `entry` (kind: the title's type word); a list has `custom_list` and kind
+    "list". A deleted one keeps its link, so the page can say so.
 
     The app draws the card and sends it with every share and after every edit; a
-    card drawn before the log's last change isn't shown. `key` is the code a link to
-    a log only some people can see carries. A deleted log keeps its link, so the page
-    can say so.
+    card drawn before its last change isn't shown. `key` is the code a link to
+    something only some people can see carries.
     """
 
     entry = models.OneToOneField(
         "app.DiaryEntry",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="share_link",
+    )
+    custom_list = models.OneToOneField(
+        "lists.CustomList",
         null=True,
         blank=True,
         on_delete=models.SET_NULL,
@@ -558,3 +567,56 @@ class ShareLink(models.Model):
                 name="share_link_unique_address",
             ),
         ]
+
+
+class TitleShare(models.Model):
+    """A title's share link, /<kind>/<slug> ("/film/dune-part-two"), and its link card.
+
+    Titles aren't personal: anyone may share one and the link is always public. Each
+    share's app draws a card; the latest one kept is shown, and `picture_by` says whose.
+    """
+
+    item = models.OneToOneField(
+        "app.Item",
+        on_delete=models.CASCADE,
+        related_name="title_share",
+    )
+    kind = models.CharField(max_length=20)
+    slug = models.SlugField(max_length=120)
+    picture = models.ImageField(upload_to="share-cards/", blank=True, default="")
+    picture_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    picture_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["kind", "slug"],
+                name="title_share_unique_address",
+            ),
+        ]
+
+
+class ProfileShare(models.Model):
+    """A profile's share link, /@<user>, and the card its owner's app drew.
+
+    A private account's link carries `key` (?s=...), so only the people it was sent
+    to see the card. `picture_fingerprint` is what the profile showed when the card
+    was drawn; a profile that has changed since shows no card until a new one comes.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="profile_share",
+    )
+    key = models.CharField(max_length=32)
+    picture = models.ImageField(upload_to="share-cards/", blank=True, default="")
+    picture_fingerprint = models.CharField(max_length=64, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)

@@ -41,6 +41,8 @@ protocol MediaRepository {
     func reviews(ref: MediaRef) async throws -> [MediaReview]
     func reviewPage(ref: MediaRef, page: String?) async throws -> PagedResponse<MediaReview>
     func community(ref: MediaRef) async throws -> CommunityStats
+    /// Gives the title its share link, keeping `card` (the link card, a JPEG) as its picture.
+    func share(ref: MediaRef, card: Data?) async throws -> ShareLinkResponse
     func friends(ref: MediaRef) async throws -> MediaFriendsResponse
     func anilistReviews(ref: MediaRef, page: Int) async throws -> AniListReviewPage
     func posters(ref: MediaRef) async throws -> [PosterOption]
@@ -102,6 +104,10 @@ extension PeopleRepository {
 extension MediaRepository {
     func searchAll(query: String) async throws -> MediaSearchResponse {
         MediaSearchResponse(results: try await search(query: query, mediaType: APIConstants.allMedia))
+    }
+
+    func share(ref _: MediaRef, card _: Data?) async throws -> ShareLinkResponse {
+        throw APIError.invalidResponse
     }
 
     func discover(_ request: MediaDiscoverRequest) async throws -> PagedResponse<MediaSummary> {
@@ -575,11 +581,17 @@ protocol ProfileRepository {
     func changePassword(_ request: PasswordChangeRequest) async throws
     /// Replaces the Hall of Fame with these picks, in crown order.
     func saveHallOfFame(refs: [MediaRef]) async throws -> [MediaSummary]
+    /// Gives the profile its share link, keeping `card` (the link card, a JPEG) when it's your own.
+    func share(username: String, card: Data?) async throws -> ShareLinkResponse
 }
 
 extension ProfileRepository {
     func profile(username: String) async throws -> UserProfile {
         fatalError("Not implemented")
+    }
+
+    func share(username _: String, card _: Data?) async throws -> ShareLinkResponse {
+        throw APIError.invalidResponse
     }
 
     func likedMedia() async throws -> [MediaSummary] {
@@ -685,6 +697,8 @@ protocol ListRepository {
     func featuredShelves(mediaType: String) async throws -> FeaturedShelvesResponse
     /// The day's worldwide Trending, for Home's Trending tile.
     func trending() async throws -> WorldTrendingResponse
+    /// A source's page: its name, icon and every featured list it made (`FeaturedSource.slug`).
+    func featuredSource(slug: String) async throws -> FeaturedSourceProfile
     func detail(id: Int) async throws -> CustomListDetail
     /// The lists of the user `owner` (a username) that carry `tag`: the list page's tag links.
     func tagged(_ tag: String, owner: String, page: String?) async throws -> PagedResponse<CustomListSummary>
@@ -702,9 +716,15 @@ protocol ListRepository {
     func addPerson(listId: Int, ref: PersonRef) async throws -> PersonListEntry
     func removePerson(listId: Int, entryId: Int) async throws
     func reorderPeople(listId: Int, entryIds: [Int]) async throws -> CustomListDetail
+    /// Gives the list its share link, keeping `card` (the link card, a JPEG) when it's your own.
+    func share(listId: Int, card: Data?) async throws -> ShareLinkResponse
 }
 
 extension ListRepository {
+    func share(listId _: Int, card _: Data?) async throws -> ShareLinkResponse {
+        throw APIError.invalidResponse
+    }
+
     func list() async throws -> [CustomListSummary] {
         try await list(membershipFor: nil)
     }
@@ -744,6 +764,11 @@ extension ListRepository {
 
     func trending() async throws -> WorldTrendingResponse {
         WorldTrendingResponse(day: nil, results: [])
+    }
+
+    /// Without source pages, a source has none (as an older server answers).
+    func featuredSource(slug: String) async throws -> FeaturedSourceProfile {
+        throw APIError.httpStatus(404, nil)
     }
 }
 
@@ -1056,6 +1081,26 @@ struct APIMediaRepository: MediaRepository {
             "/media/\(ref.source)/\(ref.mediaType)/\(ref.mediaId)/community/",
             query: query,
             authenticated: client.tokenProvider.accessToken != nil
+        )
+    }
+
+    func share(ref: MediaRef, card: Data?) async throws -> ShareLinkResponse {
+        let path = "/media/\(ref.source)/\(ref.mediaType)/\(ref.mediaId)/share/"
+        let place = TitleSharePlace(seasonNumber: ref.seasonNumber, episodeNumber: ref.episodeNumber)
+        guard let card else {
+            return try await client.post(path, body: place, authenticated: true)
+        }
+        var fields: [String: String] = [:]
+        if let seasonNumber = ref.seasonNumber { fields["season_number"] = String(seasonNumber) }
+        if let episodeNumber = ref.episodeNumber { fields["episode_number"] = String(episodeNumber) }
+        return try await client.uploadMultipart(
+            path,
+            formFields: fields,
+            fileFieldName: "picture",
+            fileName: "card.jpg",
+            fileData: card,
+            mimeType: "image/jpeg",
+            authenticated: true
         )
     }
 
@@ -1973,6 +2018,22 @@ struct APIProfileRepository: ProfileRepository {
         try await client.patch("/me/", body: request, authenticated: true)
     }
 
+    func share(username: String, card: Data?) async throws -> ShareLinkResponse {
+        let path = "/users/\(username.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? username)/share/"
+        guard let card else {
+            return try await client.post(path, body: EmptyResponse(), authenticated: true)
+        }
+        return try await client.uploadMultipart(
+            path,
+            formFields: [:],
+            fileFieldName: "picture",
+            fileName: "card.jpg",
+            fileData: card,
+            mimeType: "image/jpeg",
+            authenticated: true
+        )
+    }
+
     func uploadAvatar(imageData: Data, fileName: String, mimeType: String) async throws -> String? {
         let response: AvatarUploadResponse = try await client.uploadMultipart(
             "/me/avatar/",
@@ -2087,6 +2148,21 @@ struct APIListRepository: ListRepository {
         )
     }
 
+    func share(listId: Int, card: Data?) async throws -> ShareLinkResponse {
+        guard let card else {
+            return try await client.post("/lists/\(listId)/share/", body: EmptyResponse(), authenticated: true)
+        }
+        return try await client.uploadMultipart(
+            "/lists/\(listId)/share/",
+            formFields: [:],
+            fileFieldName: "picture",
+            fileName: "card.jpg",
+            fileData: card,
+            mimeType: "image/jpeg",
+            authenticated: true
+        )
+    }
+
     func featured() async throws -> [CustomListSummary] {
         let response: PagedResponse<CustomListSummary> = try await client.get(
             "/lists/featured/",
@@ -2149,6 +2225,10 @@ struct APIListRepository: ListRepository {
             // An older backend without the worldwide list.
             return WorldTrendingResponse(day: nil, results: [])
         }
+    }
+
+    func featuredSource(slug: String) async throws -> FeaturedSourceProfile {
+        try await client.get("/lists/featured/sources/\(slug)/", authenticated: true)
     }
 
     func create(_ request: CustomListWriteRequest) async throws -> CustomListSummary {

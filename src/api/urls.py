@@ -22,6 +22,7 @@ from api.views.featured import (
     FeaturedHealthView,
     FeaturedListsView,
     FeaturedShelvesView,
+    FeaturedSourceView,
 )
 from api.views.health import HealthView, MetaView
 from api.views.home_picture import HomePictureView
@@ -43,6 +44,7 @@ from api.views.lists import (
     ListPeopleReorderView,
     ListPeopleView,
     ListPersonDetailView,
+    ListShareView,
     ListsView,
     TaggedListsView,
 )
@@ -70,6 +72,7 @@ from api.views.media import (
     MediaPostersView,
     MediaReviewsView,
     MediaSearchView,
+    MediaShareView,
     MediaSourcesView,
     MusicBasicDetailView,
     MusicEnrichmentDetailView,
@@ -91,6 +94,7 @@ from api.views.profile import (
     PasswordChangeView,
     PreferencesView,
     ProfileBackdropView,
+    ProfileShareView,
     PublicProfileView,
     UserHOFView,
     UserSearchView,
@@ -214,6 +218,7 @@ urlpatterns = [
     path("media/<str:source>/<str:media_type>/<str:media_id>/backdrop/", MediaBackdropPreferenceView.as_view(), name="api-media-backdrop"),
     path("media/<str:source>/<str:media_type>/<str:media_id>/logos/", MediaLogosView.as_view(), name="api-media-logos"),
     path("media/<str:source>/<str:media_type>/<str:media_id>/logo/", MediaLogoPreferenceView.as_view(), name="api-media-logo"),
+    path("media/<str:source>/<str:media_type>/<str:media_id>/share/", MediaShareView.as_view(), name="api-media-share"),
     path("media/<str:source>/<str:media_type>/<str:media_id>/community/", CommunityStatsView.as_view(), name="api-media-community"),
     path("media/<str:source>/<str:media_type>/<str:media_id>/reviews/", MediaReviewsView.as_view(), name="api-media-reviews"),
     path("media/<str:source>/<str:media_type>/<str:media_id>/friends/", MediaFriendsView.as_view(), name="api-media-friends"),
@@ -314,6 +319,7 @@ urlpatterns = [
     path("lists/featured/", FeaturedListsView.as_view(), name="api-featured-lists"),
     path("lists/featured/shelves/", FeaturedShelvesView.as_view(), name="api-featured-shelves"),
     path("lists/featured/health/", FeaturedHealthView.as_view(), name="api-featured-health"),
+    path("lists/featured/sources/<slug:slug>/", FeaturedSourceView.as_view(), name="api-featured-source"),
     path("lists/tagged/", TaggedListsView.as_view(), name="api-lists-tagged"),
     path("lists/<int:list_id>/", ListDetailView.as_view(), name="api-list-detail"),
     path("lists/<int:list_id>/items/", ListItemsView.as_view(), name="api-list-items"),
@@ -332,6 +338,7 @@ urlpatterns = [
     ),
     path("lists/<int:list_id>/collaborators/", ListCollaboratorsView.as_view(), name="api-list-collaborators"),
     path("lists/<int:list_id>/collaborators/<int:user_id>/", ListCollaboratorDetailView.as_view(), name="api-list-collaborator-detail"),
+    path("lists/<int:list_id>/share/", ListShareView.as_view(), name="api-list-share"),
     path("lists/<int:list_id>/like/", ListLikeView.as_view(), name="api-list-like"),
     path("feed/", FeedView.as_view(), name="api-feed"),
     path("follow-requests/", FollowRequestsView.as_view(), name="api-follow-requests"),
@@ -344,6 +351,7 @@ urlpatterns = [
     path("exports/csv/", ExportCSVView.as_view(), name="api-export-csv"),
     path("users/search/", UserSearchView.as_view(), name="api-user-search"),
     path("users/<str:username>/", PublicProfileView.as_view(), name="api-user-profile"),
+    path("users/<str:username>/share/", ProfileShareView.as_view(), name="api-user-share"),
     path("users/<str:username>/hof/", UserHOFView.as_view(), name="api-user-hof"),
     path("users/<str:username>/stats/summary/", UserStatsSummaryView.as_view(), name="api-user-stats"),
     path(

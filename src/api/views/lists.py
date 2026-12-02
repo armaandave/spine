@@ -38,7 +38,7 @@ from api.serializers.lists import (
 )
 from api.services import completion as completion_service
 from api.services import filters as filter_service
-from api.services import list_browse
+from api.services import list_browse, sharing
 from api.services import media as media_service
 from api.services.social import set_like
 from app import exposure
@@ -641,6 +641,36 @@ class TaggedListsView(APIView):
         )
 
 
+class ListShareView(APIView):
+    """Share a list: its lasting link, keeping the card its owner's app drew.
+
+    The owner shares any of their lists; anyone else only a public one on a public
+    account. Only the owner's ``picture`` is kept.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, list_id):
+        custom_list = get_object_or_404(CustomList.objects.select_related("owner"), id=list_id)
+        viewer = request.user
+        if not sharing.can_share_list(custom_list, viewer):
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        picture = request.FILES.get("picture") if custom_list.owner_id == viewer.id else None
+        if picture is not None:
+            problem = sharing.check_picture(picture)
+            if problem:
+                return Response({"picture": [problem]}, status=status.HTTP_400_BAD_REQUEST)
+        link = sharing.list_link_for(custom_list)
+        if picture is not None:
+            sharing.save_picture(link, picture)
+        return Response(
+            {
+                "url": sharing.url(link, request),
+                "title": sharing.list_preview_title(custom_list),
+            },
+        )
+
+
 class ListDetailView(APIView):
     """Read/update/delete a custom list."""
 
@@ -684,6 +714,7 @@ class ListDetailView(APIView):
         )
         if featured is not None:
             payload["featured"] = featured
+        payload["can_share"] = sharing.can_share_list(custom_list, request.user)
         return Response(payload)
 
     def patch(self, request, list_id):

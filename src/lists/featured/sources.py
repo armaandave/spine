@@ -8,8 +8,11 @@ Academy") count as one source.
 
 A media type's row on Search names its first sources: the ones in ``LEAD`` in that
 order, then the rest by how many of the row's lists they made, then by name.
-``problems()`` (run by the registry tests) catches names that match no list, icons
-with no file and repeated names.
+
+Each shown name has a page that lists everything it made, at
+``lists/featured/sources/<key>/``, where the key is the shown name as a slug ("Oscars"
+is ``oscars``). ``problems()`` (run by the registry tests) catches names that match no
+list, icons with no file, repeated names and shown names that share a key.
 """
 
 from collections import Counter
@@ -17,6 +20,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.templatetags.static import static
+from django.utils.text import slugify
 
 ICON_FOLDER = "img/sources"
 
@@ -134,6 +138,11 @@ def shown(source_name):
     return name or source_name, icon
 
 
+def key(source_name):
+    """Return the key of the page a definition's ``source_name`` opens: its shown name as a slug."""
+    return slugify(shown(source_name)[0])
+
+
 def icon_url(icon, request):
     """Return the absolute url of an icon file stem from ``shown``, or None for none."""
     return request.build_absolute_uri(static(f"{ICON_FOLDER}/{icon}.png")) if icon else None
@@ -179,4 +188,13 @@ def problems(definitions):
     if len(set(LEAD)) != len(LEAD):
         found.append("LEAD: repeated names")
     found.extend(f"LEAD: no source shows as {name!r}" for name in LEAD if name not in names)
+    by_key = {}
+    for name in sorted(names):
+        by_key.setdefault(slugify(name), []).append(name)
+    found.extend(f"{name!r} has no page key" for name in by_key.pop("", []))
+    found.extend(
+        f"{' and '.join(map(repr, shared))} share the page key {page_key!r}"
+        for page_key, shared in by_key.items()
+        if len(shared) > 1
+    )
     return found

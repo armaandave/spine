@@ -2,22 +2,28 @@ import LinkPresentation
 import SwiftUI
 import UIKit
 
-/// The sheet a log's share button opens, over the log page's own blurred poster: ✕, Link or Image, and Share in the
-/// bar, and between them the picture that goes. Link sends the log's link alone ("the link is the text"); Messages
-/// shows the link card the app hands it, and every other app reads the same card from the link's page, which the
-/// sheet sends as it opens. Image hands the Story picture to the iOS share sheet (Instagram Stories, Save Image).
-struct LogShareSheet: View {
+/// The sheet a share button opens (a log's, a profile's), over its page's own blurred picture: ✕, Link or Image,
+/// and Share in the bar, and between them the picture that goes. Link sends the link alone ("the link is the text");
+/// Messages shows the link card the app hands it, and every other app reads the same card from the link's page,
+/// which the sheet sends as it opens. Image hands the Story picture to the iOS share sheet (Instagram Stories, Save
+/// Image).
+struct ShareSheet: View {
     enum Mode: Hashable {
         case link
         case image
     }
 
-    let content: LogShareContent
-    let entryId: Int
-    let repository: DiaryRepository
-    /// The log page's art and tint, so the sheet sits on the same blurred poster.
+    /// What's shared, for VoiceOver: "armaan's log of Dune: Part Two".
+    let subject: String
+    /// The iOS share sheet's header over the image: "Dune: Part Two · armaan's log".
+    let imageTitle: String
+    /// The page's art and tint, so the sheet sits on the same blurred picture.
     let backdropURL: URL?
     let accentHex: String?
+    /// Draws the link card (1200 x 630) and the Story picture (1080 x 1920).
+    let draw: () async -> (link: UIImage?, story: UIImage?)
+    /// Gets the link, sending the link card (a JPEG) with it.
+    let makeLinkRequest: (Data?) async throws -> ShareLinkResponse
 
     @Environment(\.dismiss) private var dismiss
     @State private var mode = Mode.link
@@ -77,9 +83,7 @@ struct LogShareSheet: View {
             Text("Check your connection and try again.")
         }
         .task {
-            let art = await LogShareArt.load(for: content)
-            linkCard = LogSharePicture.linkCard(content, art: art)
-            story = LogSharePicture.story(content, art: art)
+            (linkCard, story) = await draw()
             isDrawing = false
             // The link and its card go up as the sheet opens, so Send Link opens the share sheet at once.
             await makeLink(alertOnFailure: false)
@@ -105,7 +109,7 @@ struct LogShareSheet: View {
                 .id(mode)
                 .transition(.opacity)
                 .animation(.easeOut(duration: 0.2), value: mode)
-                .accessibilityLabel("The \(mode == .link ? "link" : "picture") for \(content.username)'s log of \(content.title)")
+                .accessibilityLabel("The \(mode == .link ? "link" : "picture") for \(subject)")
         } else if isDrawing {
             ProgressView()
                 .tint(.white)
@@ -132,17 +136,17 @@ struct LogShareSheet: View {
             }
         case .image:
             guard let story else { return }
-            LogSharePicture.present([LogShareImageItem(image: story, title: "\(content.title) · \(content.username)’s log")])
+            LogSharePicture.present([LogShareImageItem(image: story, title: imageTitle)])
         }
     }
 
-    /// Gets the log's link, sending the link card with it.
+    /// Gets the link, sending the link card with it.
     private func makeLink(alertOnFailure: Bool = true, thenShare: Bool = false) async {
         guard !isMakingLink else { return }
         isMakingLink = true
         defer { isMakingLink = false }
         do {
-            link = try await repository.share(entryId: entryId, card: linkCard.flatMap(LogSharePicture.jpeg))
+            link = try await makeLinkRequest(linkCard.flatMap(LogSharePicture.jpeg))
             if thenShare { share() }
         } catch {
             if alertOnFailure { linkFailed = true }

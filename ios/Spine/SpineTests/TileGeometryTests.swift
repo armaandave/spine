@@ -594,4 +594,73 @@ final class TileGeometryTests: XCTestCase {
             title: "None"
         )))
     }
+
+    // MARK: Swipe
+
+    func testASwipeScrollsTheRowAsAnyCarouselDoes() {
+        // A finger moving left brings the later titles in and moving right the earlier ones, a title a poster step.
+        XCTAssertEqual(TileGeometry.swipePosition(rest: 0, travel: -134, count: 5), 1, accuracy: 0.0001)
+        XCTAssertEqual(TileGeometry.swipePosition(rest: 2, travel: 67, count: 5), 1.5, accuracy: 0.0001)
+        XCTAssertEqual(TileGeometry.swipePosition(rest: 2, travel: -67, count: 5), 2.5, accuracy: 0.0001)
+        // Kept inside the list: a swipe back from the first title opens on it.
+        XCTAssertEqual(TileGeometry.swipePosition(rest: 0, travel: 200, count: 5), 0)
+        XCTAssertEqual(TileGeometry.swipePosition(rest: 3, travel: -2_000, count: 5), 4)
+        XCTAssertEqual(TileGeometry.swipePosition(rest: 0, travel: 50, count: 0), 0)
+        // The row moves the other way to the finger.
+        XCTAssertEqual(TileGeometry.swipeSpeed(velocity: -268), 2, accuracy: 0.0001)
+    }
+
+    func testASwipeLandsWhereAFlingWouldCarryIt() {
+        // Let go still: the nearest title.
+        XCTAssertEqual(TileGeometry.swipeLanding(position: 1.4, speed: 0, count: 5), 1)
+        XCTAssertEqual(TileGeometry.swipeLanding(position: 1.6, speed: 0, count: 5), 2)
+        // A flick carries on as a scroll view's deceleration would: 600 pt a second glides about 300 pt, two posters and
+        // a bit.
+        XCTAssertEqual(TileGeometry.decelerationReach, 0.499, accuracy: 0.0001)
+        let flick = TileGeometry.swipeSpeed(velocity: -600)
+        XCTAssertEqual(TileGeometry.swipeLanding(position: 1, speed: flick, count: 10), 3)
+        XCTAssertEqual(TileGeometry.swipeLanding(position: 3, speed: -flick, count: 10), 1)
+        // Inside the list.
+        XCTAssertEqual(TileGeometry.swipeLanding(position: 4, speed: 40, count: 5), 4)
+        XCTAssertEqual(TileGeometry.swipeLanding(position: 0, speed: -40, count: 5), 0)
+        XCTAssertEqual(TileGeometry.swipeLanding(position: 0, speed: 0, count: 0), 0)
+    }
+
+    func testTheGlideKeepsTheFingersSpeedAndSettlesOnTheTitleWithoutPassingIt() {
+        let lifts: [(from: Double, speed: Double, landing: Int)] = [
+            (1, 4.5, 3), (1.4, 0, 1), (1.6, 0.3, 2), (2, -4.5, 0), (1.4, 0.1, 1), (3.2, 30, 4), (2, 1, 2),
+        ]
+        for lift in lifts {
+            let glide = TileGeometry.SwipeGlide(from: lift.from, speed: lift.speed, landing: lift.landing)
+            XCTAssertEqual(glide.position(at: 0), lift.from, accuracy: 1e-9)
+            XCTAssertEqual(glide.velocity(at: 0), lift.speed, accuracy: 1e-9, "no stop and start as the finger lifts")
+            XCTAssertTrue(glide.isDone(at: TileGeometry.SwipeGlide.longest))
+            for frame in 0 ... 600 {
+                let left = Double(lift.landing) - glide.position(at: Double(frame) / 120)
+                XCTAssertGreaterThanOrEqual(
+                    left * (Double(lift.landing) - lift.from), -1e-9, "past the title, \(lift) at frame \(frame)"
+                )
+            }
+        }
+        // Let go still, it settles in about a third of a second.
+        let still = TileGeometry.SwipeGlide(from: 1.4, speed: 0, landing: 1)
+        XCTAssertEqual(still.rate, TileGeometry.SwipeGlide.snapRate)
+        XCTAssertLessThan(abs(still.position(at: 1.0 / 3) - 1), 0.04)
+        XCTAssertFalse(still.isDone(at: 0.2))
+        XCTAssertTrue(still.isDone(at: 0.7))
+    }
+
+    func testAFlungRowNeverSpeedsUpAfterTheFingerLifts() {
+        for velocity in [-400.0, -600, -1_500, 900] {
+            let speed = TileGeometry.swipeSpeed(velocity: velocity)
+            let landing = TileGeometry.swipeLanding(position: 4, speed: speed, count: 10)
+            let glide = TileGeometry.SwipeGlide(from: 4, speed: speed, landing: landing)
+            var last = abs(glide.velocity(at: 0))
+            for frame in 1 ... 360 {
+                let now = abs(glide.velocity(at: Double(frame) / 120))
+                XCTAssertLessThanOrEqual(now, last + 1e-9, "\(velocity) pt/s at frame \(frame)")
+                last = now
+            }
+        }
+    }
 }

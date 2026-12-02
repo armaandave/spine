@@ -45,8 +45,9 @@ nonisolated enum HomeFeedSpec {
     static let textLine: CGFloat = 17
     static let chipHeight: CGFloat = 22
     static let meterTop: CGFloat = 12
-    static let countsTop: CGFloat = 8
-    static let countsHeight: CGFloat = 14
+    /// The like and comment counts sit under the poster, this far below it.
+    static let countsTop: CGFloat = 6
+    static let countsHeight: CGFloat = 11
 
     // Fonts are read-only once made.
     nonisolated(unsafe) static let titleFont = UIFont.systemFont(ofSize: 15, weight: .bold)
@@ -81,7 +82,7 @@ nonisolated struct FeedPostLayout: Equatable {
     let meterHeight: CGFloat?
     let hasCounts: Bool
 
-    /// The text column's height: its author, title, marks, words, meter and counts.
+    /// The text column's height: its author, title, marks, words and meter.
     var textHeight: CGFloat {
         var height = HomeFeedSpec.authorHeight + HomeFeedSpec.titleTop + CGFloat(titleLines) * HomeFeedSpec.titleLine
         if hasMarks { height += HomeFeedSpec.marksTop + HomeFeedSpec.marksHeight }
@@ -89,12 +90,16 @@ nonisolated struct FeedPostLayout: Equatable {
             height += (index == 0 ? HomeFeedSpec.detailsTop : HomeFeedSpec.detailsGap) + detail.height
         }
         if let meterHeight { height += HomeFeedSpec.meterTop + meterHeight }
-        if hasCounts { height += HomeFeedSpec.countsTop + HomeFeedSpec.countsHeight }
         return height
     }
 
-    /// The rail's height: the poster or the text, whichever is taller, and the padding above and below.
-    var height: CGFloat { max(posterSize.height, textHeight) + 2 * HomeFeedSpec.railPadding }
+    /// The poster column's height: the poster and the counts under it.
+    var posterColumnHeight: CGFloat {
+        posterSize.height + (hasCounts ? HomeFeedSpec.countsTop + HomeFeedSpec.countsHeight : 0)
+    }
+
+    /// The rail's height: the poster column or the text, whichever is taller, and the padding above and below.
+    var height: CGFloat { max(posterColumnHeight, textHeight) + 2 * HomeFeedSpec.railPadding }
 
     static func make(for card: FeedCardModel, width: CGFloat) -> FeedPostLayout {
         let poster: CGSize

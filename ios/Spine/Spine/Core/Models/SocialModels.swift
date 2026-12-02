@@ -94,6 +94,8 @@ enum PushRoute: Equatable {
     /// A day's progress, by the address the feed opens it with.
     case progress(id: Int)
     case list(id: Int)
+    /// A shared title's media page.
+    case media(MediaRef)
 
     /// `nonisolated` so the notification delegate can read a tapped push off the main actor.
     nonisolated init?(userInfo: [AnyHashable: Any]) {

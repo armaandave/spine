@@ -326,7 +326,12 @@ final class HomeTopTests: XCTestCase {
             .deletingLastPathComponent()
             .appendingPathComponent("Spine/Features/Home", isDirectory: true)
         let top = try String(contentsOf: sources.appendingPathComponent("HomeTop.swift"), encoding: .utf8)
-        XCTAssertTrue(top.contains("TileMotion.openProgress(reduceMotion: reduceMotion)"), "on the one sweep of progress, opening and closing")
+        XCTAssertTrue(
+            top.contains(
+                "TileMotion.openProgress(swiped: viewModel.tilesState.swipeOpenedTile != nil, reduceMotion: reduceMotion)"
+            ),
+            "on the one sweep of progress, opening and closing, at a swipe's pace when a swipe opened the tile"
+        )
         XCTAssertTrue(top.contains("layout.openHeight") || top.contains("OpenPose.header"), "open, the header keeps only its top row's room")
         // HomeTop's own body does not read the open tile, or opening one would redraw the whole page top.
         let body = try XCTUnwrap(top.range(of: "var body: some View {"))

@@ -317,18 +317,31 @@ struct AppShellView: View {
         openedPushRoute = route
     }
 
-    /// Opens a share link: the log when you can see it, else the card it was sent with.
+    /// Opens a share link: a profile or a title's page; a log or a list when you can see it, else the card it was sent
+    /// with.
     private func openPendingLink() {
         guard let url = links.pendingURL, currentUserId != nil else { return }
         links.pendingURL = nil
         Task {
             do {
                 let resolution = try await session.repositories.diary.resolveShareLink(url)
-                openedPushRoute = resolution.canView ? .log(entryId: resolution.entryId) : .sharedLog(resolution)
+                if let username = resolution.profile {
+                    openedPushRoute = .profile(username: username)
+                } else if let ref = resolution.media {
+                    openedPushRoute = .media(ref)
+                } else if let listId = resolution.listId, resolution.canView == true {
+                    openedPushRoute = .list(id: listId)
+                } else if let entryId = resolution.entryId {
+                    openedPushRoute = resolution.canView == true ? .log(entryId: entryId) : .sharedLog(resolution)
+                } else if resolution.pictureUrl != nil {
+                    openedPushRoute = .sharedLog(resolution)
+                } else {
+                    linkProblem = "This link doesn't open anything you can see."
+                }
             } catch APIError.unauthorized {
                 unauthorized()
             } catch let APIError.httpStatus(code, _) where code == 410 {
-                linkProblem = "This log was deleted."
+                linkProblem = url.pathComponents.contains("list") ? "This list was deleted." : "This log was deleted."
             } catch {
                 linkProblem = "This link doesn't open anything you can see."
             }
@@ -464,6 +477,19 @@ struct AppShellView: View {
                 diaryRepository: repositories.diary,
                 mediaRepository: repositories.media,
                 trackingRepository: repositories.tracking,
+                currentUserId: currentUserId,
+                selectedTab: selectedTab,
+                onSelectTab: selectTabClosingRoute,
+                onUnauthorized: unauthorized
+            )
+        case let .media(ref):
+            MediaDetailView(
+                ref: ref,
+                mediaRepository: repositories.media,
+                trackingRepository: repositories.tracking,
+                diaryRepository: repositories.diary,
+                listRepository: repositories.lists,
+                peopleRepository: repositories.people,
                 currentUserId: currentUserId,
                 selectedTab: selectedTab,
                 onSelectTab: selectTabClosingRoute,
