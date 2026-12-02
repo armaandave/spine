@@ -109,3 +109,29 @@ class ChatMessage(models.Model):
     def __str__(self):
         """Name the message by its role."""
         return f"{self.data.get('role')} in chat {self.chat_id}"
+
+
+class Change(models.Model):
+    """One change an AI made with the tools, and the API calls that put it back.
+
+    ``undo`` is a list of {"method", "path", "data"} calls to Spine's own API, run in
+    order as the person. A change with no exact way back says why in ``cant_undo``.
+    A change from the app's chat keeps its chat, and goes with it; one from an MCP
+    client has none. Each can undo only its own.
+    """
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="ai_changes")
+    chat = models.ForeignKey(Chat, null=True, blank=True, on_delete=models.CASCADE, related_name="changes")
+    tool = models.CharField(max_length=50)
+    summary = models.CharField(max_length=200)
+    undo = models.JSONField(default=list)
+    cant_undo = models.CharField(max_length=200, blank=True, default="")
+    undone_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-id"]
+
+    def __str__(self):
+        """Name the change by what it did."""
+        return self.summary

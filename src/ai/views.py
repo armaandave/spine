@@ -65,8 +65,10 @@ class McpView(APIView):
 class ChatView(APIView):
     """POST {"message", "chat"}: chat is an earlier chat's id, or left out to start one.
 
-    The answer streams back as server-sent events, each one JSON object: chat (its id,
-    first), text (words as they're written), step (a tool it runs), then done or error.
+    To answer a question, send {"chat", "pick"} instead: pick is the tapped option's
+    number, from 0. The answer streams back as server-sent events, each one JSON object:
+    chat (its id, first), text (words as they're written), step (a tool it runs), ask (a
+    question with options to show, each with its poster), then done or error.
     """
 
     permission_classes = [IsAuthenticated]
@@ -75,30 +77,36 @@ class ChatView(APIView):
         if not request.user.ai_enabled:
             return Response({"detail": "Turn on AI in Settings first."}, status=status.HTTP_403_FORBIDDEN)
         data = request.data if isinstance(request.data, dict) else {}
-        text = str(data.get("message") or "").strip()
-        if not text or len(text) > MAX_MESSAGE:
-            return Response(
-                {"message": [f"Send a message of 1 to {MAX_MESSAGE} characters."]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
         chat_id = data.get("chat")
+        if chat_id is not None and (isinstance(chat_id, bool) or not isinstance(chat_id, int)):
+            return Response({"chat": ["A chat's id is a number."]}, status=status.HTTP_400_BAD_REQUEST)
+        pick = data.get("pick")
+        text = None
+        if pick is not None:
+            if chat_id is None or isinstance(pick, bool) or not isinstance(pick, int):
+                return Response({"pick": ["A pick is an option's number, with its chat."]}, status=status.HTTP_400_BAD_REQUEST)
+        else:
+            text = str(data.get("message") or "").strip()
+            if not text or len(text) > MAX_MESSAGE:
+                return Response(
+                    {"message": [f"Send a message of 1 to {MAX_MESSAGE} characters."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         if chat_id is None:
             chat = Chat.objects.create(user=request.user)
-        elif isinstance(chat_id, int):
-            chat = get_object_or_404(Chat, pk=chat_id, user=request.user)
         else:
-            return Response({"chat": ["A chat's id is a number."]}, status=status.HTTP_400_BAD_REQUEST)
-        response = StreamingHttpResponse(chat_events(chat, text, request), content_type="text/event-stream")
+            chat = get_object_or_404(Chat, pk=chat_id, user=request.user)
+        response = StreamingHttpResponse(chat_events(chat, text, pick, request), content_type="text/event-stream")
         response["Cache-Control"] = "no-cache"
         # Production's nginx holds a response back until it ends, unless told not to.
         response["X-Accel-Buffering"] = "no"
         return response
 
 
-def chat_events(chat, text, request):
+def chat_events(chat, text, pick, request):
     """Yield one turn's events as server-sent events, the chat's id first."""
     yield server_sent({"type": "chat", "id": chat.pk})
-    for event in chat_loop.turn(chat, text, request=request):
+    for event in chat_loop.turn(chat, text, request=request, pick=pick):
         yield server_sent(event)
 
 

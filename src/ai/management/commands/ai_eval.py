@@ -16,7 +16,7 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         """Take the models, a case filter, the test user and a transcript file."""
         parser.add_argument("--model", action="append", help="A model id; repeat to compare. Default: AI_MODEL.")
-        parser.add_argument("--case", default="", help="Only cases whose name has this.")
+        parser.add_argument("--case", action="append", default=[], help="Only cases whose name has this; repeat for more.")
         parser.add_argument("--user", default="claude", help="The test user the cases run as.")
         parser.add_argument("--out", help="Write every case's transcript to this JSON file.")
 
@@ -29,7 +29,7 @@ class Command(BaseCommand):
         if user is None:
             message = f"No user named {options['user']}."
             raise CommandError(message)
-        cases = [case for case in evals.CASES if options["case"] in case.name]
+        cases = [case for case in evals.CASES if not options["case"] or any(part in case.name for part in options["case"])]
         models = options["model"] or [settings.AI_MODEL]
         results = []
         for model in models:

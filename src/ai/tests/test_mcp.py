@@ -83,8 +83,9 @@ class McpEndpointTests(TestCase):
 
     def test_tools_list_describes_every_tool(self):
         listed = self.post(message("tools/list")).json()["result"]["tools"]
-        self.assertEqual({tool["name"] for tool in listed}, set(tools.TOOLS))
-        self.assertEqual(len(listed), 17)
+        # The chat's own question tool isn't one: an MCP client asks in its own words.
+        self.assertEqual({tool["name"] for tool in listed}, set(tools.TOOLS) - {"ask"})
+        self.assertEqual(len(listed), 18)
         for tool in listed:
             schema = tool["inputSchema"]
             self.assertEqual(schema["type"], "object")

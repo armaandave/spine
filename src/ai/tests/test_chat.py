@@ -8,6 +8,7 @@ from rest_framework.test import APIClient
 
 from ai import chat, model_api
 from ai.models import Chat, ChatMessage
+from lists.models import CustomList
 
 URL = "/api/v1/ai/chat/"
 
@@ -130,6 +131,48 @@ class TurnTests(TestCase):
         self.assertEqual(events, [{"type": "error", "message": model_api.NO_ANSWER}])
         self.assertEqual([message.data["role"] for message in self.chat.messages.all()], ["user"])
 
+    def test_a_question_ends_the_turn_and_the_pick_answers_it(self):
+        lists = [CustomList.objects.create(owner=self.user, name=name) for name in ("Comfort", "Best of 2025")]
+        options = json.dumps({"question": "Which list?", "options": [{"list_id": lists[0].pk}, {"list_id": lists[1].pk}]})
+        model = FakeModel(
+            model_api.Reply(model="fake", tool_calls=[tool_call("ask", options)]),
+            model_api.Reply(model="fake", text="Added it to Best of 2025."),
+        )
+
+        asked = self.turn(model, "Add Arrival to my list")
+        with patch("ai.model_api.stream", model.stream):
+            answered, _ = run(chat.turn(self.chat, request=self.request, pick=1))
+
+        self.assertEqual([event["type"] for event in asked], ["ask", "done"])
+        self.assertEqual([option["title"] for option in asked[0]["options"]], ["Comfort", "Best of 2025"])
+        self.assertEqual(json.loads(model.sent[1][-1]["content"]), {"picked": {"list_id": lists[1].pk}})
+        self.assertEqual([event["type"] for event in answered], ["text", "done"])
+
+    def test_nothing_runs_beside_a_question(self):
+        comfort = CustomList.objects.create(owner=self.user, name="Comfort")
+        options = json.dumps({"question": "Which list?", "options": [{"list_id": comfort.pk}]})
+        model = FakeModel(
+            model_api.Reply(
+                model="fake",
+                tool_calls=[tool_call("ask", options), tool_call("create_list", '{"name": "Guess"}', call_id="call_2")],
+            ),
+        )
+
+        events = self.turn(model, "Add Arrival to my list")
+
+        self.assertEqual([event["type"] for event in events], ["ask", "done"])
+        self.assertFalse(CustomList.objects.filter(name="Guess").exists())
+
+    def test_words_instead_of_a_pick_answer_the_question(self):
+        ChatMessage.objects.create(chat=self.chat, data={"role": "user", "content": "Log Dune"})
+        ChatMessage.objects.create(chat=self.chat, data={"role": "assistant", "content": None, "tool_calls": [tool_call("ask")]})
+        model = FakeModel(model_api.Reply(model="fake", text="The book it is."))
+
+        self.turn(model, "the book")
+
+        self.assertEqual([message["role"] for message in model.sent[0][1:]], ["user", "assistant", "tool", "user"])
+        self.assertEqual(model.sent[0][-2]["content"], chat.NO_PICK)
+
     def test_a_tool_call_left_without_a_result_gets_one(self):
         for data in (
             {"role": "user", "content": "Log two things."},
@@ -176,6 +219,14 @@ class ChatEndpointTests(TestCase):
             events,
             [{"type": "chat", "id": saved.pk}, {"type": "text", "text": "Hi there."}, {"type": "done"}],
         )
+
+    def test_a_pick_needs_its_chat(self):
+        self.user.ai_enabled = True
+        self.user.save(update_fields=["ai_enabled"])
+
+        response = self.client.post(URL, {"pick": 0}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_someone_elses_chat_is_not_found(self):
         self.user.ai_enabled = True

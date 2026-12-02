@@ -5,21 +5,23 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from ai import tools
-from ai.models import McpToken
+from ai.models import Chat, McpToken
 from app.models import DiaryEntry, Item, MediaLike, MediaTypes, Movie, Sources, Status
-from lists.models import CustomListItem
+from lists.models import CustomList, CustomListItem
+from social.models import ProgressChange
 
 URL = "/api/v1/mcp/"
 MOVIE_METADATA = {"title": "Arrival", "image": "https://example.com/arrival.jpg"}
+ARRIVAL = "tmdb/movie/329865"
 
 
-class ToolCallTests(TestCase):
-    """Tools change and read the person's data through the app's own endpoints."""
+class McpTestCase(TestCase):
+    """Calls tools over MCP as one person."""
 
     def setUp(self):
         self.user = get_user_model().objects.create_user(username="tool-user", password="strong-password-123")
@@ -44,6 +46,10 @@ class ToolCallTests(TestCase):
             media_id=media_id,
             title=title,
         )
+
+
+class ToolCallTests(McpTestCase):
+    """Tools change and read the person's data through the app's own endpoints."""
 
     @patch("api.services.diary.provider_services.get_media_metadata", return_value=MOVIE_METADATA)
     def test_log_takes_stars_and_a_day_and_my_diary_reads_them_back(self, _metadata):
@@ -113,6 +119,97 @@ class ToolCallTests(TestCase):
         self.assertFalse(CustomListItem.objects.filter(custom_list_id=made["list_id"]).exists())
 
 
+@patch("api.services.diary.provider_services.get_media_metadata", return_value=MOVIE_METADATA)
+@patch("api.services.tracking.provider_services.get_media_metadata", return_value=MOVIE_METADATA)
+# The reorder answer resolves the list's header backdrop, as it does for the app.
+@patch("api.serializers.common.resolved_item_backdrop_urls", return_value=(None, None))
+class UndoTests(McpTestCase):
+    """Undo puts a change back as if it hadn't happened, or says why it can't."""
+
+    def undo(self, change):
+        _, failed = self.call("undo", change_id=change["change_id"])
+        return not failed
+
+    def test_a_planned_movies_log_goes_back_to_planning(self, *_):
+        self.call("set_status", title=ARRIVAL, status="planning")
+        logged, _ = self.call("log", title=ARRIVAL, stars=4, heart=True)
+
+        self.assertTrue(self.undo(logged))
+
+        movie = Movie.objects.get(user=self.user)
+        self.assertEqual((movie.status, movie.score), (Status.PLANNING.value, None))
+        self.assertFalse(DiaryEntry.objects.filter(user=self.user).exists())
+        self.assertFalse(MediaLike.objects.filter(user=self.user).exists())
+
+    def test_a_rewatch_log_gives_back_the_movies_own_stars_and_heart(self, *_):
+        self.call("log", title=ARRIVAL, date="2026-11-01", stars=3)
+        logged, _ = self.call("log", title=ARRIVAL, stars=5, heart=True, rewatch=True)
+        self.assertEqual(Movie.objects.get(user=self.user).score, Decimal("10.0"))
+
+        self.assertTrue(self.undo(logged))
+
+        self.assertEqual(Movie.objects.get(user=self.user).score, Decimal("6.0"))
+        self.assertEqual(DiaryEntry.objects.filter(user=self.user).count(), 1)
+        self.assertFalse(MediaLike.objects.filter(user=self.user).exists())
+
+    def test_a_status_move_goes_back(self, *_):
+        added, _ = self.call("set_status", title=ARRIVAL, status="planning")
+        self.assertTrue(self.undo(added))
+        self.assertFalse(Movie.objects.filter(user=self.user).exists())
+
+        self.call("set_status", title=ARRIVAL, status="planning")
+        watched, _ = self.call("set_status", title=ARRIVAL, status="completed")
+        self.assertTrue(self.undo(watched))
+        self.assertEqual(Movie.objects.get(user=self.user).status, Status.PLANNING.value)
+
+    def test_list_changes_go_back_in_place(self, *_):
+        made, _ = self.call("create_list", name="Top two", ranked=True)
+        for media_id, title in (("1", "First"), ("2", "Second"), ("3", "Third")):
+            self.movie(media_id, title)
+        for media_id in ("1", "2"):
+            self.call("add_to_list", list_id=made["list_id"], title=f"tmdb/movie/{media_id}")
+
+        removed, _ = self.call("remove_from_list", list_id=made["list_id"], title="tmdb/movie/1")
+        added, _ = self.call("add_to_list", list_id=made["list_id"], title="tmdb/movie/3", position=1)
+        self.assertTrue(self.undo(added))
+        self.assertTrue(self.undo(removed))
+
+        shown, _ = self.call("get_list", list_id=made["list_id"])
+        self.assertEqual([row["title"] for row in shown["items"]], ["First", "Second"])
+
+    def test_a_change_with_no_exact_way_back_stays(self, *_):
+        # Stars on a title not watched yet also mark it watched.
+        rated, _ = self.call("rate", title=ARRIVAL, stars=4)
+
+        self.assertFalse(self.undo(rated))
+
+        self.assertEqual(Movie.objects.get(user=self.user).status, Status.COMPLETED.value)
+
+    def test_only_a_days_lone_progress_save_goes_back(self, *_):
+        Item.objects.create(source=Sources.HARDCOVER.value, media_type=MediaTypes.BOOK.value, media_id="1", title="Dune")
+        self.call("set_status", title="hardcover/book/1", status="in_progress")
+        saved, _ = self.call("update_progress", title="hardcover/book/1", pages=50)
+        self.assertTrue(self.undo(saved))
+        self.assertFalse(ProgressChange.objects.filter(actor=self.user, current_progress__kind="pages").exists())
+
+        first, _ = self.call("update_progress", title="hardcover/book/1", pages=50)
+        second, _ = self.call("update_progress", title="hardcover/book/1", pages=80)
+        # Taking back the day would take back both saves.
+        self.assertFalse(self.undo(second))
+        self.assertFalse(self.undo(first))
+
+    def test_undo_reaches_only_changes_from_where_it_runs(self, *_):
+        chat = Chat.objects.create(user=self.user)
+        request = RequestFactory().post("/api/v1/ai/chat/")
+        made, _ = tools.run("create_list", {"name": "Comfort"}, user=self.user, request=request, chat=chat)
+
+        _, failed = self.call("undo")
+        self.assertTrue(failed)
+        _, failed = tools.run("undo", {}, user=self.user, request=request, chat=chat)
+        self.assertFalse(failed)
+        self.assertFalse(CustomList.objects.filter(pk=made["list_id"]).exists())
+
+
 class FakeContext:
     """Records what a tool sends instead of calling the API."""
 
@@ -134,11 +231,10 @@ class FakeContext:
 
 
 class TVProgressTests(TestCase):
-    """A TV episode is ticked today, dated on an earlier day, or caught up to."""
+    """A TV episode is ticked today, or caught up to; an earlier day is a log's."""
 
     def test_each_kind_of_watch_takes_its_route(self):
         user = get_user_model().objects.create_user(username="tv-user", password="strong-password-123")
-        user.calendar_timezone = "America/New_York"
         ref = {"source": "tmdb", "media_type": "tv", "media_id": "1399"}
         today = date(2026, 12, 1)
         numbers = {"season_number": 1, "episode_number": 3}
@@ -147,14 +243,14 @@ class TVProgressTests(TestCase):
         context = FakeContext(user, today)
         tools.tv_progress(context, ref, args, today)
         tools.tv_progress(context, ref, {**args, "catch_up": True}, today)
-        tools.tv_progress(context, ref, args, date(2026, 11, 28))
-        noon = datetime(2026, 11, 28, 12, tzinfo=ZoneInfo("America/New_York")).isoformat()
+        # Spine dates a tick itself, so an earlier day can't be one.
+        with self.assertRaises(tools.ToolError):
+            tools.tv_progress(context, ref, args, date(2026, 11, 28))
         self.assertEqual(
             context.sent,
             [
                 ("POST", "tracking/tmdb/tv/1399/actions/tick/", numbers),
                 ("POST", "tracking/tmdb/tv/1399/actions/mark_up_to/", numbers),
-                ("POST", "tracking/tmdb/tv/1399/seasons/1/episodes/3/watch/", {"watched_at": noon}),
             ],
         )
 

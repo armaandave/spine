@@ -9,8 +9,8 @@ own calendar days.
 import logging
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from time import monotonic
 
@@ -19,10 +19,14 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 
 from ai import api_calls
+from ai.models import Change
 from api.serializers.common import find_item
+from api.services import activity_rows, progress_rows
 from app import single_weight, user_calendar
 from app.models import MediaLike
 from app.providers.services import ProviderAPIError
+from lists.models import CustomListItem
+from social.models import ProgressChange
 
 logger = logging.getLogger(__name__)
 
@@ -43,9 +47,14 @@ LIBRARY_SORTS = {
 }
 # Types whose finished log goes through their own completion endpoint, as in the app.
 COMPLETION_TYPES = {"book", "game", "manga", "comic"}
+# Types watched or heard in one sitting: no progress, and a log is their whole state.
+SINGLE_TYPES = {"movie", "music"}
+OPEN_STATUSES = {STATUSES[key] for key in ("planning", "in_progress", "paused", "dropped")}
 DEFAULT_LIMIT = 25
 MAX_LIMIT = 100
 SEARCH_LIMIT = 10
+# Most options a question shows: enough for every list most people have.
+ASK_LIMIT = 10
 # Most rows a list tool reads, and most it shows.
 LIST_READ_LIMIT = 1000
 LIST_SHOW_LIMIT = 150
@@ -80,10 +89,28 @@ class ToolError(Exception):
 
 @dataclass
 class Context:
-    """Who a tool acts for, and the request that carried the call."""
+    """Who a tool acts for, the request that carried the call, and its chat if any.
+
+    A write keeps how to put itself back with undo_with, or why it can't with no_undo;
+    run saves that as a Change.
+    """
 
     user: object
     request: object
+    chat: object = None
+    summary: str = ""
+    undo: list = field(default_factory=list)
+    cant_undo: str = ""
+
+    def undo_with(self, summary, *calls):
+        """Keep what this write did, and the API calls that put it back, in order."""
+        self.summary = summary
+        self.undo.extend(calls)
+
+    def no_undo(self, summary, why):
+        """Keep what this write did, and why there's no exact way to put it back."""
+        self.summary = summary
+        self.cant_undo = why
 
     def get(self, path, **params):
         """GET an API path with query parameters."""
@@ -110,6 +137,8 @@ class Tool:
     read_only: bool
     destructive: bool
     function: object
+    # Only the app's chat has it: an MCP client asks in its own words.
+    chat_only: bool = False
 
     def definition(self):
         """Return the tool as MCP's tools/list describes it."""
@@ -135,7 +164,7 @@ class Tool:
 TOOLS = {}
 
 
-def tool(name, title, description, params=None, required=(), *, writes=False, destructive=False):
+def tool(name, title, description, params=None, required=(), *, writes=False, destructive=False, chat_only=False):
     """Register the decorated function as a tool."""
 
     def register(function):
@@ -148,20 +177,27 @@ def tool(name, title, description, params=None, required=(), *, writes=False, de
             read_only=not writes,
             destructive=destructive,
             function=function,
+            chat_only=chat_only,
         )
         return function
 
     return register
 
 
-def run(name, arguments, *, user, request):
+def mcp_tools():
+    """Return the tools an MCP client gets: all but the chat's own."""
+    return {name: selected for name, selected in TOOLS.items() if not selected.chat_only}
+
+
+def run(name, arguments, *, user, request, chat=None):
     """Run one tool as ``user``; return its result and whether it failed.
 
     A failure's result is one line for the model. Writes run in one transaction, so a
-    tool that fails halfway changes nothing.
+    tool that fails halfway changes nothing. A write that can be put back saves its
+    undo as a Change, and its result gives the change's id.
     """
     selected = TOOLS[name]
-    context = Context(user=user, request=request)
+    context = Context(user=user, request=request, chat=chat)
     args = arguments if isinstance(arguments, dict) else {}
     started = monotonic()
     ok = False
@@ -172,6 +208,16 @@ def run(name, arguments, *, user, request):
             else:
                 with transaction.atomic():
                     result = selected.function(context, args)
+                    if context.summary:
+                        change = Change.objects.create(
+                            user=user,
+                            chat=chat,
+                            tool=name,
+                            summary=context.summary[:200],
+                            undo=context.undo,
+                            cant_undo=context.cant_undo[:200],
+                        )
+                        result = {**result, "change_id": change.pk}
         ok = True
     except ToolError as error:
         result = str(error)
@@ -537,10 +583,31 @@ def next_episode(state):
 
 
 def written(body):
-    """Return the tracking state from a write's answer, which TV and anime wrap."""
+    """Return the tracking facts from a write's answer, which TV and anime wrap."""
+    return tracking_facts(state_of(body))
+
+
+def state_of(body):
+    """Return the tracking state in an answer that may wrap it."""
     if isinstance(body, dict) and isinstance(body.get("tracking"), dict):
-        return tracking_facts(body["tracking"])
-    return tracking_facts(body)
+        return body["tracking"]
+    return body
+
+
+def tracking_state(context, ref):
+    """Return a title's tracking state, or None when it isn't in the library."""
+    try:
+        return state_of(context.get(tracking_path(ref)))
+    except api_calls.ApiError as error:
+        if error.status_code != 404:
+            raise
+        return None
+
+
+def title_name(ref):
+    """Return a title's name for a change's summary."""
+    item = find_item(ref)
+    return item.shown_title if item is not None else "a title"
 
 
 def log_row(entry):
@@ -675,19 +742,34 @@ def list_rows(context, list_id, *, ranked):
 
 
 def move_on_list(context, list_id, ref, position):
-    """Move a title on a list to ``position`` (1 is the top); return where it landed."""
-    info = context.get(f"lists/{list_id}/", include_items="false")
-    if not info.get("is_ranked"):
+    """Move a title on a list to ``position``, 1 being the top.
+
+    Returns where it landed and the list's order before.
+    """
+    before = list_order(context, list_id)
+    if before is None:
         raise ToolError("Only ranked lists keep an order. Leave position out, or rank the list in the app.")
-    order = [row["ref"]["item_id"] for row in list_rows(context, list_id, ranked=True)]
     item = find_item(ref)
-    if item is None or item.pk not in order:
+    if item is None or item.pk not in before:
         raise ToolError("That title isn't on this list.")
-    order.remove(item.pk)
+    order = [item_id for item_id in before if item_id != item.pk]
     index = min(position, len(order) + 1) - 1
     order.insert(index, item.pk)
     context.send("PATCH", f"lists/{list_id}/items/reorder/", {"item_ids": order})
-    return index + 1
+    return index + 1, before
+
+
+def list_order(context, list_id):
+    """Return a ranked list's item ids from the top, or None when it isn't ranked."""
+    info = context.get(f"lists/{list_id}/", include_items="false")
+    if not info.get("is_ranked"):
+        return None
+    return [row["ref"]["item_id"] for row in list_rows(context, list_id, ranked=True)]
+
+
+def reorder(list_id, order):
+    """Return the API call that puts a ranked list back in this order."""
+    return {"method": "PATCH", "path": f"lists/{list_id}/items/reorder/", "data": {"item_ids": order}}
 
 
 # Reading tools.
@@ -904,6 +986,68 @@ def upcoming_episodes(context, args):
     return {"episodes": episodes}
 
 
+@tool(
+    "ask",
+    "Ask which one",
+    "Ask the person to pick when more than one title, episode or list could be what they mean. "
+    "The app shows each option with its poster, and the one they tap comes back as this tool's "
+    "result. Put your best guess first, and call it on its own.",
+    {
+        "question": string('A short question, like "Which Dune?"'),
+        "options": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": ASK_LIMIT,
+            "description": "The ones that could fit, best guess first: a title, an episode as its "
+            "show's or anime's id with its episode (and season, for TV), or a list by list_id.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": TITLE,
+                    "season": SEASON,
+                    "episode": integer("TV and anime: the episode number. TV needs season too.", minimum=0),
+                    "list_id": LIST_ID,
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    ["question", "options"],
+    chat_only=True,
+)
+def ask(context, args):
+    """Return the question and each option as the phone shows it, poster included."""
+    question = read_text(args, "question", required=True)
+    options = args.get("options")
+    if not isinstance(options, list) or not options:
+        raise ToolError("Give at least one option.")
+    if len(options) > ASK_LIMIT:
+        raise ToolError(f"Give at most {ASK_LIMIT} options.")
+    return {"question": question, "options": [option_row(context, option) for option in options]}
+
+
+def option_row(context, option):
+    """Return one option with its name, year and picture."""
+    if not isinstance(option, dict):
+        raise ToolError("Each option is a title or a list_id.")
+    if option.get("list_id") is not None:
+        list_id = read_whole(option, "list_id", required=True, low=1)
+        found = context.get(f"lists/{list_id}/")
+        first = next(iter(found.get("items") or []), {})
+        image = found.get("image_url") or (first.get("media") or {}).get("poster_url")
+        return {"list_id": list_id, "title": found.get("name"), "titles": found.get("items_count"), "image": image}
+    ref = show_ref(option)
+    episode = read_whole(option, "episode")
+    if ref["media_type"] == "anime" and episode is not None:
+        # An anime's episodes are numbers on the anime, with no page of their own.
+        detail = context.get(f"media/{ref['source']}/anime/{ref['media_id']}/")
+        return {**brief(detail), "episode": episode, "image": detail.get("poster_url") or detail.get("image_url")}
+    ref = title_ref(option)
+    numbers = {"season_number": ref.get("season_number"), "episode_number": ref.get("episode_number")}
+    detail = context.get(f"media/{ref['source']}/{ref['media_type']}/{ref['media_id']}/", **numbers)
+    return {**brief(detail), "image": detail.get("poster_url") or detail.get("image_url")}
+
+
 # Writing tools. Each one changes the person's data right away, as the app would.
 
 LOG_FIELDS = {
@@ -934,6 +1078,9 @@ def log(context, args):
     stars = read_stars(args)
     if stars == 0:
         raise ToolError("stars go from 0.5 to 5. Leave stars out for no rating.")
+    single = ref["media_type"] in SINGLE_TYPES
+    before = tracking_state(context, ref) if single else None
+    was_hearted = hearted(context.user, ref)
     fields = {
         "rating": str(stars) if stars else None,
         "liked": read_flag(args, "heart"),
@@ -946,7 +1093,7 @@ def log(context, args):
     fields = {key: value for key, value in fields.items() if value is not None}
     if ref["media_type"] in COMPLETION_TYPES:
         # These read a missing heart as none; send the current one, as the app does.
-        fields.setdefault("liked", hearted(context.user, ref))
+        fields.setdefault("liked", was_hearted)
         body = context.send("POST", tracking_path(ref, "complete/"), {**fields, "completion_date": finished.isoformat()})
         entry = body.get("diary_entry") or {}
     else:
@@ -957,7 +1104,41 @@ def log(context, args):
         )
     whole = {"tv": "the whole show", "season": f"all of season {ref.get('season_number')}"}.get(ref["media_type"])
     done = f"Logged {whole}: every aired episode in it now counts as watched." if whole else "Logged."
-    return {"done": done, **log_row(entry)}
+    row = log_row(entry)
+    if row.get("log_id"):
+        # As deleting the log in the app does.
+        calls = [{"method": "DELETE", "path": f"diary/{row['log_id']}/"}]
+        if before is not None:
+            calls += put_back(context, ref, before, was_hearted)
+        context.undo_with(f"Logged {logged_name(row)}", *calls)
+    return {"done": done, **row}
+
+
+def put_back(context, ref, before, was_hearted):
+    """Return the calls that give a movie or album its state back once its log is gone.
+
+    Deleting the log takes a title that was only planned out of the library, and leaves
+    a watched one with the log's stars and heart.
+    """
+    if before.get("status") != STATUSES["completed"]:
+        return [{"method": "PATCH", "path": tracking_path(ref), "data": {"status": before.get("status")}}]
+    calls = []
+    old = stars_value(before.get("rating"))
+    if stars_value((tracking_state(context, ref) or {}).get("rating")) != old:
+        calls.append({"method": "PATCH", "path": tracking_path(ref), "data": {"rating": None if old is None else str(old)}})
+    if hearted(context.user, ref) != was_hearted:
+        calls.append({"method": "POST" if was_hearted else "DELETE", "path": "me/liked-media/", "data": {"ref": ref}})
+    return calls
+
+
+def logged_name(row):
+    """Return a log's title for a change's summary, with its season and episode."""
+    name = row.get("title") or "a title"
+    if row.get("episode") is not None:
+        return f"{name} S{row.get('season')}E{row['episode']}"
+    if row.get("season") is not None:
+        return f"{name} season {row['season']}"
+    return f"{name} ({row['year']})" if row.get("year") else name
 
 
 @tool(
@@ -978,16 +1159,31 @@ def edit_log(context, args):
         changes["consumed_at"] = read_day(args, "date", context.user).isoformat()
     if (stars := read_stars(args)) is not None:
         changes["rating"] = str(stars) if stars else None
-    for key, field in (("heart", "liked"), ("rewatch", "is_rewatch"), ("spoilers", "contains_spoilers")):
+    for key, name in (("heart", "liked"), ("rewatch", "is_rewatch"), ("spoilers", "contains_spoilers")):
         if (value := read_flag(args, key)) is not None:
-            changes[field] = value
+            changes[name] = value
     if "review" in args:
         changes["review"] = read_text(args, "review") or ""
     if (tags := read_tags(args)) is not None:
         changes["tags"] = tags
     if not changes:
         raise ToolError("Pass at least one thing to change.")
+    before = context.get(f"diary/{log_id}/")
     entry = context.send("PATCH", f"diary/{log_id}/", changes)
+    old = {
+        "consumed_at": day_text(before.get("consumed_at")),
+        "rating": None if (stars := stars_value(before.get("rating"))) is None else str(stars),
+        "liked": bool(before.get("liked")),
+        "is_rewatch": bool(before.get("is_rewatch")),
+        "contains_spoilers": bool(before.get("contains_spoilers")),
+        "review": before.get("review") or "",
+        "tags": before.get("tags") or [],
+    }
+    title = log_row(entry).get("title") or "a log"
+    context.undo_with(
+        f"Edited the log of {title}",
+        {"method": "PATCH", "path": f"diary/{log_id}/", "data": {key: old[key] for key in changes}},
+    )
     return {"done": "Saved.", **log_row(entry)}
 
 
@@ -1012,21 +1208,36 @@ def rate(context, args):
     heart = read_flag(args, "heart")
     if stars is None and heart is None:
         raise ToolError("Pass stars, heart or both.")
+    show = {**ref, "media_type": "anime" if ref["media_type"] == "anime" else "tv"}
+    before = tracking_state(context, show if ref["media_type"] == "season" else ref)
+    was_hearted = hearted(context.user, ref)
+    undo_calls = []
     state = {}
     if stars is not None:
         rating = str(stars) if stars else None
+        old = stars_value((before or {}).get("rating"))
+        old_rating = None if old is None else str(old)
         if ref["media_type"] in ("tv", "season", "anime"):
-            show = {**ref, "media_type": "anime" if ref["media_type"] == "anime" else "tv"}
             data = {"rating": rating}
             if ref.get("season_number") is not None:
                 data["season_number"] = ref["season_number"]
             body = context.send("POST", tracking_path(show, "actions/rate/"), data)
+            undo_calls.append({"method": "POST", "path": tracking_path(show, "actions/rate/"), "data": {**data, "rating": old_rating}})
         else:
             body = context.send("PATCH", tracking_path(ref), {"rating": rating})
+            undo_calls.append({"method": "PATCH", "path": tracking_path(ref), "data": {"rating": old_rating}})
         state = written(body)
     if heart is not None:
         context.send("POST" if heart else "DELETE", "me/liked-media/", {"ref": ref})
+        undo_calls.append({"method": "POST" if was_hearted else "DELETE", "path": "me/liked-media/", "data": {"ref": ref}})
         state["hearted"] = heart
+    summary = f"Rated {title_name(ref)}"
+    if ref.get("season_number") is not None:
+        context.no_undo(summary, "Stars on a season can also mark its episodes watched.")
+    elif (before or {}).get("status") != STATUSES["completed"]:
+        context.no_undo(summary, "Stars or a heart on a title you hadn't finished also mark it finished.")
+    else:
+        context.undo_with(summary, *undo_calls)
     return {"done": "Saved.", **state}
 
 
@@ -1044,13 +1255,40 @@ def set_status(context, args):
     """Change a title's status; completed is the app's undated mark."""
     ref = show_ref(args)
     status = read_choice(args, "status", STATUSES, required=True)
+    before = tracking_state(context, ref)
     if status == "completed":
         # A book's undated read is its complete endpoint with no date.
         rest = "complete/" if ref["media_type"] == "book" else "actions/consume/"
         body = context.send("POST", tracking_path(ref, rest), {})
     else:
         body = context.send("PATCH", tracking_path(ref), {"status": STATUSES[status]})
-    return {"done": "Saved.", **written(body)}
+    state = written(body)
+    status_undo(context, ref, before, state.get("status") or STATUSES[status])
+    return {"done": "Saved.", **state}
+
+
+def status_undo(context, ref, before, now):
+    """Keep how to put a status move back, as the app's own controls would."""
+    summary = f"Moved {title_name(ref)} to {now}"
+    kind = ref["media_type"]
+    old = (before or {}).get("status")
+    back = {"method": "PATCH", "path": tracking_path(ref), "data": {"status": old}}
+    if before is None and kind in ("tv", "anime"):
+        remove = {"method": "POST", "path": tracking_path(ref, "actions/remove/"), "data": {"mutation_id": str(uuid.uuid4())}}
+        context.undo_with(summary, remove)
+    elif before is None and not (kind in COMPLETION_TYPES and now == STATUSES["completed"]):
+        context.undo_with(summary, {"method": "DELETE", "path": tracking_path(ref)})
+    elif old == now:
+        context.undo_with(summary)
+    elif kind not in COMPLETION_TYPES and old in OPEN_STATUSES and now in OPEN_STATUSES:
+        context.undo_with(summary, back)
+    elif kind in SINGLE_TYPES and old in OPEN_STATUSES:
+        # Unmark it, as the app's eye does, then put it back where it was.
+        context.undo_with(summary, {"method": "DELETE", "path": tracking_path(ref)}, back)
+    elif {old, now} == {STATUSES["in_progress"], STATUSES["paused"]}:
+        context.undo_with(summary, back)
+    else:
+        context.no_undo(summary, "Spine has no exact way back from this move.")
 
 
 @tool(
@@ -1058,7 +1296,8 @@ def set_status(context, args):
     "Update progress",
     "Save how far you are into a title you're partway through. TV: season and episode you "
     "watched. Anime: episode. Books: pages or percent. Manga: chapter. Comics: issue, as "
-    "chapter. Games: percent, hours or both. Movies and albums have no progress: log them.",
+    "chapter. Games: percent, hours or both. Movies and albums have no progress: log them. "
+    "TV and anime episodes are ticked for today; for an earlier day, log it with the date.",
     {
         "title": TITLE,
         "season": integer("TV: the season of the episode you watched.", minimum=0),
@@ -1080,29 +1319,64 @@ def update_progress(context, args):
     progress = PROGRESS.get(ref["media_type"])
     if progress is None:
         raise ToolError("Movies and albums have no progress. Use log, or set_status.")
-    body = progress(context, ref, args, read_day(args, "date", context.user))
+    day = read_day(args, "date", context.user)
+    before = tracking_state(context, ref)
+    item = find_item(ref)
+    rows = item is not None and progress_rows.supports(item)
+    # A day's progress is taken back whole, so only its first save goes back alone.
+    first_save = day == context.today() and not (rows and progress_rows.inspect(context.user, item, day))
+    known = saves_of(context.user, item) if rows else set()
+    body = progress(context, ref, args, day)
+    saved = sorted(saves_of(context.user, item) - known) if rows else []
+    progress_undo(context, ref, args, (before, state_of(body)), saved, first_save=first_save)
     return {"done": "Saved.", **written(body)}
 
 
+def saves_of(user, item):
+    """Return the ids of the person's progress saves on a title."""
+    return set(ProgressChange.objects.filter(actor=user, item=item).values_list("pk", flat=True))
+
+
+def progress_undo(context, ref, args, states, saved, *, first_save):
+    """Keep how to take progress back: untick the episode, or take back the saves.
+
+    states is the title's tracking before and after; saved, the save rows it made.
+    """
+    before, after = (state or {} for state in states)
+    summary = f"Saved progress on {title_name(ref)}"
+    newest = (after.get("latest_progress_change") or {}).get("id")
+    if before.get("status") != STATUSES["in_progress"]:
+        context.no_undo(summary, "Its progress also moved it to in progress.")
+    elif ref["media_type"] in ("tv", "anime"):
+        if read_flag(args, "catch_up"):
+            context.no_undo(summary, "Catching up marked many episodes at once.")
+        else:
+            numbers = {"episode_number": read_whole(args, "episode")}
+            if ref["media_type"] == "tv":
+                numbers["season_number"] = read_whole(args, "season")
+            context.undo_with(summary, {"method": "POST", "path": tracking_path(ref, "actions/untick/"), "data": numbers})
+    elif not saved:
+        context.undo_with(summary)
+    elif after.get("status") != STATUSES["in_progress"]:
+        context.no_undo(summary, "That save also finished it.")
+    elif first_save and newest in saved:
+        # As deleting the day's progress in the app does, while these are all of it.
+        context.undo_with(summary, {"method": "DELETE", "path": f"progress/{newest}/", "lone_save": saved})
+    else:
+        context.no_undo(summary, "Only today's first save on a title can be taken back on its own.")
+
+
 def tv_progress(context, ref, args, day):
-    """Tick a TV episode: today, an earlier day, or with every episode before it."""
+    """Tick a TV episode today, alone or with every episode before it."""
     numbers = {
         "season_number": read_whole(args, "season", required=True),
         "episode_number": read_whole(args, "episode", required=True),
     }
-    if read_flag(args, "catch_up"):
-        return context.send("POST", tracking_path(ref, "actions/mark_up_to/"), numbers)
-    if day == context.today():
-        return context.send("POST", tracking_path(ref, "actions/tick/"), numbers)
-    # An earlier day's watch goes through the episode's watch route, at noon that day.
-    watched_at = datetime.combine(day, time(12), tzinfo=user_calendar.calendar_tz(context.user))
-    path = tracking_path(
-        ref,
-        f"seasons/{numbers['season_number']}/episodes/{numbers['episode_number']}/watch/",
-    )
-    context.send("POST", path, {"watched_at": watched_at.isoformat()})
-    # That route answers with the season; answer with the show, as the others do.
-    return context.get(tracking_path(ref))
+    if day != context.today():
+        # A tick is always today's: Spine dates it, whatever day is sent.
+        raise ToolError("TV episodes are ticked for today only. To record an earlier day, log the episode with its date.")
+    action = "mark_up_to" if read_flag(args, "catch_up") else "tick"
+    return context.send("POST", tracking_path(ref, f"actions/{action}/"), numbers)
 
 
 def anime_progress(context, ref, args, day):
@@ -1180,7 +1454,9 @@ def create_list(context, args):
         "visibility": read_choice(args, "visibility", ("public", "unlisted", "private")),
     }
     body = context.send("POST", "lists/", {key: value for key, value in data.items() if value is not None})
-    return {"done": "Made the list.", **list_row(body, context.user)}
+    made = list_row(body, context.user)
+    context.undo_with(f"Made the list {made['name']}", {"method": "DELETE", "path": f"lists/{made['list_id']}/"})
+    return {"done": "Made the list.", **made}
 
 
 @tool(
@@ -1202,10 +1478,20 @@ def add_to_list(context, args):
     list_id = read_whole(args, "list_id", required=True, low=1)
     ref = title_ref(args)
     position = read_whole(args, "position", low=1)
+    known = find_item(ref)
+    already = known is not None and CustomListItem.objects.filter(custom_list_id=list_id, item=known).exists()
     body = context.send("POST", f"lists/{list_id}/items/", {"ref": ref})
-    added = {"done": "Added.", **brief(body.get("item") or {})}
+    added = {"done": "It was already on the list." if already else "Added.", **brief(body.get("item") or {})}
+    item = find_item(ref)
     if position is not None:
-        added["position"] = move_on_list(context, list_id, ref, position)
+        added["position"], before = move_on_list(context, list_id, ref, position)
+        if already:
+            context.undo_with(f"Moved {item.shown_title} on a list", reorder(list_id, before))
+    if not already:
+        context.undo_with(
+            f"Added {item.shown_title} to a list",
+            {"method": "DELETE", "path": f"lists/{list_id}/items/{item.pk}/"},
+        )
     return added
 
 
@@ -1221,15 +1507,20 @@ def add_to_list(context, args):
 def remove_from_list(context, args):
     """Take a title off a list."""
     list_id = read_whole(args, "list_id", required=True, low=1)
-    item = find_item(title_ref(args))
+    ref = title_ref(args)
+    item = find_item(ref)
     if item is None:
         raise ToolError("That title isn't on this list.")
     try:
+        before = list_order(context, list_id)
         context.send("DELETE", f"lists/{list_id}/items/{item.pk}/")
     except api_calls.ApiError as error:
         if error.status_code == 404:
             raise ToolError("That list doesn't have this title. Check both with my_lists and get_list.") from error
         raise
+    # Back on the list, then back in its place on a ranked one.
+    calls = [{"method": "POST", "path": f"lists/{list_id}/items/", "data": {"ref": ref}}]
+    context.undo_with(f"Took {item.shown_title} off a list", *calls, *([reorder(list_id, before)] if before else []))
     return {"done": f"Removed {item.shown_title}."}
 
 
@@ -1252,5 +1543,48 @@ def move_in_list(context, args):
     """Move a title on a ranked list."""
     list_id = read_whole(args, "list_id", required=True, low=1)
     position = read_whole(args, "position", required=True, low=1)
-    landed = move_on_list(context, list_id, title_ref(args), position)
+    ref = title_ref(args)
+    landed, before = move_on_list(context, list_id, ref, position)
+    context.undo_with(f"Moved {find_item(ref).shown_title} on a list", reorder(list_id, before))
     return {"done": "Moved.", "position": landed}
+
+
+@tool(
+    "undo",
+    "Undo a change",
+    "Put back a change made with these tools, as if it hadn't happened: undoing a log deletes "
+    "it. Pass the change_id from the change's result; leave it out to undo the latest one.",
+    {"change_id": integer("The change_id a change's result gave.", minimum=1)},
+    writes=True,
+    destructive=True,
+)
+def undo(context, args):
+    """Run a change's undo calls as the person, and mark it undone."""
+    change_id = read_whole(args, "change_id", low=1)
+    changes = Change.objects.select_for_update().filter(user=context.user, chat=context.chat, undone_at__isnull=True)
+    change = changes.filter(pk=change_id).first() if change_id else changes.order_by("-pk").first()
+    if change is None:
+        raise ToolError("That change isn't one I can undo: it's undone already, or not from here." if change_id else "There's nothing to undo.")
+    why = change.cant_undo
+    if not why and any(call.get("lone_save") and not stands_alone(context.user, call["lone_save"]) for call in change.undo):
+        why = "There's a newer save that day."
+    if why:
+        raise ToolError(f"{change.summary} can't be undone here: {why} It can be changed in the app.")
+    for call in change.undo:
+        context.send(call["method"], call["path"], call.get("data"))
+    change.undone_at = timezone.now()
+    change.save(update_fields=["undone_at"])
+    return {"done": f"Undone: {change.summary}."}
+
+
+def stands_alone(user, ids):
+    """Return whether a day's progress still holds only these saves.
+
+    Taking back a day's progress takes back every save that day, not just these.
+    """
+    changes = list(ProgressChange.objects.filter(pk__in=ids, actor=user).select_related("item"))
+    if not changes or len(changes) != len(ids):
+        return False
+    day = activity_rows.saved_day(changes[0], user_calendar.calendar_tz(user))
+    plan = progress_rows.inspect(user, changes[0].item, day)
+    return plan is not None and sorted(save.pk for save in plan.on_day) == sorted(ids)

@@ -80,13 +80,13 @@ def ping(request_id, params, **_):
 
 def list_tools(request_id, params, **_):
     """Return every tool's name, description and parameters."""
-    return result(request_id, {"tools": [tool.definition() for tool in tools.TOOLS.values()]})
+    return result(request_id, {"tools": [tool.definition() for tool in tools.mcp_tools().values()]})
 
 
 def call_tool(request_id, params, *, user, request):
     """Run a tool; its failures go back as a result the model reads, not an error."""
     name = params.get("name")
-    if name not in tools.TOOLS:
+    if name not in tools.mcp_tools():
         return error(request_id, INVALID_PARAMS, f"Unknown tool: {name}")
     arguments = params.get("arguments")
     if arguments is not None and not isinstance(arguments, dict):
