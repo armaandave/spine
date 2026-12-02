@@ -120,19 +120,15 @@ final class SearchViewModel {
                 resultRevision += 1
                 return
             }
-            let response: MediaSearchResponse
             if mediaType == APIConstants.allMedia {
-                response = try await mediaRepository.searchAll(query: trimmed)
-            } else {
-                response = MediaSearchResponse(
-                    results: try await mediaRepository.search(query: trimmed, mediaType: mediaType)
-                )
+                try await searchAllMedia(trimmed, searchID: currentSearchID)
+                return
             }
+            let response = MediaSearchResponse(
+                results: try await mediaRepository.search(query: trimmed, mediaType: mediaType)
+            )
             guard currentSearchID == searchID else { return }
-            results = response.results
-            users = []
-            unavailableMediaTypes = response.unavailableMediaTypes
-            resultRevision += 1
+            show(response)
         } catch is CancellationError {
             return
         } catch {
@@ -142,6 +138,46 @@ final class SearchViewModel {
                 onUnauthorized()
             }
         }
+    }
+
+    /// Two passes: the kinds that answer within about a second show at once, and the slower ones join when they
+    /// arrive. The second pass finds the first's fetches still running on the server, so it only waits for those.
+    private func searchAllMedia(_ query: String, searchID currentSearchID: Int) async throws {
+        let quick = try await mediaRepository.searchAll(query: query, quick: true)
+        guard currentSearchID == searchID else { return }
+        // With nothing yet, the last search's rows stay up until the full answer.
+        let showedQuick = quick.pendingMediaTypes.isEmpty || !quick.results.isEmpty
+        if showedQuick {
+            show(quick)
+        }
+        guard !quick.pendingMediaTypes.isEmpty else { return }
+
+        let full: MediaSearchResponse
+        do {
+            full = try await mediaRepository.searchAll(query: query, quick: false)
+        } catch where !(error is CancellationError) && showedQuick {
+            // The first pass's rows stay; the kinds that never came are named like any other miss.
+            guard currentSearchID == searchID else { return }
+            unavailableMediaTypes = quick.unavailableMediaTypes + quick.pendingMediaTypes
+            return
+        }
+        guard currentSearchID == searchID else { return }
+        if !showedQuick {
+            show(full)
+        } else {
+            // The same list stays up, so its rows slide to their new places instead of the page cross-fading.
+            withAnimation(.smooth(duration: 0.35)) {
+                results = full.results
+                unavailableMediaTypes = full.unavailableMediaTypes
+            }
+        }
+    }
+
+    private func show(_ response: MediaSearchResponse) {
+        results = response.results
+        users = []
+        unavailableMediaTypes = response.unavailableMediaTypes
+        resultRevision += 1
     }
 }
 
@@ -577,6 +613,7 @@ struct SearchViewContent: View {
                             viewModel.clear()
                         },
                         isActive: isSearchActive,
+                        isLoading: isSearchPending,
                         // Out of searching: Recently opened gives way to the lists again.
                         onDismiss: {
                             isSearchActive = false
@@ -728,6 +765,12 @@ struct SearchViewContent: View {
 
     private var allowsAllMediaSearch: Bool {
         supportedMediaTypes == nil
+    }
+
+    /// From the first keystroke until every pass has answered, so the field reacts before the search goes out.
+    private var isSearchPending: Bool {
+        let typed = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !typed.isEmpty && (viewModel.isLoading || typed != viewModel.query)
     }
 
     private var availableSearchTypes: [String] {

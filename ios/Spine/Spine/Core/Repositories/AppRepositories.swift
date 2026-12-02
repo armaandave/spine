@@ -31,7 +31,8 @@ extension AuthRepository {
 protocol MediaRepository {
     func meta() async throws -> MetaResponse
     func search(query: String, mediaType: String) async throws -> [MediaSummary]
-    func searchAll(query: String) async throws -> MediaSearchResponse
+    /// `quick`: the server answers after about a second with what has arrived and names the kinds still loading.
+    func searchAll(query: String, quick: Bool) async throws -> MediaSearchResponse
     func discover(_ request: MediaDiscoverRequest) async throws -> PagedResponse<MediaSummary>
     func detail(ref: MediaRef) async throws -> MediaDetail
     func enrichedMusicDetail(ref: MediaRef) async throws -> MediaDetail
@@ -102,7 +103,7 @@ extension PeopleRepository {
 }
 
 extension MediaRepository {
-    func searchAll(query: String) async throws -> MediaSearchResponse {
+    func searchAll(query: String, quick _: Bool) async throws -> MediaSearchResponse {
         MediaSearchResponse(results: try await search(query: query, mediaType: APIConstants.allMedia))
     }
 
@@ -953,13 +954,17 @@ struct APIMediaRepository: MediaRepository {
         return response.results
     }
 
-    func searchAll(query: String) async throws -> MediaSearchResponse {
-        try await client.get(
+    func searchAll(query: String, quick: Bool) async throws -> MediaSearchResponse {
+        var items = [
+            URLQueryItem(name: "q", value: query),
+            URLQueryItem(name: "scope", value: APIConstants.allMedia),
+        ]
+        if quick {
+            items.append(URLQueryItem(name: "quick", value: "1"))
+        }
+        return try await client.get(
             "/media/search/",
-            query: [
-                URLQueryItem(name: "q", value: query),
-                URLQueryItem(name: "scope", value: APIConstants.allMedia),
-            ],
+            query: items,
             authenticated: true,
             requestTimeout: 12
         )

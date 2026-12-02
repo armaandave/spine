@@ -18,6 +18,8 @@ struct MediaSearchBar: View {
     /// The page is still searching (showing Recently opened or results), so the ✕ stays out with the keyboard down
     /// and nothing typed.
     var isActive = false
+    /// A search is on its way: a thin rainbow runs around the field's edge until it lands.
+    var isLoading = false
     /// The ✕ beside the field: the keyboard goes away, what was typed is cleared, and the page may leave searching.
     var onDismiss: () -> Void = {}
     var onFocusChange: (Bool) -> Void = { _ in }
@@ -96,6 +98,7 @@ struct MediaSearchBar: View {
         .padding(.horizontal, 14)
         .frame(minHeight: 44)
         .glassEffect(.regular, in: .capsule)
+        .overlay { SearchLoadingRing(isActive: isLoading) }
         .glassEffectID("field", in: glass)
     }
 
@@ -120,5 +123,49 @@ struct MediaSearchBar: View {
             clear()
         }
         onDismiss()
+    }
+}
+
+/// A hairline of color that turns around the search field while results are on their way, with a soft glow of the
+/// same colors under it. It fades in and out, so an instant answer barely shows it. With Reduce Motion it holds still.
+private struct SearchLoadingRing: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let isActive: Bool
+
+    /// One turn every 2.4 seconds.
+    private static let degreesPerSecond = 150.0
+    private static let colors: [Color] = [
+        Color(red: 1.0, green: 0.38, blue: 0.62),
+        Color(red: 1.0, green: 0.62, blue: 0.28),
+        Color(red: 1.0, green: 0.87, blue: 0.38),
+        Color(red: 0.38, green: 0.9, blue: 0.62),
+        Color(red: 0.32, green: 0.76, blue: 1.0),
+        Color(red: 0.5, green: 0.47, blue: 1.0),
+        Color(red: 0.86, green: 0.42, blue: 1.0),
+        Color(red: 1.0, green: 0.38, blue: 0.62),
+    ]
+
+    var body: some View {
+        TimelineView(.animation(paused: !isActive || reduceMotion)) { context in
+            let turn = Angle.degrees(context.date.timeIntervalSinceReferenceDate * Self.degreesPerSecond)
+            let colors = AngularGradient(
+                colors: Self.colors,
+                center: .center,
+                startAngle: turn,
+                endAngle: turn + .degrees(360)
+            )
+            ZStack {
+                Capsule()
+                    .strokeBorder(colors, lineWidth: 3)
+                    .blur(radius: 6)
+                    .opacity(0.6)
+                Capsule()
+                    .strokeBorder(colors, lineWidth: 1.25)
+            }
+        }
+        .opacity(isActive ? 1 : 0)
+        .animation(.easeInOut(duration: isActive ? 0.25 : 0.45), value: isActive)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
