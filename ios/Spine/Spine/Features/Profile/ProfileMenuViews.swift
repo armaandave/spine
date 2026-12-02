@@ -2223,10 +2223,9 @@ struct ProfileListDetailView: View {
     /// A featured list's source, opening its page of every list it made; each of those opens here as this one did.
     private func sourceLink(_ source: FeaturedSource) -> some View {
         NavigationLink {
-            FeaturedSourceView(source: source, listRepository: listRepository, onUnauthorized: onUnauthorized) { card in
+            FeaturedSourceView(source: source, listRepository: listRepository, onUnauthorized: onUnauthorized) { list in
                 ProfileListDetailView(
-                    listId: card.id,
-                    featured: card,
+                    listId: list.id,
                     profileRepository: profileRepository,
                     listRepository: listRepository,
                     peopleRepository: peopleRepository,

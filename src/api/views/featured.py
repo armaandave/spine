@@ -657,14 +657,15 @@ class FeaturedShelvesView(APIView):
 class FeaturedSourceView(APIView):
     """Return a source's page: its name and icon, then every list Search shows from it.
 
-    Live lists come first, then the rest by position (which groups them by media type).
+    The lists have a user's lists' shape, which the app shows as on its Lists page. Live
+    lists come first, then the rest by position (which groups them by media type).
     """
 
     permission_classes = [IsAuthenticated]
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request, slug):
-        cards, counts = shelf_cards(timezone.now())
+        cards, _ = shelf_cards(timezone.now())
         made = sorted(
             (
                 card
@@ -679,13 +680,12 @@ class FeaturedSourceView(APIView):
             return Response(status=404)
         shown = [sources.shown(card.definition.source_name) for card in made]
         icon = next((icon for _, icon in shown if icon), "")
-        render = _CardRenderer(request, counts, made)
         return Response({
             "slug": slug,
             "name": shown[0][0],
             "icon_url": sources.icon_url(icon, request),
             "count": len(made),
-            "lists": [render(card) for card in made],
+            "lists": list_payloads([card.custom_list for card in made], request),
         })
 
 

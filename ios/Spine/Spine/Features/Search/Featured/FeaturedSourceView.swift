@@ -1,21 +1,19 @@
 import SwiftUI
 
 /// A source's page (Netflix, the Oscars), opened from the "Spine & Netflix" line on a featured list: its icon as a
-/// profile picture, its name, and every featured list it made, live ones first. `listPage` is the page a list opens.
+/// profile picture, its name, then every featured list it made (live ones first) as the Lists page shows lists.
+/// `listPage` is the page a list opens.
 struct FeaturedSourceView<ListPage: View>: View {
     @State private var viewModel: FeaturedSourceViewModel
-    @State private var selection: FeaturedListSelection?
-    @State private var scroll = LibraryScroll()
-    @Namespace private var zoom
 
     private let source: FeaturedSource
-    private let listPage: (FeaturedListCard) -> ListPage
+    private let listPage: (CustomListSummary) -> ListPage
 
     init(
         source: FeaturedSource,
         listRepository: ListRepository,
         onUnauthorized: @escaping () -> Void,
-        @ViewBuilder listPage: @escaping (FeaturedListCard) -> ListPage
+        @ViewBuilder listPage: @escaping (CustomListSummary) -> ListPage
     ) {
         self.source = source
         self.listPage = listPage
@@ -27,43 +25,64 @@ struct FeaturedSourceView<ListPage: View>: View {
     }
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 0) {
-                header
-                    .padding(.top, 12)
-                    .padding(.bottom, 26)
-                lists
+        ZStack {
+            // Black like the Lists page, whose glass rails this page shares.
+            HomeDesign.Palette.pageBackground
+                .ignoresSafeArea()
+
+            ScrollView(showsIndicators: false) {
+                LazyVStack(spacing: 12) {
+                    header
+                        .padding(.bottom, 14)
+
+                    Group {
+                        if let lists = viewModel.profile?.lists {
+                            ForEach(lists) { list in
+                                NavigationLink {
+                                    listPage(list)
+                                } label: {
+                                    CustomListRail(list: list)
+                                }
+                                .buttonStyle(CustomListRailButtonStyle())
+                                .accessibilityLabel(list.railAccessibilityLabel)
+                                .accessibilityHint("Opens list")
+                            }
+                        } else if let error = viewModel.errorMessage {
+                            DiaryStateCard(title: "Could not load lists", systemImage: "exclamationmark.triangle", message: error)
+                        } else {
+                            ProgressView()
+                                .tint(.white)
+                                .frame(maxWidth: .infinity, minHeight: 320)
+                        }
+                    }
+                    .spineContentTransition(value: contentPhase)
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .padding(.bottom, 28)
             }
-            .padding(.bottom, 28)
+            .refreshable {
+                await viewModel.load()
+            }
         }
-        .onScrollGeometryChange(for: CGFloat.self) { geometry in
-            // Past the art's reach nothing up top changes, so the offset stops there.
-            min(geometry.contentOffset.y + geometry.contentInsets.top, LibraryPlateLayout.scrollCap)
-        } action: { _, offset in
-            scroll.offset = offset
-        }
-        .refreshable {
-            await viewModel.load()
-        }
-        .background(alignment: .top) {
-            LibraryBlurredTop(url: FeaturedTopArt.firstArtURL(viewModel.profile?.lists ?? []), scroll: scroll)
-        }
-        .background(Color.black)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
-        .environment(\.featuredZoomNamespace, zoom)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .task {
             if viewModel.profile == nil {
                 await viewModel.load()
             }
         }
-        .pushDestination(item: $selection) { selection in
-            listPage(selection.card)
-                .navigationTransition(.zoom(sourceID: selection.id, in: zoom))
-        }
         .navigationPage(.page)
+    }
+
+    private var contentPhase: SpineContentPhase {
+        .resolve(
+            isLoading: viewModel.profile == nil && viewModel.errorMessage == nil,
+            hasContent: viewModel.profile != nil,
+            hasError: viewModel.errorMessage != nil
+        )
     }
 
     /// The icon, name and list count, shown from the list's source until the page loads.
@@ -88,30 +107,9 @@ struct FeaturedSourceView<ListPage: View>: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 6)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
-    }
-
-    @ViewBuilder
-    private var lists: some View {
-        if let profile = viewModel.profile {
-            LazyVStack(spacing: 0) {
-                ForEach(profile.lists) { card in
-                    FeaturedListButton(card: card, sourceKey: "source/\(profile.slug)", onSelect: { selection = $0 }) {
-                        FeaturedKindRow(card: card, showsSource: false)
-                    }
-                }
-            }
-        } else if let error = viewModel.errorMessage {
-            FeaturedErrorState(message: error) {
-                Task { await viewModel.load() }
-            }
-        } else {
-            ProgressView()
-                .tint(.white)
-                .padding(.top, 40)
-        }
     }
 }
 

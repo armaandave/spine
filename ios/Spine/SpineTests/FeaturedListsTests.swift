@@ -292,7 +292,10 @@ final class FeaturedListsDecodingTests: XCTestCase {
 
         let page = try JSONDecoder.api.decode(FeaturedSourceProfile.self, from: Data("""
         {"slug": "netflix", "name": "Netflix", "icon_url": "https://example.com/netflix.png", "count": 1,
-         "lists": [\(FeaturedFixtures.cardJSON(id: 4, kind: "chart")), {"name": "No id"}]}
+         "lists": [{"id": 4, "name": "Top 10", "slug": "top-10", "description": "", "visibility": "public",
+                    "owner": {"id": 2, "username": "Spine", "display_name": "Spine", "avatar_url": null},
+                    "items_count": 10, "like_count": 0, "preview_items": []},
+                   {"name": "No id"}]}
         """.utf8))
         XCTAssertEqual(page.name, "Netflix")
         XCTAssertEqual(page.iconURL, URL(string: "https://example.com/netflix.png"))

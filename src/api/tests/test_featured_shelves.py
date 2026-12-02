@@ -414,13 +414,13 @@ class SourcePageTests(FeaturedApiTestCase):
         netflix = self.page("netflix")
         self.assertEqual((netflix["slug"], netflix["name"], netflix["count"]), ("netflix", "Netflix", 2))
         self.assertTrue(netflix["icon_url"].endswith("/static/img/sources/netflix.png"))
-        # By position; each card is the one Search shows, previews included.
-        self.assertEqual([card["slug"] for card in netflix["lists"]], ["netflix-tv", "netflix-films"])
-        self.assertEqual(netflix["lists"][1]["source"]["slug"], "netflix")
+        # By position, each in a user's lists' shape, previews included.
+        self.assertEqual([row["slug"] for row in netflix["lists"]], ["netflix-tv", "netflix-films"])
+        self.assertEqual(netflix["lists"][1]["items_count"], 2)
         self.assertEqual(len(netflix["lists"][1]["preview_items"]), 2)
         # Names Search shows alike are one page.
         grammys = self.page("grammys")
-        self.assertEqual((grammys["name"], [card["slug"] for card in grammys["lists"]]), ("Grammys", ["grammys-a", "grammys-b"]))
+        self.assertEqual((grammys["name"], [row["slug"] for row in grammys["lists"]]), ("Grammys", ["grammys-a", "grammys-b"]))
 
     def test_live_lists_come_first(self):
         self.add_sourced_lists(("netflix-tv", "Netflix", "tv"), ("netflix-films", "Netflix", "movie"))
@@ -429,7 +429,7 @@ class SourcePageTests(FeaturedApiTestCase):
         self.definitions = [
             replace(item, live_windows=(window,)) if item.key == "netflix-films" else item for item in self.definitions
         ]
-        self.assertEqual([card["slug"] for card in self.page("netflix")["lists"]], ["netflix-films", "netflix-tv"])
+        self.assertEqual([row["slug"] for row in self.page("netflix")["lists"]], ["netflix-films", "netflix-tv"])
 
     def test_unknown_source_and_signed_out(self):
         self.add_sourced_lists(("netflix-tv", "Netflix", "tv"))

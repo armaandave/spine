@@ -84,8 +84,6 @@ struct FeaturedKindPlate<Title: View>: View {
 /// A list on a type's page: its first cover, its name, and where it's from with its period (LIVE while it's live).
 struct FeaturedKindRow: View {
     let card: FeaturedListCard
-    /// False on a source's own page, where every row would repeat its name.
-    var showsSource = true
 
     var body: some View {
         HStack(spacing: 14) {
@@ -98,7 +96,7 @@ struct FeaturedKindRow: View {
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.leading)
                     .lineLimit(2)
-                FeaturedKindRowLine(card: card, showsSource: showsSource)
+                FeaturedKindRowLine(card: card)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .padding(.trailing, 16)
@@ -144,7 +142,6 @@ struct FeaturedKindRow: View {
 /// "[icon] NYT · Week of Dec 6, 2026", LIVE in red while live, and the count for a list with no source or period.
 private struct FeaturedKindRowLine: View {
     let card: FeaturedListCard
-    let showsSource: Bool
 
     var body: some View {
         if card.live != nil {
@@ -158,28 +155,21 @@ private struct FeaturedKindRowLine: View {
     }
 
     private func line(_ badge: FeaturedBadge) -> some View {
-        let source = showsSource ? card.source.map(\.shownName).flatMap { $0.isEmpty ? nil : $0 } : nil
-        let period: String? = switch badge {
-        case let .period(period): period
-        default: nil
-        }
+        let source = card.source.map(\.shownName).flatMap { $0.isEmpty ? nil : $0 }
         return HStack(spacing: 6) {
-            if showsSource, let url = card.source?.iconURL {
+            if let url = card.source?.iconURL {
                 FeaturedSourceIcon(name: source ?? "", iconURL: url)
             }
-            // The source gives way to the period when space runs out; " · " keeps even space on both sides. Without
-            // either it's left out, so no gap comes before LIVE or the count.
-            if source != nil || period != nil {
-                HStack(spacing: 0) {
-                    if let source {
-                        Text(source)
-                            .lineLimit(1)
-                    }
-                    if let period {
-                        Text(source == nil ? period : " · \(period)")
-                            .lineLimit(1)
-                            .layoutPriority(1)
-                    }
+            // The source gives way to the period when space runs out; " · " keeps even space on both sides.
+            HStack(spacing: 0) {
+                if let source {
+                    Text(source)
+                        .lineLimit(1)
+                }
+                if case let .period(period) = badge {
+                    Text(source == nil ? period : " · \(period)")
+                        .lineLimit(1)
+                        .layoutPriority(1)
                 }
             }
             switch badge {

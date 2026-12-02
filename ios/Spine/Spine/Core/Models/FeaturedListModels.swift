@@ -453,13 +453,14 @@ nonisolated struct FeaturedShelfSource: Codable, Hashable, Identifiable {
     }
 }
 
-/// A source's page (`GET /lists/featured/sources/<slug>/`): its name and icon, then every featured list it made.
-nonisolated struct FeaturedSourceProfile: Decodable, Hashable {
+/// A source's page (`GET /lists/featured/sources/<slug>/`): its name and icon, then every featured list it made, as
+/// a user's lists come (the Lists page's rails show them). On the main actor, as `CustomListSummary` is.
+struct FeaturedSourceProfile: Decodable {
     let slug: String
     let name: String
     let iconUrl: String?
     let count: Int
-    let lists: [FeaturedListCard]
+    let lists: [CustomListSummary]
 
     private enum CodingKeys: String, CodingKey {
         case slug
@@ -474,7 +475,7 @@ nonisolated struct FeaturedSourceProfile: Decodable, Hashable {
         slug = container.lenient(String.self, forKey: .slug) ?? ""
         name = container.lenient(String.self, forKey: .name) ?? ""
         iconUrl = container.lenient(String.self, forKey: .iconUrl)?.nilIfBlank
-        lists = container.lenient(FeaturedLossyArray<FeaturedListCard>.self, forKey: .lists)?.elements ?? []
+        lists = container.lenient(FeaturedLossyArray<CustomListSummary>.self, forKey: .lists)?.elements ?? []
         count = container.lenient(Int.self, forKey: .count) ?? lists.count
     }
 
