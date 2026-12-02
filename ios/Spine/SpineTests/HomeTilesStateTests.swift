@@ -167,6 +167,18 @@ final class HomeTilesStateTests: XCTestCase {
         XCTAssertNil(state.swipeOpenedTile)
     }
 
+    func testASecondFingerCantStartASwipeWhileTheFirstTileIsStillOpening() {
+        let state = state(["a", "b", "c", "d"])
+        state.sync([id("t")], for: .trending)
+        XCTAssertTrue(state.beginSwipe(.inProgress))
+        state.mount(.inProgress)
+
+        XCTAssertFalse(state.beginSwipe(.trending), "In progress mounts its posters and opens a frame or two later")
+        XCTAssertEqual(state.swipingTile, .inProgress)
+        XCTAssertEqual(state.swipeDrivenTile, .inProgress)
+        XCTAssertEqual(state.swipeOpenedTile, .inProgress)
+    }
+
     // MARK: Rest
 
     func testATileRestsOnItsFirstTitleUntilItIsClosedOnAnother() {

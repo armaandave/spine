@@ -236,11 +236,12 @@ final class HomeTilesState {
 
     /// A sideways swipe on `tile`'s half of the closed row has been recognized. The caller opens the tile as a tap does,
     /// on the title it rests on, and its carousel follows the finger from there (`TileSwipeDrive`). Returns false, and
-    /// starts nothing, while a tile is open or for a tile with no titles. Where the finger is never comes here: it would
-    /// redraw what reads this state on every frame of the swipe.
+    /// starts nothing, while a tile is open, while another swipe is still moving a row (a second finger on the other
+    /// half, before the first tile has opened), or for a tile with no titles. Where the finger is never comes here: it
+    /// would redraw what reads this state on every frame of the swipe.
     @discardableResult
     func beginSwipe(_ tile: HomeTileID) -> Bool {
-        guard open == nil, restID(tile) != nil else { return false }
+        guard open == nil, swipeDrivenTile == nil, restID(tile) != nil else { return false }
         swipingTile = tile
         swipeDrivenTile = tile
         swipeOpenedTile = tile

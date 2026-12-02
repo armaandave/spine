@@ -85,7 +85,12 @@ final class TileSwipeDrive: NSObject {
     /// Once the finger has lifted: how the row settles, and when its first frame was.
     private var glide: TileGeometry.SwipeGlide?
     private var glideStart: CFTimeInterval?
+    /// The first frame that found the tile not open yet.
+    private var waitStart: CFTimeInterval?
     private var link: CADisplayLink?
+
+    /// How long the drive waits for its tile to open (its posters mount first, a frame or two) before it drops the swipe.
+    private static let openWait: CFTimeInterval = 1
 
     /// A swipe on `tile`'s closed row has begun. The row starts on `rest`, the title the tile rests on, of `count`.
     func begin(_ tile: HomeTileID, rest: Int, count: Int, state: HomeTilesState) {
@@ -121,12 +126,22 @@ final class TileSwipeDrive: NSObject {
         link = nil
         glide = nil
         glideStart = nil
+        waitStart = nil
     }
 
     @objc private func advance(_ link: CADisplayLink) {
         guard let tile, let state, state.swipeDrivenTile == tile else { return stop() }
-        // Its posters mount a frame or two before the tile opens.
-        guard state.open == tile else { return }
+        // Its posters mount a frame or two before the tile opens. If another tile opened meanwhile (a tap on the other
+        // half), or this one hasn't opened in `openWait` (its titles went away), it never will: the swipe is dropped.
+        guard state.open == tile else {
+            let start = waitStart ?? link.timestamp
+            waitStart = start
+            if state.open != nil || link.timestamp - start > Self.openWait {
+                stop()
+                state.cancelSwipe()
+            }
+            return
+        }
         guard let glide else { return place(position) }
         // Time from the glide's first frame, at the moment this frame will be on screen.
         let start = glideStart ?? link.timestamp

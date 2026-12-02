@@ -473,6 +473,10 @@ struct TileCarousel: View {
             .onChange(of: state.focusID) { _, _ in
                 syncScroll(proxy: proxy)
             }
+            // A reload while a swipe moved the row waited for it to settle.
+            .onChange(of: state.swipeDrivenTile == tile) { _, swiped in
+                if !swiped { syncScroll(proxy: proxy) }
+            }
             .onChange(of: posters.map(\.id)) { _, _ in
                 syncScroll(proxy: proxy)
                 placeAtRest(proxy: proxy)
