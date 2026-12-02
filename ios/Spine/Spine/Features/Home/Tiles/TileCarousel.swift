@@ -137,6 +137,8 @@ struct PosterOpenPose: ViewModifier, Animatable {
     let spec: Spec
     /// The art's size, for the look.
     let artSize: CGSize
+    /// The closed row's scroll pull, drawn inside the slot so it never moves the space the distance is measured in.
+    let pull: PosterPull
 
     var animatableData: CGFloat {
         get { p }
@@ -169,6 +171,7 @@ struct PosterOpenPose: ViewModifier, Animatable {
                 onScreenRadius: OpenPose.lerp(HomeDesign.Metric.stripCorner, HomeDesign.Metric.posterRadius, share),
                 artSize: artSize
             ))
+            .modifier(pull)
             .frame(width: TileGeometry.posterSize.width, height: TileGeometry.posterSize.height)
             .visualEffect { view, proxy in
                 let d = Self.distance(proxy, fallback: spec.fallback)
@@ -190,6 +193,11 @@ struct PosterOpenPose: ViewModifier, Animatable {
 /// tied) and fading out over the last of its way, starting after its own delay in a ripple from the cord outward. The
 /// strands are drawn from the same function (`HomeTopLines`). Only transforms and an opacity: nothing is laid out again.
 ///
+/// It is drawn inside the poster's slot, under the open pose (`PosterOpenPose`), which then scales the slot to the closed
+/// row's size: so the poster shrinks about its own top center, and its offset is divided by that scale. Outside the slot,
+/// its scale and offset would also move the space the open pose measures the carousel in, and the poster slid sideways off
+/// its strand as it shrank.
+///
 /// Its `gain` is 1 on a closed tile and 0 on an open one (and under Reduce Motion), and animates with the pose, so a
 /// tile that closes onto a scrolled page reels back out as it lands. At 0 it reads no scroll.
 struct PosterPull: ViewModifier, Animatable {
@@ -198,8 +206,8 @@ struct PosterPull: ViewModifier, Animatable {
     let tile: Int
     let slot: Int
     let contentWidth: CGFloat
-    /// Where the poster's top center sits in its 120 x 180 frame, as a fraction of it.
-    let anchor: UnitPoint
+    /// The poster's scale in the closed row, which the open pose draws its slot at.
+    let rowScale: CGFloat
 
     var animatableData: CGFloat {
         get { gain }
@@ -210,9 +218,10 @@ struct PosterPull: ViewModifier, Animatable {
         let layout = HomeHeaderLayout(width: glow.screenWidth, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
         let progress = gain == 0 ? 0 : gain * ClosedRowPull.progress(scroll: glow.scrollOffset, layout: layout)
         let pull = ClosedRowPull.poster(tile: tile, slot: slot, progress: progress, layout: layout, contentWidth: contentWidth)
+        let rowScale = max(rowScale, 0.01)
         content
-            .scaleEffect(pull.scale, anchor: anchor)
-            .offset(x: pull.offset.width, y: pull.offset.height)
+            .scaleEffect(pull.scale, anchor: .top)
+            .offset(x: pull.offset.width / rowScale, y: pull.offset.height / rowScale)
             .opacity(pull.opacity)
     }
 }
@@ -302,13 +311,6 @@ private struct TilePosterCell: View {
             dim: 1 - fan.brightness
         )
         let art = TilePosterArt.size(for: media)
-        // The poster's top center in its frame: the pull shrinks the poster toward it, where its strand is tied.
-        let fanRest = TileGeometry.fanPose(tile: tile.index, index: index, rest: rest, count: count, contentWidth: contentWidth)
-        let fanHeight = fan.height
-        let pullAnchor = UnitPoint(
-            x: 0.5 + fanRest.offsetX / TileGeometry.posterSize.width,
-            y: 0.5 + (fanRest.offsetY - fanHeight / 2) / TileGeometry.posterSize.height
-        )
         let hold: UserMediaState?? = isFocused ? holdState() : nil
         Button(action: onTap) {
             MediaArtwork(
@@ -335,11 +337,11 @@ private struct TilePosterCell: View {
                 closed: closed,
                 lift: (TileGeometry.posterSize.height - art.height) / 2
             ),
-            artSize: art
-        ))
-        .modifier(PosterPull(
-            gain: anyOpen || reduceMotion || role == .hidden ? 0 : 1, glow: glow, tile: tile.index, slot: role.slot,
-            contentWidth: contentWidth, anchor: pullAnchor
+            artSize: art,
+            pull: PosterPull(
+                gain: anyOpen || reduceMotion || role == .hidden ? 0 : 1, glow: glow, tile: tile.index, slot: role.slot,
+                contentWidth: contentWidth, rowScale: closed.scale
+            )
         ))
         .modifier(PosterOpenFold(gain: isOpen ? 1 : 0, glow: glow))
         // Everything that moves as a tile opens or closes runs on the one sweep of progress, so the poster, its strand and
