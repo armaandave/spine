@@ -163,6 +163,7 @@ from api.views.tracking import (
     TVStartView,
     UpNextView,
 )
+from api.views.trending import TrendingView
 from api.views.user_content import (
     UserDiaryListView,
     UserDiaryTagsView,
@@ -175,6 +176,7 @@ urlpatterns = [
     path("health/", HealthView.as_view(), name="api-health"),
     path("meta/", MetaView.as_view(), name="api-meta"),
     path("home-picture/", HomePictureView.as_view(), name="api-home-picture"),
+    path("trending/", TrendingView.as_view(), name="api-trending"),
     path("auth/register/", RegisterView.as_view(), name="api-register"),
     path("auth/login/", LoginView.as_view(), name="api-login"),
     path("auth/refresh/", RefreshView.as_view(), name="api-refresh"),
