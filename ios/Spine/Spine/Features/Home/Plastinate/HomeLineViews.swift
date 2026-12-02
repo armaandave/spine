@@ -43,7 +43,7 @@ struct HomeTopLines: View {
         OpenLines(
             p: open ? 1 : 0, model: model, state: state, glow: glow, markColor: tint.color, reduceMotion: reduceMotion
         )
-        .animation(TileMotion.openProgress(reduceMotion: reduceMotion), value: open)
+        .animation(TileMotion.openProgress(swiped: state.swipeOpenedTile != nil, reduceMotion: reduceMotion), value: open)
         .opacity(hidden ? 0 : 1)
         .animation(hidden ? nil : .easeOut(duration: 0.6), value: hidden)
         .allowsHitTesting(false)
@@ -140,9 +140,16 @@ private struct OpenLines: View, Animatable {
         // The tile that is open, or that is still closing: its posters and the place of the carousel.
         let active = state.open ?? state.mounted
         let position = CGFloat(state.scrollPosition ?? Double(state.focusIndex ?? 0))
+        // A swipe that opened the tile carries its closed row with the finger (`PosterOpenPose`), and the strands' ends. Only
+        // once it is open: until then the row hasn't moved, and the scroll position may be the last open's.
+        let follow: CGFloat = if let open = state.open, state.swipeOpenedTile == open {
+            (CGFloat(state.restIndex(open)) - position) * TileGeometry.step
+        } else {
+            0
+        }
         let drawn = strands(
             layout: layout, contentWidth: contentWidth, pull: pull, header: header, wings: (leftWing, rightWing),
-            inside: inside, active: active, position: position
+            inside: inside, active: active, position: position, follow: follow
         )
         let bendStart = HomeSectionSpec.bendStart(rowTop: layout.rowTop)
         let bendEnd = HomeSectionSpec.bendEnd(rowTop: layout.rowTop)
@@ -183,7 +190,7 @@ private struct OpenLines: View, Animatable {
 
     private func strands(
         layout: HomeHeaderLayout, contentWidth: CGFloat, pull: CGFloat, header: OpenPose.Header,
-        wings: (left: CGPoint, right: CGPoint), inside: CGFloat, active: HomeTileID?, position: CGFloat
+        wings: (left: CGPoint, right: CGPoint), inside: CGFloat, active: HomeTileID?, position: CGFloat, follow: CGFloat
     ) -> [Drawn] {
         var out: [Drawn] = []
         for tile in HomeTileID.allCases {
@@ -218,6 +225,8 @@ private struct OpenLines: View, Animatable {
                 let closed = ride.strand
                 let closedOpacity = inRow ? closed.opacity : 0
                 if isActive, posters.indices.contains(slot) {
+                    let carried = closed.movingEnd(by: follow)
+                    let full = ride.full.movingEnd(by: follow)
                     let d = CGFloat(slot) - position
                     let along = OpenPose.posterProgress(p, delay: OpenPose.delay(distance: d))
                     // A square cover sits in the middle of its 120 x 180 frame: the strand ties to the cover's top.
@@ -226,11 +235,11 @@ private struct OpenLines: View, Animatable {
                     var end = OpenPose.openTop(d: d, layout: layout)
                     end.y += (OpenPose.posterFrame.height - artHeight) / 2 * OpenPose.scale(d: clamped)
                     let line = OpenPose.carouselStrand(
-                        d: d, along: along, closed: closed, closedOpacity: closedOpacity, end: end,
+                        d: d, along: along, closed: carried, closedOpacity: closedOpacity, end: end,
                         header: header, inside: inside
                     )
                     let fadeTo = OpenPose.mix(
-                        fadePoint(from: ride.full.start, to: ride.full.end), fadePoint(from: line.start, to: line.end), along
+                        fadePoint(from: full.start, to: full.end), fadePoint(from: line.start, to: line.end), along
                     )
                     out.append(Drawn(line: line, fadeTo: fadeTo, restTint: 0.5 * max(0, 1 - abs(clamped)) * along))
                 } else if slot <= 2 {
@@ -364,5 +373,17 @@ struct FeedRowLines: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+private extension HomeLine {
+    /// The line with its end, and the end's handle, moved sideways by `dx`: the strand of a poster that has been carried
+    /// along.
+    func movingEnd(by dx: CGFloat) -> HomeLine {
+        guard dx != 0 else { return self }
+        var line = self
+        line.end.x += dx
+        line.control2.x += dx
+        return line
     }
 }

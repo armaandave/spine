@@ -61,6 +61,16 @@ final class HomeTilesState {
     /// the carousel has come to rest a little off a poster.
     var isCarouselMoving = false
 
+    /// The tile a finger is swiping sideways from the closed row, from when the swipe is recognized until the finger
+    /// lifts: its closed half keeps the finger meanwhile, though the tile has opened under it. Changes only then.
+    private(set) var swipingTile: HomeTileID?
+    /// The tile whose row a swipe is moving (`TileSwipeDrive`), from when the swipe is recognized until the row has
+    /// settled on a title: its carousel doesn't snap to a poster meanwhile. Changes only then.
+    private(set) var swipeDrivenTile: HomeTileID?
+    /// The tile a swipe opened, until it closes: as its posters fly out of the closed row, they move with the finger, and
+    /// everything about its open runs at the swipe's pace (`TileMotion.swipeOpenSpeed`). Changes only then.
+    private(set) var swipeOpenedTile: HomeTileID?
+
     /// The title each tile rests on, with its place in the list as last known. A tile that has never closed on a
     /// title has none and rests on its first.
     private var rests: [HomeTileID: Rest] = [:]
@@ -213,10 +223,46 @@ final class HomeTilesState {
 
     /// Starts closing. The tile rests on the title that was centered in its carousel, as it was left: its closed group shows
     /// that title beside the middle (`TileGeometry.fanSlots`) and the posters fly home to those places. The focus and the
-    /// mounted posters stay until `finishClosing()`, so the posters can fly home.
+    /// mounted posters stay until `finishClosing()`, so the posters can fly home. A swipe still moving the row ends with it.
     func close() {
         if let open, let focusID, let index = focusIndex { rests[open] = Rest(id: focusID, index: index) }
         open = nil
+        swipingTile = nil
+        swipeDrivenTile = nil
+        swipeOpenedTile = nil
+    }
+
+    // MARK: Swiping from the closed row
+
+    /// A sideways swipe on `tile`'s half of the closed row has been recognized. The caller opens the tile as a tap does,
+    /// on the title it rests on, and its carousel follows the finger from there (`TileSwipeDrive`). Returns false, and
+    /// starts nothing, while a tile is open, while another swipe is still moving a row (a second finger on the other
+    /// half, before the first tile has opened), or for a tile with no titles. Where the finger is never comes here: it
+    /// would redraw what reads this state on every frame of the swipe.
+    @discardableResult
+    func beginSwipe(_ tile: HomeTileID) -> Bool {
+        guard open == nil, swipeDrivenTile == nil, restID(tile) != nil else { return false }
+        swipingTile = tile
+        swipeDrivenTile = tile
+        swipeOpenedTile = tile
+        return true
+    }
+
+    /// The finger has lifted: the closed half lets it go, and the row glides on.
+    func endSwipe() {
+        swipingTile = nil
+    }
+
+    /// The row has settled on its title, or the person has taken hold of it: the carousel is theirs again.
+    func finishSwipe() {
+        swipingTile = nil
+        swipeDrivenTile = nil
+    }
+
+    /// Drops a swipe whose tile didn't open.
+    func cancelSwipe() {
+        finishSwipe()
+        swipeOpenedTile = nil
     }
 
     /// The flight home is over: the tile goes back to mounting only its fan, and the focus resets. Does nothing if a
@@ -254,6 +300,8 @@ final class HomeTilesState {
     /// the picture fades back in over it, so the colors never cut out.
     func syncGlow(_ glow: HomeGlowModel, model: HomeTilesModel) {
         let isOpen = open != nil
+        let isSwipeOpen = isOpen && swipeOpenedTile == open
+        if glow.isSwipeOpen != isSwipeOpen { glow.isSwipeOpen = isSwipeOpen }
         if glow.isOpen != isOpen { glow.isOpen = isOpen }
         let media = focusedMedia(model: model)
         let closing = open == nil && mounted != nil

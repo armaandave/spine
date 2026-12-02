@@ -172,7 +172,10 @@ private struct HomeTopHeader: View {
         }
         // While a tile is open the header keeps only the room of its top row, and the open tile starts under it.
         .modifier(HeaderHeight(p: p, layout: layout))
-        .animation(TileMotion.openProgress(reduceMotion: reduceMotion), value: open)
+        .animation(
+            TileMotion.openProgress(swiped: viewModel.tilesState.swipeOpenedTile != nil, reduceMotion: reduceMotion),
+            value: open
+        )
         // Restarts when the picture changes (and drops the old count). The colors are counted once per picture, off
         // the main thread; the title keeps the color it has until the new one is known, then fades to it.
         .task(id: tintSource) {

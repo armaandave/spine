@@ -239,6 +239,96 @@ nonisolated enum TileGeometry {
         return Array(nearest.prefix(3)).sorted()
     }
 
+    // MARK: Swipe
+
+    /// Where a swipe that began on the closed row has taken its tile's row, in titles from the first (1.5 is halfway from
+    /// the second to the third): the title the tile rests on, moved by the finger's sideways travel on screen and kept
+    /// inside the list. As any carousel scrolls, a finger moving left brings the later titles in.
+    static func swipePosition(rest: Int, travel: CGFloat, count: Int) -> Double {
+        guard count > 0 else { return 0 }
+        return min(max(Double(rest) - Double(travel / step), 0), Double(count - 1))
+    }
+
+    /// The finger's sideways speed on screen as the row's, in titles a second (positive toward the later titles).
+    static func swipeSpeed(velocity: CGFloat) -> Double {
+        -Double(velocity / step)
+    }
+
+    /// The title the row settles on when the finger lifts at `position` with the row moving at `speed`: the nearest to
+    /// where a scroll view's own deceleration would carry it (as the open row's own scrolling does), kept inside the list.
+    static func swipeLanding(position: Double, speed: Double, count: Int) -> Int {
+        guard count > 0 else { return 0 }
+        let reach = position + speed * decelerationReach
+        return min(max(Int(reach.rounded()), 0), count - 1)
+    }
+
+    /// How far a fling carries a scroll view, in seconds of its speed at the lift: at UIKit's normal deceleration a scroll
+    /// keeps 0.998 of its speed each millisecond, which adds up to 0.998 / 0.002 milliseconds of it.
+    static let decelerationReach = 0.998 / (1 - 0.998) / 1000
+
+    /// The row's glide from where the finger lifted onto the title it lands on: a critically damped spring that starts at
+    /// the finger's speed, so the row never stops and starts again, and never passes the title. A fling decays as a scroll
+    /// view's own deceleration does, at the rate that covers the distance at the speed it was let go at, so it never
+    /// speeds up; a finger lifted nearly still settles in about a third of a second, as a tap on a side poster brings it
+    /// to the middle. Speeds in between blend the two.
+    nonisolated struct SwipeGlide: Equatable {
+        /// Where the row was let go, and the title it settles on.
+        let from: Double
+        let landing: Int
+        /// The row's speed as the finger lifted, in titles a second (positive toward the later titles).
+        let speed: Double
+        /// The spring's rate, a second.
+        let rate: Double
+
+        /// The rate that settles a row let go still in about a third of a second.
+        static let snapRate = 12.0
+        /// A fling's decay is never slower than this.
+        static let slowestDecay = 1.5
+        /// Finger speeds on screen, in points a second, from a lift nearly still to a fling.
+        static let flingSpeeds: ClosedRange<Double> = 100 ... 400
+        /// The glide is over within a quarter of a point of the title, moving under 10 points a second, or after 5 s.
+        static let closeEnough = 0.25 / Double(TileGeometry.step)
+        static let slowEnough = 10 / Double(TileGeometry.step)
+        static let longest = 5.0
+
+        init(from: Double, speed: Double, landing: Int) {
+            self.from = from
+            self.speed = speed
+            self.landing = landing
+            let distance = Double(landing) - from
+            // The rate at which the row's speed covers the distance; negative when it moves away from the title.
+            let covering = distance == 0 ? 0 : speed / distance
+            let span = Self.flingSpeeds.upperBound - Self.flingSpeeds.lowerBound
+            let t = min(max((abs(speed) * Double(TileGeometry.step) - Self.flingSpeeds.lowerBound) / span, 0), 1)
+            let fling = covering > 0 ? t * t * (3 - 2 * t) : 0
+            let decay = max(covering, Self.slowestDecay)
+            // Never slower than the speed covers the distance: a slower spring would carry the row past the title.
+            rate = max(Self.snapRate + (decay - Self.snapRate) * fling, covering)
+        }
+
+        /// Where the row is `time` seconds after the lift, in titles.
+        func position(at time: Double) -> Double {
+            Double(landing) - remaining(at: time)
+        }
+
+        /// The row's speed `time` seconds after the lift, in titles a second.
+        func velocity(at time: Double) -> Double {
+            let distance = Double(landing) - from
+            return (speed + rate * (rate * distance - speed) * time) * exp(-rate * time)
+        }
+
+        func isDone(at time: Double) -> Bool {
+            time >= Self.longest
+                || abs(remaining(at: time)) < Self.closeEnough && abs(velocity(at: time)) < Self.slowEnough
+        }
+
+        /// How far the row still has to go: the critically damped spring's distance from the title.
+        private func remaining(at time: Double) -> Double {
+            let distance = Double(landing) - from
+            return (distance + (rate * distance - speed) * time) * exp(-rate * time)
+        }
+    }
+
     // MARK: Fold
 
     /// How far the two back posters of a closed tile have folded behind the front one: 0 with the page at rest, 1
@@ -383,6 +473,16 @@ enum TileMotion {
         .timingCurve(0.25, 0.1, 0.25, 1.0, duration: duration)
     }
 
+    /// A tile opened by a swipe on the closed row (`HomeTilesState.swipeOpenedTile`) opens this many times as fast as a
+    /// tapped one, every part of it: the finger is already moving the row, so the section comes in at once (0.3 s for
+    /// the open's sweep, not 0.75). Its close keeps the usual pace.
+    static let swipeOpenSpeed = 2.5
+
+    /// `animation`, at a swipe's pace when the tile was opened by one.
+    private static func paced(_ animation: Animation, swiped: Bool, reduceMotion: Bool) -> Animation {
+        swiped && !reduceMotion ? animation.speed(swipeOpenSpeed) : animation
+    }
+
     /// The section's height, the tile's frame and its art: 0.62 s.
     static func frame(reduceMotion: Bool) -> Animation {
         HomeDesign.Motion.tileHeight(reduceMotion: reduceMotion)
@@ -390,8 +490,11 @@ enum TileMotion {
 
     /// The tile's frame opening or closing: the same length and curve both ways, so the open is the close played
     /// backwards.
-    static func frame(closing _: Bool, reduceMotion: Bool) -> Animation {
-        HomeDesign.Motion.closing(duration: HomeDesign.Motion.closeFrameDuration, reduceMotion: reduceMotion)
+    static func frame(closing _: Bool, swiped: Bool = false, reduceMotion: Bool) -> Animation {
+        paced(
+            HomeDesign.Motion.closing(duration: HomeDesign.Motion.closeFrameDuration, reduceMotion: reduceMotion),
+            swiped: swiped, reduceMotion: reduceMotion
+        )
     }
 
     /// The other tile's slide and shrink: 0.5 s.
@@ -400,8 +503,11 @@ enum TileMotion {
     }
 
     /// The other tile's slide and shrink, opening or closing: at the pace of the tile, the same both ways.
-    static func slide(closing _: Bool, reduceMotion: Bool) -> Animation {
-        HomeDesign.Motion.closing(duration: HomeDesign.Motion.closeSlideDuration, reduceMotion: reduceMotion)
+    static func slide(closing _: Bool, swiped: Bool = false, reduceMotion: Bool) -> Animation {
+        paced(
+            HomeDesign.Motion.closing(duration: HomeDesign.Motion.closeSlideDuration, reduceMotion: reduceMotion),
+            swiped: swiped, reduceMotion: reduceMotion
+        )
     }
 
     /// The other tile's fade: 0.32 s.
@@ -410,8 +516,11 @@ enum TileMotion {
     }
 
     /// The other tile's fade, opening or closing: the same both ways.
-    static func fade(closing _: Bool, reduceMotion: Bool) -> Animation {
-        reduceMotion ? HomeDesign.Motion.reduced : ease(HomeDesign.Motion.closeTileFadeDuration)
+    static func fade(closing _: Bool, swiped: Bool = false, reduceMotion: Bool) -> Animation {
+        paced(
+            reduceMotion ? HomeDesign.Motion.reduced : ease(HomeDesign.Motion.closeTileFadeDuration),
+            swiped: swiped, reduceMotion: reduceMotion
+        )
     }
 
     /// The baked art's fade: 0.5 s.
@@ -435,15 +544,15 @@ enum TileMotion {
     }
 
     /// The detail panel rising in: 0.319 s, after 0.191 s.
-    static func panelRise(reduceMotion: Bool) -> Animation {
+    static func panelRise(swiped: Bool = false, reduceMotion: Bool) -> Animation {
         guard !reduceMotion else { return HomeDesign.Motion.reduced }
-        return HomeDesign.Motion.panelRise(reduceMotion: false).delay(0.191)
+        return paced(HomeDesign.Motion.panelRise(reduceMotion: false).delay(0.191), swiped: swiped, reduceMotion: false)
     }
 
     /// The Close button popping in, after 0.191 s.
-    static func closePop(reduceMotion: Bool) -> Animation {
+    static func closePop(swiped: Bool = false, reduceMotion: Bool) -> Animation {
         guard !reduceMotion else { return HomeDesign.Motion.reduced }
-        return HomeDesign.Motion.pop(reduceMotion: false).delay(0.191)
+        return paced(HomeDesign.Motion.pop(reduceMotion: false).delay(0.191), swiped: swiped, reduceMotion: false)
     }
 
     /// How long a closed tile keeps all its posters mounted so the flight home can finish: the close's whole sweep
