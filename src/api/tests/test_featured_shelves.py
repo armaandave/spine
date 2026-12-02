@@ -431,6 +431,15 @@ class SourcePageTests(FeaturedApiTestCase):
         ]
         self.assertEqual([row["slug"] for row in self.page("netflix")["lists"]], ["netflix-films", "netflix-tv"])
 
+    def test_a_list_below_its_bar_does_not_link_its_source(self):
+        # Search leaves the list out, so the source's page can be gone.
+        self.add_sourced_lists(("netflix-tv", "Netflix", "tv"))
+        netflix_tv = CustomList.objects.get(import_source_id="netflix-tv")
+        self.assertEqual(self.get(f"/api/v1/lists/{netflix_tv.id}/").data["featured"]["source"]["slug"], "netflix")
+        FeaturedListSync.objects.filter(key="netflix-tv").update(entry_count=15, resolved_count=2)
+        self.assertEqual(self.get("/api/v1/lists/featured/sources/netflix/").status_code, 404)
+        self.assertIsNone(self.get(f"/api/v1/lists/{netflix_tv.id}/").data["featured"]["source"]["slug"])
+
     def test_unknown_source_and_signed_out(self):
         self.add_sourced_lists(("netflix-tv", "Netflix", "tv"))
         self.assertEqual(self.get("/api/v1/lists/featured/sources/nobody/").status_code, 404)

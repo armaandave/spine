@@ -370,7 +370,7 @@ def card_payload(featured, request, *, items_count, previews=None, people=None, 
             "short_name": short_name or None,
             "icon_url": sources.icon_url(icon, request),
             # The key of the source's page, lists/featured/sources/<slug>/.
-            "slug": sources.key(source_name) if source_name else None,
+            "slug": sources.key(source_name) or None,
         },
         "cadence": registry.cadence_label(definition) if definition else "static",
         "period_label": (sync.edition if sync else "") or None,
@@ -400,14 +400,21 @@ def card_payload(featured, request, *, items_count, previews=None, people=None, 
 
 
 def featured_block(custom_list, request, *, items_count):
-    """Return the card fields (no previews) for one featured list, or None."""
+    """Return the card fields (no previews) for one featured list, or None.
+
+    A list below its bar has no ``source.slug``: its source's page shows only the lists
+    Search shows, so it may not exist.
+    """
     if not custom_list.is_featured or custom_list.visibility != CustomList.Visibility.PUBLIC:
         return None
     now = timezone.now()
     cards = featured_cards(now, [custom_list])
     if not cards:
         return None
-    return card_payload(cards[0], request, items_count=items_count, now=now)
+    payload = card_payload(cards[0], request, items_count=items_count, now=now)
+    if is_partial(cards[0].definition, cards[0].sync, items_count):
+        payload["source"]["slug"] = None
+    return payload
 
 
 def _key(featured):

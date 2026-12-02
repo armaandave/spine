@@ -33,6 +33,7 @@ class RegistryContractTests(SimpleTestCase):
             make_definition(source_name="The Academy"),
             make_definition(key="other", source_name="Pitchfork"),
             make_definition(key="shouting", source_name="OSCARS"),
+            make_definition(key="kana", source_name="スタジオ"),
         ]
         table = {"The Academy": ("Oscars", "oscars"), "The Acadmy": ("", ""), "Pitchfork": ("", "no-such-icon")}
         with patch.object(sources, "SOURCES", table), patch.object(sources, "LEAD", ("Oscars", "Oscars", "Grammys")):
@@ -44,7 +45,8 @@ class RegistryContractTests(SimpleTestCase):
                 "SOURCES['Pitchfork']: no icon file no-such-icon.png",
                 "LEAD: repeated names",
                 "LEAD: no source shows as 'Grammys'",
-                # Two shown names whose pages would have one url.
+                # A shown name whose page would have no url, and two that would share one.
+                "'スタジオ' has no page key",
                 "'OSCARS' and 'Oscars' share the page key 'oscars'",
             ],
         )

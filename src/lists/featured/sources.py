@@ -191,6 +191,7 @@ def problems(definitions):
     by_key = {}
     for name in sorted(names):
         by_key.setdefault(slugify(name), []).append(name)
+    found.extend(f"{name!r} has no page key" for name in by_key.pop("", []))
     found.extend(
         f"{' and '.join(map(repr, shared))} share the page key {page_key!r}"
         for page_key, shared in by_key.items()
