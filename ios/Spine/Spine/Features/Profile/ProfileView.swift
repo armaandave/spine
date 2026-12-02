@@ -2277,16 +2277,9 @@ private struct ProfileSection<Content: View>: View {
 
     private var sectionTitle: some View {
         Text(title)
-            .font(Self.italicFont)
+            .font(HomePlastinate.Display.font(size: 12, weight: HomePlastinate.Text.friendsWeight))
             .tracking(-0.2)
             .foregroundStyle(.white.opacity(0.58))
-    }
-
-    /// The bundled Inter Tight has no italic face, so the heading is slanted through the font's matrix.
-    private static var italicFont: Font {
-        let upright = HomePlastinate.Display.uiFont(size: 12, weight: HomePlastinate.Text.friendsWeight)
-        let slant = CGAffineTransform(a: 1, b: 0, c: 0.2, d: 1, tx: 0, ty: 0)
-        return Font(UIFont(descriptor: upright.fontDescriptor.withMatrix(slant), size: 12))
     }
 }
 
