@@ -358,9 +358,8 @@ private struct FriendsRailWash: View {
 }
 
 /// One glass card per friend: photo and name, their marks, then what they wrote, when they logged, or how far they are.
-/// In the rail every card is 104 tall: 244 wide with a short review, else 117 wide (two of them and the gap are one
-/// review card) with just the photo, name and marks.
-/// On the full list it is the page's width with all of it.
+/// In the rail every card is 104 tall and only as wide as it needs: up to 244 with a short review, up to 117 with just
+/// the photo, name and marks. On the full list it is the page's width with all of it.
 private struct MediaFriendCard: View {
     let friend: MediaFriend
     let ref: MediaRef
@@ -386,20 +385,22 @@ private struct MediaFriendCard: View {
         if isCompact {
             switch friend.railCard(for: ref) {
             case let .review(title, text, isSpoiler):
-                VStack(alignment: .leading, spacing: 8) {
-                    topRow(marks: railMarks, avatarSize: 32, nameSize: 14, markSize: 11)
-                    if isSpoiler {
-                        lineView(.review(title: title, text: text))
-                            .blur(radius: 5)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("Review contains spoilers")
-                    } else {
-                        lineView(.review(title: title, text: text))
+                CappedWidth(maxWidth: 244 - 32) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        topRow(marks: railMarks, avatarSize: 32, nameSize: 14, markSize: 11)
+                        if isSpoiler {
+                            lineView(.review(title: title, text: text))
+                                .blur(radius: 5)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("Review contains spoilers")
+                        } else {
+                            lineView(.review(title: title, text: text))
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 13)
-                .frame(width: 244, height: Self.railHeight, alignment: .topLeading)
+                .frame(height: Self.railHeight, alignment: .top)
             case let .slim(note):
                 slimCard(note: note)
             }
@@ -425,35 +426,37 @@ private struct MediaFriendCard: View {
     /// Photo, name, then their marks, where they stand, or the eye when they finished it with no marks.
     private func slimCard(note: String?) -> some View {
         let marks = railMarks
-        return VStack(spacing: 6) {
-            UserAvatar(urlString: friend.user.avatarUrl, size: 36)
-            Text(friend.user.displayName)
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-            // At 8 pt every mark at once (five stars, heart and rewatch, about 79 pt) fits the 101 pt inside. A spoiler
-            // review gets the wide card, so no spoiler eye comes here.
-            HStack(spacing: 4) {
-                if !marks.isEmpty {
-                    marksRow(marks, size: 8, spacing: 4)
+        return CappedWidth(maxWidth: 117 - 24) {
+            VStack(spacing: 6) {
+                UserAvatar(urlString: friend.user.avatarUrl, size: 36)
+                Text(friend.user.displayName)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                // At 8 pt every mark at once (five stars, heart and rewatch, about 79 pt) fits the 93 pt inside. A
+                // spoiler review gets the wide card, so no spoiler eye comes here.
+                HStack(spacing: 4) {
+                    if !marks.isEmpty {
+                        marksRow(marks, size: 8, spacing: 4)
+                    }
+                    if let note {
+                        Text(note)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.58))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    } else if marks.isEmpty {
+                        Image(systemName: "eye.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.78))
+                            .accessibilityLabel(friend.diaryEntryId == nil ? ref.trackingStatusLabel("Completed") : "Logged")
+                    }
                 }
-                if let note {
-                    Text(note)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.58))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                } else if marks.isEmpty {
-                    Image(systemName: "eye.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.78))
-                        .accessibilityLabel(friend.diaryEntryId == nil ? ref.trackingStatusLabel("Completed") : "Logged")
-                }
+                .frame(height: 14)
             }
-            .frame(height: 14)
         }
-        .padding(.horizontal, 8)
-        .frame(width: 117, height: Self.railHeight)
+        .padding(.horizontal, 12)
+        .frame(height: Self.railHeight)
     }
 
     /// The top edge's catch of light: white in the middle, clear at both ends, 20 pt in from the corners.
@@ -567,5 +570,20 @@ private struct MediaFriendCard: View {
             .lineLimit(1)
             .frame(height: isCompact ? 36 : nil, alignment: .topLeading)
         }
+    }
+}
+
+/// Its content at the content's own width, but never wider than `maxWidth`, where longer text wraps or truncates. The
+/// rail's scroll view proposes no width, so `frame(maxWidth:)` alone would let a review run on in one line.
+private struct CappedWidth: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = min(proposal.width ?? maxWidth, maxWidth)
+        return subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: nil)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
