@@ -13,11 +13,12 @@ nonisolated enum HomeFeedSpec {
     static let dayEndGap: CGFloat = 12
 
     /// Each post sits on its own glass rail: its left edge 16 pt right of the cord, its right edge at the page margin, radius
-    /// 20, 12 pt of padding all round.
+    /// 20, 12 pt of padding at the sides and 6 pt above and below.
     static let railLeft: CGFloat = HomeSectionSpec.cordX + 16
     static let railRightInset: CGFloat = HomeDesign.Metric.pageMargin
     static let railRadius: CGFloat = 20
     static let railPadding: CGFloat = 12
+    static let railPaddingY: CGFloat = 6
 
     /// A post's poster, the square art of an album or a game, and a Planning day's fan of two or three posters 56 x 84.
     static let posterSize = CGSize(width: 64, height: 96)
@@ -99,7 +100,7 @@ nonisolated struct FeedPostLayout: Equatable {
     }
 
     /// The rail's height: the poster column or the text, whichever is taller, and the padding above and below.
-    var height: CGFloat { max(posterColumnHeight, textHeight) + 2 * HomeFeedSpec.railPadding }
+    var height: CGFloat { max(posterColumnHeight, textHeight) + 2 * HomeFeedSpec.railPaddingY }
 
     static func make(for card: FeedCardModel, width: CGFloat) -> FeedPostLayout {
         let poster: CGSize

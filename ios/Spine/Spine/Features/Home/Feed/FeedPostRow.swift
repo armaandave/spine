@@ -57,12 +57,13 @@ struct FeedPostRow: View, Equatable {
     var body: some View {
         let _ = PerfCounters.bump(.feedCardBody)
         let pad = HomeFeedSpec.railPadding
+        let padY = HomeFeedSpec.railPaddingY
         // The branch runs from the cord to the rail's left edge at the poster's vertical middle. With only about 14 pt to
         // travel, the lines' landing spread is based on 30 pt, not the poster's height, so they don't read as an "x".
         let startX = FeedBranch.startX
         let endX = HomeFeedSpec.railLeft
         let branch = FeedBranch.lines(
-            id: model.id, title: model.title, centerY: pad + layout.posterSize.height / 2,
+            id: model.id, title: model.title, centerY: padY + layout.posterSize.height / 2,
             posterHeight: endX - startX < 20 ? 30 : layout.posterSize.height, startX: startX, endX: endX
         )
         ZStack(alignment: .topLeading) {
@@ -70,7 +71,7 @@ struct FeedPostRow: View, Equatable {
             FeedRowLines(top: cordTop, height: rowHeight, ends: cordEnds, branch: branch)
             rail
             FeedPostAuthor(username: model.username, avatarURL: model.avatarURL, dayLabel: model.dayLabel)
-                .padding(.top, pad)
+                .padding(.top, padY)
                 .padding(.leading, layout.textLeft)
                 .padding(.trailing, HomeFeedSpec.railRightInset + pad)
         }
@@ -88,6 +89,7 @@ struct FeedPostRow: View, Equatable {
     /// The post's glass rail, everything but the author line: one button that opens the post.
     private var rail: some View {
         let pad = HomeFeedSpec.railPadding
+        let padY = HomeFeedSpec.railPaddingY
         return Button { onOpen(model.id) } label: {
             ZStack(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: HomeFeedSpec.countsTop) {
@@ -97,10 +99,10 @@ struct FeedPostRow: View, Equatable {
                     }
                 }
                 .padding(.leading, pad)
-                .padding(.top, pad)
+                .padding(.top, padY)
                 textColumn
                     .padding(.leading, layout.textLeft - HomeFeedSpec.railLeft)
-                    .padding(.top, pad)
+                    .padding(.top, padY)
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .frame(height: layout.height, alignment: .top)

@@ -10,6 +10,7 @@ struct FeedPostSkeleton: View {
     var body: some View {
         let poster = HomeFeedSpec.posterSize
         let pad = HomeFeedSpec.railPadding
+        let padY = HomeFeedSpec.railPaddingY
         HStack(alignment: .top, spacing: HomeFeedSpec.textGap) {
             RoundedRectangle(cornerRadius: HomeFeedSpec.posterRadius, style: .continuous)
                 .fill(Self.fill)
@@ -29,12 +30,13 @@ struct FeedPostSkeleton: View {
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .padding(pad)
-        .frame(height: poster.height + 2 * pad, alignment: .top)
+        .padding(.horizontal, pad)
+        .padding(.vertical, padY)
+        .frame(height: poster.height + 2 * padY, alignment: .top)
         .background { GlassRailSurface() }
         .padding(.leading, HomeFeedSpec.railLeft)
         .padding(.trailing, HomeFeedSpec.railRightInset)
-        .frame(height: poster.height + 2 * pad + HomeFeedSpec.postGap, alignment: .top)
+        .frame(height: poster.height + 2 * padY + HomeFeedSpec.postGap, alignment: .top)
         .accessibilityHidden(true)
     }
 
