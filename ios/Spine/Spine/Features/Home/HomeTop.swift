@@ -174,7 +174,7 @@ private struct HomeTopHeader: View {
         .modifier(HeaderHeight(p: p, layout: layout))
         .animation(TileMotion.openProgress(reduceMotion: reduceMotion), value: open)
         // Restarts when the picture changes (and drops the old count). The colors are counted once per picture, off
-        // the main thread; the title is white until the new color is known, then fades to it.
+        // the main thread; the title keeps the color it has until the new one is known, then fades to it.
         .task(id: tintSource) {
             await updateTitleTint(for: tintSource)
         }
@@ -205,10 +205,8 @@ private struct HomeTopHeader: View {
             rememberForLaunch(known, from: source)
             return
         }
-        // Not counted yet: a tile's poster has no colors of the picture's, so the header goes back to white first. The
-        // picture's own colors are kept as they are (the last launch's, from the first frame) until the count lands,
-        // so the word never flashes white.
-        if !source.isPicture { tints = HeaderTints() }
+        // Not counted yet: the header keeps the color it has (the picture's, or the poster the tile was on) until the
+        // count lands, then fades straight to the new one, so the word never flashes white.
         async let counted = store.swatches(server: nil, url: source.colors)
         async let glow = glowStore.swatches(server: nil, url: source.glow)
         let (swatches, glowSwatches) = await (counted, glow)
