@@ -362,6 +362,89 @@ final class SpineTests: XCTestCase {
     }
 
     @MainActor
+    func testListComposerMovesATitleToTheTopOrTheBottom() {
+        let viewModel = ListComposerViewModel(
+            mode: .edit(composerList(items: ["1", "2", "3", "4"].map { composerMedia($0) })),
+            listRepository: ScriptedListComposerRepository(),
+            onUnauthorized: {}
+        )
+        let ids = viewModel.draft.items.map(\.id)
+
+        viewModel.moveItemToTop(id: ids[2])
+        XCTAssertEqual(viewModel.draft.items.map(\.id), [ids[2], ids[0], ids[1], ids[3]])
+
+        viewModel.moveItemToBottom(id: ids[2])
+        XCTAssertEqual(viewModel.draft.items.map(\.id), [ids[0], ids[1], ids[3], ids[2]])
+
+        // Already there: nothing moves.
+        viewModel.moveItemToBottom(id: ids[2])
+        viewModel.moveItemToTop(id: ids[0])
+        XCTAssertEqual(viewModel.draft.items.map(\.id), [ids[0], ids[1], ids[3], ids[2]])
+        XCTAssertTrue(viewModel.requiresDiscardConfirmation)
+    }
+
+    @MainActor
+    func testListComposerMovingKeepsTheSaveErrorAndTheUndo() async {
+        let viewModel = ListComposerViewModel(
+            mode: .create(.media),
+            listRepository: ScriptedListComposerRepository(failingMediaIDs: ["3"]),
+            onUnauthorized: {}
+        )
+        viewModel.draft.name = "Favorites"
+        for id in ["1", "2", "3"] {
+            viewModel.toggleSelection(composerMedia(id))
+        }
+        _ = await viewModel.save()
+        let ids = viewModel.draft.items.map(\.id)
+
+        // A drag moves a row a place at a time: the failed save's message stays up...
+        viewModel.moveItem(from: 0, to: 2)
+        XCTAssertNotNil(viewModel.errorMessage)
+
+        // ...and so does a removal's Undo.
+        viewModel.removeItem(id: ids[2])
+        viewModel.moveItem(from: 0, to: 2)
+        viewModel.undoRemoval()
+        XCTAssertEqual(viewModel.draft.items.map(\.id), [ids[0], ids[1], ids[2]])
+    }
+
+    @MainActor
+    func testListComposerArtIsTheListsFirstPicturesInOrder() {
+        let viewModel = ListComposerViewModel(mode: .create(.media), listRepository: ScriptedListComposerRepository(), onUnauthorized: {})
+        XCTAssertTrue(viewModel.artURLs(limit: 4).isEmpty)
+
+        // A title with no poster, and a poster two titles share, don't take a place.
+        let posters = ["a", nil, "b", "a", "c", "d", "e"]
+        for (index, poster) in posters.enumerated() {
+            viewModel.toggleSelection(composerMedia("\(index)", poster: poster.map { "https://example.com/\($0).jpg" }))
+        }
+
+        XCTAssertEqual(viewModel.artURLs(limit: 4), ["a", "b", "c", "d"].map { "https://example.com/\($0).jpg" })
+        XCTAssertEqual(viewModel.artURLs(limit: 3), ["a", "b", "c"].map { "https://example.com/\($0).jpg" })
+
+        // Moving a title to the top makes it the first picture.
+        viewModel.moveItemToTop(id: viewModel.draft.items[5].id)
+        XCTAssertEqual(viewModel.artURLs(limit: 2), ["d", "a"].map { "https://example.com/\($0).jpg" })
+    }
+
+    @MainActor
+    func testListComposerBackgroundIsTheFirstPostersColorsInOrder() {
+        let viewModel = ListComposerViewModel(mode: .create(.media), listRepository: ScriptedListComposerRepository(), onUnauthorized: {})
+        XCTAssertTrue(viewModel.accentColors(limit: 4).isEmpty)
+
+        // A title with no color, and a color two titles share, don't take a place.
+        let accents = ["#AA0000", nil, "#00AA00", "#aa0000", "#0000AA", "#AAAA00", "#00AAAA"]
+        for (index, accent) in accents.enumerated() {
+            viewModel.toggleSelection(composerMedia("\(index)", accent: accent))
+        }
+        XCTAssertEqual(viewModel.accentColors(limit: 4), ["#aa0000", "#00aa00", "#0000aa", "#aaaa00"])
+
+        // The order is the list's: a title moved to the top gives the first color.
+        viewModel.moveItemToTop(id: viewModel.draft.items[6].id)
+        XCTAssertEqual(viewModel.accentColors(limit: 2), ["#00aaaa", "#aa0000"])
+    }
+
+    @MainActor
     func testListComposerStartsWithSelectedMediaAndSavesIt() async {
         let repository = ScriptedListComposerRepository()
         let selected = composerMedia("550")
@@ -8765,7 +8848,13 @@ private final class ScriptedListComposerRepository: ListRepository {
     }
 }
 
-private func composerMedia(_ mediaID: String, itemID: Int? = nil, mediaType: String = "movie") -> MediaSummary {
+private func composerMedia(
+    _ mediaID: String,
+    itemID: Int? = nil,
+    mediaType: String = "movie",
+    poster: String? = nil,
+    accent: String? = nil
+) -> MediaSummary {
     MediaSummary(
         ref: MediaRef(
             itemId: itemID,
@@ -8776,7 +8865,9 @@ private func composerMedia(_ mediaID: String, itemID: Int? = nil, mediaType: Str
             episodeNumber: nil
         ),
         title: "Media \(mediaID)",
-        posterOrientation: mediaType == "music" ? .square : .portrait
+        posterUrl: poster,
+        posterOrientation: mediaType == "music" ? .square : .portrait,
+        posterAccentColor: accent
     )
 }
 

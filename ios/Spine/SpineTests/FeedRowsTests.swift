@@ -41,7 +41,7 @@ final class FeedRowsTests: XCTestCase {
         XCTAssertEqual(posts[0].2, posts[0].0.height + 10)
         XCTAssertEqual(posts[1].2, posts[1].0.height + 10 + 12)
         XCTAssertEqual(posts[2].2, posts[2].0.height + 10)
-        XCTAssertEqual(rows.first?.height, 24, "a day label is a 14 pt line with the first post 10 pt under it")
+        XCTAssertEqual(rows.first?.height, 26, "a day label is a 16 pt line with the first post 10 pt under it")
     }
 
     func testAPostWithNoDayFollowsThePostBeforeItWithoutAWordOfItsOwn() throws {

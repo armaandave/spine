@@ -7,6 +7,7 @@ struct SearchResultRichRow: View {
     var query = ""
     /// The kind leads the line under the title when the search covers every kind.
     var showsKind = true
+    var accessory: SearchResultAccessory = .chevron
 
     /// The art column's width, so the list can start its separators where the text starts.
     static var artWidth: CGFloat { PosterSlot.libraryRow.size.width }
@@ -49,14 +50,62 @@ struct SearchResultRichRow: View {
 
             Spacer(minLength: 8)
 
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary)
+            accessoryView
         }
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
+        .accessibilityAddTraits(isPicked ? .isSelected : [])
+        .accessibilityHint(pickHint)
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    }
+
+    /// What tapping a picker's row does, for VoiceOver (its Selected trait says where it stands); none for a chevron.
+    private var pickHint: String {
+        switch accessory {
+        case .chevron: ""
+        case let .selection(isSelected): isSelected ? "Removes it from the list" : "Adds it to the list"
+        }
+    }
+
+    @ViewBuilder
+    private var accessoryView: some View {
+        switch accessory {
+        case .chevron:
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        case let .selection(isSelected):
+            // The log sheet's glass toggles: clear glass with a plus; picked, it fills a muted green (the system green
+            // through 60% of the glass; full green glared on Search's black) and the check pops in.
+            // Two fixed symbols over the glass (a changing symbol, or one inside the glass, crossfades): the one
+            // going out is gone in two frames and the one coming in springs up from small, so they never overlap.
+            // Plain glass, not interactive: the whole row is the button.
+            Color.clear
+                .frame(width: 30, height: 30)
+                .glassEffect(isSelected ? .regular.tint(.green.opacity(0.6)) : .regular, in: .circle)
+                .animation(.snappy(duration: 0.25), value: isSelected)
+                .overlay {
+                    ZStack {
+                        pickSymbol("plus", shown: !isSelected)
+                        pickSymbol("checkmark", shown: isSelected)
+                    }
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white)
+                }
+        }
+    }
+
+    private var isPicked: Bool {
+        if case .selection(isSelected: true) = accessory { return true }
+        return false
+    }
+
+    private func pickSymbol(_ name: String, shown: Bool) -> some View {
+        Image(systemName: name)
+            .opacity(shown ? 1 : 0)
+            .scaleEffect(shown ? 1 : 0.4)
+            .animation(shown ? .snappy(duration: 0.3, extraBounce: 0.25) : .linear(duration: 0.06), value: shown)
     }
 
     private var title: Text {
