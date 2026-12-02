@@ -1,6 +1,7 @@
 import Foundation
 
-/// One title in the Trending tile: what you and the people you follow have been logging, newest and most shared first.
+/// One title in the Trending tile: one of the day's worldwide biggest, or, without that list, what you and the people
+/// you follow have been logging, newest and most shared first.
 struct TrendingTitle: Equatable, Identifiable {
     /// The title whatever its season or episode (`FeedEntries.titleKey`).
     let key: String
@@ -42,7 +43,7 @@ struct TrendingTitle: Equatable, Identifiable {
 struct TrendingResult: Equatable {
     /// At most 10.
     let titles: [TrendingTitle]
-    /// "This week", "Lately" or "Popular".
+    /// "Worldwide", "This week", "Lately" or "Popular".
     let subtitle: String
 }
 
@@ -83,6 +84,19 @@ enum TrendingAggregator {
             }
         }
         return TrendingResult(titles: titles, subtitle: subtitle)
+    }
+
+    /// The day's worldwide list (`GET /trending/`) as the whole tile, in the server's order, or nil when it has no
+    /// title with a poster: then the tile is what people logged (`titles`).
+    static func world(_ media: [MediaSummary]) -> TrendingResult? {
+        var seen = Set<String>()
+        let titles = media.compactMap { media -> TrendingTitle? in
+            let key = FeedEntries.titleKey(for: media.ref)
+            guard media.displayPosterURL != nil, seen.insert(key).inserted else { return nil }
+            return TrendingTitle(key: key, media: media, people: [], includesYou: false, averageRating: nil, lastDay: nil)
+        }
+        guard !titles.isEmpty else { return nil }
+        return TrendingResult(titles: Array(titles.prefix(maxTitles)), subtitle: "Worldwide")
     }
 
     /// True when the people's own titles are too few (under 5), so the caller should fetch the fallback list.

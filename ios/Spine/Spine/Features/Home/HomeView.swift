@@ -93,7 +93,9 @@ final class HomeViewModel {
     /// item id. A show is read again only when its season or its version changes.
     @ObservationIgnored private var seasonReads: [String: String] = [:]
 
-    /// Your own recent activity and the fallback titles, kept for Trending.
+    /// The day's worldwide list, which is Trending when the server has one; else your own recent activity and the
+    /// fallback titles make it.
+    @ObservationIgnored private var worldTitles: [MediaSummary] = []
     @ObservationIgnored private var ownActivity: [ActivityItem] = []
     @ObservationIgnored private var fallbackTitles: [MediaSummary] = []
     /// The read of your own activity, asked for alongside the feed.
@@ -115,6 +117,7 @@ final class HomeViewModel {
     /// Whether Home asks for the extras the tiles show beyond the rail and the feed: today's rows, your own activity
     /// and the fallback titles for Trending. A view model built to test the rail or the feed makes none of them.
     @ObservationIgnored private let loadsTileExtras: Bool
+    @ObservationIgnored private let worldTrending: ListRepository?
     @ObservationIgnored private let trendingFallback: TrendingFallbackSource?
 
     init(
@@ -136,6 +139,7 @@ final class HomeViewModel {
         self.loadsTileExtras = loadsTileExtras
         self.socialRepository = loadsTileExtras ? socialRepository : nil
         upNext = HomeUpNextModel(repository: loadsTileExtras ? trackingRepository : nil, onUnauthorized: onUnauthorized)
+        worldTrending = loadsTileExtras ? listRepository : nil
         trendingFallback = loadsTileExtras ? listRepository.map { TrendingFallbackSource(listRepository: $0) } : nil
         let feed = ActivityFeedViewModel(
             username: nil,
@@ -494,13 +498,22 @@ final class HomeViewModel {
         trendingFill = Task { [weak self] in await self?.fillTrending() }
     }
 
+    /// The worldwide list first; only without one does Trending wait for your own activity and any fallback. A failed
+    /// read keeps the list from before.
     private func fillTrending() async {
-        await ownActivityLoad?.value
-        guard !Task.isCancelled else { return }
-        if let trendingFallback, TrendingAggregator.needsFallback(feed: feed.items, own: ownActivity, you: youSummary) {
-            let titles = await trendingFallback.load()
+        if let worldTrending {
+            let world = try? await worldTrending.trending()
             guard !Task.isCancelled else { return }
-            fallbackTitles = titles
+            if let world { worldTitles = world.results }
+        }
+        if TrendingAggregator.world(worldTitles) == nil {
+            await ownActivityLoad?.value
+            guard !Task.isCancelled else { return }
+            if let trendingFallback, TrendingAggregator.needsFallback(feed: feed.items, own: ownActivity, you: youSummary) {
+                let titles = await trendingFallback.load()
+                guard !Task.isCancelled else { return }
+                fallbackTitles = titles
+            }
         }
         holdsTrending = false
         recomputeTrending()
@@ -520,7 +533,7 @@ final class HomeViewModel {
 
     private func recomputeTrending() {
         guard !holdsTrending else { return }
-        let result = TrendingAggregator.titles(
+        let result = TrendingAggregator.world(worldTitles) ?? TrendingAggregator.titles(
             feed: feed.items,
             own: ownActivity,
             you: youSummary,

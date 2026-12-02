@@ -695,6 +695,8 @@ protocol ListRepository {
     func featuredShelves() async throws -> FeaturedShelvesResponse
     /// One media type's featured lists, one shelf per kind (`"mixed"` for Across Media).
     func featuredShelves(mediaType: String) async throws -> FeaturedShelvesResponse
+    /// The day's worldwide Trending, for Home's Trending tile.
+    func trending() async throws -> WorldTrendingResponse
     /// A source's page: its name, icon and every featured list it made (`FeaturedSource.slug`).
     func featuredSource(slug: String) async throws -> FeaturedSourceProfile
     func detail(id: Int) async throws -> CustomListDetail
@@ -758,6 +760,10 @@ extension ListRepository {
 
     func featuredShelves(mediaType: String) async throws -> FeaturedShelvesResponse {
         FeaturedShelvesResponse.legacy(try await featured(), mediaType: mediaType)
+    }
+
+    func trending() async throws -> WorldTrendingResponse {
+        WorldTrendingResponse(day: nil, results: [])
     }
 
     /// Without source pages, a source has none (as an older server answers).
@@ -2209,6 +2215,15 @@ struct APIListRepository: ListRepository {
             )
         } catch APIError.httpStatus(404, _) {
             return FeaturedShelvesResponse.legacy(try await featured(), mediaType: mediaType)
+        }
+    }
+
+    func trending() async throws -> WorldTrendingResponse {
+        do {
+            return try await client.get("/trending/", authenticated: true)
+        } catch APIError.httpStatus(404, _) {
+            // An older backend without the worldwide list.
+            return WorldTrendingResponse(day: nil, results: [])
         }
     }
 
