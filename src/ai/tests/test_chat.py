@@ -59,7 +59,7 @@ class ReadStreamTests(TestCase):
         ]
         lines = [": keep-alive", ""]
         lines += [f"data: {json.dumps({'choices': [piece]})}" for piece in pieces]
-        lines += [f"data: {json.dumps({'choices': [], 'usage': {'cost': 0.0001}})}", "data: [DONE]"]
+        lines += [f"data: {json.dumps({'choices': [], 'provider': 'Host', 'usage': {'cost': 0.0001}})}", "data: [DONE]"]
 
         events, reply = run(model_api.read_stream(iter(lines), "fake/model"))
 
@@ -67,7 +67,7 @@ class ReadStreamTests(TestCase):
         self.assertEqual(reply.text, "Let me check.")
         self.assertEqual(reply.tool_calls, [tool_call("search", '{"query": "Dune"}', "call_9")])
         self.assertEqual(reply.reasoning_details, [{"type": "reasoning.text", "text": "Need a search.", "index": 0}])
-        self.assertEqual(reply.usage, {"cost": 0.0001})
+        self.assertEqual(reply.usage, {"cost": 0.0001, "provider": "Host"})
 
 
 class TurnTests(TestCase):

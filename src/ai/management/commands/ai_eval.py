@@ -52,6 +52,8 @@ class Command(BaseCommand):
         if result.problems:
             line += "\n        " + "; ".join(result.problems)
             line += f"\n        said: {' '.join(result.answer.split())[:300]}"
+            if result.hosts:
+                line += f"\n        served by: {', '.join(result.hosts)}"
         return line
 
     def summary(self, results, models):
@@ -85,5 +87,6 @@ class Command(BaseCommand):
             "problems": result.problems,
             "cost": result.cost,
             "seconds": round(result.seconds, 1),
+            "served_by": result.hosts,
             "transcript": result.transcript,
         }

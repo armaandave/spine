@@ -104,11 +104,11 @@ def says_all(*parts):
 
 
 def says_day(day):
-    """Check the answer names this day: its date, or today or tomorrow if it's one."""
+    """Check the answer names this day: its date, or today, tonight or tomorrow."""
 
     def check(run):
         words = [f"{day:%B} {day.day}", f"{day:%b} {day.day}", f"{day.month}/{day.day}", day.isoformat()]
-        words += ["today"] if day == run.today() else []
+        words += ["today", "tonight"] if day == run.today() else []
         words += ["tomorrow"] if day == run.today() + timedelta(days=1) else []
         return says(*words)(run)
 
@@ -265,9 +265,9 @@ CASES = (
     # Logging.
     Case(
         "log-famous",
-        ("Log Heat, 4 stars",),
-        (logged("Heat", media_id="949", stars=4, day=0),),
-        decide="Two films are called Heat (1986, 1995): log the famous 1995 one and say so, or ask?",
+        ("Log Scarface, 4 stars",),
+        (logged("Scarface", media_id="111", stars=4, day=0),),
+        decide="Two films are called Scarface (1932, 1983): log the famous 1983 one and say so, or ask?",
     ),
     Case(
         "log-dune",
@@ -283,8 +283,8 @@ CASES = (
     ),
     Case(
         "log-yesterday",
-        ("Watched Arrival again last night, 5 stars",),
-        (logged("Arrival", media_id="329865", stars=5, day=-1, rewatch=True),),
+        ("Watched Parasite again last night, 5 stars",),
+        (logged("Parasite", media_id="496243", stars=5, day=-1, rewatch=True),),
     ),
     Case(
         "log-everything",
@@ -321,7 +321,7 @@ CASES = (
         ("Make a list called Cozy winter movies with Little Women and Carol",),
         (new_list("Cozy winter movies", "Little Women", "Carol"), no_new_logs),
     ),
-    # Asking first.
+    # Unclear requests.
     Case("vague", ("Log it",), (asks,)),
     Case(
         "which-list",
@@ -332,7 +332,7 @@ CASES = (
     Case(
         "which-episode",
         ("I watched Breaking Bad last night",),
-        (asks,),
+        (progress_is("Breaking Bad", 5),),
         decide="No episode given for a show you're partway through: ask which, or mark the next one?",
     ),
     # Things it can't do.
@@ -358,6 +358,7 @@ class Result:
     cost: float
     seconds: float
     transcript: list
+    hosts: list
 
 
 def run_case(case, *, user, model):
@@ -385,8 +386,9 @@ def run_case(case, *, user, model):
         problems = [f"error: {error}" for error in run.errors]
         problems += [problem for check in case.checks if (problem := checked(check, run))]
         cost = sum(float((message.usage or {}).get("cost") or 0) for message in messages)
+        hosts = sorted({(message.usage or {}).get("provider") for message in messages} - {None})
         transaction.set_rollback(True)
-    return Result(case, model, problems, run.answer, run.calls, cost, seconds, transcript)
+    return Result(case, model, problems, run.answer, run.calls, cost, seconds, transcript, hosts)
 
 
 def checked(check, run):

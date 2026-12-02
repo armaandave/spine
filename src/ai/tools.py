@@ -521,7 +521,18 @@ def tracking_facts(state):
         # TV keeps its latest watch here while partway, which isn't a finish.
         "finished": day_text(state.get("end_date")) if finished else None,
         "hearted": state.get("liked") or None,
+        "next_episode": next_episode(state),
     }
+    return {key: value for key, value in row.items() if value is not None}
+
+
+def next_episode(state):
+    """Return the episode a show or anime is up to, like {"season": 2, "episode": 8}."""
+    show = state.get("tv") or state.get("anime")
+    up_next = show.get("up_next") if isinstance(show, dict) else None
+    if not isinstance(up_next, dict) or up_next.get("episode_number") is None:
+        return None
+    row = {"season": up_next.get("season_number"), "episode": up_next["episode_number"], "title": up_next.get("title")}
     return {key: value for key, value in row.items() if value is not None}
 
 
@@ -910,7 +921,8 @@ LOG_FIELDS = {
     "Log a title",
     "Log a title as finished on a day: it goes in the diary, counts in stats and shows "
     "in friends' feeds. Use it for a movie, album, book, game, anime, manga, comic, TV show, "
-    "season or episode. Stars, heart and review are optional.",
+    "season or episode. A TV show or season log counts every aired episode in it watched. "
+    "Stars, heart and review are optional.",
     {"title": TITLE, "season": SEASON, "episode": EPISODE, "date": DAY, **LOG_FIELDS},
     ["title"],
     writes=True,
@@ -943,7 +955,9 @@ def log(context, args):
             "diary/",
             {**fields, "ref": ref, "consumed_at": finished.isoformat(), "auto_mark_consumed": True},
         )
-    return {"done": "Logged.", **log_row(entry)}
+    whole = {"tv": "the whole show", "season": f"all of season {ref.get('season_number')}"}.get(ref["media_type"])
+    done = f"Logged {whole}: every aired episode in it now counts as watched." if whole else "Logged."
+    return {"done": done, **log_row(entry)}
 
 
 @tool(

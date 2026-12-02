@@ -79,7 +79,10 @@ def read_stream(lines, model):
     """Read the reply's events; yield its words as they come, and return the Reply."""
     reply = Reply(model=model)
     calls = {}
+    provider = None
     for chunk in chunks(lines, model):
+        # OpenRouter names the host that served it: one model's hosts differ in quality.
+        provider = chunk.get("provider") or provider
         if chunk.get("usage"):
             reply.usage = chunk["usage"]
         for choice in chunk.get("choices") or []:
@@ -92,6 +95,8 @@ def read_stream(lines, model):
             for piece in delta.get("reasoning_details") or []:
                 add_reasoning_piece(reply.reasoning_details, piece)
     reply.tool_calls = [calls[index] for index in sorted(calls)]
+    if provider:
+        reply.usage = {**(reply.usage or {}), "provider": provider}
     return reply
 
 

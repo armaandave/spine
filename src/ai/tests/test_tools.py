@@ -181,6 +181,18 @@ class BriefTests(TestCase):
         self.assertEqual((row["title"], row["episode_title"]), ("Game of Thrones", "The Ghost"))
 
 
+class TrackingFactsTests(TestCase):
+    """A show or anime partway through says which episode is next."""
+
+    def test_next_episode(self):
+        tv = tools.tracking_facts({"tv": {"up_next": {"season_number": 2, "episode_number": 8, "title": "Sweet Vitriol"}}})
+        anime = tools.tracking_facts({"anime": {"up_next": {"episode_number": 13, "title": None}}})
+        caught_up = tools.tracking_facts({"tv": {"up_next": None}})
+        self.assertEqual(tv["next_episode"], {"season": 2, "episode": 8, "title": "Sweet Vitriol"})
+        self.assertEqual(anime["next_episode"], {"episode": 13})
+        self.assertNotIn("next_episode", caught_up)
+
+
 class DayTextTests(TestCase):
     """A stored calendar day keeps its day; a moment lands on the person's calendar."""
 
