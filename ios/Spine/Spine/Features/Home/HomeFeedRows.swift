@@ -22,11 +22,11 @@ struct HomeFeedRows: View {
                     model: card, layout: layout, rowHeight: row.height, cordTop: row.top, cordEnds: row.endsCord,
                     onOpen: onOpen
                 )
-                    .equatable()
-                    .frame(height: row.height, alignment: .top)
-                    .prefetchingFeedCards(at: cardIndex, in: entries)
-                    .onAppear { model.cardAppeared(card) }
-                    .task { await model.loadNextPageIfNeeded(cardID: card.id) }
+                .equatable()
+                .frame(height: row.height, alignment: .top)
+                .prefetchingFeedCards(at: cardIndex, in: entries)
+                .onAppear { model.cardAppeared(card) }
+                .task { await model.loadNextPageIfNeeded(cardID: card.id) }
             }
         }
     }
