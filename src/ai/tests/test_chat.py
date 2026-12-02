@@ -131,6 +131,14 @@ class TurnTests(TestCase):
         self.assertEqual(events, [{"type": "error", "message": model_api.NO_ANSWER}])
         self.assertEqual([message.data["role"] for message in self.chat.messages.all()], ["user"])
 
+    def test_an_empty_reply_is_an_error_and_isnt_saved(self):
+        model = FakeModel(model_api.Reply(model="fake"))
+
+        events = self.turn(model)
+
+        self.assertEqual(events, [{"type": "error", "message": model_api.NO_ANSWER}])
+        self.assertEqual([message.data["role"] for message in self.chat.messages.all()], ["user"])
+
     def test_a_question_ends_the_turn_and_the_pick_answers_it(self):
         lists = [CustomList.objects.create(owner=self.user, name=name) for name in ("Comfort", "Best of 2025")]
         options = json.dumps({"question": "Which list?", "options": [{"list_id": lists[0].pk}, {"list_id": lists[1].pk}]})
@@ -163,6 +171,24 @@ class TurnTests(TestCase):
         self.assertEqual([event["type"] for event in events], ["ask", "done"])
         self.assertFalse(CustomList.objects.filter(name="Guess").exists())
 
+    def test_nothing_runs_beside_a_question_that_failed(self):
+        model = FakeModel(
+            model_api.Reply(
+                model="fake",
+                tool_calls=[
+                    tool_call("create_list", '{"name": "Guess"}'),
+                    tool_call("ask", '{"question": "Which list?", "options": []}', call_id="call_2"),
+                ],
+            ),
+            model_api.Reply(model="fake", text="Which list do you mean?"),
+        )
+
+        self.turn(model, "Add Arrival to my list")
+
+        results = {message["tool_call_id"]: json.loads(message["content"]) for message in model.sent[1] if message["role"] == "tool"}
+        self.assertEqual(results["call_1"], {"error": chat.QUESTION_FAILED})
+        self.assertFalse(CustomList.objects.filter(name="Guess").exists())
+
     def test_words_instead_of_a_pick_answer_the_question(self):
         ChatMessage.objects.create(chat=self.chat, data={"role": "user", "content": "Log Dune"})
         ChatMessage.objects.create(chat=self.chat, data={"role": "assistant", "content": None, "tool_calls": [tool_call("ask")]})
@@ -186,6 +212,16 @@ class TurnTests(TestCase):
 
         self.assertEqual([message["role"] for message in messages], ["user", "assistant", "tool", "tool", "user"])
         self.assertEqual(messages[3], {"role": "tool", "tool_call_id": "call_2", "content": chat.NOT_RUN})
+
+    def test_the_model_reads_back_only_the_latest_turns(self):
+        for number in range(chat.HISTORY_TURNS + 2):
+            ChatMessage.objects.create(chat=self.chat, data={"role": "user", "content": f"Message {number}"})
+            ChatMessage.objects.create(chat=self.chat, data={"role": "assistant", "content": f"Answer {number}"})
+
+        messages = chat.history(self.chat)
+
+        self.assertEqual(len(messages), chat.HISTORY_TURNS * 2)
+        self.assertEqual(messages[0], {"role": "user", "content": "Message 2"})
 
 
 class ChatEndpointTests(TestCase):

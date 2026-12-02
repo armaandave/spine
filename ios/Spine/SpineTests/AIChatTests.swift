@@ -109,6 +109,25 @@ final class AIChatTests: XCTestCase {
     }
 
     @MainActor
+    func testATapThatFailsToSendOpensTheQuestionAgain() async throws {
+        let question = AIQuestion(question: "Which Dune?", options: try options(2))
+        let repository = ScriptedAIRepository(answers: [[.chat(id: 9), .ask(question), .done]])
+        repository.failure = URLError(.networkConnectionLost)
+        let viewModel = AIChatViewModel(repository: repository, onUnauthorized: {})
+        viewModel.draft = "Log Dune"
+        viewModel.send()
+        await settle(viewModel)
+        let questionID = try XCTUnwrap(viewModel.openQuestionID)
+
+        viewModel.pick(1, in: questionID)
+        await settle(viewModel)
+
+        XCTAssertEqual(viewModel.openQuestionID, questionID)
+        XCTAssertEqual(viewModel.entries.first { $0.id == questionID }?.line, .question(question, picked: nil))
+        guard case .problem = viewModel.entries.last?.line else { return XCTFail("No problem shown") }
+    }
+
+    @MainActor
     func testNewChatStartsOver() async {
         let repository = ScriptedAIRepository(answers: [
             [.chat(id: 9), .text("Hi."), .done],
@@ -165,6 +184,8 @@ final class AIChatTests: XCTestCase {
 private final class ScriptedAIRepository: AIRepository {
     private var answers: [[AIChatEvent]]
     private(set) var requests: [AIChatRequest] = []
+    /// Thrown by each request after the scripted runs are used up.
+    var failure: Error?
 
     init(answers: [[AIChatEvent]]) {
         self.answers = answers
@@ -172,12 +193,13 @@ private final class ScriptedAIRepository: AIRepository {
 
     func chat(_ request: AIChatRequest) -> AsyncThrowingStream<AIChatEvent, Error> {
         requests.append(request)
+        let failure = answers.isEmpty ? failure : nil
         let events = answers.isEmpty ? [] : answers.removeFirst()
         return AsyncThrowingStream { continuation in
             for event in events {
                 continuation.yield(event)
             }
-            continuation.finish()
+            continuation.finish(throwing: failure)
         }
     }
 }

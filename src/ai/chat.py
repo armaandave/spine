@@ -17,6 +17,9 @@ from app import user_calendar
 
 # Most rounds of tool calls in one turn; a model stuck in a loop stops here.
 MAX_ROUNDS = 8
+# Their latest messages the model reads back, with what came after each; a long chat
+# drops its oldest turns, so each turn costs about the same.
+HISTORY_TURNS = 10
 IN_PROGRESS_LIMIT = 30
 NOT_RUN = json.dumps({"error": "Not run: the chat was closed first."})
 TOO_MANY_STEPS = "That took too many steps. Try asking in a simpler way."
@@ -24,6 +27,7 @@ ASK = "ask"
 NO_PICK = json.dumps({"no_pick": "They answered in words instead: read their next message."})
 ONE_QUESTION = "Ask one thing at a time."
 ASK_ALONE = "Not run: ask goes on its own. Wait for their pick, then do this."
+QUESTION_FAILED = "Not run: the question with it failed. Ask again on its own, then do this."
 NOTHING_TO_PICK = "There's no question waiting for a pick."
 NOT_AN_OPTION = "That isn't one of the options."
 
@@ -73,6 +77,10 @@ def turn(chat, text=None, *, request, pick=None, model=None):
         except model_api.ModelError as error:
             yield {"type": "error", "message": str(error)}
             return
+        if not reply.text and not reply.tool_calls:
+            # Saved, an empty reply would break the chat: the API refuses it read back.
+            yield {"type": "error", "message": model_api.NO_ANSWER}
+            return
         message = reply.message()
         ChatMessage.objects.create(chat=chat, data=message, model=reply.model, usage=reply.usage)
         messages.append(message)
@@ -89,22 +97,26 @@ def run_calls(calls, *, chat, request, messages):
     """Run one round's tool calls and save their results; return whether one asked.
 
     A question goes alone: its result is their pick, saved when it comes, and nothing
-    else in its round runs, so nothing changes before they pick.
+    else in its round runs, so nothing changes before they pick. A question that fails
+    runs nothing beside it either: the model asks again first.
     """
-    asking = any(call["function"]["name"] == ASK for call in calls)
+    question = next((call for call in calls if call["function"]["name"] == ASK), None)
     asked = False
+    if question is not None:
+        shown, failed = run_call(question, chat=chat, request=request)
+        asked = not failed
+        if asked:
+            yield {"type": "ask", **shown}
     for call in calls:
         name = call["function"]["name"]
-        if name == ASK and not asked:
-            output, failed = run_call(call, chat=chat, request=request)
-            if not failed:
-                asked = True
-                yield {"type": "ask", **output}
+        if call is question:
+            if asked:
                 continue
+            output, failed = shown, True
         elif name == ASK:
             output, failed = ONE_QUESTION, True
-        elif asking:
-            output, failed = ASK_ALONE, True
+        elif question is not None:
+            output, failed = (ASK_ALONE if asked else QUESTION_FAILED), True
         else:
             known = tools.TOOLS.get(name)
             yield {"type": "step", "tool": name, "title": known.title if known else name}
@@ -174,13 +186,18 @@ def open_question(chat):
 
 
 def history(chat):
-    """Return the chat's messages for the model.
+    """Return the chat's latest HISTORY_TURNS turns for the model.
 
+    Each turn starts at a message of theirs, which keeps each tool call with its result.
     A tool call whose result was never saved (the chat closed mid-turn) gets a stand-in
     result, since the API refuses a tool call left without one.
     """
+    rows = chat.messages.all()
+    starts = list(rows.filter(data__role="user").order_by("-pk").values_list("pk", flat=True)[:HISTORY_TURNS])
+    if len(starts) == HISTORY_TURNS:
+        rows = rows.filter(pk__gte=starts[-1])
     messages, waiting = [], []
-    for row in chat.messages.all():
+    for row in rows:
         role = row.data.get("role")
         if waiting and role != "tool":
             messages += [{"role": "tool", "tool_call_id": call_id, "content": NOT_RUN} for call_id in waiting]

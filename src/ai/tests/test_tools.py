@@ -10,7 +10,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from ai import tools
-from ai.models import Chat, McpToken
+from ai.models import Change, Chat, McpToken
 from app.models import DiaryEntry, Item, MediaLike, MediaTypes, Movie, Sources, Status
 from lists.models import CustomList, CustomListItem
 from social.models import ProgressChange
@@ -110,6 +110,19 @@ class ToolCallTests(McpTestCase):
         shown, _ = self.call("get_list", list_id=list_id)
         self.assertEqual([row["title"] for row in shown["items"]], ["Third", "Second"])
 
+    @patch("api.services.tracking.provider_services.get_media_metadata", return_value=MOVIE_METADATA)
+    def test_every_kind_gets_a_turn_in_a_short_library(self, _metadata):
+        for media_id in ("1", "2"):
+            self.movie(media_id, f"Movie {media_id}")
+            self.call("set_status", title=f"tmdb/movie/{media_id}", status="planning")
+        Item.objects.create(source=Sources.HARDCOVER.value, media_type=MediaTypes.BOOK.value, media_id="1", title="Dune")
+        self.call("set_status", title="hardcover/book/1", status="planning")
+
+        library, failed = self.call("my_library", limit=2)
+
+        self.assertFalse(failed, library)
+        self.assertEqual([row["type"] for row in library["titles"]], ["movie", "book"])
+
     def test_a_failed_write_changes_nothing(self):
         made, _ = self.call("create_list", name="Unranked")
         self.movie("1", "First")
@@ -197,6 +210,20 @@ class UndoTests(McpTestCase):
         # Taking back the day would take back both saves.
         self.assertFalse(self.undo(second))
         self.assertFalse(self.undo(first))
+
+    def test_only_a_tick_that_recorded_a_viewing_is_unticked(self, *_):
+        request = RequestFactory().post(URL)
+
+        def undo_calls(changed):
+            in_progress = {"tracking": {"status": "In progress"}}
+            with patch("ai.api_calls.call", side_effect=[in_progress, {**in_progress, "changed": changed}]):
+                saved, failed = tools.run("update_progress", {"title": "tmdb/tv/1399", "season": 1, "episode": 3}, user=self.user, request=request)
+            self.assertFalse(failed, saved)
+            return Change.objects.get(pk=saved["change_id"]).undo
+
+        self.assertEqual([call["path"] for call in undo_calls(changed=True)], ["tracking/tmdb/tv/1399/actions/untick/"])
+        # Watched already, the tick recorded nothing to take back.
+        self.assertEqual(undo_calls(changed=False), [])
 
     def test_undo_reaches_only_changes_from_where_it_runs(self, *_):
         chat = Chat.objects.create(user=self.user)

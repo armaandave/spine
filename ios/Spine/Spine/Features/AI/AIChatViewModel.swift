@@ -59,7 +59,7 @@ final class AIChatViewModel {
               case let .question(question, _) = entries[position].line,
               question.options.indices.contains(index) else { return }
         entries[position].line = .question(question, picked: index)
-        start(AIChatRequest(chat: chatID, pick: index))
+        start(AIChatRequest(chat: chatID, pick: index), question: entryID)
     }
 
     func newChat() {
@@ -73,20 +73,23 @@ final class AIChatViewModel {
         isAnswering = false
     }
 
-    private func start(_ request: AIChatRequest) {
+    /// `question` is the question a tap answers: it opens again if the tap never got through.
+    private func start(_ request: AIChatRequest, question: Int? = nil) {
         openQuestionID = nil
         isAnswering = true
         let generation = generation
         answerTask = Task { [weak self] in
-            await self?.answer(request, generation: generation)
+            await self?.answer(request, generation: generation, question: question)
         }
     }
 
-    private func answer(_ request: AIChatRequest, generation: Int) async {
+    private func answer(_ request: AIChatRequest, generation: Int, question: Int?) async {
         var ended = false
+        var heard = false
         do {
             for try await event in repository.chat(request) {
                 guard generation == self.generation else { return }
+                heard = true
                 ended = apply(event) || ended
             }
             guard generation == self.generation else { return }
@@ -98,10 +101,21 @@ final class AIChatViewModel {
             if case APIError.unauthorized = error {
                 onUnauthorized()
             } else if !(error is CancellationError) {
+                if !heard, let question {
+                    reopen(question)
+                }
                 append(.problem(error.localizedDescription))
             }
         }
         isAnswering = false
+    }
+
+    /// The tap failed before the server answered: the question waits for a tap again.
+    private func reopen(_ questionID: Int) {
+        guard let position = entries.firstIndex(where: { $0.id == questionID }),
+              case let .question(question, _) = entries[position].line else { return }
+        entries[position].line = .question(question, picked: nil)
+        openQuestionID = questionID
     }
 
     /// Shows one event; returns true once the answer has ended.

@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from itertools import zip_longest
 from time import monotonic
 
 from django.db import transaction
@@ -857,7 +858,7 @@ def my_library(context, args):
     limit = read_limit(args)
     enabled = set(context.user.get_enabled_media_types())
     kinds = [media_type] if media_type else [kind for kind in TYPES if kind in enabled]
-    counts, titles = {}, []
+    counts, rows = {}, []
     for kind in kinds:
         body = context.get(
             "tracking/",
@@ -867,7 +868,9 @@ def my_library(context, args):
             page_size=limit,
         )
         counts[kind] = body.get("count") or 0
-        titles.extend({**brief(row["media"]), **tracking_facts(row.get("tracking"))} for row in body.get("results", []))
+        rows.append([{**brief(row["media"]), **tracking_facts(row.get("tracking"))} for row in body.get("results", [])])
+    # A row of each kind in turn, so one big kind doesn't crowd out the rest.
+    titles = [title for turn in zip_longest(*rows) for title in turn if title is not None]
     return {"counts": counts, "titles": titles[:limit]}
 
 
@@ -1328,7 +1331,8 @@ def update_progress(context, args):
     known = saves_of(context.user, item) if rows else set()
     body = progress(context, ref, args, day)
     saved = sorted(saves_of(context.user, item) - known) if rows else []
-    progress_undo(context, ref, args, (before, state_of(body)), saved, first_save=first_save)
+    ticked = bool(body.get("changed"))
+    progress_undo(context, ref, args, (before, state_of(body)), saved, first_save=first_save, ticked=ticked)
     return {"done": "Saved.", **written(body)}
 
 
@@ -1337,10 +1341,11 @@ def saves_of(user, item):
     return set(ProgressChange.objects.filter(actor=user, item=item).values_list("pk", flat=True))
 
 
-def progress_undo(context, ref, args, states, saved, *, first_save):
+def progress_undo(context, ref, args, states, saved, *, first_save, ticked):
     """Keep how to take progress back: untick the episode, or take back the saves.
 
-    states is the title's tracking before and after; saved, the save rows it made.
+    states is the title's tracking before and after; saved, the save rows it made;
+    ticked, whether a TV or anime tick recorded a viewing.
     """
     before, after = (state or {} for state in states)
     summary = f"Saved progress on {title_name(ref)}"
@@ -1350,6 +1355,10 @@ def progress_undo(context, ref, args, states, saved, *, first_save):
     elif ref["media_type"] in ("tv", "anime"):
         if read_flag(args, "catch_up"):
             context.no_undo(summary, "Catching up marked many episodes at once.")
+        elif not ticked:
+            # Watched already, the tick recorded nothing: an untick would take
+            # their own viewing.
+            context.undo_with(summary)
         else:
             numbers = {"episode_number": read_whole(args, "episode")}
             if ref["media_type"] == "tv":

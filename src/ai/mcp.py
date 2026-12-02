@@ -86,7 +86,7 @@ def list_tools(request_id, params, **_):
 def call_tool(request_id, params, *, user, request):
     """Run a tool; its failures go back as a result the model reads, not an error."""
     name = params.get("name")
-    if name not in tools.mcp_tools():
+    if not isinstance(name, str) or name not in tools.mcp_tools():
         return error(request_id, INVALID_PARAMS, f"Unknown tool: {name}")
     arguments = params.get("arguments")
     if arguments is not None and not isinstance(arguments, dict):

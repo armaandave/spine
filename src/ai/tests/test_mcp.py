@@ -74,6 +74,7 @@ class McpEndpointTests(TestCase):
         self.assertEqual(code({"id": 1, "method": "ping"}), mcp.INVALID_REQUEST)
         self.assertEqual(code(message("resources/list")), mcp.METHOD_NOT_FOUND)
         self.assertEqual(code(message("tools/call", {"name": "delete_everything"})), mcp.INVALID_PARAMS)
+        self.assertEqual(code(message("tools/call", {"name": ["search"]})), mcp.INVALID_PARAMS)
         get = self.client.get(URL, HTTP_AUTHORIZATION=f"Bearer {self.key}")
         self.assertEqual(get.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
 
