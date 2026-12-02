@@ -4915,7 +4915,7 @@ private struct MediaDetailPageView: View {
         }
         if MediaExternalRatingPresentation.showsExternalRatingPlaceholder(
             mediaType: detail.ref.mediaType,
-            ratings: detail.externalRatings ?? [],
+            ratings: ratings,
             preparation: detail.externalRatingsPreparation
         ) {
             chips.append(RatingChip(
