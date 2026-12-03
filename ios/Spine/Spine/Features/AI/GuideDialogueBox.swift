@@ -45,12 +45,14 @@ struct GuideDialogueBox: View {
     let showsLatest: Bool
     /// The titles he holds, for the gold words in his line.
     let titles: [GuideNamedTitle]
-    /// How far a finger has pulled his words, down being positive, and which way the page is going: his words slide out
-    /// and in that way (0: they only fade).
-    var pull: CGFloat = 0
+    /// How far a finger has pulled the words of the page with this key, down being positive; nil once it is not the page on
+    /// screen. They are asked for where they are drawn (`GuideBoxPulled`), not here: a finger is a new place every few
+    /// milliseconds, and asked for here each one would measure and lay out the whole box again.
+    var pull: (_ key: Int) -> CGFloat? = { _ in 0 }
+    /// Which way the page is going: his words slide out and in that way (0: they only fade).
     var direction: CGFloat = 0
     /// A finger is pulling the page: an answer under it is not tapped by that touch.
-    var isPulling = false
+    var isPulling: () -> Bool = { false }
     /// What the page with this key is doing: its letters are coming out, its line is not finished, its line was said.
     var onTalking: (_ key: Int, _ talking: Bool) -> Void
     var onOpen: (_ key: Int, _ open: Bool) -> Void
@@ -117,10 +119,8 @@ struct GuideDialogueBox: View {
                     onOpenTitle: onOpenTitle
                 )
                 .id(page.key)
-                .offset(y: pull)
-                .opacity(1 - Double(min(abs(pull), 80)) / 160)
+                .modifier(GuideBoxPulled(key: page.key, pull: pull, isPulling: isPulling))
                 .transition(.guidePage(direction: direction))
-                .disabled(isPulling)
             }
         }
         .frame(maxWidth: .infinity)
@@ -140,6 +140,29 @@ struct GuideDialogueBox: View {
             // A little less than the text has, so a line the pager keeps in three never takes four.
             textWidth = $0 - 2 * Self.sideInset - 4
         }
+    }
+}
+
+/// His words follow the finger that pulls the page, and dim as they go. A page that has gone keeps where it was let go while
+/// it slides out, and is not tapped; the pull it follows is its own, not the next page's.
+private struct GuideBoxPulled: ViewModifier {
+    let key: Int
+    let pull: (_ key: Int) -> CGFloat?
+    let isPulling: () -> Bool
+
+    /// Where the words were when the page they belong to went.
+    @State private var lastPull: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        let live = pull(key)
+        let shown = live ?? lastPull
+        content
+            .offset(y: shown)
+            .opacity(1 - Double(min(abs(shown), 80)) / 160)
+            .disabled(live == nil || isPulling())
+            .onChange(of: live) { _, now in
+                if let now { lastPull = now }
+            }
     }
 }
 

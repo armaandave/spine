@@ -17,8 +17,8 @@ struct GuideStageView: View {
     @FocusState private var fieldFocused: Bool
     @State private var hasPlaced = false
     @GestureState private var isDragging = false
-    /// The title the light behind what he holds is made from, kept while it fades out so it never cuts away.
-    @State private var glow: MediaSummary?
+    /// The light behind what he holds, kept while it fades out so it never cuts away.
+    @State private var glow: GuideGlowLight?
     @State private var glowVisible = false
     /// The title the suggestions' carousel is on, which lights the stage while it is up.
     @State private var carouselGlow: MediaSummary?
@@ -64,7 +64,7 @@ struct GuideStageView: View {
                 // that did lift say so first.
                 if !dragging { Task { await Task.yield(); model.cancelPull() } }
             }
-            .onChange(of: carouselGlow?.id ?? model.glowMedia?.id, initial: true) { updateGlow() }
+            .task(id: carouselGlow?.id ?? model.glowMedia?.id) { await updateGlow() }
             .onChange(of: fieldFocused) { _, focused in
                 model.isKeyboardUp = focused
                 // Tapping the field is a way back down to the newest page.
@@ -155,11 +155,9 @@ struct GuideStageView: View {
                 .frame(width: layout.held.width, height: layout.held.height)
                 .position(x: layout.held.midX, y: layout.held.midY)
                 // Pulled with the finger; what he lets go of is taken back by him from where it is.
-                .offset(y: isLeaving ? 0 : model.pull)
+                .modifier(GuidePulled(model: model, isLeaving: isLeaving))
                 .modifier(GuideLeaving(isLeaving: isLeaving))
                 .allowsHitTesting(!isLeaving)
-                // A pull that began on a poster is not a tap on it.
-                .disabled(model.isPulling)
             }
         }
     }
@@ -168,13 +166,13 @@ struct GuideStageView: View {
     private var background: some View {
         ZStack {
             HomeDesign.Palette.pageBackground
-            if let media = glow {
-                let tint = GuideGlow.tint(accentHex: media.posterAccentColor).color
+            if let light = glow {
+                let tint = light.tint.color
                 LinearGradient(colors: [tint, tint.opacity(0)], startPoint: .top, endPoint: .bottom)
                     .frame(height: GuideGlow.height)
                     .frame(maxHeight: .infinity, alignment: .top)
                     .opacity(glowVisible ? 1 : 0)
-                    .id(media.id)
+                    .id(light.id)
                     .transition(.opacity)
             }
         }
@@ -183,12 +181,23 @@ struct GuideStageView: View {
         .accessibilityHidden(true)
     }
 
-    /// The light follows the page on screen: a new title's colour fades in over the old, and a page with none lets it fade out.
-    private func updateGlow() {
-        let next = carouselGlow ?? model.glowMedia
+    /// The light follows the page on screen: a new title's colour fades in over the old, and a page with none lets it fade
+    /// out. A title whose poster has to be counted first keeps the old light until its own is known, then fades in over it.
+    private func updateGlow() async {
+        guard let media = carouselGlow ?? model.glowMedia else {
+            showGlow(nil)
+            return
+        }
+        let light = await GuideGlow.light(for: media)
+        // A title that was left while its poster was counted lights nothing.
+        guard !Task.isCancelled else { return }
+        showGlow(light)
+    }
+
+    private func showGlow(_ light: GuideGlowLight?) {
         withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .easeInOut(duration: 0.5)) {
-            if let next {
-                glow = next
+            if let light {
+                glow = light
                 glowVisible = true
             } else {
                 glowVisible = false
@@ -239,7 +248,8 @@ struct GuideStageView: View {
             page: model.current, canSpeak: model.hasArrived, isActive: isActive, showsWords: model.flight == nil,
             replies: model.replies, showsReplies: !model.isKeyboardUp,
             showsLatest: model.current != nil && !model.isNewest, titles: model.heldTitles,
-            pull: model.boxPull, direction: reduceMotion ? 0 : model.pullDirection, isPulling: model.isPulling,
+            pull: { key in key == model.currentKey ? model.boxPull : nil },
+            direction: reduceMotion ? 0 : model.pullDirection, isPulling: { model.isPulling },
             onTalking: { key, talking in if key == model.currentKey { model.isTalking = talking } },
             onOpen: { key, open in if key == model.currentKey { model.isSpeaking = open } },
             onSpoke: { model.spoke($0) },
@@ -330,6 +340,21 @@ private struct WordsInFlight: ViewModifier, Animatable {
             .blur(radius: 4 * travel * travel * travel)
             .opacity(1 - Double(taken * taken))
             .position(x: x, y: y)
+    }
+}
+
+/// What he holds follows the finger that pulls the page. The pull is read here, in a modifier of its own, and not where the
+/// held thing is made: a finger is a new place every few milliseconds, and read there each one would make all of it again,
+/// its cards, its measuring of text and its models, when only the offset has changed.
+private struct GuidePulled: ViewModifier {
+    let model: GuideStageModel
+    let isLeaving: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: isLeaving ? 0 : model.pull)
+            // A pull that began on a poster is not a tap on it.
+            .disabled(model.isPulling)
     }
 }
 

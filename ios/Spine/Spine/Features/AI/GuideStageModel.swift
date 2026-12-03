@@ -315,9 +315,10 @@ final class GuideStageModel {
         !trimmedDraft.isEmpty
     }
 
-    /// A change waits for their check, and nothing they typed is in the way.
+    /// A change waits for their check, he holds it in his hands, and nothing they typed is in the way. A change whose card
+    /// couldn't be read is never saved unseen: with nothing held there is no check.
     var showsCheck: Bool {
-        guard isNewest, let page = current, page.state == .waiting, page.turnID != nil else { return false }
+        guard isNewest, let page = current, page.state == .waiting, page.turnID != nil, page.offer != nil else { return false }
         return trimmedDraft.isEmpty
     }
 
