@@ -291,13 +291,13 @@ final class GuideHeldTests: XCTestCase {
     }
 
     func testChoicesThatWouldSayTheSameAreToldApartByWhoMadeThem() {
-        func comic(_ pick: Int, _ date: String?, by maker: String) -> GuideChoice {
+        func comic(_ pick: Int, _ date: String?, by maker: String, label: String = "Batman") -> GuideChoice {
             let ref = MediaRef(
                 itemId: nil, source: "comicvine", mediaType: "comic", mediaId: "\(pick)", seasonNumber: nil, episodeNumber: nil
             )
             var media = MediaSummary(ref: ref, title: "Batman", releaseDate: date)
             media.madeBy = [maker]
-            return GuideChoice(pick: pick, media: media, label: "Batman")
+            return GuideChoice(pick: pick, media: media, label: label)
         }
 
         // The same year, or none, says nothing: who made each does.
@@ -313,6 +313,13 @@ final class GuideHeldTests: XCTestCase {
         let years = GuideHeldCards.choiceLines(for: [comic(0, "1986-01-01", by: "Frank Miller"), comic(1, "2016-06-01", by: "Tom King")])
         XCTAssertFalse(years[0].contains("Frank Miller"))
         XCTAssertFalse(years[1].contains("Tom King"))
+
+        // When the maker is the same too, the server's own labels are what tells them apart.
+        let alike = GuideHeldCards.choiceLines(for: [
+            comic(0, "2016-01-01", by: "Tom King", label: "2016 · Iss. 5"),
+            comic(1, "2016-06-01", by: "Tom King", label: "2016 · Planning"),
+        ])
+        XCTAssertEqual(alike, ["2016 · Iss. 5", "2016 · Planning"])
     }
 
     // MARK: A list's changed poster
@@ -708,6 +715,19 @@ final class GuideHeldTests: XCTestCase {
         // On the first poster there is nothing to hold on its left.
         XCTAssertEqual(first.count, 2)
         XCTAssertEqual(first[0].x, 185, accuracy: 0.001)
+    }
+
+    func testHisStrandsIgnoreAPosterThatIsOnlyPassingThroughTheRoomWhileTheTileOpens() {
+        let plan = GuideSuggestPlan.make(area: CGSize(width: 354, height: 330), count: 6)
+
+        // Opened on the row's second poster the same three stay his all the way: the posters behind the row fade in as they
+        // fly out past the room's edge, and a strand to one of them would show for a few frames and go.
+        for step in 0 ... 40 {
+            let p = CGFloat(step) / 40
+            let held = tops(plan, p: p, position: 1, rest: 0, count: 6)
+
+            XCTAssertEqual(held.count, 3, "p = \(p)")
+        }
     }
 
     func testTheMiddlePostersStrandStaysOnItsLineWhileTheTileOpens() {
