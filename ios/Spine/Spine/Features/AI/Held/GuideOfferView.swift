@@ -12,7 +12,9 @@ struct GuideOfferContext {
     /// The room between his arms and the dialogue, as wide as the stage.
     var area: CGSize
     let onPick: (GuideChoice) -> Void
-    /// Which of a choice's posters was picked, once one has been: the others have let go of theirs.
+    /// Which of a choice's posters was picked (its `GuideChoice.pick`), once one has been: the others let go of theirs and
+    /// leave, and that one stays in his grip. The stage sets it when it sends the pick and keeps it while he thinks, until the
+    /// card arrives.
     var picked: Int?
     /// One page of everything behind a grid's "+N", counting from 1. It tells the app when the session has ended, as
     /// the rest of the stage's requests do.

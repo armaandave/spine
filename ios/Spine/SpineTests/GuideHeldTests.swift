@@ -25,11 +25,11 @@ final class GuideHeldTests: XCTestCase {
     }
 
     func testTitlesTheAnswerDidNotCarryAreCountedInPlusN() {
-        let plan = GuideGridPlan.make(area: CGSize(width: 370, height: 330), loaded: 10, total: 12, allSquare: false)
+        let plan = GuideGridPlan.make(area: CGSize(width: 370, height: 330), loaded: 24, total: 30, allSquare: false)
 
-        // "+N" takes the last cell, so a loaded title that would stand alone in the last row goes into it.
-        XCTAssertEqual(plan.posters + (plan.more ?? 0), 12)
-        XCTAssertGreaterThanOrEqual(plan.more ?? 0, 2)
+        // The six the answer left out are in the number with the ones the room had no cell for.
+        XCTAssertEqual(plan.posters + (plan.more ?? 0), 30)
+        XCTAssertGreaterThan(plan.more ?? 0, 6)
         XCTAssertEqual(plan.lastRow, plan.columns)
     }
 
@@ -55,9 +55,11 @@ final class GuideHeldTests: XCTestCase {
         for area in [CGSize(width: 343, height: 200), CGSize(width: 343, height: 150)] {
             let plan = GuideGridPlan.make(area: area, loaded: 24, total: 44, allSquare: false)
 
-            XCTAssertEqual(plan.rows, 1)
             XCTAssertLessThanOrEqual(plan.plate.height, area.height)
+            XCTAssertLessThanOrEqual(plan.plate.width, area.width)
             XCTAssertEqual(plan.posters + (plan.more ?? 0), 44)
+            // "+N" ends a full row.
+            XCTAssertEqual(plan.lastRow, plan.columns)
         }
     }
 
@@ -101,6 +103,62 @@ final class GuideHeldTests: XCTestCase {
         XCTAssertTrue(shape(6) == (3, 3))
         XCTAssertTrue(shape(7) == (4, 3))
         XCTAssertTrue(shape(9) == (5, 4))
+    }
+
+    /// The room his arms leave on a 402 x 874 phone: two rows of the widest poster, three of a slightly smaller one.
+    private let phoneRoom = CGSize(width: 370, height: 279)
+
+    func testElevenTitlesStandInSixColumnsOfTwoRowsAndTwelveFillThem() {
+        let eleven = GuideGridPlan.make(area: phoneRoom, loaded: 11, total: 11, allSquare: false)
+        let twelve = GuideGridPlan.make(area: phoneRoom, loaded: 12, total: 12, allSquare: false)
+
+        XCTAssertEqual(eleven.columns, 6)
+        XCTAssertEqual(eleven.rows, 2)
+        XCTAssertEqual(eleven.lastRow, 5)
+        XCTAssertNil(eleven.more)
+        XCTAssertEqual(twelve.columns, 6)
+        XCTAssertEqual(twelve.rows, 2)
+        XCTAssertEqual(twelve.lastRow, 6)
+        XCTAssertNil(twelve.more)
+        XCTAssertLessThan(eleven.cell.width, GuideGridPlan.posterWidth)
+        XCTAssertGreaterThanOrEqual(eleven.cell.width, GuideGridPlan.narrowestPosterWidth)
+    }
+
+    func testEveryTitleIsDrawnWhenSlightlySmallerPostersLetThemAllStand() {
+        for count in 1 ... 18 {
+            let plan = GuideGridPlan.make(area: phoneRoom, loaded: count, total: count, allSquare: false)
+
+            XCTAssertNil(plan.more, "\(count) titles")
+            XCTAssertEqual(plan.posters, count)
+            XCTAssertLessThanOrEqual(plan.plate.height, phoneRoom.height)
+            XCTAssertLessThanOrEqual(plan.plate.width, phoneRoom.width)
+            XCTAssertGreaterThanOrEqual(plan.cell.width, GuideGridPlan.narrowestPosterWidth)
+        }
+    }
+
+    func testPostersKeepTheirFullSizeWhileTheyAllFitAtIt() {
+        for count in 1 ... 10 {
+            let plan = GuideGridPlan.make(area: phoneRoom, loaded: count, total: count, allSquare: false)
+
+            XCTAssertEqual(plan.cell.width, GuideGridPlan.posterWidth, "\(count) titles")
+        }
+    }
+
+    func testPlusNIsOnlyForFourTitlesOrMore() {
+        let rooms = [phoneRoom, CGSize(width: 370, height: 330), CGSize(width: 343, height: 200), CGSize(width: 370, height: 150)]
+        for area in rooms {
+            for square in [false, true] {
+                for count in 1 ... 60 {
+                    let loaded = min(count, 24)
+                    let plan = GuideGridPlan.make(area: area, loaded: loaded, total: count, allSquare: square)
+
+                    XCTAssertEqual(plan.posters + (plan.more ?? 0), count, "\(count) titles in \(area)")
+                    if let more = plan.more {
+                        XCTAssertGreaterThanOrEqual(more, GuideGridPlan.fewestLeftOut, "\(count) titles in \(area)")
+                    }
+                }
+            }
+        }
     }
 
     func testWithPlusNEveryRowIsFullAndPostersStayWithinTheSizeAsked() {
@@ -293,6 +351,72 @@ final class GuideHeldTests: XCTestCase {
         XCTAssertTrue(rail.card.accessibilityLabel.hasSuffix("not saved yet"))
     }
 
+    // MARK: The rails he holds
+
+    /// What he holds for a log: the rail the guide draws before it is saved, its card.
+    private func waitingCard(rating: String?, title: String = "Dune", review: String? = nil) throws -> FeedCardModel {
+        let item = try FeedTestItems.log(id: -1, rating: rating, review: review, title: title)
+        let rail = try XCTUnwrap(GuideHeldCards.rails(for: [GuidePost(item: item, standing: nil)], state: .waiting).first)
+        return rail.card
+    }
+
+    func testALogWithNoStarsHeldAloneIsAsBigAsOneWithStarsAndItsWordsStandInTheMiddle() throws {
+        let bare = try XCTUnwrap(GuidePostPlan.layouts(for: [waitingCard(rating: nil)], width: 370).first)
+        let starred = try XCTUnwrap(GuidePostPlan.layouts(for: [waitingCard(rating: "4.5", title: "Whiplash")], width: 370).first)
+
+        // The feed's rail with a stars line: 16 + 2 + 18 + 3 + 20.
+        XCTAssertEqual(starred.posterSize.height, 59)
+        XCTAssertEqual(bare.posterSize, starred.posterSize)
+        XCTAssertEqual(bare.height, starred.height)
+        // Two lines, 36 pt, in the 59 beside the poster: 11 above and 12 below.
+        XCTAssertEqual(bare.textHeight, 36)
+        XCTAssertEqual(bare.textInset, 11)
+        XCTAssertEqual(starred.textInset, 0)
+    }
+
+    func testHomesFeedKeepsItsRuleThatAPostersAsTallAsItsWords() throws {
+        let card = try waitingCard(rating: nil)
+        let feed = FeedPostLayout.make(for: card, width: 370)
+
+        XCTAssertEqual(feed.posterSize.height, feed.textHeight)
+        XCTAssertEqual(feed.height, feed.textHeight + 18)
+        XCTAssertEqual(feed.textInset, 0)
+    }
+
+    func testARailWhoseWordsAreTallerThanThatKeepsItsOwnHeight() throws {
+        let long = String(repeating: "Rocky is the best character I've met in years. ", count: 4)
+        let card = try waitingCard(rating: "4", review: long)
+        let layout = try XCTUnwrap(GuidePostPlan.layouts(for: [card], width: 370).first)
+
+        XCTAssertGreaterThan(layout.textHeight, GuidePostPlan.aloneArtHeight)
+        XCTAssertEqual(layout.posterSize.height, layout.textHeight)
+        XCTAssertEqual(layout.textInset, 0)
+    }
+
+    func testRailsHeldTogetherAreAllAsTallAsTheTallest() throws {
+        let long = String(repeating: "Rocky is the best character I've met in years. ", count: 4)
+        let cards = try [
+            waitingCard(rating: nil, title: "Dune"),
+            waitingCard(rating: "4.5", title: "Whiplash"),
+            waitingCard(rating: "4", title: "The Dark Knight Rises", review: long),
+        ]
+        let layouts = GuidePostPlan.layouts(for: cards, width: 370)
+
+        XCTAssertEqual(Set(layouts.map(\.height)).count, 1)
+        XCTAssertEqual(Set(layouts.map(\.posterSize)).count, 1)
+        // The tallest keeps what the feed would give it.
+        let feed = FeedPostLayout.make(for: cards[2], width: 370, railLeft: 0, railRight: 0)
+        XCTAssertEqual(layouts[2].height, feed.height)
+    }
+
+    func testRailsHeldTogetherThatAreAllShortKeepTheFeedsHeight() throws {
+        let cards = try [waitingCard(rating: nil, title: "Dune"), waitingCard(rating: nil, title: "Heat")]
+        let layouts = GuidePostPlan.layouts(for: cards, width: 370)
+
+        XCTAssertEqual(Set(layouts.map(\.height)).count, 1)
+        XCTAssertEqual(layouts[0].posterSize.height, 36)
+    }
+
     // MARK: The suggestions' carousel
 
     func testACenteredClosedRowStandsItsPostersInTheOrderOfTheListEightPointsApart() {
@@ -326,29 +450,120 @@ final class GuideHeldTests: XCTestCase {
         )
     }
 
+    func testACenteredClosedRowCanLetTheNextPosterPeekPastTheThree() {
+        let poster = CGSize(width: 108, height: 162)
+        let row = TileClosedRow.centered(top: 97, poster: poster, step: 116, peeks: true)
+        func centers(rest: Int, count: Int, of row: TileClosedRow) -> [Int: CGFloat] {
+            Dictionary(uniqueKeysWithValues: (0 ..< count).compactMap { index in
+                let fan = row.fan(index: index, rest: rest, count: count, side: 1, contentWidth: 370)
+                return fan.opacity > 0 ? (index, fan.x + fan.width / 2) : nil
+            })
+        }
+
+        // Three stand in the row and the fourth stands one place further on, so the room's edge cuts it.
+        XCTAssertEqual(centers(rest: 0, count: 6, of: row), [0: 69, 1: 185, 2: 301, 3: 417])
+        // A row that stands on a title in the middle of the list peeks at the one after its last.
+        XCTAssertEqual(centers(rest: 2, count: 6, of: row), [1: 69, 2: 185, 3: 301, 4: 417])
+        // Nothing peeks after the last title, or when the row has not been asked to.
+        XCTAssertEqual(centers(rest: 5, count: 6, of: row), [3: 69, 4: 185, 5: 301])
+        XCTAssertEqual(
+            centers(rest: 0, count: 6, of: .centered(top: 97, poster: poster, step: 116)), [0: 69, 1: 185, 2: 301]
+        )
+        // The poster is the size it was given, on the line it was given.
+        let fan = row.fan(index: 1, rest: 0, count: 6, side: 1, contentWidth: 370)
+        XCTAssertEqual(fan.width, 108)
+        XCTAssertEqual(fan.height, 162)
+        XCTAssertEqual(fan.y, 97)
+    }
+
+    func testTheSuggestionsRowFillsTheRoomUpToTheWidthOfHomesNeighbours() {
+        let wide = GuideSuggestPlan.make(area: CGSize(width: 370, height: 330), count: 3)
+        // Three posters 8 pt apart fill the room up to the cap, and the row stands in the middle of what is left.
+        XCTAssertEqual(wide.poster.width, 108)
+        XCTAssertEqual(wide.poster.height, 162)
+        XCTAssertEqual(wide.rowWidth, 340, accuracy: 0.001)
+        XCTAssertEqual(wide.closedRow.midX, 185, accuracy: 0.001)
+        XCTAssertFalse(wide.peeks)
+        // A narrower room takes narrower posters, so three still fit the room's width.
+        let narrow = GuideSuggestPlan.make(area: CGSize(width: 300, height: 330), count: 3)
+        XCTAssertEqual(narrow.rowWidth, 300, accuracy: 0.001)
+        XCTAssertLessThan(narrow.poster.width, 108)
+        // Fewer posters are as wide as before and stand together in the middle.
+        let two = GuideSuggestPlan.make(area: CGSize(width: 370, height: 330), count: 2)
+        XCTAssertEqual(two.poster.width, 108)
+        XCTAssertEqual(two.rowWidth, 224, accuracy: 0.001)
+        XCTAssertEqual(two.closedRow.midX, 185, accuracy: 0.001)
+        XCTAssertEqual(GuideSuggestPlan.make(area: CGSize(width: 370, height: 330), count: 1).rowWidth, 108)
+    }
+
+    func testWithMoreThanThreeSuggestionsTheNextPosterShowsPastTheRoomsEdge() {
+        for width in [370.0, 343.0] {
+            let plan = GuideSuggestPlan.make(area: CGSize(width: width, height: 330), count: 5)
+            let margin = HomeDesign.Metric.pageMargin
+            let left = (plan.width - plan.rowWidth) / 2
+            let next = left + CGFloat(GuideSuggestPlan.rowCount) * plan.step
+            XCTAssertTrue(plan.peeks)
+            XCTAssertLessThanOrEqual(plan.poster.width, 108)
+            // The row of three is whole inside the room, and the next poster starts inside the screen and ends past it.
+            XCTAssertGreaterThanOrEqual(left, 0)
+            XCTAssertLessThan(next, plan.width + margin)
+            XCTAssertGreaterThan(next + plan.poster.width, plan.width + margin)
+            // About a fifth or more of it shows.
+            XCTAssertGreaterThan((plan.width + margin - next) / plan.poster.width, 0.15)
+        }
+    }
+
     func testTheSuggestionsHangAtTheBottomOfTheRoomClosedAndOpen() {
         let area = CGSize(width: 370, height: 330)
-        let plan = GuideSuggestPlan.make(area: area)
-        let row = plan.closedRow(count: 3)
+        let plan = GuideSuggestPlan.make(area: area, count: 3)
+        let row = plan.closedRow
         let middle = plan.areaRect(plan.middlePoster, open: true)
 
         XCTAssertEqual(plan.scale(open: false), 1)
         XCTAssertEqual(plan.scale(open: true), 1)
-        // The closed row is Home's three posters, 8 pt apart, in the middle of the room and on its floor.
-        XCTAssertEqual(row.width, 268, accuracy: 0.001)
-        XCTAssertEqual(row.midX, area.width / 2, accuracy: 0.001)
+        // The closed row is on the room's floor.
         XCTAssertEqual(row.maxY, area.height, accuracy: 0.001)
         // The open carousel ends on the floor too, and its middle poster is in the middle of the room.
         XCTAssertEqual(plan.top(open: true) + GuideSuggestPlan.openHeight, area.height, accuracy: 0.001)
         XCTAssertEqual(middle.midX, area.width / 2, accuracy: 0.001)
         XCTAssertGreaterThanOrEqual(plan.top(open: true), 0)
-        // A row of fewer posters is as wide as they are.
-        XCTAssertEqual(plan.closedRow(count: 2).width, 176, accuracy: 0.001)
-        XCTAssertEqual(plan.closedRow(count: 1).width, 84, accuracy: 0.001)
+    }
+
+    func testTheClosedRowAndTheOpenCarouselHangFromTheSameLineOfTheTile() {
+        for count in [1, 2, 3, 6] {
+            let plan = GuideSuggestPlan.make(area: CGSize(width: 370, height: 330), count: count)
+
+            // The row's posters and the open carousel's middle poster have their tops on one line, so his strands hold both.
+            XCTAssertEqual(GuideSuggestPlan.closedTop, plan.middlePoster.minY)
+            for open in [false, true] {
+                let rest = plan.rest(open: open)
+                let origin = plan.origin(open: open)
+                // The tile is placed so that the middle of that line is the top middle of what he holds.
+                XCTAssertEqual(origin.x + plan.anchor.x, rest.midX, accuracy: 0.001)
+                XCTAssertEqual(origin.y + plan.anchor.y, rest.minY, accuracy: 0.001)
+            }
+            // Opening moves his hold up and down and never sideways: it is as wide as the row and stands where the row does.
+            XCTAssertEqual(plan.rest(open: true).minX, plan.rest(open: false).minX, accuracy: 0.001)
+            XCTAssertEqual(plan.rest(open: true).width, plan.rest(open: false).width, accuracy: 0.001)
+        }
+    }
+
+    func testHisStrandsHoldTheRowsPostersAndTheMiddlePosterOfTheCarouselAboutTheSamePoint() {
+        for count in [1, 2, 3, 6] {
+            let plan = GuideSuggestPlan.make(area: CGSize(width: 370, height: 330), count: count)
+            let closed = plan.grips(open: false)
+            let middles = closed.map(\.x).reduce(0, +) / CGFloat(closed.count)
+
+            XCTAssertEqual(closed.count, min(count, 3))
+            XCTAssertTrue(closed.allSatisfy { $0.y == 0 })
+            // The middle of the grips is the middle of the row, which is the middle poster's: his hold does not move sideways.
+            XCTAssertEqual(middles, 0.5, accuracy: 0.001)
+            XCTAssertEqual(plan.grips(open: true), [CGPoint(x: 0.5, y: 0)])
+        }
     }
 
     func testTheSuggestionsShrinkOnlyWhenTheRoomIsTooSmallForThem() {
-        let small = GuideSuggestPlan.make(area: CGSize(width: 343, height: 200))
+        let small = GuideSuggestPlan.make(area: CGSize(width: 343, height: 200), count: 3)
 
         // The row of three fits in 200 pt; the whole carousel and its words do not.
         XCTAssertEqual(small.scale(open: false), 1)
@@ -356,9 +571,34 @@ final class GuideHeldTests: XCTestCase {
         let open = small.areaRect(CGRect(x: 0, y: GuideSuggestPlan.trim, width: 343, height: GuideSuggestPlan.openHeight), open: true)
         XCTAssertGreaterThanOrEqual(open.minY, -0.001)
         XCTAssertLessThanOrEqual(open.maxY, 200.001)
-        // A room narrower than the row of three shrinks the row, not the carousel.
-        XCTAssertLessThan(GuideSuggestPlan.make(area: CGSize(width: 200, height: 330)).scale(open: false), 1)
-        XCTAssertEqual(GuideSuggestPlan.make(area: CGSize(width: 200, height: 330)).scale(open: true), 1)
+        // A room too short for the row shrinks it, from its top; the carousel is not shrunk by the row's room.
+        let keyboard = GuideSuggestPlan.make(area: CGSize(width: 370, height: 120), count: 3)
+        XCTAssertEqual(keyboard.scale(open: false), 120 / 162, accuracy: 0.001)
+        XCTAssertEqual(keyboard.closedRow.maxY, 120, accuracy: 0.001)
+        XCTAssertEqual(GuideSuggestPlan.make(area: CGSize(width: 200, height: 330), count: 3).scale(open: true), 1)
+    }
+
+    func testTheMiddlePosterStaysOnItsLineWhileTheTileOpens() {
+        let layout = HomeHeaderLayout(width: 402, topInset: 62)
+        let line = GuideSuggestPlan.closedTop
+        // Where Home's own pose puts the middle poster in its tile at progress p: its place on the page minus the header's
+        // height. The header shrinks as the tile opens, so on its own the poster rises above its line and settles back.
+        func tileY(_ p: CGFloat) -> CGFloat {
+            let closed = OpenPose.Closed(top: CGPoint(x: 0, y: layout.rowTop + line), scale: 0.9, opacity: 1)
+            let poster = OpenPose.poster(p: p, d: 0, active: true, closed: closed, wing: .zero, layout: layout)
+            return poster.top.y - OpenPose.header(p: p, layout: layout).height
+        }
+
+        var widest: CGFloat = 0
+        for step in 0 ... 20 {
+            let p = CGFloat(step) / 20
+            widest = max(widest, abs(tileY(p) - line))
+            XCTAssertEqual(tileY(p) + GuideSuggestPlan.headerTerm(p: p, layout: layout), line, accuracy: 0.001)
+        }
+        XCTAssertGreaterThan(widest, 20)
+        // Closed and open it is on the line already.
+        XCTAssertEqual(GuideSuggestPlan.headerTerm(p: 0, layout: layout), 0, accuracy: 0.001)
+        XCTAssertEqual(GuideSuggestPlan.headerTerm(p: 1, layout: layout), 0, accuracy: 0.001)
     }
 
     // MARK: Where a tap leads
