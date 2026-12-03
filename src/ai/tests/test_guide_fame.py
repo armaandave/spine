@@ -261,3 +261,10 @@ class LineCheckTests(SimpleTestCase):
         self.assertEqual(voice.invented_numbers("heat runs 170 minutes", note), ["170"])
         self.assertEqual(voice.invented_numbers("one of the best, two scenes", note), [])
         self.assertEqual(voice.invented_numbers("you said 170 earlier", note, "log heat 170"), [])
+
+    def test_an_invented_number_is_named_the_way_the_line_wrote_it(self):
+        line = "six months tied at 16, then 170 came after six"
+
+        self.assertEqual(voice.written_as(line, ["6", "170"]), ["six", "170"])
+        self.assertEqual(voice.written_as(line, ["16"]), ["16"])
+        self.assertEqual(voice.written_as("nothing here", ["6"]), [])

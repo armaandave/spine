@@ -28,14 +28,7 @@ def pick(options, seed):
 
 def day_words(day, today):
     """Say a day the way a friend would: "today", "yesterday", "saturday", "nov 9"."""
-    gap = (today - day).days
-    if gap == 0:
-        return "today"
-    if gap == 1:
-        return "yesterday"
-    if 0 < gap < 7:
-        return f"{day:%A}".lower()
-    return f"{day:%b} {day.day}".lower()
+    return days.label(day, today)
 
 
 def tidy(name, limit=NAME_LIMIT):

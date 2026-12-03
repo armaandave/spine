@@ -130,7 +130,7 @@ class RepliesTests(TestCase):
         self.assertEqual(texts("movie", this_year), ["the best ones", "and shows?", "which month"])
         self.assertEqual(texts("tv", this_year), ["the best ones", "and films?", "which month"])
         self.assertEqual(texts("movie", Counted(months=1)), ["the best ones", "and shows?"])
-        self.assertEqual(texts("movie", Counted(months=40, all_time=True)), ["the best ones", "and shows?", "which year"])
+        self.assertEqual(texts("movie", Counted(months=40, by_year={"2025": 4, "2026": 6})), ["the best ones", "and shows?", "which year"])
 
     def test_no_reply_points_at_nothing_or_at_a_menu(self):
         for text in ("more like this", "like that", "show my stats", "my stats", "stats", "this one", "that one"):
@@ -469,7 +469,7 @@ class NotesTests(TestCase):
         self.assertIn("Arrival (2016). overview: A linguist meets aliens.", note)
         self.assertIn("the wall of every title: Heat (44 in all)", notes.answer_note(toolset.Finish(kind="wall", view=wall, facts="44.")))
         self.assertIn("say the count, 44, in your line", notes.answer_note(toolset.Finish(kind="wall", view=wall, facts="44.")))
-        self.assertTrue(notes.answer_note(toolset.Finish(kind="nothing", facts="they are welcome.")).startswith("they are welcome."))
+        self.assertTrue(notes.answer_note(toolset.Finish(kind="nothing", facts="they are welcome.")).startswith(f"{notes.ROUGH} they are welcome."))
 
     def test_every_note_holds_the_guard_and_the_facts_to_pick_from(self):
         note = notes.answer_note(toolset.Finish(kind="nothing", facts="hi."), ["cure has waited longest."])

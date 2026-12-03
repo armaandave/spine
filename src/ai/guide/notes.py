@@ -85,6 +85,8 @@ GUARD = (
     "if a title came out in the last year, or you don't know it well, say only what this note"
     " and its overview say. don't give away anything past what they've finished."
 )
+# Said before words the tool model wrote, so his voice says them its own way.
+ROUGH = "rough notes from the app, not your words and not your voice, say it as yourself:"
 # How many characters of a title's overview the voice reads.
 OVERVIEW = 200
 
@@ -129,11 +131,33 @@ def count_line(count, heading):
     return f"{count} {words}".strip() if words else str(count)
 
 
-def answer_note(finish, facts=()):
+def talk_note(draft, glance, *, trouble=False):
+    """Return the note for small talk: no read answers it, so he answers as himself.
+
+    ``draft`` is what the tool model wrote, rough notes in no voice of his, ``glance``
+    the true things he knows of their diary and the hour, and ``trouble`` is set when
+    their words may be of someone in real distress: then there is no act.
+    """
+    note = "they're just talking to you. nothing was saved or changed, nothing was read, and nothing is on screen."
+    if trouble:
+        note += " they may be in real trouble. drop the act: plain, warm, a few words, no jokes, nothing about their diary."
+        return f"{note} say you're glad they said it, and that someone who can really help is worth reaching tonight: a friend, family, or a crisis line where they live."
+    if draft:
+        note += f" {ROUGH} {draft}"
+    if glance:
+        note += f" true things you know, most lines need none: use at most one, only when it makes the line better, never make one up: {' '.join(glance)}"
+    return note
+
+
+def answer_note(finish, facts=(), *, trouble=False):
     """Return the note for an answer: the facts, and what is on screen next to them."""
+    if finish.talk and not finish.view:
+        return talk_note(finish.facts.strip(), facts, trouble=trouble)
     words = finish.facts.strip()
     view = finish.view
     on_screen = shown(view)
+    if finish.kind == "nothing":
+        words = f"{ROUGH} {words}"
     note = f"{words} showing {on_screen}." if on_screen else words
     if finish.kind == "nothing":
         note += " nothing was saved or changed: don't say anything was."

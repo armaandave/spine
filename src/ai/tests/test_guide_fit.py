@@ -155,7 +155,7 @@ class ReplyFitTests(SimpleTestCase):
     def test_every_reply_after_a_count_fits_in_a_row(self):
         for kind in KINDS:
             held = {"media": {"ref": {"media_type": kind}}}
-            for counted in (None, Counted(months=1), Counted(months=11), Counted(months=40, all_time=True)):
+            for counted in (None, Counted(months=1), Counted(months=11), Counted(months=40, by_year={"2025": 4, "2026": 6})):
                 with self.subTest(kind=kind, counted=counted):
                     assert_row(self, [chip["text"] for chip in replies.fallback({"kind": "titles", "dense": True, "titles": [held]}, counted)])
 

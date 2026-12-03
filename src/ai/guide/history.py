@@ -64,6 +64,20 @@ def take_pick(chat, asked, pick):
     return None, pick_label(row.turn, pick), result
 
 
+def said_in(turn_id):
+    """Return what they said in a turn, for a pick that answers its question."""
+    return Turn.objects.filter(pk=turn_id).values_list("said", flat=True).first() if turn_id else None
+
+
+def pending_day(chat, *, exclude):
+    """Return the "which day?" the chat's last turn asked, as it saved it, or None.
+
+    Only the very last turn counts: anything they said since has gone on from it.
+    """
+    last = chat.turns.filter(done=True).exclude(pk=exclude.pk).order_by("-pk").first()
+    return (last.trace or {}).get("day") or None if last is not None else None
+
+
 def close_question(chat):
     """Return the result that closes the open question when words answer it, or None."""
     _, call = open_question(chat)
@@ -182,6 +196,21 @@ def last_view(chat, *, exclude):
     last = chat.turns.filter(done=True).exclude(pk=exclude.pk).order_by("-pk").first()
     view = last.view if last is not None else None
     return view if isinstance(view, dict) else None
+
+
+def last_count(chat, *, exclude, offered):
+    """Return the arguments of the count his last turn made, if it offered ``offered``.
+
+    A reply under a count ("which month") is about that count: its days and kind.
+    """
+    last = chat.turns.filter(done=True).exclude(pk=exclude.pk).order_by("-pk").first()
+    if last is None or offered not in [reply.get("text") for reply in last.replies or []]:
+        return None
+    for row in chat.messages.filter(turn=last, data__role="assistant").order_by("-pk"):
+        for call in row.data.get("tool_calls") or []:
+            if call["function"]["name"] == "count":
+                return chat_loop.call_arguments(call)
+    return None
 
 
 def medias_of(view):
