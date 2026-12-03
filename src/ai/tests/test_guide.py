@@ -96,9 +96,12 @@ class GuideTestCase(TestCase):
         with patch("ai.model_api.stream", script):
             return events_of(self.client.post(URL, body, format="json"))
 
-    def say(self, text, *steps, lines=("hm",), **body):
-        """Send a message; ``steps`` are the tool model's moves, ``lines`` his words."""
-        return self.send({"message": text, **body}, Scripted(*steps, lines=lines))
+    def say(self, text, *steps, lines=("hm",), fallback=None, **body):
+        """Send a message; ``steps`` are the tool model's moves, ``lines`` his words.
+
+        ``fallback`` is the line the tool model writes when the voice is down.
+        """
+        return self.send({"message": text, **body}, Scripted(*steps, lines=lines, fallback=fallback))
 
     def tap(self, turn, *, yes=True):
         """Tap the green check (or its never mind) on a turn; return the response."""

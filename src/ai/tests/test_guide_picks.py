@@ -1,3 +1,4 @@
+from concurrent.futures import Future
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import patch
@@ -689,3 +690,40 @@ class WordsForReasonsTests(SimpleTestCase):
 
     def test_numbers_are_said_in_words(self):
         self.assertEqual([picks.number_words(number) for number in (0, 9, 15, 20, 85, 99)], ["zero", "nine", "fifteen", "twenty", "eighty-five", "ninety-nine"])
+
+
+class WarmedRowsTests(SimpleTestCase):
+    """A set's pages are fetched ahead, the well-rated rows only."""
+
+    @staticmethod
+    def row(media_id, media_type="movie", source="tmdb"):
+        """Return a search row as the app's search sends it."""
+        return {"ref": {"source": source, "media_type": media_type, "media_id": media_id}}
+
+    def test_only_the_rows_a_set_could_be_made_of_are_fetched(self):
+        rows = [self.row("1"), self.row("2"), self.row("3"), self.row("4", "game", "igdb"), self.row("5", "tv")]
+        votes = {
+            ("tmdb", "movie", "1"): 30000,
+            ("tmdb", "movie", "2"): 3500,
+            ("tmdb", "movie", "3"): 98,
+            ("igdb", "game", "4"): 30000,
+            ("tmdb", "tv", "5"): 20000,
+        }
+        with patch("ai.guide.picks.detail_later") as later:
+            picks.warm_rows(rows, votes)
+
+        asked = [(call.args[0].media_type, call.args[0].media_id) for call in later.call_args_list]
+        self.assertEqual(asked, [("movie", "1"), ("movie", "2"), ("tv", "5")], "a game's provider isn't asked, nor a row nobody rated")
+
+    def test_rows_with_no_ratings_at_all_are_fetched_too(self):
+        with patch("ai.guide.picks.detail_later") as later:
+            picks.warm_rows([self.row("1"), self.row("2")], {})
+
+        self.assertEqual(later.call_count, 2)
+
+    def test_waiting_for_pages_ends_at_the_limit(self):
+        never = Future()
+        with patch("ai.guide.picks.wait_futures") as waited:
+            picks.settle([never], wait=0.01)
+
+        waited.assert_called_once_with([never], timeout=0.01)

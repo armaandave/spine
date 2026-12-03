@@ -118,7 +118,7 @@ AFTER_WORDS = (
     "what's new",
     "my planning",
     "scare me",
-    "make me laugh",
+    "something funny",
     "a show",
 )
 # What to ask for next, by the kind of title that was put down.

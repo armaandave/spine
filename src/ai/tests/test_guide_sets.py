@@ -1,3 +1,4 @@
+from concurrent.futures import Future
 from datetime import date
 from unittest.mock import patch
 
@@ -91,6 +92,30 @@ class SetTests(GuideTestCase):
         self.assertIn("They named a whole set", str(last_result(self.script.rounds[2])))
         self.assertEqual(turn["state"], Turn.WAITING)
         self.assertEqual(turn["view"]["kind"], "posts")
+
+    def test_a_set_searched_whole_has_its_pages_fetched_while_he_writes_the_changes(self):
+        done = Future()
+        done.set_result(None)
+        with patch("ai.guide.picks.detail_later", return_value=done) as fetched:
+            turn = turn_of(
+                self.say(
+                    "log all the dune movies, 5 stars each",
+                    calls(tool_call("search", query="dune", type="movie", whole_set=True)),
+                    self.logs(DUNE_1984, DUNE_2021, PART_TWO),
+                ),
+            )
+
+        asked = sorted(call.args[0].media_id for call in fetched.call_args_list)
+        self.assertEqual(asked, ["1170608", "438631", "693134", "841"])
+        self.assertEqual(turn["state"], Turn.WAITING)
+        self.assertFalse(toolset.search_titles.call_args.kwargs["names"], "a set's makers are not looked up: they would queue ahead")
+
+    def test_a_search_that_is_not_for_a_set_fetches_nothing_and_names_the_makers(self):
+        with patch("ai.guide.picks.detail_later") as fetched:
+            self.say("log dune", SEARCH_DUNE, calls(tool_call("answer", hold="nothing", facts="x")))
+
+        fetched.assert_not_called()
+        self.assertTrue(toolset.search_titles.call_args.kwargs["names"])
 
     def test_two_titles_of_one_name_are_no_guess_when_they_said_both(self):
         turn = turn_of(self.say("log both dunes, 5 stars each", SEARCH_DUNE, self.logs(DUNE_1984, DUNE_2021)))

@@ -240,6 +240,17 @@ def edit_line(args, was, today):
 PROGRESS_LINES = (("pages", "page {}?"), ("chapter", "chapter {}?"), ("percent", "{}%?"), ("hours", "{} hours in?"))
 
 
+def episode_words(args):
+    """Say an episode: "episode 3", or "s2 e3" once its season isn't the first.
+
+    A later season's episode 3 means nothing alone: which season it is can't be seen.
+    """
+    season = args.get("season")
+    if isinstance(season, int) and season > 1:
+        return f"s{season} e{args['episode']}"
+    return f"episode {args['episode']}"
+
+
 def progress_line(args, seed, was=None):
     """Say the progress that waits: the episode, the page, the chapter, the percent.
 
@@ -250,7 +261,8 @@ def progress_line(args, seed, was=None):
         if args.get("catch_up"):
             season = args.get("season")
             return f"everything up to {f'season {season}, ' if season and season > 1 else ''}episode {episode}?"
-        return pick((f"episode {episode}?", f"episode {episode}, right?"), seed)
+        at = episode_words(args)
+        return pick((f"{at}?", f"{at}, right?"), seed)
     now = f"you're at {was.progress}. " if was is not None and was.progress else ""
     for key, text in PROGRESS_LINES:
         if args.get(key) is not None:
@@ -261,15 +273,16 @@ def progress_line(args, seed, was=None):
 def ticks_line(outcomes):
     """Say several episodes of one title ticked together, or "" when it is none.
 
-    "two more, up to 6?": how many, and the one they reach.
+    "two more, up to 6?": how many, and the one they reach, with its season ("up to
+    s2 e3?") whenever that isn't the first.
     """
     args = [outcome.args for outcome in outcomes]
     if not all(outcome.tool == "update_progress" and not call.get("catch_up") and call.get("episode") is not None for outcome, call in zip(outcomes, args, strict=True)):
         return ""
     if len({call.get("title") for call in args}) != 1:
         return ""
-    last, first_season = args[-1], args[0].get("season")
-    where = f"season {last['season']} episode {last['episode']}" if last.get("season") not in (None, first_season) else str(last["episode"])
+    last = args[-1]
+    where = episode_words(last).removeprefix("episode ")
     return f"{count_words(len(args))} more, up to {where}?"
 
 

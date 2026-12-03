@@ -15,10 +15,12 @@ import re
 import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import wait as wait_futures
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from functools import cache
 from time import monotonic
+from types import SimpleNamespace
 
 from django.apps import apps
 from django.db import connection
@@ -179,8 +181,8 @@ def fetch(item):
         connection.close()
 
 
-def detail(item, wait=0.0):
-    """Return a title's provider page, waiting up to ``wait`` seconds; or None."""
+def detail_later(item):
+    """Start fetching a title's provider page once; return the fetch."""
     key = (item.source, item.media_type, item.media_id)
     with _lock:
         future = _pending.get(key)
@@ -188,10 +190,48 @@ def detail(item, wait=0.0):
             future = _pool.submit(fetch, item)
             _pending[key] = future
             future.add_done_callback(lambda _done, key=key: _pending.pop(key, None))
+    return future
+
+
+def detail(item, wait=0.0):
+    """Return a title's provider page, waiting up to ``wait`` seconds; or None."""
+    future = detail_later(item)
     try:
         return future.result(timeout=max(wait, 0.0))
     except Exception:  # noqa: BLE001 - not there yet: not known.
         return None
+
+
+# The kinds whose pages the dry run of a rating or a log reads from their provider.
+WARMED_KINDS = ("movie", "tv")
+# A row is of the set when this many people rated it, next to the most rated row.
+WARMED_SHARE = 0.1
+# How long a dry run waits for pages still being fetched for it.
+WARM_WAIT = 4.0
+
+
+def warm_rows(rows, votes):
+    """Start fetching the provider pages of the rows of a set; return the fetches.
+
+    A set of eight films that were never opened costs eight page fetches inside the dry
+    run, and the provider answers a few requests a second. The tool model takes a few
+    seconds to write the eight changes: pages fetched in that time are cached when the
+    dry run asks. Only the well-rated rows are fetched, since every page asked for here
+    takes a turn from the ones the dry run needs.
+    """
+    keys = [(row.get("ref") or {}) for row in rows]
+    counts = [votes.get((ref.get("source"), ref.get("media_type"), ref.get("media_id")), 0) for ref in keys]
+    floor = max(counts, default=0) * WARMED_SHARE
+    futures = []
+    for ref, count in zip(keys, counts, strict=True):
+        if ref.get("media_type") in WARMED_KINDS and ref.get("source") and ref.get("media_id") and count >= floor:
+            futures.append(detail_later(SimpleNamespace(source=ref["source"], media_type=ref["media_type"], media_id=ref["media_id"])))
+    return futures
+
+
+def settle(futures, wait=WARM_WAIT):
+    """Wait for these fetches to end, up to ``wait`` seconds, as the dry run starts."""
+    wait_futures(futures, timeout=wait)
 
 
 def release_of(page):

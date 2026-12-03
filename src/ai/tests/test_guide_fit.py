@@ -289,6 +289,7 @@ class LineBoxTests(SimpleTestCase):
         run_on = f"{'word ' * 25}ends here. short one."
 
         self.assertIn("too long", voice.too_long(long_line, "log heat"))
+        self.assertIn(f"{len(long_line)} characters", voice.too_long(long_line, "log heat"))
         self.assertEqual(voice.too_long("yeah fair that animation is so crazy", "log heat"), "")
         self.assertEqual(voice.too_long(long_line, "what is it about"), "")
         self.assertIn("shorter sentences", voice.too_long(run_on, "what is it about"))
@@ -347,6 +348,13 @@ class LineBoxTests(SimpleTestCase):
 
     def test_a_name_too_long_to_say_whole_may_be_said_short(self):
         self.assertEqual(voice.misnamed("i love spider-man", ["Spider-Man: Into the Spider-Verse"]), "")
+        self.assertEqual(voice.misnamed("lion king ii is up there", ["The Lion King II: Simba's Pride"]), "")
+
+    def test_a_half_that_is_the_whole_name_of_another_title_on_screen_is_that_title(self):
+        names = ["Dune", "Dune: Part Two"]
+
+        self.assertEqual(voice.misnamed("dune is better", names), "")
+        self.assertEqual(voice.misnamed("dune is better", ["Dune: Part Two"]), "Dune: Part Two")
 
     def test_the_notes_give_the_names_on_screen_as_written(self):
         view = {"kind": "suggest", "suggestions": [{"media": {"title": "Dune: Part Two"}}, {"media": {"title": "Heat", "display_title": "Heat"}}]}

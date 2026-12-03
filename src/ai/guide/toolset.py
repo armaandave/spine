@@ -109,6 +109,13 @@ class Memory:
         self.said = said
         self.offered = set(offered)
         self.finish = None
+        # The provider pages being fetched for a set, which a dry run waits for.
+        self.pages = []
+
+    def settle_pages(self):
+        """Wait for the pages fetched for a set, so the dry run reads them cached."""
+        picks.settle(self.pages)
+        self.pages = []
 
     def alternatives(self, calls):
         """Return how many titles share the name of the one a change picks for them.
@@ -213,9 +220,14 @@ def search(context, args):
     """
     query = tools.read_text(args, "query", required=True)
     media_type = tools.read_type(args)
-    results, not_searched, votes = search_titles(context, query, media_type)
+    whole_set = args.get("whole_set") is True
+    # A set's makers are not looked up: the lookups would queue ahead of its pages.
+    results, not_searched, votes = search_titles(context, query, media_type, names=not whole_set)
     results = results[: tools.SEARCH_LIMIT]
     memory = context.memory
+    if whole_set:
+        # The model is about to write a change for each: their pages come in meanwhile.
+        memory.pages += picks.warm_rows(results, votes)
     for row in results:
         memory.rows[title_id(row.get("ref") or {})] = row
     complete = not [kind for kind in not_searched or () if kind in fame.MUST_ANSWER]
@@ -244,12 +256,13 @@ def not_out_yet(row, today):
     return day if day > today else None
 
 
-def search_titles(context, query, media_type):
+def search_titles(context, query, media_type, *, names=True):
     """Search one kind, or every kind they have on, answering with what is in by then.
 
     A slow provider doesn't hold the answer: a kind that hasn't answered in time is left
     out, and says so. Returns the rows, the kinds not searched, and the providers'
-    rating counts for what was found.
+    rating counts for what was found. With ``names`` each row also gets who made it,
+    when that is known or can be looked up.
     """
     enabled = set(context.user.get_enabled_media_types())
     if media_type and media_type not in enabled:
@@ -263,7 +276,7 @@ def search_titles(context, query, media_type):
         first = first_list(context, query, media_types)
     if first is None:
         return [], None, {}
-    results = media_service.with_made_by(first["results"], wait_for_names=False)
+    results = media_service.with_made_by(first["results"], wait_for_names=False) if names else first["results"]
     votes = media_service.candidate_votes(media_types=first["completed_media_types"], query=query)
     return results, first["pending_media_types"] + first["unavailable_media_types"], votes
 
@@ -751,6 +764,11 @@ GUIDE_ONLY = [
                 'For "the new avatar" or "the latest dune", the name alone: avatar, dune.',
             ),
             "type": choice(TYPES, "Only this kind of title. Leave out to search every kind."),
+            "whole_set": {
+                "type": "boolean",
+                "description": 'true when they named a whole set ("all the dune movies", "both", "the trilogy"): the '
+                "titles are made ready while you write the changes, so they come quicker.",
+            },
         },
         ["query"],
         search,

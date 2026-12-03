@@ -3,6 +3,8 @@
 import itertools
 import json
 
+from django.conf import settings
+
 from ai.model_api import ModelError, Reply
 
 _call_ids = itertools.count(1)
@@ -50,18 +52,24 @@ class Scripted:
     A call with no tools is the voice or the fast model, and says the next of the
     ``lines``. What the tool model was sent each round is kept in ``rounds``, and what
     the voice was told in ``notes``. A script that runs out fails loudly, so a test
-    can't pass by a model call it didn't plan.
+    can't pass by a model call it didn't plan. The tool model writing a line the voice
+    couldn't (``model`` is the tool model's) says ``fallback`` when a test gives one,
+    and is down otherwise; what it was told is kept in ``fallen_back``.
     """
 
-    def __init__(self, *steps, lines=()):
+    def __init__(self, *steps, lines=(), fallback=None):
         """Keep the steps to play and the lines to say, each used once."""
         self.steps = list(steps)
         self.lines = list(lines)
+        self.fallback = fallback
         self.rounds = []
         self.notes = []
+        self.fallen_back = []
 
     def __call__(self, messages, tools, *, model=None, **extra):
         """Stream one model call, as ``model_api.stream`` does."""
+        if tools is None and model == settings.AI_MODEL:
+            return (yield from self.fall_back(messages))
         if tools is None:
             return (yield from self.speak(messages))
         self.rounds.append(list(messages))
@@ -71,6 +79,15 @@ class Scripted:
         return reply
         # Never reached: it makes this a generator, as the real stream is.
         yield
+
+    def fall_back(self, messages):
+        """Write the line in the voice's place, or be down as the voice was."""
+        self.fallen_back.append(messages[-1]["content"])
+        if self.fallback is None:
+            raise ModelError("down")
+        for piece in self.fallback.split(" "):
+            yield {"type": "text", "text": f"{piece} "}
+        return Reply(model="fake-fallback", text=self.fallback, usage={"cost": 0}, finish="stop")
 
     def speak(self, messages):
         """Say the next line piece by piece, and keep what the voice was told."""
