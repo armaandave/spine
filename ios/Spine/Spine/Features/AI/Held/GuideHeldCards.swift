@@ -96,6 +96,21 @@ enum GuideHeldCards {
             .joined(separator: " · ")
     }
 
+    /// The one short line under each poster he offers to choose between: its year, and its kind only when the choices are not
+    /// all of one kind (two versions of a movie need no "Movie" under each). A choice with neither falls back to the
+    /// label the server gave it.
+    static func choiceLines(for choices: [GuideChoice]) -> [String] {
+        let sameKind = Set(choices.map(\.media.ref.mediaType)).count <= 1
+        return choices.map { choice in
+            let media = choice.media
+            let year = SearchRowText.year(of: media)
+            let line = (sameKind ? [year] : [TrendingTileModel.kind(of: media.ref.mediaType), year])
+                .compactMap { $0 }
+                .joined(separator: " · ")
+            return line.isEmpty ? choice.label : line
+        }
+    }
+
     /// A title and where the person stands on it, as a rail says it: the stars and heart they gave it, how many times they
     /// have finished it, where they are in it, else their shelf for it.
     static func rail(for held: GuideTitle) -> GuideRail {
@@ -157,6 +172,13 @@ enum GuideHeldCards {
         return ProgressMeterModel.make(unit: standing.unit, from: place, to: place, total: standing.total)
     }
 
+    /// Where the person stands as one bar whatever the unit, for a poster too narrow for the ticks a short run has: the
+    /// In progress panel's bar.
+    static func bar(for held: GuideTitle) -> ProgressMeterModel? {
+        guard let meter = meter(for: held) else { return nil }
+        return ProgressMeterModel(kind: .bar(total: meter.total), unit: meter.unit, from: meter.to, to: meter.to)
+    }
+
     /// What VoiceOver says for a title: its name, the stars and heart, how many times, and how far they are.
     static func spokenWords(for held: GuideTitle) -> String {
         let media = held.media
@@ -171,9 +193,14 @@ enum GuideHeldCards {
     }
 }
 
-private extension ProgressMeterModel {
+extension ProgressMeterModel {
     /// The same bar with nothing lit: where they stand before the change.
-    var unlit: ProgressMeterModel { ProgressMeterModel(kind: kind, unit: unit, from: from, to: from) }
+    fileprivate var unlit: ProgressMeterModel { ProgressMeterModel(kind: kind, unit: unit, from: from, to: from) }
+
+    /// Where they are, without the day's part: "Episode 18 of 28".
+    var spokenPlace: String {
+        accessibilityLabel.components(separatedBy: ", ").first ?? accessibilityLabel
+    }
 }
 
 /// Answers the feed's standing for each post he holds from what he sent with it.

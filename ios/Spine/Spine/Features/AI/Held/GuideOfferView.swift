@@ -9,12 +9,23 @@ struct GuideOfferContext {
     let state: GuideTurn.State
     /// The newest page: its choices can be picked. An older page's things still open their own pages.
     let isCurrent: Bool
-    /// The room between his arms and the dialogue.
-    let area: CGSize
+    /// The room between his arms and the dialogue, as wide as the stage.
+    var area: CGSize
     let onPick: (GuideChoice) -> Void
+    /// Which of a choice's posters was picked, once one has been: the others have let go of theirs.
+    var picked: Int?
     /// One page of everything behind a grid's "+N", counting from 1. It tells the app when the session has ended, as
     /// the rest of the stage's requests do.
     var loadTitles: (Int) async throws -> GuideTitlesPage = { _ in throw CancellationError() }
+}
+
+extension GuideOfferContext {
+    /// The room with the app's side margins inside it, which is what the things he holds are drawn in.
+    var inset: GuideOfferContext {
+        var inner = self
+        inner.area = CGSize(width: max(area.width - 2 * HomeDesign.Metric.pageMargin, 0), height: area.height)
+        return inner
+    }
 }
 
 /// The one thing he holds, drawn with the app's own pieces and laid out in the room it is given. Each piece is wrapped in
@@ -24,19 +35,26 @@ struct GuideOfferView: View {
     let context: GuideOfferContext
 
     var body: some View {
+        let inner = context.inset
         Group {
             switch offer {
             case let .posts(posts):
-                GuideRailsView(kind: "posts", rails: GuideHeldCards.rails(for: posts, state: context.state), context: context)
+                GuideRailsView(kind: "posts", rails: GuideHeldCards.rails(for: posts, state: context.state), context: inner)
             case let .title(held):
-                GuideRailsView(kind: "title", rails: [GuideHeldCards.rail(for: held)], context: context)
+                GuideRailsView(kind: "title", rails: [GuideHeldCards.rail(for: held)], context: inner)
             case let .titles(titles):
-                GuideTitlesView(titles: titles, context: context)
-            case .list, .choice, .suggest:
-                // Drawn in the next round.
-                Text(offer.signature).font(.footnote).foregroundStyle(.secondary)
+                GuideTitlesView(titles: titles, context: inner)
+            case let .list(held):
+                GuideListView(held: held, context: inner)
+            case let .choice(choices):
+                GuideChoiceView(choices: choices, context: inner)
+            case let .suggest(suggestions):
+                GuideSuggestView(suggestions: suggestions, context: inner)
             }
         }
+        // Whatever he holds hangs at the bottom of the room: he comes down to the highest of the things, and a thing in the
+        // middle would leave an empty band under it.
+        .frame(width: context.area.width, height: context.area.height, alignment: .bottom)
         .guideOpensPages()
     }
 }
@@ -49,19 +67,31 @@ struct GuideHoldsKey: PreferenceKey {
     }
 }
 
+/// The title whose art lights the stage while suggestions are on screen: the one the carousel is on, else the one the row
+/// rests on.
+struct GuideGlowKey: PreferenceKey {
+    static let defaultValue: MediaSummary? = nil
+    static func reduce(value: inout MediaSummary?, nextValue: () -> MediaSummary?) {
+        value = nextValue() ?? value
+    }
+}
+
 /// The stage's coordinate space, which his places are measured in.
 enum GuideStageSpace {
     static let name = "guideStage"
 }
 
 extension View {
-    /// Tells the stage where this hangs. Goes outside `GuideHeld`, so it measures the place, not the flight to it.
-    func guideHold(_ id: String, grips: [CGPoint] = [CGPoint(x: 0.5, y: 0)]) -> some View {
+    /// Tells the stage where this hangs. Goes outside `GuideHeld`, so it measures the place, not the flight to it. With
+    /// `isHeld` off it tells the stage nothing, and his strands let go of it.
+    func guideHold(_ id: String, grips: [CGPoint] = [CGPoint(x: 0.5, y: 0)], isHeld: Bool = true) -> some View {
         background {
             GeometryReader { proxy in
                 Color.clear.preference(
                     key: GuideHoldsKey.self,
-                    value: [Guide.Hold(id: id, rest: proxy.frame(in: .named(GuideStageSpace.name)), grips: grips)]
+                    value: isHeld
+                        ? [Guide.Hold(id: id, rest: proxy.frame(in: .named(GuideStageSpace.name)), grips: grips)]
+                        : []
                 )
             }
         }

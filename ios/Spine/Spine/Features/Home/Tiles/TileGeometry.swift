@@ -417,6 +417,43 @@ nonisolated enum TileGeometry {
     }
 }
 
+/// Where a closed tile's three posters stand.
+nonisolated enum TileClosedRow: Equatable {
+    /// Home's rows: each tile on its side of the seam, the middle poster beside it and the others outward and darker.
+    case seam
+    /// A row that stands on its own, as the guide's suggestions do: centered, in the order of the titles, none darker than
+    /// another. `top` is the posters' top in the tile's coordinates.
+    case centered(top: CGFloat)
+
+    /// Where poster `index` of `count` stands while the tile rests on `rest`, in the tile's coordinates.
+    func fan(index: Int, rest: Int, count: Int, side: CGFloat, contentWidth: CGFloat) -> HomeDesign.Metric.Fan {
+        let role = TileGeometry.fanRole(index: index, rest: rest, count: count)
+        switch self {
+        case .seam:
+            return HomeDesign.Metric.fan(index: role.slot, side: side, contentWidth: contentWidth)
+        case let .centered(top):
+            let slots = TileGeometry.fanSlots(rest: rest, count: count)
+            let shown = [slots.front, slots.second, slots.third].compactMap { $0 }.sorted()
+            // A poster that is not in the row waits invisible at the row's last place.
+            let place = min(shown.firstIndex(of: index) ?? shown.count, max(shown.count - 1, 0))
+            let poster = HomeDesign.Metric.stripPoster
+            let center = contentWidth / 2
+                + (CGFloat(place) - CGFloat(max(shown.count - 1, 0)) / 2) * HomeDesign.Metric.stripStep
+            let isShown = role != .hidden
+            return HomeDesign.Metric.Fan(
+                x: center - poster.width / 2,
+                y: top,
+                width: poster.width,
+                height: poster.height,
+                degrees: 0,
+                brightness: 1,
+                z: isShown ? Double(5 - role.slot) : 1,
+                opacity: isShown ? 1 : 0
+            )
+        }
+    }
+}
+
 /// The colors and strokes of a tile that the mock draws and `HomeDesign` has no token for. Everything else a tile
 /// uses comes from `HomeDesign`.
 nonisolated enum TileStyle {

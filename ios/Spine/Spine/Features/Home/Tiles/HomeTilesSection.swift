@@ -565,7 +565,7 @@ private struct TileOfferGlyph: View {
 /// The glass Close button. The glass is on the button itself, with a circle to tap, and the label says Collapse so
 /// the progress sheet's own Close stays the only Close. The button is the 44 pt a control needs, its glass the profile
 /// picture's 36 pt circle inside it, and it lays out at the glass's size, so the circle sits where the design puts it.
-private struct TileCloseButton: View {
+struct TileCloseButton: View {
     let label: String
     let action: () -> Void
 

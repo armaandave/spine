@@ -6,6 +6,17 @@ enum ListMaker {
     case person(UserSummary)
 }
 
+/// What a list marks on its posters when it is held out in a conversation, by item id: the ones just added or moved wear a
+/// plain white ring, the ones about to leave wear it too and are dimmed, and the strip starts with one of them in view.
+struct CustomListRailMarks {
+    var ringed: Set<Int> = []
+    var dimmed: Set<Int> = []
+    /// The position of the poster the strip brings into view when it appears; nil leaves the strip at its start.
+    var scrollTo: Int?
+
+    static let none = CustomListRailMarks()
+}
+
 /// A list as a glass rail: its name, its type icon and count at the end of the line, and its first posters. With a
 /// maker, a line over the name says who made it and takes the count. A dim blur of the list's first poster sits behind
 /// the glass, so each rail takes on its list's own colors.
@@ -21,9 +32,11 @@ struct CustomListRail: View {
     private let live: FeaturedLiveState?
     private let items: [MediaSummary]
     private let people: [PersonListEntry]
+    private let marks: CustomListRailMarks
 
     /// A user's list.
-    init(list: CustomListSummary, maker: ListMaker? = nil) {
+    init(list: CustomListSummary, maker: ListMaker? = nil, marks: CustomListRailMarks = .none) {
+        self.marks = marks
         name = list.name
         self.maker = maker
         count = list.railCount
@@ -36,6 +49,7 @@ struct CustomListRail: View {
 
     /// A featured list on a media type's page, so there's no icon: the page says the type.
     init(card: FeaturedListCard) {
+        marks = .none
         name = card.name
         maker = card.source.flatMap { $0.shownName.isEmpty ? nil : .source($0) }
         count = card.itemsCount
@@ -56,7 +70,7 @@ struct CustomListRail: View {
             }
             .padding(.horizontal, 18)
 
-            CustomListRailStrip(isPeople: isPeople, items: items, people: people)
+            CustomListRailStrip(isPeople: isPeople, items: items, people: people, marks: marks)
         }
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -176,6 +190,7 @@ private struct CustomListRailStrip: View {
     let isPeople: Bool
     let items: [MediaSummary]
     let people: [PersonListEntry]
+    let marks: CustomListRailMarks
 
     private static let spacing: CGFloat = 6
     private static let inset: CGFloat = 18
@@ -193,20 +208,31 @@ private struct CustomListRailStrip: View {
         if items.isEmpty {
             emptyState("No items yet")
         } else {
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: Self.spacing) {
-                    // By index: a featured list can hold the same title more than once.
-                    ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                        MediaArtwork(
-                            url: item.displayPosterURL,
-                            title: item.title,
-                            slot: .listRail,
-                            mediaType: item.ref.mediaType,
-                            orientation: item.posterOrientation
-                        )
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: Self.spacing) {
+                        // By index: a featured list can hold the same title more than once.
+                        ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                            MediaArtwork(
+                                url: item.displayPosterURL,
+                                title: item.title,
+                                slot: .listRail,
+                                mediaType: item.ref.mediaType,
+                                orientation: item.posterOrientation
+                            )
+                            .modifier(CustomListRailMark(
+                                isRinged: item.ref.itemId.map(marks.ringed.contains) ?? false,
+                                isDimmed: item.ref.itemId.map(marks.dimmed.contains) ?? false
+                            ))
+                        }
                     }
+                    .padding(.horizontal, Self.inset)
                 }
-                .padding(.horizontal, Self.inset)
+                // A ring stands just outside its poster, so the strip lets it reach past its own edge.
+                .scrollClipDisabled(!marks.ringed.isEmpty)
+                .onAppear {
+                    if let target = marks.scrollTo { proxy.scrollTo(target, anchor: .center) }
+                }
             }
         }
     }
@@ -237,6 +263,27 @@ private struct CustomListRailStrip: View {
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(.white.opacity(0.58))
             .padding(.horizontal, Self.inset)
+    }
+}
+
+/// A held list's mark on one poster: the plain white ring the poster picker draws around the chosen poster, standing just
+/// outside the poster's edge, and the poster dimmed when it is about to leave.
+private struct CustomListRailMark: ViewModifier {
+    let isRinged: Bool
+    let isDimmed: Bool
+
+    private static let width: CGFloat = 2.5
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(isDimmed ? 0.4 : 1)
+            .overlay {
+                if isRinged {
+                    RoundedRectangle(cornerRadius: PosterSlot.listRail.cornerRadius + Self.width, style: .continuous)
+                        .strokeBorder(.white, lineWidth: Self.width)
+                        .padding(-Self.width)
+                }
+            }
     }
 }
 

@@ -34,8 +34,8 @@ struct GuideTitlesView: View {
 
 // MARK: - The opening page's row
 
-/// Up to four titles, each its own hold: a 2:3 poster hanging on a strand with its thin bar under it, saying how far
-/// they are.
+/// Up to four titles, each its own hold: a 2:3 poster hanging on a strand, drawn the way Home's closed row draws its posters,
+/// with the bar under it that says how far they are.
 private struct GuideOpeningRow: View {
     let titles: [GuideTitle]
     let context: GuideOfferContext
@@ -43,7 +43,7 @@ private struct GuideOpeningRow: View {
     @Environment(\.guideOpen) private var open
 
     var body: some View {
-        let plan = GuideOpeningPlan.make(count: titles.count, area: context.area)
+        let plan = GuideOpeningPlan.make(area: context.area)
         HStack(alignment: .top, spacing: GuideOpeningPlan.gap) {
             ForEach(Array(titles.enumerated()), id: \.element.id) { index, held in
                 let id = "\(context.turnID)-title-\(index)"
@@ -53,12 +53,11 @@ private struct GuideOpeningRow: View {
                 .guideHold(id)
             }
         }
-        .frame(width: context.area.width, height: context.area.height, alignment: .center)
+        .frame(width: context.area.width, height: context.area.height, alignment: .bottom)
     }
 }
 
-/// One hanging poster: Home's carousel poster, scaled down to fit the row so its corners shrink with it, and the bar
-/// under it that the app draws for how far along a title is.
+/// One hanging poster with the bar the app draws for how far along a title is under it.
 private struct GuideOpeningPoster: View {
     let held: GuideTitle
     let plan: GuideOpeningPlan
@@ -66,46 +65,52 @@ private struct GuideOpeningPoster: View {
 
     var body: some View {
         let media = held.media
-        let slot = PosterSlot.homeCarousel
-        let natural = slot.artworkSize(mediaType: media.ref.mediaType, orientation: media.posterOrientation)
-        // A scale effect doesn't change what a view takes in the row, so the poster says its scaled size itself.
-        let drawn = CGSize(width: natural.width * plan.scale, height: natural.height * plan.scale)
-        let meter = GuideHeldCards.meter(for: held)
+        let bar = GuideHeldCards.bar(for: held)
         VStack(spacing: GuideOpeningPlan.barGap) {
             Button(action: action) {
-                MediaArtwork(
-                    url: media.displayPosterURL,
-                    title: media.displayTitle,
-                    slot: slot,
-                    mediaType: media.ref.mediaType,
-                    orientation: media.posterOrientation
-                )
-                .posterHoldMenu(media)
-                .shadow(color: .black.opacity(0.28), radius: 8, y: 4)
-                .frame(width: natural.width, height: natural.height)
-                .scaleEffect(plan.scale, anchor: .topLeading)
-                .frame(width: drawn.width, height: drawn.height, alignment: .topLeading)
-                .contentShape(Rectangle())
+                GuideHangingPoster(media: media, width: plan.posterWidth)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            if let meter {
-                CompletionBarTrack(
-                    done: meter.to,
-                    total: meter.total,
-                    tint: ArtInk.dark.accent(posterAccentHex: FeedCardPresenter.art(for: media).accentHex),
-                    height: GuideOpeningPlan.barHeight
-                )
-                .frame(width: drawn.width)
-                .accessibilityHidden(true)
+            if let bar {
+                GuideTitleBar(model: bar, art: FeedCardPresenter.art(for: media))
+                    .frame(width: plan.posterWidth)
             } else {
-                Color.clear.frame(width: drawn.width, height: GuideOpeningPlan.barHeight)
+                Color.clear.frame(width: plan.posterWidth, height: GuideOpeningPlan.barHeight)
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([GuideHeldCards.spokenWords(for: held), meter?.accessibilityLabel].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([GuideHeldCards.spokenWords(for: held), bar?.spokenPlace].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { action() }
+    }
+}
+
+/// How far they are, as the In progress panel draws it: one bar in the poster's own colors (the server's, else the ones
+/// counted on this phone, the plain white bar until then), the feed's way of choosing them.
+private struct GuideTitleBar: View {
+    let model: ProgressMeterModel
+    let art: FeedCardArtSpec
+
+    @Environment(\.colorSchemeContrast) private var contrast
+    /// The colors counted on this phone, once there are some.
+    @State private var counted: [PosterSwatch]?
+
+    private let ink = ArtInk.dark
+
+    var body: some View {
+        let tint = FeedMeterColors.tint(
+            server: art.posterPalette, counted: counted, highContrast: contrast == .increased, ink: ink
+        )
+        let palette = FeedMeterColors.palette(ink: ink, accent: ink.accent(posterAccentHex: art.accentHex), tint: tint)
+        ProgressMeterView.bar(
+            model: model, palette: palette, height: GuideOpeningPlan.barHeight, radius: GuideOpeningPlan.barHeight / 2
+        )
+        .task(id: FeedMeterColors.countURL(hasMeter: true, art: art), priority: .utility) {
+            guard let url = FeedMeterColors.countURL(hasMeter: true, art: art) else { return }
+            counted = await PosterPaletteStore.shared.swatches(server: nil, url: url)
+        }
     }
 }
 
@@ -149,7 +154,7 @@ private struct GuideTitleGrid: View {
             .accessibilityLabel([route.heading, "\(total.formatted()) titles"].compactMap { $0 }.joined(separator: ", "))
         }
         .guideHold(id, grips: GuideHeldLayout.cornerGrips)
-        .frame(width: context.area.width, height: context.area.height, alignment: .center)
+        .frame(width: context.area.width, height: context.area.height, alignment: .bottom)
     }
 }
 
@@ -166,7 +171,8 @@ private struct GuideTitleWall: View {
     @Environment(\.guideOpen) private var open
 
     var body: some View {
-        let size = CGSize(width: GuideHeldLayout.width(in: context.area), height: context.area.height)
+        // The wall takes all the room it is given, as the Profile's does: it is edge to edge, and dissolves at every edge.
+        let size = context.area
         let id = "\(context.turnID)-wall"
         // A poster's width is the distance the dissolve takes.
         let across = ProfileYearWall.grid(posters: titles.count, width: size.width, height: size.height)?.across ?? 1
@@ -186,6 +192,6 @@ private struct GuideTitleWall: View {
             .accessibilityAddTraits(.isButton)
         }
         .guideHold(id, grips: [CGPoint(x: 0.12, y: 0.1), CGPoint(x: 0.88, y: 0.1)])
-        .frame(width: context.area.width, height: context.area.height, alignment: .center)
+        .frame(width: context.area.width, height: context.area.height, alignment: .bottom)
     }
 }

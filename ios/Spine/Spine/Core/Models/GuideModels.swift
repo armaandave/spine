@@ -105,7 +105,7 @@ enum GuideOffer: Decodable {
         case let .posts(posts): "posts:" + posts.map { "\($0.item.id)" }.joined(separator: ",")
         case let .title(held): "title:" + held.id
         case let .titles(titles): "titles:\(titles.total):" + titles.titles.map(\.id).joined(separator: ",")
-        case let .list(list): "list:\(list.list.id):\(list.list.entriesCount):\(list.ringed)"
+        case let .list(list): "list:\(list.list.id):\(list.list.entriesCount):\(list.ringed):\(list.removed)"
         case let .choice(choices): "choice:" + choices.map { "\($0.media.id)" }.joined(separator: ",")
         case let .suggest(suggestions): "suggest:" + suggestions.map { "\($0.media.id)" }.joined(separator: ",")
         }
@@ -188,15 +188,18 @@ struct GuideList: Decodable {
     let list: CustomListSummary
     /// The items that were just added or moved: they get a white ring.
     let ringed: [Int]
+    /// The items about to be taken off the list, which the list still holds: the ring, and the poster dimmed.
+    let removed: [Int]
 
     private enum CodingKeys: String, CodingKey {
-        case list, ringed
+        case list, ringed, removed
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         list = try container.decode(CustomListSummary.self, forKey: .list)
         ringed = try container.decodeIfPresent([Int].self, forKey: .ringed) ?? []
+        removed = try container.decodeIfPresent([Int].self, forKey: .removed) ?? []
     }
 }
 
