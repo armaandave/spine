@@ -605,7 +605,8 @@ REPLIES = {
     'is on screen: "log it again", "more like heat", "shorter ones", "what about shows". One to four '
     "lowercase words, each something you can do, each 16 characters or fewer and all three together 34 or "
     'fewer: they sit in one row on a phone, so send two when three are too wide. Name a long title as a '
-    'person would ("like it") or leave it out. Never a menu item ("my lists", "add to a list", "last year", '
+    'person would ("like it") or leave it out. Their voice, to you, never yours to them: "talk to me", '
+    'never "want to talk" or "want me to pick". Never a menu item ("my lists", "add to a list", "last year", '
     '"newer", "show my stats"), never a pointer to nothing ("more like this") and never filler like thanks. '
     "Each leads somewhere from your answer. Leave out when none fit.",
 }

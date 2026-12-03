@@ -61,6 +61,14 @@ FILLER = frozenset(
 # Replies that point at nothing the app can find ("more like this": like what?) and
 # menu items nobody says ("show my stats").
 VAGUE = re.compile(r"\blike (this|that|these|those)\b|\b(this|that) one\b|\bstats?\b|\bstatistics\b", re.IGNORECASE)
+# Replies are what the person says, so a question put to them isn't one: "want to
+# talk" is his to ask, "talk to me" is theirs. These start his offers and questions.
+HIS_VOICE = re.compile(
+    r"^(?:want|wanna|need|ready|interested|curious|feel like|do you|would you|will you|are you|have you|did you"
+    r"|shall|should i|can i|could i|may i|how about|i can|i could|i'll|i will|i'd|let me know|you can|you could"
+    r"|you might|you should|you'd|you'll)\b",
+    re.IGNORECASE,
+)
 # Things the app can't do, so no reply may ask for them.
 CANT_DO = re.compile(
     r"where to|stream|trailer|netflix|buy|download|share|remind|schedule|subscribe|rent|showtime"
@@ -296,7 +304,7 @@ def clean(options, *, media_type=None, limit=MAX_REPLIES):
             continue
         if len(text) > MAX_LENGTH or any(len(word) > MAX_WORD_LENGTH for word in words) or CANT_DO.search(text):
             continue
-        if VAGUE.search(text):
+        if VAGUE.search(text) or HIS_VOICE.search(text):
             continue
         if media in OTHER_KINDS and re.search(OTHER_KINDS[media], text):
             continue

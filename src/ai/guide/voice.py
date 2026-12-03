@@ -230,6 +230,9 @@ DASHES = re.compile(r"\s*[\u2014\u2013]\s*")
 TAGS = re.compile(r"<.*", re.DOTALL)
 # The odd character the model host sometimes puts in front of the first word.
 GLITCH = re.compile(r"^[\u0153\u00e6\u200b-\u200f\ufeff\ufffd]+")
+# Where plain ASCII ends, and the typographic marks a line may use, notes or not.
+ASCII_END = 0x7F
+TYPOGRAPHY = frozenset("\u2018\u2019\u201c\u201d\u2026\u00b7\u2022\u2013\u2014")
 # What the examples' tags sometimes leave in front of a line: "<reply>" or "reply: ".
 LABEL = re.compile(r"^\s*(?:<reply>\s*|reply\b[\s:>\-]*)", re.IGNORECASE)
 NUMBER = re.compile(r"\d+(?:\.\d+)?")
@@ -290,10 +293,34 @@ NUMBER_WORDS = {
 NUMBER_WORDS |= {"thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
 
 
-def clean(text):
-    """Return a line as he texts it: lowercase, no markdown, dashes or stray tags."""
+def clean(text, allowed=None):
+    """Return a line as he texts it: lowercase, no markdown, dashes or stray tags.
+
+    With ``allowed`` (see ``marks_in``) a character outside plain ASCII that nobody
+    wrote is dropped too: the host sometimes puts one in front of a word.
+    """
     text = DASHES.sub(", ", MARKUP.sub("", TAGS.sub("", unlabel(text or ""))))
-    return unlabel(" ".join(text.split()).strip().strip('"').lower())
+    return unlabel(" ".join(without_strays(text, allowed).split()).strip().strip('"').lower())
+
+
+def marks_in(*texts):
+    """Return the characters outside plain ASCII a line may carry: the ones written.
+
+    His line is plain letters. A name in the notes with an accent in it, or something
+    they typed, has its own marks and he may say them back; any other mark is the
+    host's, not his.
+    """
+    return {char for text in texts for char in text or "" if ord(char) > ASCII_END} | TYPOGRAPHY
+
+
+def without_strays(text, allowed):
+    """Return the text without the characters outside ASCII that nobody wrote.
+
+    A strange space between two words stays a space; any other stray mark is dropped.
+    """
+    if allowed is None:
+        return text
+    return "".join(char if ord(char) <= ASCII_END or char in allowed else " " if char.isspace() else "" for char in text)
 
 
 def unlabel(text):
@@ -328,9 +355,9 @@ class Lead:
         return text
 
 
-def clean_piece(piece):
-    """Return a piece of a line as it streams: lowercase, with no markdown."""
-    return MARKUP.sub("", piece).lower()
+def clean_piece(piece, allowed=None):
+    """Return a piece of a line as it streams: lowercase, no markdown, no stray mark."""
+    return without_strays(MARKUP.sub("", piece), allowed).lower()
 
 
 def numbers_in(text):

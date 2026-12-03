@@ -170,10 +170,19 @@ def answer_note(finish, facts=(), *, trouble=False):
 
 
 def suggest_note(finish, facts=()):
-    """Return the note for suggestions: the ask, and each title with its reason."""
-    picks = [f"{about_title(row['media'])}. why: {row['why']}" for row in finish.view["suggestions"]]
+    """Return the note for suggestions: each title with its reason, and the one to name.
+
+    The first is the best for tonight and never an older one from their planning, so
+    it is the one his line names: left to choose, he reached for the older one.
+    """
+    rows = finish.view["suggestions"]
+    picks = [f"{about_title(row['media'])}. why: {row['why']}" for row in rows]
     asked = finish.facts.strip() or "they want something to start."
-    note = f"{asked} showing these as posters to tap, best first: {' | '.join(picks)}. pick one and say why it is special."
+    first = title_of(rows[0]["media"])
+    note = (
+        f"{asked} showing these as posters to tap, best first: {' | '.join(picks)}. "
+        f"name {first}, the first one, as the one for tonight and say why it is special. name no other."
+    )
     return with_facts(note, facts)
 
 

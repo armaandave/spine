@@ -80,13 +80,60 @@ LENGTH_TONIGHT = {"late": 105, "weeknight": 125, "weekend": 150}
 # Statuses that say a title isn't news to them any more.
 KNOWN_STATUSES = ("Completed", "Dropped", "In progress", "Paused")
 SUGGESTED_TYPES = ("movie", "tv", "anime", "game", "book", "manga", "comic", "music")
-# Roles whose other work is "like" what they loved, and how it is said.
-MAKERS = {
-    "director": "same director as",
-    "creator": "from the creator of",
-    "author": "same author as",
-    "artist": "same artist as",
+# Roles whose other work is "like" what they loved: what the maker is called.
+MAKERS = {"director": "director", "creator": "creator", "author": "author", "artist": "artist"}
+# The width of the line under a poster, and how long a title's name may be in it.
+REASON_WIDTH = 34
+# The kinds of reason a title can have: who made it, what comes next, what they gave a
+# title like it, how long it has waited, who is on it, what it is like tonight, what it
+# is. A set of picks says each kind once.
+MAKER, NEXT, GAVE, LIKE, WAITING, EVERYONE, GREAT, MOOD, IS = "maker", "next", "gave", "like", "waiting", "everyone", "great", "mood", "is"
+# A title this many days on their planning has waited long enough to say so.
+LONG_WAIT = 60
+# How a kind of title is called, and how a genre sounds as a mood. The first genre of a
+# title in this order is what it is most; drama says least and comes last.
+KIND_NOUNS = {"movie": "film", "tv": "series", "anime": "anime", "manga": "manga", "comic": "comic", "book": "book", "game": "game", "music": "album"}
+MOODS = {
+    "comedy": "funny",
+    "horror": "scary",
+    "thriller": "tense",
+    "crime": "mean",
+    "mystery": "twisty",
+    "romance": "tender",
+    "science fiction": "strange",
+    "sci-fi": "strange",
+    "sci-fi & fantasy": "strange",
+    "fantasy": "dreamy",
+    "war": "grim",
+    "war & politics": "grim",
+    "western": "dusty",
+    "animation": "bright",
+    "family": "gentle",
+    "documentary": "real",
+    "music": "musical",
+    "action": "loud",
+    "action & adventure": "loud",
+    "adventure": "big",
+    "drama": "serious",
 }
+# A film of these genres is called by it alone ("a thriller"); the others need "film".
+NAMES_A_FILM = {"comedy", "thriller", "drama", "romance", "horror", "mystery", "western", "documentary", "animation"}
+# How long a film that runs about a hundred minutes or more is said to run, by how
+# many minutes it stays under.
+A_HUNDRED = 100
+LONGER = (
+    (A_HUNDRED + 3, "a hundred minutes"),
+    (115, "under two hours"),
+    (125, "two hours"),
+    (140, "over two hours"),
+    (160, "two and a half hours"),
+    (176, "close to three hours"),
+)
+SMALL_NUMBERS = (
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+)  # fmt: skip
+TENS = ("", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
 # A title that says it comes after another: "Part Two", "2", "Chapter 3", "3rd Season".
 SEQUEL_WORDS = re.compile(
     r"(\b(part|chapter|vol\.?|volume|season)\s+(\d+|[ivx]+|two|three|four|five)\b"
@@ -112,6 +159,7 @@ class Pick:
 
     item: Item
     source: str
+    # What could be said under its poster, best first: (kind of reason, the words).
     reasons: list = field(default_factory=list)
     score: float = 0.0
     where: str = ""
@@ -407,7 +455,6 @@ class Chooser:
             model = apps.get_model("app", kind)
             rows += [(row.item, row.created_at) for row in model.objects.filter(user=self.user, status="Planning").select_related("item")]
         fits = self.fits_genre([item for item, _ in rows])
-        oldest = min((added for _, added in rows), default=None)
         for item, added in rows:
             if not self.allowed(item) or item.pk not in fits:
                 continue
@@ -420,29 +467,14 @@ class Chooser:
                 # They asked for older things, or a period this isn't in.
                 continue
             score = tonight + min(months, 12) * 0.05 - (OLDER_PENALTY if older else 0)
-            picks.append(Pick(item, SHELF, self.shelf_reasons(item, added, added == oldest), score, tonight=tonight, older=older))
+            picks.append(Pick(item, SHELF, self.shelf_reasons(item, added), score, tonight=tonight, older=older))
         return picks
 
-    def shelf_reasons(self, item, added, oldest):
-        """Return the true things to say of a title on their planning, best first."""
+    def shelf_reasons(self, item, added):
+        """Return what to say of a planning title: how long it waited, if long."""
         days = (self.today - added.astimezone(self.zone).date()).days
-        since = "last week" if days < 32 else facts.month_of(added.astimezone(self.zone).date(), self.today)
-        reasons = []
-        if oldest and days > 60:
-            reasons.append(f"the longest on your planning, since {since}")
-        if days <= 3:
-            reasons.append("you only just added it")
-        elif days <= 31:
-            reasons.append("you added it a few weeks ago" if days > 10 else "you added it last week")
-        else:
-            reasons.append(f"on your planning since {since}")
-        minutes = item.runtime_minutes
-        if minutes and minutes <= 100:
-            reasons.append(f"only {minutes} minutes")
-        elif minutes and minutes >= 170:
-            reasons.append("a long one, for when you have the time")
-        reasons.append("waiting on your planning")
-        return reasons
+        since = facts.month_of(added.astimezone(self.zone).date(), self.today)
+        return [(WAITING, f"waiting since {since}")] if days > LONG_WAIT else []
 
     def world(self):
         """Return what everyone is on this week as picks, out and not a lost sequel."""
@@ -501,7 +533,7 @@ class Chooser:
             where = f"on {self.service(page)}" if how == "home" and self.service(page) else ""
             tonight = self.fit(item, page)
             lists = names[item.pk]
-            reasons = [f"on {lists[0]}", f"on {len(lists)} lists of the greats", "one of the greats"]
+            reasons = [(GREAT, words) for words in (f"on {lists[0]}", f"on {len(lists)} lists of the greats", "one of the greats") if len(words) <= REASON_WIDTH]
             picks.append(Pick(item, WORLD, reasons, GREATS_BONUS + len(lists) * 0.2 + tonight + (0.4 if where else 0), where, tonight))
         return picks[:GREATS_LOOK]
 
@@ -519,14 +551,12 @@ class Chooser:
 
     @staticmethod
     def world_reasons(place, where):
-        """Return the true things to say of a title big this week, best first."""
+        """Return what to say of a title big this week, best first."""
         place_words = ("the biggest one this week", "second biggest this week", "third biggest this week")
-        reasons = []
-        if where:
-            reasons.append(f"{where}, and big this week")
-        reasons.append(place_words[place] if place < len(place_words) else "everyone's on it this week")
-        reasons += ["everyone's on it this week", "big this week", "on a lot of lists this week"]
-        return reasons
+        found = [f"{where}, and big this week"] if where else []
+        found.append(place_words[place] if place < len(place_words) else "everyone's on it this week")
+        found += ["everyone's on it this week", "big this week"]
+        return [(EVERYONE, words) for words in found if len(words) <= REASON_WIDTH]
 
     def loved_logs(self):
         """Return (Item, rating) of the kinds asked for that they rated high lately."""
@@ -551,16 +581,17 @@ class Chooser:
         """Return picks like one title: what comes next, its maker's work, its kind."""
         name = facts.name_of(loved)
         stars = facts.stars_of(rating) if rating is not None else None
-        gave = f"you gave {name} a {stars}" if stars else f"close to {name}"
+        gave = [(GAVE, said(name, "you gave {} a " + stars))] if stars else []
         base = 1.0 - rank * 0.3
         picks = []
         for other in self.next_in_series(loved):
-            then = f"the next one after {name}, which you gave a {stars}" if stars else f"the next one after {name}"
-            picks.append(Pick(other, LOVED, [then, gave], base + 0.3 + self.fit(other), tonight=self.fit(other)))
+            then = [(NEXT, said(name, "the next one after {}", "next after {}", "after {}", fallback="the next one in the series"))]
+            picks.append(Pick(other, LOVED, [*then, *gave], base + 0.3 + self.fit(other), tonight=self.fit(other)))
         for other, role in self.same_maker(loved):
-            picks.append(Pick(other, LOVED, [f"{MAKERS[role]} {name}", gave], base + 0.1 + self.fit(other), tonight=self.fit(other)))
+            maker = [(MAKER, said(name, "{}, same " + MAKERS[role], "same " + MAKERS[role] + " as {}", fallback=f"same {MAKERS[role]} as one you loved"))]
+            picks.append(Pick(other, LOVED, [*maker, *gave], base + 0.1 + self.fit(other), tonight=self.fit(other)))
         for place, other in enumerate(self.recommended(loved)):
-            picks.append(Pick(other, LOVED, [gave, f"like {name}"], base - place * 0.05 + self.fit(other), tonight=self.fit(other)))
+            picks.append(Pick(other, LOVED, [*gave, (LIKE, said(name, "close to {}", "like {}", fallback="close to one you loved"))], base - place * 0.05 + self.fit(other), tonight=self.fit(other)))
         return picks
 
     def next_in_series(self, loved):
@@ -652,7 +683,7 @@ def choose(user, request, *, kinds, only=None, like=None, **asked):
         fresh = sorted((pick for pick in pools[source] if pick.item.pk not in taken), key=lambda pick: -pick.score)
         queues[source] = deque(pick for pick in fresh if not (pick.item.pk in taken or taken.add(pick.item.pk)))
     queues[SHELF] = deque(one_older(queues[SHELF]))
-    return assign(not_older_first(blend(queues)))
+    return assign(describe(not_older_first(blend(queues))))
 
 
 def blend(queues, limit=SUGGEST_MAX):
@@ -681,11 +712,106 @@ def not_older_first(picks):
     return picks
 
 
-def assign(picks):
-    """Give each pick the first of its reasons no other pick has taken."""
-    used = set()
+def number_words(number):
+    """Say a whole number under a hundred in words: "ninety", "eighty-five"."""
+    if number < len(SMALL_NUMBERS):
+        return SMALL_NUMBERS[number]
+    tens, ones = divmod(number, 10)
+    return TENS[tens] + (f"-{SMALL_NUMBERS[ones]}" if ones else "")
+
+
+def length_words(minutes):
+    """Say how long a film runs: "ninety minutes", "under two hours"."""
+    if minutes < A_HUNDRED - 2:
+        return f"{number_words(max(5 * round(minutes / 5), 5))} minutes"
+    for limit, words in LONGER:
+        if minutes < limit:
+            return words
+    return "three hours"
+
+
+def said(name, *templates, fallback=None):
+    """Say a reason with a title's name in it: the first way that fits under a poster.
+
+    Each template has the name where ``{}`` is. A name too long for all of them is cut
+    to its first part ("dune: part two" is "dune") and tried again; with no way that
+    fits there are the ``fallback`` words, or no reason of this kind (None).
+    """
+    for cut in (name, name.split(":")[0].strip()):
+        for template in templates:
+            words = template.format(cut)
+            if len(words) <= REASON_WIDTH:
+                return words
+    return fallback
+
+
+def genres_of(items):
+    """Return {item id: its genres, lowercased, the ones that say most first}."""
+    rows = ItemFilterFacet.objects.filter(item__in=items, facet_type=ItemFilterFacet.FacetType.GENRE)
+    found = {item.pk: [] for item in items}
+    for item_id, value in rows.values_list("item_id", "value"):
+        found[item_id].append(value.lower())
+    order = list(MOODS)
+    return {pk: sorted(set(names), key=lambda name: order.index(name) if name in order else len(order)) for pk, names in found.items()}
+
+
+def languages_of(items):
+    """Return {item id: the title's original language, when it isn't English}."""
+    rows = ItemFilterFacet.objects.filter(item__in=items, facet_type=ItemFilterFacet.FacetType.ORIGINAL_LANGUAGE)
+    return {item_id: value.lower() for item_id, value in rows.values_list("item_id", "value") if value.lower() != "english"}
+
+
+def mood_of(item, genres):
+    """Say what a title is like tonight: how long it runs and how it feels, or None."""
+    adjectives = list(dict.fromkeys(MOODS[name] for name in genres if name in MOODS))
+    adjectives = [word for word in adjectives if word != MOODS["drama"]] or adjectives
+    if not adjectives:
+        return None
+    feels = [" and ".join(adjectives[:2]), adjectives[0]]
+    runs = length_words(item.runtime_minutes) if item.media_type == "movie" and item.runtime_minutes else ""
+    options = [f"{runs}, {feel}" for feel in feels] if runs else []
+    return next((words for words in [*options, *feels] if len(words) <= REASON_WIDTH), None)
+
+
+def what_it_is(item, genres, language):
+    """Say what a title is in a few words: "a crime comedy from 2025"."""
+    named = [name for name in genres if name != "drama"][:2] or genres[:1]
+    kind = " ".join(reversed(named)).replace("science fiction", "sci-fi")
+    noun = KIND_NOUNS.get(item.media_type, "title")
+    alone = item.media_type == "movie" and kind.split(" ")[-1:] and kind.split(" ")[-1] in NAMES_A_FILM
+    words = [language, kind, "" if alone else noun]
+    thing = " ".join(part for part in words if part)
+    article = "an" if thing[:1] in "aeiou" else "a"
+    year = f" from {item.release_year}" if item.release_year else ""
+    return said(f"{article} {thing}{year}", "{}") or said(f"{article} {thing}", "{}") or f"a {noun}"
+
+
+def describe(picks):
+    """Add what each pick is like tonight, and what it is, to what could be said of it.
+
+    They come last: who made it, how long it has waited and who is on it say more of why
+    this one for them, and a title with none of those is still told in a few words.
+    """
+    items = [pick.item for pick in picks]
+    genres, languages = genres_of(items), languages_of(items)
     for pick in picks:
-        why = next((reason for reason in pick.reasons if reason.lower() not in used), pick.reasons[0])
-        used.add(why.lower())
-        pick.reasons = [why]
+        names = genres.get(pick.item.pk, [])
+        extra = [(MOOD, mood_of(pick.item, names)), (IS, what_it_is(pick.item, names, languages.get(pick.item.pk, "")))]
+        pick.reasons = [(kind, words) for kind, words in [*pick.reasons, *extra] if words]
+    return picks
+
+
+def assign(picks):
+    """Give each pick the first of its reasons that no other pick says the same way.
+
+    A set says each kind of reason once (who made it, how long it waited, who is on
+    it, what it is like tonight, what it is), and no two the same words.
+    """
+    kinds, used = set(), set()
+    for pick in picks:
+        free = [(kind, words) for kind, words in pick.reasons if words.lower() not in used] or list(pick.reasons)
+        chosen = next(((kind, words) for kind, words in free if kind not in kinds), free[0] if free else (None, ""))
+        kinds.add(chosen[0])
+        used.add(chosen[1].lower())
+        pick.reasons = [chosen[1]]
     return picks

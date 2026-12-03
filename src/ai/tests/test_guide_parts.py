@@ -136,6 +136,11 @@ class RepliesTests(TestCase):
         for text in ("more like this", "like that", "show my stats", "my stats", "stats", "this one", "that one"):
             self.assertEqual(replies.clean([text]), [], text)
 
+    def test_a_reply_is_what_they_say_to_him_never_what_he_asks_them(self):
+        for text in ("want to talk", "want me to pick", "do you want one", "would you like that", "shall i pick", "how about a film", "need a pick", "let me know"):
+            self.assertEqual(replies.clean([text]), [], text)
+        self.assertEqual(replies.clean(["talk to me", "pick for me"]), ["talk to me", "pick for me"])
+
     def test_suggestions_and_lists_are_followed_in_their_words_too(self):
         def suggestions(*kinds):
             return {"kind": "suggest", "suggestions": [{"media": {"title": "Heat", "ref": {"media_type": kind}}} for kind in kinds]}
@@ -496,7 +501,7 @@ class NotesTests(TestCase):
         note = notes.suggest_note(toolset.Finish(kind="suggest", view=view, facts="a thriller."))
 
         self.assertIn("a thriller. showing these as posters to tap, best first: Heat (1995). why: big this week | Tenet. why: on your planning for a while.", note)
-        self.assertIn("pick one and say why it is special", note)
+        self.assertIn("name Heat, the first one, as the one for tonight and say why it is special. name no other.", note)
 
     def test_a_question_says_nothing_is_saved_yet(self):
         planned = {"title": "Dune", "user_state": {"status": "Planning"}}

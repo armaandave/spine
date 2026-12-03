@@ -3,7 +3,8 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.db.models import Q
+from django.test import SimpleTestCase, TestCase
 
 from ai.guide import picks
 from app import user_calendar
@@ -11,6 +12,7 @@ from app.models import (
     DiaryEntry,
     Item,
     ItemCredit,
+    ItemFilterFacet,
     MediaSeries,
     MediaSeriesItem,
     MediaTypes,
@@ -104,12 +106,15 @@ class MixTests(PicksTestCase):
 
     def test_each_reason_is_its_own_and_names_what_they_loved(self):
         self.set_up_a_week()
+        filed = Item.objects.filter(Q(title__startswith="Shelf") | Q(title__startswith="Big")).order_by("pk")
+        for item, name in zip(filed, ("Comedy", "Horror", "Thriller", "Action", "Western", "Romance"), strict=True):
+            ItemFilterFacet.objects.create(item=item, facet_type=ItemFilterFacet.FacetType.GENRE, value=name)
 
         chosen = self.choose()
         reasons = [why for _, _, why in chosen]
 
         self.assertEqual(len(set(reasons)), len(reasons))
-        self.assertTrue(any("heat" in why and "4.5" in why for _, source, why in chosen if source == picks.LOVED))
+        self.assertTrue(any("heat" in why for _, source, why in chosen if source == picks.LOVED))
         self.assertLessEqual(len(chosen), picks.SUGGEST_MAX)
 
     def test_the_one_that_fits_tonight_best_leads_the_three(self):
@@ -276,7 +281,7 @@ class LovedTests(PicksTestCase):
         MediaSeriesItem.objects.create(series=series, item=second, position=2)
         self.love(first, stars=4.5)
 
-        self.assertEqual(self.choose(only=picks.LOVED), [("Dune: Part Two", picks.LOVED, "the next one after dune, which you gave a 4.5")])
+        self.assertEqual(self.choose(only=picks.LOVED), [("Dune: Part Two", picks.LOVED, "the next one after dune")])
 
     def test_another_by_the_same_director_is_like_it(self):
         heat = self.movie("Heat", year=1995, days_ago=11000)
@@ -287,7 +292,7 @@ class LovedTests(PicksTestCase):
 
         found = self.choose(only=picks.LOVED)
 
-        self.assertEqual(found, [("Collateral", picks.LOVED, "same director as heat")])
+        self.assertEqual(found, [("Collateral", picks.LOVED, "heat, same director")])
 
     def test_what_the_provider_recommends_is_kept_when_it_is_good_and_new_to_them(self):
         heat = self.movie("Heat", year=1995, days_ago=11000)
@@ -373,9 +378,11 @@ class TonightTests(PicksTestCase):
 
         reasons = {title: why for title, _, why in self.choose()}
 
-        self.assertTrue(reasons["Old"].startswith("the longest on your planning, since"))
-        self.assertEqual(reasons["Newest"], "you only just added it")
-        self.assertTrue(reasons["Newer"].startswith("on your planning since"))
+        self.assertTrue(reasons["Old"].startswith("waiting since "))
+        for title in ("Newer", "Newest"):
+            self.assertNotIn("planning", reasons[title], "nothing about the database")
+            self.assertNotIn("added", reasons[title])
+            self.assertNotIn("waiting", reasons[title], "a short wait isn't said")
 
 
 class NewerTests(PicksTestCase):
@@ -572,3 +579,106 @@ class GreatsTests(PicksTestCase):
         self.set_up_the_greats()
 
         self.assertEqual(self.titles(), [])
+
+
+class ReasonTests(PicksTestCase):
+    """What is said under a poster is why this one for them, not about the data."""
+
+    def genres(self, item, *names, language=None):
+        """Give a title genres (and an original language), as a provider files them."""
+        for name in names:
+            ItemFilterFacet.objects.create(item=item, facet_type=ItemFilterFacet.FacetType.GENRE, value=name)
+        if language:
+            ItemFilterFacet.objects.create(item=item, facet_type=ItemFilterFacet.FacetType.ORIGINAL_LANGUAGE, value=language)
+
+    def test_a_title_just_added_says_how_long_it_runs_and_how_it_feels(self):
+        poor = self.movie("Cheap", status=Status.PLANNING.value, added=3, minutes=90)
+        self.genres(poor, "Comedy", "Crime")
+
+        self.assertEqual(self.choose(only=picks.SHELF), [("Cheap", picks.SHELF, "ninety minutes, funny and mean")])
+
+    def test_how_long_it_runs_is_said_the_way_a_friend_would(self):
+        said = {minutes: picks.length_words(minutes) for minutes in (3, 87, 90, 98, 105, 120, 130, 150, 170, 190)}
+
+        self.assertEqual(
+            said,
+            {
+                3: "five minutes",
+                87: "eighty-five minutes",
+                90: "ninety minutes",
+                98: "a hundred minutes",
+                105: "under two hours",
+                120: "two hours",
+                130: "over two hours",
+                150: "two and a half hours",
+                170: "close to three hours",
+                190: "three hours",
+            },
+        )
+
+    def test_a_long_wait_is_said_since_when_and_a_short_one_is_not(self):
+        self.movie("Old", status=Status.PLANNING.value, added=200, minutes=100)
+        self.movie("Fresh", status=Status.PLANNING.value, added=20, minutes=100)
+
+        said = {title: why for title, _, why in self.choose(only=picks.SHELF)}
+
+        self.assertTrue(said["Old"].startswith("waiting since "))
+        self.assertNotIn("waiting", said["Fresh"])
+
+    def test_one_that_is_nothing_in_particular_is_told_in_a_few_words(self):
+        film = self.movie("Plain", status=Status.PLANNING.value, added=20, minutes=None, year=2025)
+        self.genres(film, "History", language="Korean")
+
+        found = self.choose(only=picks.SHELF)
+
+        self.assertEqual(found, [("Plain", picks.SHELF, "a korean history film from 2025")])
+
+    def test_a_set_says_each_kind_of_reason_once(self):
+        for number, (days, name) in enumerate(((200, "A"), (150, "B"), (20, "C"))):
+            film = self.movie(f"Shelf {name}", status=Status.PLANNING.value, added=days, minutes=95 + number)
+            self.genres(film, "Thriller", "Crime")
+
+        why = [why for _, _, why in self.choose(only=picks.SHELF)]
+
+        self.assertEqual(len(set(why)), len(why))
+        self.assertEqual(sum(text.startswith("waiting since") for text in why), 1, "only one says how long it waited")
+        self.assertEqual(sum("minutes" in text for text in why), 1, "only one says its mood for tonight")
+        self.assertEqual(sum(text.startswith("a ") for text in why), 1, "only one says what it is")
+
+    def test_every_reason_fits_under_a_poster(self):
+        long = self.movie("The Extraordinarily Long Title of a Film That Goes On", year=1995, days_ago=11000)
+        self.love(long)
+        heir = self.movie("The Extraordinarily Long Title of a Film That Goes On: Part Two", days_ago=300, rating=7.9)
+        series = MediaSeries.objects.create(source="tmdb", series_id="7", media_type="movie", name="Long")
+        MediaSeriesItem.objects.create(series=series, item=long, position=1)
+        MediaSeriesItem.objects.create(series=series, item=heir, position=2)
+        for number in range(4):
+            self.movie(f"Shelf {number}", status=Status.PLANNING.value, added=20 + number * 100)
+
+        why = [why for _, _, why in self.choose()]
+
+        self.assertTrue(why)
+        self.assertTrue(all(len(text) <= picks.REASON_WIDTH for text in why), why)
+
+
+class WordsForReasonsTests(SimpleTestCase):
+    """A name goes into a reason whole if it fits, or cut to its first part."""
+
+    def test_a_name_that_fits_is_said_whole(self):
+        self.assertEqual(picks.said("poor things", "{}, same director"), "poor things, same director")
+
+    def test_a_long_name_is_cut_to_the_part_before_its_colon(self):
+        self.assertEqual(picks.said("the lord of the rings: the two towers", "after {}"), "after the lord of the rings")
+
+    def test_a_longer_way_of_saying_it_is_tried_first_and_a_shorter_one_after(self):
+        self.assertEqual(picks.said("dune", "the next one after {}", "after {}"), "the next one after dune")
+        self.assertEqual(picks.said("the lord of the rings: the return of the king", "the next one after {}", "after {}"), "after the lord of the rings")
+
+    def test_a_name_that_fits_no_way_has_the_fallback_or_nothing(self):
+        name = "the lord of the rings: the two towers"
+
+        self.assertEqual(picks.said(name, "{}, same director", fallback="same director as one you loved"), "same director as one you loved")
+        self.assertIsNone(picks.said(name, "{}, same director"))
+
+    def test_numbers_are_said_in_words(self):
+        self.assertEqual([picks.number_words(number) for number in (0, 9, 15, 20, 85, 99)], ["zero", "nine", "fifteen", "twenty", "eighty-five", "ninety-nine"])
