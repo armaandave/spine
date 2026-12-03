@@ -165,14 +165,16 @@ Workflow A and the same command. There is one ship line, on HomeMac, so these st
 - **Steps 1 and 2, the machine:** don't ask "laptop or HomeMac?" and don't use
   `scripts/ios/laptop.sh`, which is HomeMac's way in. Build and test iOS right here, in the
   laptop's own queue (`agent-cleanup run ... --queue ios`).
-- **Step 6, the line:** run `scripts/ship-merge.sh` as written. It sends the branch straight to
+- **Step 6, the line:** run `scripts/ship-merge.sh` as written, with `--grace 20` added to
+  `agent-cleanup run` so a stop has time to reach HomeMac. It sends the branch straight to
   HomeMac's main checkout, and HomeMac merges it, checks it and pushes it, batched with any
   ships waiting there. Never merge or push `myapp-main` from the laptop.
   - The ship runs on HomeMac by itself. If the laptop sleeps or loses its connection, it
     carries on; run the same command again to pick up its result. `Lost contact` is not a
     failure.
   - Stopping the command takes a ship that's still waiting out of the line. One that's
-    already being merged and checked finishes, and the command says so.
+    already being merged and checked finishes. The command says which; if it says it
+    couldn't confirm, the ship may still go out.
   - `STOPPED: HomeMac isn't reachable` means nothing was sent. Tell Armaan and wait; don't
     ship another way.
 - **Step 8, production:** it runs on HomeMac, so put `ssh homemac` in front and use Docker's full

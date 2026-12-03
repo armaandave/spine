@@ -24,8 +24,10 @@ if [ "${1:-}" = --on-homemac ]; then
     poll)  # poll <id> <lines already printed>: "<none|running|lost|done> <exit code> <lines>", then new lines
       [ -d "$job" ] || { echo "none 0 0"; exit 0; }
       # Alive first, then the exit code: a ship that ends in between has written its code.
+      # The start time too: after a restart another process can have its number.
       state=lost code=1
-      kill -0 "$(cat "$job/pid" 2>/dev/null)" 2>/dev/null && state=running
+      started=$(ps -o lstart= -p "$(cat "$job/pid" 2>/dev/null || echo 0)" 2>/dev/null || true)
+      [ -n "$started" ] && [ "$started" = "$(cat "$job/started" 2>/dev/null)" ] && state=running
       [ -f "$job/exit" ] && state=done code=$(cat "$job/exit")
       lines=0
       [ -f "$job/log" ] && lines=$(($(wc -l < "$job/log")))
@@ -43,33 +45,47 @@ if [ "${1:-}" = --on-homemac ]; then
         # agent-cleanup keeps its command's output to itself, so the command writes the log.
         agent-cleanup run --owner laptop-ship --label spine-ship-merge --timeout 14400 -- \
           bash -c 'exec scripts/ship-merge.sh "$1" "$2" > "$3" 2>&1' ship "laptop/$id" "$message" "$job/log" || code=$?
+        if ! grep -qE '^(SHIPPED|STOPPED):' "$job/log"; then
+          grep -v '^{' "$job/wrapper.log" >> "$job/log" || true  # without agent-cleanup's JSON
+          echo "STOPPED: the ship ended on HomeMac with exit $code and no result (124 is its 4 hour deadline). Check whether origin/myapp-main has the branch, and that HomeMac's main checkout is clean, before shipping again." >> "$job/log"
+        fi
         git update-ref -d "refs/heads/laptop/$id" || true
         echo "$code" > "$job/exit.new" && mv "$job/exit.new" "$job/exit"
       ) < /dev/null > "$job/wrapper.log" 2>&1 &
+      ps -o lstart= -p $! > "$job/started" || true
       echo $! > "$job/pid"
       ;;
-    stop)  # stop <id>: out of the line if it's only waiting; prints stopped or shipping
+    stop)  # stop <id>: out of the line if it's only waiting; prints stopped, shipping or unknown
       if [ ! -d "$job" ]; then  # sent at most, never started
         git update-ref -d "refs/heads/laptop/$id" 2>/dev/null || true
         echo stopped
         exit 0
       fi
-      for t in .git/spine-ship-queue/*/; do
-        [ "$(cat "$t/branch" 2>/dev/null)" = "laptop/$id" ] || continue
-        pid=$(cat "$t/pid")
-        # Frozen while we look, so it can't get the line in between. A child means it has the
-        # line; "shipping" means the ship that has the line is taking it along.
-        kill -STOP "$pid" 2>/dev/null || continue
-        if [ -e "$t/shipping" ] || pgrep -P "$pid" > /dev/null; then
-          kill -CONT "$pid"
-        else
-          kill -KILL "$pid"
+      # It may not have its ticket yet, and once it's out, the job has to end before the same
+      # ship can be sent again, so look for a few seconds.
+      out=0
+      for _ in $(seq 40); do
+        if [ -f "$job/exit" ]; then
+          [ $out -eq 1 ] || { echo shipping; exit 0; }
           rm -rf "$job"
-          echo stopped
-          exit 0
+          break
         fi
+        for t in .git/spine-ship-queue/*/; do
+          t=${t%/}
+          [ "$(cat "$t/branch" 2>/dev/null)" = "laptop/$id" ] || continue
+          ln -s stopped "$t/claim" 2>/dev/null || true
+          case "$(readlink "$t/claim")" in
+            stopped) out=1 ;;
+            shipping) echo shipping; exit 0 ;;
+            *) continue ;;
+          esac
+          # Nobody ships it now. End its wait, unless it just got the line: then it ends itself.
+          pid=$(cat "$t/pid" 2>/dev/null || true)
+          [ -z "$pid" ] || pgrep -P "$pid" > /dev/null || kill -KILL "$pid" 2>/dev/null || true
+        done
+        sleep 0.2
       done
-      echo shipping
+      [ $out -eq 1 ] && echo stopped || echo unknown
       ;;
     forget)  # forget <id>: its result has been printed on the laptop
       rm -rf "$job"
@@ -99,7 +115,7 @@ stopped() {
   case "$(on_homemac stop "$id" 2>/dev/null)" in
     stopped) echo "STOPPED: $branch is out of HomeMac's line and won't ship" ;;
     shipping) echo "Note:     $branch is already being shipped on HomeMac and will finish there. Run the same command again for its result." ;;
-    *) echo "Note:     HomeMac didn't answer, so $branch is still in its line and may ship. Run the same command again to follow it." ;;
+    *) echo "Note:     couldn't confirm the stop with HomeMac, so $branch may still ship. Run the same command again to follow it." ;;
   esac
   exit 130
 }

@@ -168,7 +168,7 @@ class ShipFromLaptopTests(SimpleTestCase):
         return [
             ticket.parent.name
             for ticket in queue.glob("*/pid")
-            if not (ticket.parent / "shipping").exists()
+            if not (ticket.parent / "claim").is_symlink()
         ]
 
     def shipped(self):
@@ -267,26 +267,28 @@ class ShipFromLaptopTests(SimpleTestCase):
         self.assertIn("SHIPPED:", output)
 
     def test_stopping_it_while_it_waits_takes_it_out_of_the_line(self):
-        """A chat that's stopped doesn't ship behind Armaan's back."""
+        """A stopped chat never ships behind Armaan's back, and can ship again."""
         hold = self.hold_checks()
         self.branch(self.homemac, "other", "other")
         self.branch(self.laptop, "feature", "feature")
         other = self.ship(self.homemac, "other", "Merge other")
         self.wait_until("the checks", (self.fake / "checking").exists)
         process = self.ship(self.laptop, "feature")
-        self.wait_until("the laptop's ship in the line", self.waiting)
-        # Past its own "is the line free?" look, so it's only waiting.
+        # At once, so it may not be in the line yet.
         self.assertIn("Sent:", process.stdout.readline())
-        self.assertIn("Waiting:", process.stdout.readline())
-        time.sleep(0.3)
         process.send_signal(signal.SIGTERM)
         output = process.communicate(timeout=30)[0]
         self.assertIn("won't ship", output)
         self.assertNotEqual(process.returncode, 0)
+        self.assert_nothing_left()
 
+        again = self.ship(self.laptop, "feature", "Merge it again")
+        self.wait_until("the laptop's ship in the line", self.waiting)
         hold.unlink()
         self.assertEqual(other.wait(timeout=60), 0)
-        self.assertEqual(self.shipped(), ["Merge other"])
+        output = again.communicate(timeout=60)[0]
+        self.assertEqual(again.returncode, 0, output)
+        self.assertEqual(self.shipped(), ["Merge it again", "Merge other"])
 
     def test_stopping_it_too_late_lets_it_finish(self):
         """Killing a ship that has the line would leave a half-done merge there."""
@@ -301,6 +303,20 @@ class ShipFromLaptopTests(SimpleTestCase):
         hold.unlink()
         self.wait_until("the push", lambda: self.shipped() == ["Merge it"])
         self.assertEqual(self.git(self.homemac, "status", "--porcelain"), "")
+
+    def test_a_ship_that_ends_without_a_result_says_so(self):
+        """Whatever ended it on HomeMac is printed on the laptop."""
+        self.script(
+            self.fake / "homemac/.local/bin/agent-cleanup",
+            "#!/usr/bin/env bash\necho 'no disk space' >&2\nexit 125\n",
+        )
+        self.branch(self.laptop, "feature", "feature")
+        process = self.ship(self.laptop, "feature")
+        output = process.communicate(timeout=30)[0]
+        self.assertEqual(process.returncode, 125, output)
+        self.assertIn("no disk space", output)
+        self.assertIn("STOPPED: the ship ended on HomeMac with exit 125", output)
+        self.assert_nothing_left()
 
     def test_nothing_ships_while_homemac_is_unreachable(self):
         """It never falls back to merging and pushing from the laptop."""

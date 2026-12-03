@@ -28,6 +28,13 @@ main=$(cd "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
 lock="$main/.git/spine-ship.lock"
 queue="$main/.git/spine-ship-queue"
 
+# Take a ticket along. One atomic step, and the laptop's way out of the line is the same one
+# (ship-via-homemac.sh, stop), so a ship is either taken along or taken out, never both.
+claim() {
+  ln -s shipping "$1/claim" 2>/dev/null || true
+  [ "$(readlink "$1/claim")" = shipping ]
+}
+
 # Print a ticket's result and exit with its status.
 finish() {
   local t=$1 code
@@ -53,6 +60,7 @@ fi
 ticket=$SPINE_SHIP_TICKET
 # A batch that ran while this ship waited may already have shipped (or stopped) it.
 [ -f "$ticket/result" ] && finish "$ticket"
+claim "$ticket" || { rm -rf "$ticket"; echo "STOPPED: it was taken out of the line"; exit 1; }
 
 cd "$main"
 result() {  # result <ticket> <exit code> <message>
@@ -65,8 +73,7 @@ batch=()
 for t in "$queue"/*/; do
   t=${t%/}
   [ -f "$t/result" ] && continue
-  touch "$t/shipping"  # too late to take it out of the line (ship-via-homemac.sh)
-  if [ "$t" = "$ticket" ] || kill -0 "$(cat "$t/pid")" 2>/dev/null; then
+  if claim "$t" && { [ "$t" = "$ticket" ] || kill -0 "$(cat "$t/pid")" 2>/dev/null; }; then
     batch+=("$t")
   else
     rm -rf "$t"
