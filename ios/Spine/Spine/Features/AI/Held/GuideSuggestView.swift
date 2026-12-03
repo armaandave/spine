@@ -137,6 +137,7 @@ struct GuideSuggestView: View {
     /// Home's Trending tile without the rail: the carousel, its title block and, open, the close button.
     private func tile(plan: GuideSuggestPlan, isOpen: Bool) -> some View {
         let posters = model.trendingPosters
+        let layout = HomeHeaderLayout(width: glow.screenWidth, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
         return ZStack(alignment: .topLeading) {
             TileCarousel(
                 tile: .trending,
@@ -146,13 +147,11 @@ struct GuideSuggestView: View {
                 contentWidth: plan.width,
                 swipeDrive: swipeDrive,
                 onOpenTitle: { open(.title($0.media.ref)) },
-                closedRow: closedRow(plan),
+                closedRow: plan.carouselRow(layout: layout),
                 label: "Suggestions",
                 height: GuideSuggestPlan.tileHeight
             )
-            .modifier(HeaderTerm(p: isOpen ? 1 : 0, layout: HomeHeaderLayout(
-                width: glow.screenWidth, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset
-            )))
+            .modifier(HeaderTerm(p: isOpen ? 1 : 0, layout: layout))
             closedButtons(plan: plan, posters: posters)
             if isOpen, let id = state.focusID, let title = model.trendingTitle(id: id) {
                 TrendingPanel(
@@ -204,17 +203,12 @@ struct GuideSuggestView: View {
 
     // MARK: Closed
 
-    /// Where the closed row's posters stand.
-    private func closedRow(_ plan: GuideSuggestPlan) -> TileClosedRow {
-        .centered(top: GuideSuggestPlan.closedTop, poster: plan.poster, step: plan.step, peeks: plan.peeks)
-    }
-
     /// Each poster of the closed row is a button that opens the carousel on it, and a swipe along the row opens it too, with
     /// the row following the finger, as Home's does.
     @ViewBuilder
     private func closedButtons(plan: GuideSuggestPlan, posters: [TilePoster]) -> some View {
         let rest = state.restIndex(.trending)
-        let row = closedRow(plan)
+        let row = plan.row
         ForEach(standingIndexes(rest: rest, count: posters.count, peeks: plan.peeks), id: \.self) { index in
             let fan = row.fan(index: index, rest: rest, count: posters.count, side: 1, contentWidth: plan.width)
             let poster = posters[index]
@@ -289,8 +283,8 @@ struct GuideSuggestView: View {
 
     // MARK: The carousel on its line
 
-    /// Keeps the middle poster on its line while the tile opens (see `GuideSuggestPlan.headerTerm`). It runs on the same
-    /// progress as the posters, so it moves with them.
+    /// Keeps the posters from rising and falling with a header that isn't here (see `GuideSuggestPlan.headerTerm`). It runs on
+    /// the same progress as the posters, so it moves with them.
     private struct HeaderTerm: ViewModifier, Animatable {
         var p: CGFloat
         let layout: HomeHeaderLayout

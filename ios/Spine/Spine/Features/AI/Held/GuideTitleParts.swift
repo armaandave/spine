@@ -42,10 +42,18 @@ struct GuideMoreCell: View {
                 .overlay { shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5) }
                 .contentShape(shape)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GuideHeldButtonStyle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(count.formatted()) more titles")
         .accessibilityHint("Opens all of them")
         .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// A button that dims while it is pressed, as a plain one does, and not while it is disabled: what he holds can't be tapped while
+/// a page is pulled, and it keeps its colours.
+struct GuideHeldButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.6 : 1)
     }
 }

@@ -71,7 +71,7 @@ private struct GuideOpeningPoster: View {
                 GuideHangingPoster(media: media, width: plan.posterWidth)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(GuideHeldButtonStyle())
 
             if let bar {
                 GuideTitleBar(model: bar, art: FeedCardPresenter.art(for: media))
@@ -195,7 +195,7 @@ private struct GuideTitleWall: View {
                 .frame(width: size.width, height: size.height)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(GuideHeldButtonStyle())
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(route.spoken)
             .accessibilityHint("Opens all of them")
