@@ -246,7 +246,13 @@ def edit_line(args, was, today):
 
 
 # How far along a save says it is: the argument, and how it reads.
-PROGRESS_LINES = (("pages", "page {}?"), ("chapter", "chapter {}?"), ("percent", "{}%?"), ("hours", "{} hours in?"))
+# How each kind of progress is said: where they are asked to go, and a place alone.
+PROGRESS_LINES = {
+    "pages": ("page {}", "{}"),
+    "chapter": ("chapter {}", "chapter {}"),
+    "percent": ("{}%", "{}%"),
+    "hours": ("{} hours in", "{} hours"),
+}
 
 
 def episode_words(args):
@@ -264,6 +270,7 @@ def progress_line(args, seed, was=None):
     """Say the progress that waits: the episode, the page, the chapter, the percent.
 
     An episode is just the episode: where they are is the bar's to show, not "4/62".
+    Going back says where they were, as a person would: "you were on 200. back to 120?".
     """
     episode = args.get("episode")
     if episode is not None:
@@ -272,11 +279,17 @@ def progress_line(args, seed, was=None):
             return f"everything up to {f'season {season}, ' if season and season > 1 else ''}episode {episode}?"
         at = episode_words(args)
         return pick((f"{at}?", f"{at}, right?"), seed)
-    now = f"you're at {was.progress}. " if was is not None and was.progress else ""
-    for key, text in PROGRESS_LINES:
-        if args.get(key) is not None:
-            return now + text.format(number(args[key]) if key in ("percent", "hours") else args[key])
-    return f"{now}up to there?"
+    key = next((key for key in PROGRESS_LINES if args.get(key) is not None), None)
+    if key is None:
+        return "up to there?"
+    forward, place = PROGRESS_LINES[key]
+    if key == "chapter" and was is not None and was.unit == "issue":
+        # A comic is counted in issues.
+        forward = place = "issue {}"
+    target = number(args[key])
+    if was is not None and was.at is not None and float(args[key]) < float(was.at):
+        return f"you were on {place.format(number(was.at))}. back to {place.format(target)}?"
+    return f"{forward.format(target)}?"
 
 
 def ticks_line(outcomes):

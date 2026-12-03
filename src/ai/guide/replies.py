@@ -384,6 +384,8 @@ def title_replies(media):
     return ["plan it", "log it", more_like(media)]
 
 
+# What they'd say next when they are low: warm, never a joke or a scare.
+GENTLE = ("something warm", "just talk")
 # Coprime with the number of pairs, so the pairs come round without repeating.
 AFTER_STRIDE = 7
 
@@ -395,6 +397,11 @@ def after_words(seed):
     """
     pairs = list(combinations(AFTER_WORDS, 2))
     return as_replies(fit_texts(list(pairs[seed * AFTER_STRIDE % len(pairs)])))
+
+
+def gentle():
+    """Return the two things to say after words to someone who is low."""
+    return as_replies(list(GENTLE))
 
 
 def after_when(kind):

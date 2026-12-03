@@ -117,6 +117,25 @@ class LineBeforeTheCheckTests(SimpleTestCase):
         self.assertIn(self.line(later), ("s2 e4?", "s2 e4, right?"))
         self.assertEqual(self.line(move), "its number 4 now. put it at 1?")
 
+    def test_progress_forward_is_the_place_and_progress_back_says_where_they_were(self):
+        book = Was(progress="200/476 pages", at=200, unit="page")
+        comic = Was(progress="5/13 issues", at=5, unit="issue")
+        game = Was(progress="45%", at=45, unit="percent")
+
+        forward = outcome("update_progress", book, title=LIFE, pages=250)
+        back = outcome("update_progress", book, title=LIFE, pages=120)
+        issue = outcome("update_progress", comic, title=LIFE, chapter=7)
+        issue_back = outcome("update_progress", comic, title=LIFE, chapter=3)
+        percent_back = outcome("update_progress", game, title=LIFE, percent=20)
+        unread = outcome("update_progress", title=LIFE, pages=120)
+
+        self.assertEqual(self.line(forward), "page 250?")
+        self.assertEqual(self.line(back), "you were on 200. back to 120?")
+        self.assertEqual(self.line(issue), "issue 7?")
+        self.assertEqual(self.line(issue_back), "you were on issue 5. back to issue 3?")
+        self.assertEqual(self.line(percent_back), "you were on 45%. back to 20%?")
+        self.assertEqual(self.line(unread), "page 120?")
+
     def test_several_episodes_ticked_together_say_how_many_and_where_they_reach(self):
         show = "tmdb/tv/1396"
         ticks = [outcome("update_progress", title=show, season=1, episode=number) for number in (5, 6)]

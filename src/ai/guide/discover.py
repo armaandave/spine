@@ -203,6 +203,9 @@ class Stage:
     # Whether the mood's tags apply: the last look leaves them out, never the genre.
     mood: bool = True
     newest: bool = False
+    # Whether the look goes further back than what counts as recent: older things are
+    # looked at only once what is recent has been shown.
+    wider: bool = False
 
 
 @dataclass(frozen=True)
@@ -240,10 +243,10 @@ def stages(ask, today):
     else:
         recent, older = (today - timedelta(days=365 * years) for years in RECENT_YEARS)
         yield Stage(recent, today, "recent")
-        yield Stage(older, today, "older")
-        yield Stage(None, today, "any")
+        yield Stage(older, today, "older", wider=True)
+        yield Stage(None, today, "any", wider=True)
     if ask.mood:
-        yield Stage(None, today, "any", mood=False)
+        yield Stage(None, today, "any", mood=False, wider=not ask.classic)
 
 
 def day_of(value):

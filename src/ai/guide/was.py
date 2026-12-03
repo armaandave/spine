@@ -34,6 +34,9 @@ class Was:
     status: str | None = None
     progress: str | None = None
     place: int | None = None
+    # Where they are in a title as a number, and what it counts: 200, "page".
+    at: float | None = None
+    unit: str = ""
     # The titles a list held, in order, and its card when an undo may take it away.
     titles: list = field(default_factory=list)
     card: dict | None = None
@@ -92,10 +95,18 @@ def logged(args, context):
 
 def standing(args, context):
     """Return where a title stands in their library: its status, stars and progress."""
-    facts = tools.tracking_facts(tools.tracking_state(context, tools.show_ref(args)))
+    state = tools.tracking_state(context, tools.show_ref(args))
+    facts = tools.tracking_facts(state)
     if not facts:
         return None
-    return Was(status=facts.get("status"), stars=facts.get("your_stars"), progress=facts.get("progress"))
+    progress = state.get("progress") if isinstance(state.get("progress"), dict) else {}
+    return Was(
+        status=facts.get("status"),
+        stars=facts.get("your_stars"),
+        progress=facts.get("progress"),
+        at=progress.get("value"),
+        unit=progress.get("unit") or "",
+    )
 
 
 def listed(args, context):

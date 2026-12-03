@@ -80,6 +80,8 @@ class Finish:
     counted: object = None
     # They're just talking to him: no read answers it, and his voice does.
     talk: bool = False
+    # What they say is sad, low or grieving: the replies under his words are gentle.
+    gentle: bool = False
     # What he says when his own words can't be written, instead of the kind's.
     stand_in: str = ""
     # A suggestion for a feeling: what they want, as he would say it ("a good cry").
@@ -107,7 +109,9 @@ class Memory:
         # How well known each found title is, and which is plainly the one (fame.py).
         self.signals = {}
         self.said = said
-        self.offered = set(offered)
+        # The titles suggested, the latest first, and the same as a set.
+        self.shown = list(dict.fromkeys(offered))
+        self.offered = set(self.shown)
         self.finish = None
         # The provider pages being fetched for a set, which a dry run waits for.
         self.pages = []
@@ -359,7 +363,9 @@ def answer(context, args):
     opinion = args.get("opinion") is True and hold == "title"
     facts = tools.read_text(args, "facts", required=not (talk or opinion)) or ""
     heading = tools.read_text(args, "heading")
-    finish = Finish(kind=hold, facts=facts, replies=read_replies(args), talk=talk, opinion=opinion)
+    # Under small talk the replies are the app's, never the model's.
+    finish = Finish(kind=hold, facts=facts, replies=[] if talk else read_replies(args), talk=talk, opinion=opinion)
+    finish.gentle = talk and args.get("gentle") is True
     if hold == "title":
         item = held_item(context, tools.read_text(args, "title", required=True))
         finish.view = scene.title_view(item) if item is not None else scene.row_view(memory.rows[title_id_of(args)])
@@ -654,9 +660,10 @@ def suggest(context, args):
         classic=bool(tools.read_flag(args, "classic")),
         years=(first_year, last_year) if first_year is not None or last_year is not None else None,
         skip={pk for pk in args.get("exclude") or [] if isinstance(pk, int)},
-        offered=memory.offered,
+        offered=memory.shown,
         only=only,
         like=like,
+        leading=picks.LEADING.get(wanting, ()),
     )
     if len(chosen) < picks.SUGGEST_MIN:
         if only:
@@ -810,7 +817,12 @@ GUIDE_ONLY = [
             "talk": {
                 "type": "boolean",
                 "description": "true when they're just talking to him: hi, thanks, goodnight, a joke, an insult, a question "
-                "about him, a feeling. Hold nothing and leave facts out: his voice answers, as him.",
+                "about him, a feeling. Hold nothing and leave facts and replies out: his voice answers, as him, and "
+                "the app shows its own replies.",
+            },
+            "gentle": {
+                "type": "boolean",
+                "description": "true with talk when they are sad, low, lonely or grieving: the app then shows gentle replies.",
             },
             "opinion": {
                 "type": "boolean",
@@ -851,7 +863,8 @@ GUIDE_ONLY = [
             "only": choice(
                 picks.SOURCES,
                 "Leave out for the usual mix: one from their planning (shelf), one like something they loved lately "
-                "(loved), one everyone is on (world). Name one only when they ask for just that.",
+                "(loved), one everyone is on (world). Name one only when they ask for just that: world is also the "
+                "answer to what everyone is watching, reading or playing worldwide this week, or what is trending.",
             ),
             "like": TITLE,
             "exclude": {"type": "array", "items": {"type": "integer"}, "description": "Skip these."},
