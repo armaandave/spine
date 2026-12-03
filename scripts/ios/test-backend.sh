@@ -25,6 +25,8 @@
 #   fill-metadata [--apply]  run the metadata fill (fill_item_metadata) in the checkout being served,
 #                   on its database: a dry run with no provider calls, or --apply (paced, in this
 #                   process); for the ship that brings the stats data foundation (SHIP.md)
+#   import-trending <file>  store a day of Trending lists (scripts/trending/run.py's payload.json)
+#                   in the checkout being served, on its database, so Spine Dev's Home has them
 #   dev-staff       make the dev sign-in user (claude) staff on its lasting test database, so
 #                   Spine Dev can do what only staff can (choose Home's picture, curate artwork)
 #   seed-up-next    catch the dev user up on a few airing shows through its API, so Spine Dev's Up next
@@ -302,6 +304,29 @@ fill_metadata() {
   uv run --locked python manage.py fill_item_metadata ${apply:+"$apply"}
 }
 
+# A day of Trending lists (scripts/trending/run.py, every morning) in the checkout being served, as
+# fill_metadata picks it: a branch's during "use", else myapp-main's. Only SQLite, and Redis DB 5
+# under that checkout's own prefix.
+import_trending() {
+  local file=${1:-} checkout=$test_checkout path="" until=0
+  [ -f "$file" ] || die "usage: scripts/ios/test-backend.sh import-trending <payload.json>"
+  file=$(cd "$(dirname "$file")" && pwd)/$(basename "$file")
+  installed
+  [ -z "${DB_HOST:-}" ] || die "DB_HOST is set, which would point the import at Postgres. Unset it."
+  if [ -f "$state" ]; then
+    read -r path until < "$state" || true
+    if [ -d "$path/src" ] && [ "${until:-0}" -gt "$(date +%s)" ]; then checkout=$path; fi
+  fi
+  [ "$checkout" != "$main_root" ] || die "the main checkout's database holds personal data"
+  cd "$checkout/src"
+  export REDIS_URL=redis://localhost:6379/5 CELERY_REDIS_URL=redis://localhost:6379/5
+  export REDIS_PREFIX="local-$(basename "$checkout"):"
+  local vendor
+  vendor=$(uv run --locked python manage.py shell -c 'from django.db import connection; print(connection.vendor)' 2>/dev/null | tail -n 1)
+  [ "$vendor" = sqlite ] || die "the settings use '$vendor', not the test backend's SQLite database"
+  uv run --locked python manage.py import_trending "$file"
+}
+
 uninstall() {
   launchctl bootout "$domain/$label" 2>/dev/null || true
   rm -f "$plist" "$state"
@@ -316,11 +341,12 @@ case "${1:-}" in
   update) update ;;
   repair-tv) repair_tv "${2:-}" ;;
   fill-metadata) fill_metadata "${2:-}" ;;
+  import-trending) import_trending "${2:-}" ;;
   dev-staff) dev_staff ;;
   seed-up-next) installed; python3 -I "$here/seed_up_next.py" ;;
   install) install "${2:-}" ;;
   uninstall) uninstall ;;
   serve) serve ;;
-  -h|--help|"") sed -n '2,34p' "$0" ;;
+  -h|--help|"") sed -n '2,36p' "$0" ;;
   *) echo "Unknown command: $1" >&2; exit 2 ;;
 esac

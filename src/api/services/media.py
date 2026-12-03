@@ -5375,15 +5375,16 @@ def season_episodes(*, source, media_id, season_number, request=None, user=None)
 
 
 def _current_ratings(media_type, item):
-    """Return each person's current rating of the item once, from public accounts.
+    """Return each person's current rating of the item once, private accounts included.
 
     A current rating is the score on the person's newest tracking row, the rating their
     own media page shows; people who haven't rated are left out. Logging the same media
-    again therefore never counts twice, and rating without a log still counts.
+    again therefore never counts twice, and rating without a log still counts. Only the
+    numbers leave here, never who gave them, so a private account's rating counts too.
     """
     model = apps.get_model(app_label="app", model_name=media_type)
     rows = (
-        model.objects.filter(item=item, user__profile_private=False)
+        model.objects.filter(item=item)
         .order_by("user_id", "-created_at", "-id")
         .values_list("user_id", "score")
     )

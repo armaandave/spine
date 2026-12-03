@@ -5796,7 +5796,7 @@ class ApiV1FoundationTests(TestCase):
         Movie.objects.create(user=relogger, item=item, status=Status.COMPLETED.value, score="9.0")
         # Rated from the rail without a log: counts.
         Movie.objects.create(user=rail_rater, item=item, status=Status.COMPLETED.value, score="8.0")
-        # A private account's rating stays out.
+        # A private account's rating counts too.
         Movie.objects.create(user=hidden, item=item, status=Status.COMPLETED.value, score="2.0")
         # Watched without a rating: nothing to count.
         Movie.objects.create(user=unrated, item=item, status=Status.COMPLETED.value)
@@ -5804,11 +5804,11 @@ class ApiV1FoundationTests(TestCase):
         response = self.client.get("/api/v1/media/tmdb/movie/550/community/")
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data["average_rating"], "4.25")
-        self.assertEqual(response.data["rating_count"], 2)
+        self.assertEqual(response.data["average_rating"], "3.17")
+        self.assertEqual(response.data["rating_count"], 3)
         self.assertEqual(
             response.data["rating_distribution"],
-            [{"rating": "4.0", "count": 1}, {"rating": "4.5", "count": 1}],
+            [{"rating": "1.0", "count": 1}, {"rating": "4.0", "count": 1}, {"rating": "4.5", "count": 1}],
         )
 
     def test_media_reviews_endpoint_returns_public_review_cards(self):

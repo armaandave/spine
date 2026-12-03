@@ -127,6 +127,8 @@ class User(AbstractUser):
     profile_private = models.BooleanField(
         default=False, help_text="Toggle profile visibility to anonymous users"
     )
+    # Opt-in: only then can the AI chat read and change their things.
+    ai_enabled = models.BooleanField(default=False, db_default=False, help_text="The AI chat is on for them")
 
     display_name = models.CharField(max_length=150, blank=True, default="")
 

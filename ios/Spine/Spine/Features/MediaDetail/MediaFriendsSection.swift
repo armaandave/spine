@@ -69,6 +69,34 @@ extension MediaFriend {
         if let standing = standingLabel(for: ref) { return .status(word: standing, progress: progressLabel) }
         return progressLabel.map(FriendCardLine.detail)
     }
+
+    /// The card the rail draws: a wide one for a review (a spoiler's words blurred), else a slim one whose marks say the
+    /// rest.
+    func railCard(for ref: MediaRef) -> FriendRailCard {
+        if hidesReview {
+            return .review(title: reviewTitle.flatMap { $0.isEmpty ? nil : $0 }, text: review, isSpoiler: true)
+        }
+        switch cardLine(for: ref) {
+        case let .review(title, text)?:
+            return .review(title: title, text: text, isSpoiler: false)
+        case let .status(word, progress)? where status != "Completed":
+            // In progress says how far; paused and stopped say so.
+            return .slim(note: status == "In progress" ? progress ?? word : word)
+        case let .detail(progress)?:
+            return .slim(note: progress)
+        default:
+            // Logged or finished: the marks, or the eye when there are none, say it.
+            return .slim(note: nil)
+        }
+    }
+}
+
+/// A card in the rail. Every card is the rail's height; only a review takes the full width.
+enum FriendRailCard: Equatable {
+    /// A spoiler's words are blurred; its log has them behind a reveal.
+    case review(title: String?, text: String, isSpoiler: Bool)
+    /// Photo, name and marks. `note` says where someone who hasn't finished stands: "5 of 10 episodes", "Paused".
+    case slim(note: String?)
 }
 
 extension [MediaFriend] {
@@ -125,7 +153,7 @@ struct MediaFriendsSection: View {
 
                 GlassEffectContainer(spacing: 4) {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(alignment: .top, spacing: 12) {
+                        HStack(alignment: .top, spacing: 10) {
                             ForEach(friends) { friend in
                                 MediaFriendCard(friend: friend, ref: ref, isCompact: true) {
                                     onSelect(friend)
@@ -330,7 +358,8 @@ private struct FriendsRailWash: View {
 }
 
 /// One glass card per friend: photo and name, their marks, then what they wrote, when they logged, or how far they are.
-/// In the rail it is 244 by 120 with a short review; on the full list it is the page's width with all of it.
+/// In the rail every card is 104 tall and only as wide as it needs: up to 244 with a short review, up to 117 with just
+/// the photo, name and marks. On the full list it is the page's width with all of it.
 private struct MediaFriendCard: View {
     let friend: MediaFriend
     let ref: MediaRef
@@ -338,26 +367,96 @@ private struct MediaFriendCard: View {
     let onSelect: () -> Void
 
     private static let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+    private static let railHeight: CGFloat = 104
 
     var body: some View {
-        let line = friend.cardLine(for: ref)
         Button(action: onSelect) {
+            card
+                .glassEffect(.regular, in: Self.shape)
+                .overlay(alignment: .top) { specular }
+                .contentShape(Self.shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint(friend.diaryEntryId == nil ? "Opens their profile" : "Opens their log")
+    }
+
+    @ViewBuilder
+    private var card: some View {
+        if isCompact {
+            switch friend.railCard(for: ref) {
+            case let .review(title, text, isSpoiler):
+                CappedWidth(maxWidth: 244 - 32) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        topRow(marks: railMarks, avatarSize: 32, nameSize: 14, markSize: 11)
+                        if isSpoiler {
+                            lineView(.review(title: title, text: text))
+                                .blur(radius: 5)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("Review contains spoilers")
+                        } else {
+                            lineView(.review(title: title, text: text))
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
+                .frame(height: Self.railHeight, alignment: .top)
+            case let .slim(note):
+                slimCard(note: note)
+            }
+        } else {
             VStack(alignment: .leading, spacing: 12) {
-                topRow
-                if let line {
+                topRow(marks: friend.cardMarks, avatarSize: 40, nameSize: 15, markSize: 12)
+                if let line = friend.cardLine(for: ref) {
                     lineView(line)
                 }
             }
             .padding(16)
-            // The whole block, with or without a second line, centers in the card.
-            .frame(width: isCompact ? 244 : nil, height: isCompact ? 120 : nil, alignment: .leading)
-            .frame(maxWidth: isCompact ? nil : .infinity, minHeight: isCompact ? nil : 120, alignment: .leading)
-            .glassEffect(.regular, in: Self.shape)
-            .overlay(alignment: .top) { specular }
-            .contentShape(Self.shape)
+            .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
         }
-        .buttonStyle(.plain)
-        .accessibilityHint(friend.diaryEntryId == nil ? "Opens their profile" : "Opens their log")
+    }
+
+    /// Their marks without the spoiler eye: in the rail a spoiler shows as blurred words instead.
+    private var railMarks: FriendCardMarks {
+        var marks = friend.cardMarks
+        marks.spoiler = false
+        return marks
+    }
+
+    /// Photo, name, then their marks, where they stand, or the eye when they finished it with no marks.
+    private func slimCard(note: String?) -> some View {
+        let marks = railMarks
+        return CappedWidth(maxWidth: 117 - 24) {
+            VStack(spacing: 6) {
+                UserAvatar(urlString: friend.user.avatarUrl, size: 36)
+                Text(friend.user.displayName)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                // At 8 pt every mark at once (five stars, heart and rewatch, about 79 pt) fits the 93 pt inside. A
+                // spoiler review gets the wide card, so no spoiler eye comes here.
+                HStack(spacing: 4) {
+                    if !marks.isEmpty {
+                        marksRow(marks, size: 8, spacing: 4)
+                    }
+                    if let note {
+                        Text(note)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.58))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    } else if marks.isEmpty {
+                        Image(systemName: "eye.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.78))
+                            .accessibilityLabel(friend.diaryEntryId == nil ? ref.trackingStatusLabel("Completed") : "Logged")
+                    }
+                }
+                .frame(height: 14)
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: Self.railHeight)
     }
 
     /// The top edge's catch of light: white in the middle, clear at both ends, 20 pt in from the corners.
@@ -380,38 +479,37 @@ private struct MediaFriendCard: View {
             .accessibilityHidden(true)
     }
 
-    private var topRow: some View {
-        let marks = friend.cardMarks
-        return HStack(spacing: 12) {
-            UserAvatar(urlString: friend.user.avatarUrl, size: 40)
-            VStack(alignment: .leading, spacing: 4) {
+    private func topRow(marks: FriendCardMarks, avatarSize: CGFloat, nameSize: CGFloat, markSize: CGFloat) -> some View {
+        HStack(spacing: avatarSize < 40 ? 10 : 12) {
+            UserAvatar(urlString: friend.user.avatarUrl, size: avatarSize)
+            VStack(alignment: .leading, spacing: avatarSize < 40 ? 3 : 4) {
                 Text(friend.user.displayName)
-                    .font(.system(size: 15, weight: .bold))
+                    .font(.system(size: nameSize, weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                 if !marks.isEmpty {
-                    marksRow(marks)
+                    marksRow(marks, size: markSize)
                 }
             }
         }
-        .frame(height: 40, alignment: .leading)
+        .frame(height: max(avatarSize, 34), alignment: .leading)
     }
 
     /// The stars as glyphs, then a heart, the rewatch arrow and the spoiler eye: the app's own glowing marks.
-    private func marksRow(_ marks: FriendCardMarks) -> some View {
-        HStack(spacing: 8) {
+    private func marksRow(_ marks: FriendCardMarks, size: CGFloat, spacing: CGFloat = 8) -> some View {
+        HStack(spacing: spacing) {
             if !marks.stars.isEmpty {
-                HStack(spacing: 1.5) {
+                HStack(spacing: size < 12 ? 1 : 1.5) {
                     ForEach(Array(marks.stars.enumerated()), id: \.offset) { _, mark in
-                        FeedMarkView(mark: mark, ink: .dark, size: 12)
+                        FeedMarkView(mark: mark, ink: .dark, size: size)
                     }
                 }
             }
-            if marks.liked { FeedMarkView(mark: .heart, ink: .dark, size: 12) }
-            if marks.rewatch { FeedMarkView(mark: .rewatch, ink: .dark, size: 12) }
-            if marks.spoiler { FeedMarkView(mark: .spoiler, ink: .dark, size: 14) }
+            if marks.liked { FeedMarkView(mark: .heart, ink: .dark, size: size) }
+            if marks.rewatch { FeedMarkView(mark: .rewatch, ink: .dark, size: size) }
+            if marks.spoiler { FeedMarkView(mark: .spoiler, ink: .dark, size: size + 2) }
         }
-        .frame(height: 16, alignment: .leading)
+        .frame(height: size + 4, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
             [
@@ -472,5 +570,20 @@ private struct MediaFriendCard: View {
             .lineLimit(1)
             .frame(height: isCompact ? 36 : nil, alignment: .topLeading)
         }
+    }
+}
+
+/// Its content at the content's own width, but never wider than `maxWidth`, where longer text wraps or truncates. The
+/// rail's scroll view proposes no width, so `frame(maxWidth:)` alone would let a review run on in one line.
+private struct CappedWidth: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = min(proposal.width ?? maxWidth, maxWidth)
+        return subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: nil)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }

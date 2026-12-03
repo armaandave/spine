@@ -611,6 +611,69 @@ enum MultipartFormData {
     }
 }
 
+// MARK: - Streamed answers
+
+extension APIClient {
+    /// For answers that come in pieces, like the AI chat's: a minute between pieces, ten in all.
+    static let streamSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 600
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config)
+    }()
+
+    /// POSTs `body` as the signed-in user and returns the answer's bytes as they arrive. A rejected session is
+    /// refreshed and the request sent once more, as `request` does; an answer that isn't a success throws with its body.
+    func stream<Body: Encodable>(_ path: String, body: Body) async throws -> URLSession.AsyncBytes {
+        let data = try JSONEncoder.api.encode(body)
+        let sentToken = tokenProvider.accessToken
+        var (bytes, http) = try await openStream(path: path, body: data, accessToken: sentToken)
+        if http.statusCode == 401 {
+            bytes.task.cancel()
+            try await refreshSession(afterRejecting: sentToken)
+            guard let token = try tokenProvider.loadAccessToken() else { throw APIError.unauthorized }
+            try Self.requireSameUser(rejected: sentToken, replayedWith: token)
+            (bytes, http) = try await openStream(path: path, body: data, accessToken: token)
+        }
+        guard (200 ... 299).contains(http.statusCode) else {
+            var body = Data()
+            for try await byte in bytes {
+                body.append(byte)
+            }
+            throw APIError.httpStatus(http.statusCode, String(data: body, encoding: .utf8))
+        }
+        NotificationCenter.default.post(name: .authenticatedRequestSucceeded, object: nil)
+        return bytes
+    }
+
+    private func openStream(path: String, body: Data, accessToken: String?) async throws -> (URLSession.AsyncBytes, HTTPURLResponse) {
+        let request = try makeRequest(
+            path: path,
+            method: "POST",
+            query: [],
+            body: body,
+            accessToken: accessToken,
+            requestTimeout: 60
+        )
+        let (bytes, response): (URLSession.AsyncBytes, URLResponse)
+        do {
+            (bytes, response) = try await Self.streamSession.bytes(for: request)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            throw APIError.network(error)
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.invalidResponse
+        }
+        return (bytes, http)
+    }
+}
+
 private final class MultipartUploadProgressDelegate: NSObject, URLSessionTaskDelegate {
     let progressHandler: @MainActor @Sendable (Double) -> Void
 

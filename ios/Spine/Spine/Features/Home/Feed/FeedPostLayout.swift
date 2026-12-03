@@ -2,8 +2,8 @@ import CoreGraphics
 import Foundation
 import UIKit
 
-/// The numbers of the feed's posts, from the design (written at a 430 pt phone; only the width of a post's text column
-/// changes with the phone).
+/// The numbers of the feed's posts, from the design (written at a 430 pt phone; only the width of a post's text column,
+/// and so how many lines its words take and how big its art is, changes with the phone).
 nonisolated enum HomeFeedSpec {
     /// From the Friends heading to the first post.
     static let friendsToFirstPost: CGFloat = 16
@@ -13,21 +13,22 @@ nonisolated enum HomeFeedSpec {
     static let dayEndGap: CGFloat = 12
 
     /// Each post sits on its own glass rail: its left edge 16 pt right of the cord, its right edge at the page margin, radius
-    /// 20, 12 pt of padding all round.
+    /// 20, 12 pt of padding at the sides and 9 pt above and below.
     static let railLeft: CGFloat = HomeSectionSpec.cordX + 16
     static let railRightInset: CGFloat = HomeDesign.Metric.pageMargin
     static let railRadius: CGFloat = 20
     static let railPadding: CGFloat = 12
+    static let railPaddingY: CGFloat = 9
 
-    /// A post's poster, the square art of an album or a game, and a Planning day's fan of two or three posters 56 x 84.
-    static let posterSize = CGSize(width: 64, height: 96)
-    static let squareSize = CGSize(width: 64, height: 64)
-    static let fanPoster = CGSize(width: 56, height: 84)
-    static let fanStep: CGFloat = 14
+    /// A post's art is exactly as tall as the words beside it: a poster 2:3, the square art of an album or a game, or a
+    /// Planning day's fan of two or three 2:3 posters, each a sixth of the height right of the one before.
+    static let posterAspect: CGFloat = 2.0 / 3
+    static let fanStepShare: CGFloat = 1.0 / 6
 
-    /// A fan of `count` posters, each 14 pt right of the one before: only as wide as the posters it shows.
-    static func fanSize(count: Int) -> CGSize {
-        CGSize(width: fanPoster.width + fanStep * CGFloat(max(count, 1) - 1), height: fanPoster.height)
+    /// How wide `art` is for each point of its height.
+    static func artAspect(_ art: FeedCardArtSpec) -> CGFloat {
+        if art.fanCount > 1 { return posterAspect + fanStepShare * CGFloat(art.fanCount - 1) }
+        return art.isSquare ? 1 : posterAspect
     }
 
     static let posterRadius: CGFloat = 4
@@ -45,8 +46,8 @@ nonisolated enum HomeFeedSpec {
     static let textLine: CGFloat = 17
     static let chipHeight: CGFloat = 22
     static let meterTop: CGFloat = 12
-    /// The like and comment counts sit under the poster, this far below it.
-    static let countsTop: CGFloat = 6
+    /// The like and comment counts sit on the author line, this far after the day.
+    static let countsGap: CGFloat = 10
     static let countsHeight: CGFloat = 11
 
     // Fonts are read-only once made.
@@ -56,8 +57,9 @@ nonisolated enum HomeFeedSpec {
     nonisolated(unsafe) static let quietFont = UIFont.systemFont(ofSize: 13, weight: .semibold)
 }
 
-/// How a post lays out in a text column `textWidth` wide: how many lines its title and its words take, and so how tall
-/// the row is. Worked out from the card and the phone's width alone, so every row has a fixed height before it is drawn.
+/// How a post lays out: how many lines its title and its words take in the text column, so how tall the column is, and
+/// the art exactly that tall beside it. Worked out from the card and the phone's width alone, so every row has a fixed
+/// height before it is drawn.
 nonisolated struct FeedPostLayout: Equatable {
     /// One line under the marks: a line of words and how many lines it takes.
     struct Detail: Equatable {
@@ -72,6 +74,7 @@ nonisolated struct FeedPostLayout: Equatable {
         }
     }
 
+    /// The art's size: as tall as the text column, as wide as its shape needs.
     let posterSize: CGSize
     let textLeft: CGFloat
     let textWidth: CGFloat
@@ -80,7 +83,6 @@ nonisolated struct FeedPostLayout: Equatable {
     let details: [Detail]
     /// The meter's own height, or nil without a meter.
     let meterHeight: CGFloat?
-    let hasCounts: Bool
 
     /// The text column's height: its author, title, marks, words and meter.
     var textHeight: CGFloat {
@@ -93,22 +95,40 @@ nonisolated struct FeedPostLayout: Equatable {
         return height
     }
 
-    /// The poster column's height: the poster and the counts under it.
-    var posterColumnHeight: CGFloat {
-        posterSize.height + (hasCounts ? HomeFeedSpec.countsTop + HomeFeedSpec.countsHeight : 0)
+    /// The rail's height: the text (the art is as tall) and the padding above and below.
+    var height: CGFloat { textHeight + 2 * HomeFeedSpec.railPaddingY }
+
+    /// The words decide how tall a post is and its art is exactly as tall. The art's width narrows the column, which can
+    /// only make the words take more lines, so this starts from the art for the fewest lines the words can take (one
+    /// each, often what they do take, so one measuring is enough) and lets the art grow until the two agree.
+    static func make(for card: FeedCardModel, width: CGFloat) -> FeedPostLayout {
+        let aspect = HomeFeedSpec.artAspect(card.art)
+        let fewest = FeedPostLayout(
+            posterSize: .zero, textLeft: 0, textWidth: 0, titleLines: 1, hasMarks: rendersMarks(card.headline),
+            details: card.details.map { Detail(row: $0, lines: 1) },
+            meterHeight: card.meter.map { ProgressMeterMetrics.height(for: $0.kind) }
+        )
+        var artWidth = (fewest.textHeight * aspect).rounded()
+        var layout = make(for: card, width: width, artWidth: artWidth)
+        for _ in 0 ..< 8 {
+            let fits = (layout.textHeight * aspect).rounded()
+            if fits == artWidth { break }
+            artWidth = fits
+            layout = make(for: card, width: width, artWidth: artWidth)
+        }
+        return layout.withPoster(CGSize(width: artWidth, height: layout.textHeight))
     }
 
-    /// The rail's height: the poster column or the text, whichever is taller, and the padding above and below.
-    var height: CGFloat { max(posterColumnHeight, textHeight) + 2 * HomeFeedSpec.railPadding }
+    private func withPoster(_ size: CGSize) -> FeedPostLayout {
+        FeedPostLayout(
+            posterSize: size, textLeft: textLeft, textWidth: textWidth, titleLines: titleLines, hasMarks: hasMarks,
+            details: details, meterHeight: meterHeight
+        )
+    }
 
-    static func make(for card: FeedCardModel, width: CGFloat) -> FeedPostLayout {
-        let poster: CGSize
-        if card.art.fanCount > 1 {
-            poster = HomeFeedSpec.fanSize(count: card.art.fanCount)
-        } else {
-            poster = card.art.isSquare ? HomeFeedSpec.squareSize : HomeFeedSpec.posterSize
-        }
-        let textLeft = HomeFeedSpec.railLeft + HomeFeedSpec.railPadding + poster.width + HomeFeedSpec.textGap
+    /// The post's words in the column left beside art `artWidth` wide.
+    private static func make(for card: FeedCardModel, width: CGFloat, artWidth: CGFloat) -> FeedPostLayout {
+        let textLeft = HomeFeedSpec.railLeft + HomeFeedSpec.railPadding + artWidth + HomeFeedSpec.textGap
         let textWidth = max(width - HomeFeedSpec.railRightInset - HomeFeedSpec.railPadding - textLeft, 80)
 
         let title = NSMutableAttributedString(
@@ -143,14 +163,13 @@ nonisolated struct FeedPostLayout: Equatable {
         }
 
         return FeedPostLayout(
-            posterSize: poster,
+            posterSize: CGSize(width: artWidth, height: 0),
             textLeft: textLeft,
             textWidth: textWidth,
             titleLines: titleLines,
             hasMarks: rendersMarks(card.headline),
             details: details,
-            meterHeight: card.meter.map { ProgressMeterMetrics.height(for: $0.kind) },
-            hasCounts: card.engagement != nil
+            meterHeight: card.meter.map { ProgressMeterMetrics.height(for: $0.kind) }
         )
     }
 
@@ -196,9 +215,11 @@ nonisolated struct FeedRowModel: Identifiable, Equatable {
     /// The row's whole height, the spacing under it included, so rows meet with no gap and the lines through them are
     /// continuous.
     let height: CGFloat
-    /// Where the row starts under the first row's top (the page top's bottom edge), so the cord's fibres in it carry on from
-    /// the row before.
+    /// Where the row starts under the first row's top (the page top's bottom edge), so the spine in it carries on from the
+    /// row before.
     var top: CGFloat = 0
+    /// The feed's last row: the spine ends with it.
+    var endsCord = false
 }
 
 nonisolated enum FeedRows {
@@ -225,6 +246,7 @@ nonisolated enum FeedRows {
                 height: layout.height + HomeFeedSpec.postGap + (endsDay ? HomeFeedSpec.dayEndGap : 0)
             ))
         }
+        if !rows.isEmpty { rows[rows.count - 1].endsCord = true }
         return rows
     }
 }

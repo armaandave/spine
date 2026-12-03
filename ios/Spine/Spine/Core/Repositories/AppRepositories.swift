@@ -696,6 +696,8 @@ protocol ListRepository {
     func featuredShelves() async throws -> FeaturedShelvesResponse
     /// One media type's featured lists, one shelf per kind (`"mixed"` for Across Media).
     func featuredShelves(mediaType: String) async throws -> FeaturedShelvesResponse
+    /// The day's worldwide Trending, for Home's Trending tile.
+    func trending() async throws -> WorldTrendingResponse
     /// A source's page: its name, icon and every featured list it made (`FeaturedSource.slug`).
     func featuredSource(slug: String) async throws -> FeaturedSourceProfile
     func detail(id: Int) async throws -> CustomListDetail
@@ -759,6 +761,10 @@ extension ListRepository {
 
     func featuredShelves(mediaType: String) async throws -> FeaturedShelvesResponse {
         FeaturedShelvesResponse.legacy(try await featured(), mediaType: mediaType)
+    }
+
+    func trending() async throws -> WorldTrendingResponse {
+        WorldTrendingResponse(day: nil, results: [])
     }
 
     /// Without source pages, a source has none (as an older server answers).
@@ -829,6 +835,7 @@ struct AppRepositories {
     let imports: ImportRepository
     let streaming: StreamingRepository
     let social: SocialRepository
+    let ai: AIRepository
 
     init(
         auth: AuthRepository,
@@ -844,7 +851,8 @@ struct AppRepositories {
         filterOptions: FilterOptionsRepository = APIFilterOptionsRepository(client: AppEnvironment.apiClient),
         imports: ImportRepository,
         streaming: StreamingRepository = APIStreamingRepository(client: AppEnvironment.apiClient),
-        social: SocialRepository = APISocialRepository(client: AppEnvironment.apiClient)
+        social: SocialRepository = APISocialRepository(client: AppEnvironment.apiClient),
+        ai: AIRepository = APIAIRepository(client: AppEnvironment.apiClient)
     ) {
         self.auth = auth
         self.media = media
@@ -860,6 +868,7 @@ struct AppRepositories {
         self.imports = imports
         self.streaming = streaming
         self.social = social
+        self.ai = ai
     }
 
     static func current() -> AppRepositories {
@@ -881,7 +890,8 @@ struct AppRepositories {
             filterOptions: APIFilterOptionsRepository(client: client),
             imports: APIImportRepository(client: client),
             streaming: APIStreamingRepository(client: client),
-            social: APISocialRepository(client: client)
+            social: APISocialRepository(client: client),
+            ai: APIAIRepository(client: client)
         )
     }
 }
@@ -2214,6 +2224,15 @@ struct APIListRepository: ListRepository {
             )
         } catch APIError.httpStatus(404, _) {
             return FeaturedShelvesResponse.legacy(try await featured(), mediaType: mediaType)
+        }
+    }
+
+    func trending() async throws -> WorldTrendingResponse {
+        do {
+            return try await client.get("/trending/", authenticated: true)
+        } catch APIError.httpStatus(404, _) {
+            // An older backend without the worldwide list.
+            return WorldTrendingResponse(day: nil, results: [])
         }
     }
 
