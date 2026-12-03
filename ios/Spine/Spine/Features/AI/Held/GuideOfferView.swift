@@ -130,9 +130,11 @@ enum GuideStageSpace {
 extension View {
     /// Tells the stage where this hangs. Goes outside `GuideHeld`, so it measures the place, not the flight to it. With
     /// `isHeld` off it tells the stage nothing, and his strands let go of it. A thing that names the one it `hangsFrom` is
-    /// not gripped by him: two short strands run to it from that one.
+    /// not gripped by him: two short strands run to it from that one. A thing that `follows` is moved by something else (a
+    /// carousel under a finger): his strands go where its places and grips go, at once.
     func guideHold(
-        _ id: String, grips: [CGPoint] = [CGPoint(x: 0.5, y: 0)], isHeld: Bool = true, hangsFrom: String? = nil
+        _ id: String, grips: [CGPoint] = [CGPoint(x: 0.5, y: 0)], isHeld: Bool = true, hangsFrom: String? = nil,
+        follows: Bool = false
     ) -> some View {
         background {
             GeometryReader { proxy in
@@ -140,7 +142,8 @@ extension View {
                     key: GuideHoldsKey.self,
                     value: isHeld
                         ? [Guide.Hold(
-                            id: id, rest: proxy.frame(in: .named(GuideStageSpace.name)), grips: grips, hangsFrom: hangsFrom
+                            id: id, rest: proxy.frame(in: .named(GuideStageSpace.name)), grips: grips, hangsFrom: hangsFrom,
+                            follows: follows
                         )]
                         : []
                 )
