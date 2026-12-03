@@ -336,6 +336,14 @@ class CorrectionTests(GuideTestCase):
         # His reaction is told which titles are on the card, so it can't be only a name.
         self.assertEqual(self.reaction.call_args.args[4], ["Past Lives"])
 
+    def test_a_new_star_count_after_stars_and_a_heart_is_the_line_not_the_same_one_again(self):
+        first = self.log("log past lives 4.5 and a heart", stars=4.5, heart=True)
+        actually = self.log("actually 4 stars", stars=4, heart=True)
+        without = self.log("actually 3.5 stars", stars=3.5)
+
+        self.assertEqual(first, "you logged it tuesday with a 3. another, today?")
+        self.assertEqual((actually, without), ("make it a 4?", "make it a 3.5?"))
+
     def test_a_card_they_tapped_never_mind_on_is_not_the_one_that_is_fixed(self):
         card = turn_of(self.say("log past lives 4 stars", calls(tool_call("log", title=LIFE, stars=4))))
         self.tap(card, yes=False)

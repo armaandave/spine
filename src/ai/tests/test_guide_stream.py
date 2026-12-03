@@ -57,6 +57,18 @@ class GateTests(SimpleTestCase):
         self.assertEqual("".join(out), "")
         self.assertIn("start with the line itself", gate.problem)
 
+    def test_a_name_on_a_line_of_its_own_is_not_glued_to_the_sentence_under_it(self):
+        out, gate = run("avatar\n14 things waiting. the bear has waited longest.")
+
+        self.assertEqual("".join(out), "")
+        self.assertEqual(gate.line, "")
+        self.assertIn("start with the line itself", gate.problem)
+
+    def test_two_whole_lines_are_two_sentences_of_one_line(self):
+        _, gate = run("the bear has waited longest\nsince december, they say.")
+
+        self.assertEqual(gate.line, "the bear has waited longest since december, they say.")
+
     def test_thinking_out_loud_never_goes_out(self):
         out, gate = run("no\n\nwait, send just the text.\n\nnothing moved. walt stays put", vet=vetted)
 
