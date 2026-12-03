@@ -37,6 +37,12 @@ NO_QUESTION = failures.NO_QUESTION
 NOT_AN_OPTION = failures.NOT_AN_OPTION
 
 
+def arguments_of(call):
+    """Return a tool call's arguments, or None when they aren't a JSON object."""
+    arguments = chat_loop.call_arguments(call)
+    return arguments if isinstance(arguments, dict) else None
+
+
 def open_question(chat):
     """Return the assistant message and ask call waiting for a pick, or (None, None)."""
     last = chat.messages.filter(data__role="assistant").last()
@@ -100,7 +106,12 @@ def pick_label(turn, pick):
 
 
 def history(chat, *, exclude):
-    """Return the chat's latest finished turns as messages for the tool model."""
+    """Return the chat's latest finished turns as messages for the tool model.
+
+    They begin with something the person said: the model API refuses a result whose
+    call isn't there, and a turn that answered a question begins with one. When the
+    question is too far back to be read, what they picked is read as said.
+    """
     turns = list(chat.turns.filter(done=True).exclude(pk=exclude.pk).order_by("-pk")[:HISTORY_TURNS])
     turns.reverse()
     if not turns:
@@ -111,6 +122,9 @@ def history(chat, *, exclude):
     messages = []
     for turn in turns:
         messages += read_back(turn, rows.get(turn.pk, []), latest=turn is turns[-1])
+    if messages and messages[0]["role"] == "tool":
+        typed = len(messages) > 1 and messages[1]["role"] == "user"
+        messages[:1] = [] if typed else [{"role": "user", "content": turns[0].said}]
     return messages
 
 
@@ -153,8 +167,8 @@ def read_back(turn, rows, *, latest=False):
 
 def without_facts(call):
     """Return a tool call as it is read back: an answer's facts are left out."""
-    arguments = chat_loop.call_arguments(call)
-    if call["function"]["name"] not in WITH_FACTS or not isinstance(arguments, dict):
+    arguments = arguments_of(call)
+    if call["function"]["name"] not in WITH_FACTS or arguments is None:
         return call
     arguments.pop("facts", None)
     return {**call, "function": {**call["function"], "arguments": json.dumps(arguments, ensure_ascii=False)}}
@@ -181,7 +195,7 @@ def stand_in(call_id):
 def proposal_result(turn, changes, index):
     """Return what became of one proposed change, in the words the model reads."""
     if turn.state == Turn.SAVED:
-        change = changes[index] if index < len(changes) else None
+        change = next((change for change in changes if change["pk"] == turn.calls[index].get("change_id")), None)
         saved = {"saved": True, **({"change_id": change["pk"], "summary": change["summary"]} if change else {})}
         return json.dumps(saved, ensure_ascii=False)
     if turn.state == Turn.DROPPED:
@@ -209,7 +223,7 @@ def last_count(chat, *, exclude, offered):
     for row in chat.messages.filter(turn=last, data__role="assistant").order_by("-pk"):
         for call in row.data.get("tool_calls") or []:
             if call["function"]["name"] == "count":
-                return chat_loop.call_arguments(call)
+                return arguments_of(call)
     return None
 
 

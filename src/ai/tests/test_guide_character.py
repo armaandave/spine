@@ -96,12 +96,11 @@ class StreamedLineTests(GuideTestCase):
 
         self.assertEqual(turn_of(events)["line"], "am\u00e9lie is a film. i like it.")
 
-    def test_words_on_screen_are_not_swapped_for_a_stand_in_when_the_second_try_fails(self):
+    def test_a_first_try_with_a_wrong_number_shows_nothing_and_its_cut_is_the_line_if_the_second_fails(self):
         first = "i live in here, 4711 films deep, and i never left."
         events = self.talk("who are you", first, ModelError("down"))
 
-        shown = self.streamed(events)
-        self.assertIn("i live in here", shown)
+        self.assertEqual(self.streamed(events), "i live in here, and i never left.")
         self.assertEqual(turn_of(events)["line"], "i live in here, and i never left.")
         self.assertNotIn(engine.STAND_INS["nothing"], turn_of(events)["line"])
         self.assertEqual(kinds_of(events).count("turn_done"), 1)

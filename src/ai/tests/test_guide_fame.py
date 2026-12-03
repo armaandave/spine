@@ -239,9 +239,8 @@ class LineCheckTests(SimpleTestCase):
 
     def test_the_start_of_a_streamed_line_is_held_until_it_is_clear(self):
         def shown(*pieces):
-            lead = voice.Lead()
-            text = "".join(lead.feed(piece) for piece in pieces)
-            return text + (lead.release() if lead.holding else "")
+            gate = voice.Gate(lambda _line: "")
+            return "".join(gate.feed(piece) for piece in pieces) + gate.finish()
 
         self.assertEqual(shown("rep", "ly", ":", " ripley", " going back"), "ripley going back")
         self.assertEqual(shown("<", "reply", ">", "which", " season?"), "which season?")

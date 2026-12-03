@@ -393,13 +393,15 @@ class Exchange:
                 results[call["id"]] = (READ_FIRST.format(again=again or "your answer"), True)
             self.save_results(calls, results, messages)
             return False
-        if writes and self.answer is None and self.guessing(writes, endings, results):
+        changes = self.read_changes(writes, results)
+        if changes is None:
+            self.run_endings(endings, results, blocked=True)
             self.save_results(calls, results, messages)
             return False
-        vague = self.pointing_toward_a_day(writes)
+        vague = self.pointing_toward_a_day(changes)
         if vague is not None:
-            return (yield from self.ask_which_day(vague, writes, calls, results, messages))
-        proposed = self.propose(writes, results) if writes else None
+            return (yield from self.ask_which_day(vague, changes, calls, results, messages))
+        proposed = self.propose(changes, results) if changes else None
         self.run_endings(endings, results, blocked=bool(writes))
         self.save_results(calls, results, messages)
         return (yield from self.end_round(proposed))
@@ -417,8 +419,31 @@ class Exchange:
     @staticmethod
     def list_of(call):
         """Return the id of the list a tool call names, or None."""
-        number = (chat_loop.call_arguments(call) or {}).get("list_id")
-        return int(number) if str(number).isdigit() else None
+        number = (history.arguments_of(call) or {}).get("list_id")
+        return int(number) if str(number).isdecimal() else None
+
+    def read_changes(self, writes, results):
+        """Return the changes these calls ask for, or None when one can't go on.
+
+        One that can't be read, or that guesses between titles, goes back to the model
+        with the reason, as any call that fails does, and the others wait for it.
+        """
+        changes, why = [], ""
+        for call in writes:
+            name = call["function"]["name"]
+            try:
+                with tools.type_locked(self.media_type):
+                    args = proposals.read_args(name, history.arguments_of(call), self.user, self.memory.id_named)
+                changes.append({"tool": name, "args": args, "id": call["id"]})
+            except tools.ToolError as error:
+                results[call["id"]], why = (str(error), True), NOT_PROPOSED.format(tool=name)
+        if not why and self.answer is None and self.guessing(changes, results):
+            why = GUESS_FIRST
+        if not why:
+            return changes
+        for call in writes:
+            results.setdefault(call["id"], (why, True))
+        return None
 
     def held_for_words(self):
         """Return what a turn that ended in words holds: the list or title it was about.
@@ -438,32 +463,29 @@ class Exchange:
         """Return the id of the one searched title their words name, or None."""
         return self.memory.title_named()
 
-    def pointing_toward_a_day(self, writes):
+    def pointing_toward_a_day(self, changes):
         """Return the Vague they said, when a log here has only a pointer to a day."""
-        if not any(call["function"]["name"] == "log" for call in writes):
+        if not any(change["tool"] == "log" for change in changes):
             return None
         return days.vague(self.pointing, user_calendar.today(self.user))
 
-    def ask_which_day(self, vague, writes, calls, results, messages):
+    def ask_which_day(self, vague, changes, calls, results, messages):
         """Ask which day instead of guessing one; return if the turn ended.
 
-        They said "last weekend" or "the other night": the title they named stays in
-        view as a card, the likeliest days are replies, and the logs wait in the turn
+        They said "last weekend" or "the other night": the titles they named stay in
+        view, the likeliest days are replies, and the logs wait in the turn
         (day_at_once) for the day they pick. The check comes after, on the card.
         """
-        held = []
-        for call in writes:
-            arguments = chat_loop.call_arguments(call)
-            if arguments is None:
-                return False
-            name = call["function"]["name"]
-            held.append({"tool": name, "args": {key: value for key, value in arguments.items() if not (name == "log" and key == "date")}})
+        held = [
+            {"tool": change["tool"], "args": {key: value for key, value in change["args"].items() if not (change["tool"] == "log" and key == "date")}}
+            for change in changes
+        ]
         for call in calls:
             results[call["id"]] = (WHICH_DAY, True)
         self.save_results(calls, results, messages)
         self.trace["day"] = {"phrase": vague.phrase, "days": [day.isoformat() for day in vague.days], "calls": held}
-        keys = [one["args"]["title"] for one in held if one["tool"] == "log" and isinstance(one["args"].get("title"), str)]
-        names = [self.name_of_title(key) for key in dict.fromkeys(keys)]
+        keys = list(dict.fromkeys(one["args"]["title"] for one in held if one["tool"] == "log"))
+        names = [self.name_of_title(key) for key in keys]
         options = " or ".join(f"{label} ({day:%B} {day.day})" for label, day in zip(vague.labels, vague.days, strict=True))
         facts_ = (
             f"they said they watched {' and '.join(names)} {vague.phrase}, without saying which day. "
@@ -471,7 +493,7 @@ class Exchange:
         )
         finish = toolset.Finish(
             kind="ask",
-            view=self.card_of_title(keys[0]) if keys else None,
+            view=toolset.titles_card(self.scene, self.memory, keys),
             facts=facts_,
             replies=replies.as_replies(vague.labels),
             stand_in=WHICH_DAY_STAND_IN,
@@ -488,32 +510,20 @@ class Exchange:
         item = find_item({"source": source, "media_type": kind, "media_id": media_id, "season_number": None, "episode_number": None})
         return item.shown_title if item is not None else "it"
 
-    def card_of_title(self, key):
-        """Return the card of a title they named, or None when it can't be drawn."""
-        try:
-            return toolset.title_card(self.scene, self.memory, key)
-        except (KeyError, tools.ToolError):
-            return None
-
-    def guessing(self, writes, endings, results):
+    def guessing(self, changes, results):
         """Refuse the changes of a round that guess between titles; return if any did.
 
         A change to a title of a name more than one well known title shares, which the
         search didn't mark clear and their words don't point at, is a question first.
         """
         refused = False
-        for call in writes:
-            arguments = chat_loop.call_arguments(call) or {}
-            title = arguments.get("title")
-            message = None
-            if isinstance(title, str):
-                message = toolset.refuse_guess(self.memory, title) or toolset.refuse_episode_guess(self.memory.said, arguments)
+        for change in changes:
+            title, message = change["args"].get("title"), None
+            if title:
+                message = toolset.refuse_guess(self.memory, title) or toolset.refuse_episode_guess(self.memory.said, change["args"])
             if message and not self.just_shown(title):
-                results[call["id"]] = (message, True)
+                results[change["id"]] = (message, True)
                 refused = True
-        if refused:
-            for call in (*writes, *endings):
-                results.setdefault(call["id"], (CHANGE_ENDS if call in endings else GUESS_FIRST, True))
         return refused
 
     def just_shown(self, title):
@@ -601,26 +611,15 @@ class Exchange:
         self.trace["tools"].append({"tool": name, "ms": round((monotonic() - started) * 1000), "failed": failed})
         return output, failed
 
-    def propose(self, writes, results):
-        """Dry-run the round's changes together; return the Dry, filling in results.
-
-        Returns None when a call's arguments can't be read: nothing runs, and the model
-        is told.
-        """
-        calls = []
-        for call in writes:
-            arguments = chat_loop.call_arguments(call)
-            if arguments is None:
-                results[call["id"]] = ("The arguments weren't valid JSON.", True)
-                return None
-            calls.append({"tool": call["function"]["name"], "args": arguments, "id": call["id"]})
+    def propose(self, changes, results):
+        """Dry-run the round's changes together; return the Dry, filling in results."""
         started = monotonic()
-        self.calls = proposals.normalize(calls, self.user, self.text or "")
+        self.calls = proposals.normalize(changes, self.user, self.text or "")
         with tools.type_locked(self.media_type):
             dry = proposals.dry_run(self.calls, scene=self.scene, chat=self.chat)
         failed = dry.failed
         self.trace["tools"].append({"tool": "dry_run", "ms": round((monotonic() - started) * 1000), "failed": failed is not None})
-        for index, call in enumerate(writes):
+        for index, call in enumerate(changes):
             if failed is None:
                 results[call["id"]] = (PROPOSED, False)
             elif index < len(dry.outcomes) and dry.outcomes[index] is failed:
@@ -725,7 +724,7 @@ class Exchange:
         wall = view is not None and view["kind"] == "titles" and view.get("dense")
         turn = self.turn
         turn.view, turn.held_ids, turn.replies = view, finish.held_ids, chips
-        turn.held_stars = {str(pk): str(rating) for pk, rating in finish.stars.items()}
+        turn.held_stars = {str(pk): str(rating) for pk, rating in finish.stars.items() if rating is not None}
         if view is not None:
             yield {"type": "view", "view": view}
         if chips:
@@ -752,30 +751,35 @@ class Exchange:
     def say(self, note, kind, *, count=None, heading="", names=(), stand_in=""):
         """Write his line with the voice model, yielding it as it comes.
 
-        A line that is empty, says a number the notes didn't give him, runs past its
-        box, or half-names a title on screen is written once more with a reminder.
+        A sentence reaches the screen only once it is whole and the line so far is
+        right: not empty, no number the notes didn't give him, no stock praise, no
+        talk about the task, inside its box, and no half-named title on screen. So the
+        words shown are the line, always. A first try with nothing right in it is
+        written once more with a reminder; with nothing right again, the first try is
+        cut back to what is, or the stand-in is the line.
+
         ``count`` is a number the line has to say (the wall of a "how many"): such a
-        line isn't shown piece by piece, so a wrong one never reaches the screen, and
-        when the second try is wrong too, the line comes from the data. A line that was
-        shown and then rewritten is only right in the turn that ends: the app trusts
-        that over the pieces.
+        line isn't shown piece by piece, and when the second try is wrong too, the line
+        comes from the data.
         """
         required = None if count is None else {str(count)}
         said = self.turn.said
         given = (note, said, *(text for pair in self.recent for text in pair))
         note = f"{note} {voice.budget_note(said)}"
-        first, shown = yield from self.speak(note, stream=required is None)
-        line, problem = first, self.problem_with(first, required, given, said, names)
-        if problem:
-            line, more = yield from self.speak(f"{note} ({problem})", stream=False)
-            shown = shown or more
-            problem = self.problem_with(line, required, given, said, names)
-            if problem:
-                self.trace["voice_problem"] = problem
+
+        def vet(line):
+            return self.problem_with(line, None, given, said, names)
+
+        line, problem, written = yield from self.speak(note, stream=required is None, vet=vet, required=required, given=given)
+        shown = bool(line) and required is None
+        if not line:
+            line, again, rewritten = yield from self.speak(
+                f"{note} ({problem or 'write a line'})", stream=False, vet=vet, required=required, given=given
+            )
+            if not line:
+                self.trace["voice_problem"] = again or problem
                 counted = (count, heading)
-                # Words already on screen are not swapped for "say that again?": the
-                # first try, cut back to what is right, is the line.
-                line = self.settled(line, required, given, said, counted) or self.settled(first, required, given, said, counted)
+                line = self.settled(rewritten, required, given, said, counted) or self.settled(written, required, given, said, counted)
         line = line or stand_in or STAND_INS.get(kind, STAND_INS["answer"])
         if not shown:
             yield {"type": "line", "text": line}
@@ -785,63 +789,76 @@ class Exchange:
     def settled(line, required, given, said, counted):
         """Return the line once he has been asked twice: the data's, or what's right.
 
-        The clauses that say a number nobody gave him, or praise for anybody, are cut,
-        and so is whatever runs past the box: a short true line, never a wrong one.
+        The clauses that say a number nobody gave him, praise for anybody, or something
+        about the task are cut, and so is whatever runs past the box: a short true line,
+        never a wrong one.
         """
         if required:
             return notes.count_line(*counted)
-        clauses = [clause for clause in voice.CLAUSE_END.split(line or "") if not voice.invented_numbers(clause, *given)]
+        clauses = [
+            clause
+            for clause in voice.CLAUSE_END.split(line or "")
+            if not voice.invented_numbers(clause, *given) and not voice.about_the_task(clause, said)
+        ]
         return voice.trim_to_fit(voice.without_generic(" ".join(clauses)), said)
 
-    def speak(self, note, *, stream):
-        """Run the voice once; show its pieces if ``stream``. Returns (line, shown).
+    def speak(self, note, *, stream, vet, required=None, given=()):
+        """Run the voice once; show its sentences if ``stream``, each once it is right.
 
-        ``shown`` is the words that went to the screen, "" when none did. No mark that
-        neither the notes nor they wrote goes out, in a piece or in the line.
+        Returns (line, problem, written): the words that were right, and when the line
+        stopped short or never began, what was wrong; ``written`` is all it wrote, for
+        a last cut. What goes to the screen is the line, word for word. With a number
+        the line must say (``required``), a line without it is no line.
         """
         pieces = voice.stream_line(self.recent, self.turn.said, note)
         started = monotonic()
         self.trace.setdefault("voice_notes", []).append(note[:700])
         marks = voice.marks_in(note, self.turn.said, *(text for pair in self.recent for text in pair))
-        lead = voice.Lead()
-        showing, shown = stream, ""
-
-        def visible(text):
-            """Return the part of a piece to show: nothing once a tag has begun."""
-            nonlocal showing
-            if "<" in text:
-                text, showing = text.split("<")[0], False
-            return text if showing else ""
-
+        gate = voice.Gate(vet, marks)
+        reply = None
         try:
-            while True:
-                text = visible(lead.feed(voice.clean_piece(next(pieces)["text"], marks)))
-                if text:
-                    shown += text
-                    yield {"type": "line", "text": text}
+            while not gate.done:
+                words = gate.feed(next(pieces)["text"])
+                if words and stream:
+                    yield {"type": "line", "text": words}
         except StopIteration as done:
             reply = done.value
-        text = visible(lead.release()) if lead.holding else ""
-        if text:
-            shown += text
-            yield {"type": "line", "text": text}
+        else:
+            # A line that went wrong ends here: no reason to wait for the rest of it.
+            pieces.close()
+        words = gate.finish()
+        if words and stream:
+            yield {"type": "line", "text": words}
         self.trace["voice_ms"] = round((monotonic() - started) * 1000) + self.trace.get("voice_ms", 0)
         self.trace["voice_usage"] = reply.usage if reply else None
-        self.trace.setdefault("voice_raw", []).append(reply.text[:300] if reply else None)
-        return (voice.clean(reply.text, marks) if reply else ""), shown
+        self.trace.setdefault("voice_raw", []).append(gate.raw[:300])
+        line, problem = gate.line, gate.problem
+        if required and line:
+            problem = self.problem_with(line, required, given, self.turn.said)
+            line = "" if problem else line
+        return line, problem, gate.written()
+
+    @staticmethod
+    def number_problem(line, required, given):
+        """Say what is wrong with the numbers in a line, or "" when nothing is."""
+        invented = voice.invented_numbers(line, *given)
+        if invented:
+            written = ", ".join(voice.written_as(line, invented))
+            return f"leave out these numbers, they are not in the notes: {written}. say it without a number"
+        missing = sorted(required - voice.numbers_in(line)) if required else []
+        return f"say the number {', '.join(missing)} in the line" if missing else ""
 
     @staticmethod
     def problem_with(line, required, given, said="", names=()):
         """Say what is wrong with a line in a few words, or "" when nothing is."""
         if not line:
             return "write a line"
-        invented = voice.invented_numbers(line, *given)
-        if invented:
-            written = ", ".join(voice.written_as(line, invented))
-            return f"leave out these numbers, they are not in the notes: {written}. say it without a number"
-        missing = sorted(required - voice.numbers_in(line)) if required else []
-        if missing:
-            return f"say the number {', '.join(missing)} in the line"
+        numbers = Exchange.number_problem(line, required, given)
+        if numbers:
+            return numbers
+        task = voice.about_the_task(line, said)
+        if task:
+            return f'"{task}" is about this note, not something you would text them: write only what you say to them'
         stock = voice.generic(line)
         if stock:
             return f'"{stock}" would be true of anybody: say one specific thing from the notes instead, or just react'

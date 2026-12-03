@@ -236,6 +236,13 @@ TYPOGRAPHY = frozenset("\u2018\u2019\u201c\u201d\u2026\u00b7\u2022\u2013\u2014")
 # What the examples' tags sometimes leave in front of a line: "<reply>" or "reply: ".
 LABEL = re.compile(r"^\s*(?:<reply>\s*|reply\b[\s:>\-]*)", re.IGNORECASE)
 NUMBER = re.compile(r"\d+(?:\.\d+)?")
+# Words about the task that nobody says to a friend: a model that thinks out loud in its
+# answer says them ("wait, send just the text").
+ABOUT_THE_TASK = re.compile(
+    r"\b(?:send just|just the (?:text|line)|the (?:text|line|reply) itself|no label|rough notes|the notes"
+    r"|my instructions|the instructions|system prompt|the user|language model|as an ai)\b",
+    re.IGNORECASE,
+)
 # How a line sits in the dialogue box: about this many characters a line at 20 pt.
 LINE_WIDTH = 34
 # Lines for nearly everything; a third when they asked for an opinion or an explanation;
@@ -328,31 +335,103 @@ def unlabel(text):
     return LABEL.sub("", GLITCH.sub("", text)).lstrip()
 
 
-class Lead:
-    """Holds back the start of a line as it streams, until it is clear how it begins.
+class Gate:
+    """Lets his line out a sentence at a time, each one only when it is right.
 
-    A label such as "reply:" in front of the first word is never shown: the first few
-    characters wait for it, a piece or two, and then the line flows as it comes.
+    A line streams so they aren't left waiting for it, but words on the screen can't be
+    taken back. So a sentence goes out once it is whole (a few tenths of a second), and
+    only when the line so far passes ``vet``, the check every finished line gets: it
+    returns what is wrong, or "". A sentence that fails ends the line where it stood,
+    and what already went out stands alone, because it was right when it went. The line
+    is always the words that went out, and nothing else.
     """
 
-    HOLD = 8
+    SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n\s*\n")
+    # How much of the start waits for a label such as "reply:" to be told from a word.
+    OPENING = 8
+    # A few words before a blank line are a false start, not a line: "no", then more.
+    FALSE_START = 3
+    # A first sentence this short waits for the next, so what goes out stands alone.
+    ALONE = 2
 
-    def __init__(self):
-        """Start holding."""
-        self.held = ""
-        self.holding = True
+    def __init__(self, vet, allowed=None):
+        """Start with nothing said; ``allowed`` is the marks a line may carry."""
+        self.vet, self.allowed = vet, allowed
+        self.raw = self.waiting = self.lead = self.line = self.problem = ""
+        self.opened = self.done = False
 
     def feed(self, piece):
-        """Take the next piece; return what can be shown now."""
-        if not self.holding:
-            return piece
-        self.held += piece
-        return self.release() if len(self.held.strip()) >= self.HOLD else ""
+        """Take the next piece the voice writes; return the words that can go out."""
+        if self.done:
+            return ""
+        piece = clean_piece(piece, self.allowed)
+        self.raw += piece
+        self.waiting += piece
+        return self.release(last=False)
 
-    def release(self):
-        """Return what was held, without a label, and let the rest through."""
-        text, self.held, self.holding = unlabel(self.held), "", False
-        return text
+    def finish(self):
+        """End the line: return the last words that can go out."""
+        return "" if self.done else self.release(last=True)
+
+    def written(self):
+        """Return everything the voice wrote, as a line, whether or not it went out."""
+        return clean(self.raw, self.allowed)
+
+    def release(self, last):
+        """Return the words of the whole sentences waiting, each one that is right."""
+        if not self.opened:
+            if len(self.waiting.strip()) < self.OPENING and not last:
+                return ""
+            self.waiting, self.opened = unlabel(self.waiting), True
+        before, tag, _ = self.waiting.partition("<")
+        if tag:
+            # A tag ends what he says: nothing after it is the line.
+            self.waiting, last = before, True
+        out = []
+        while not self.done:
+            found = self.SENTENCE_END.search(self.waiting)
+            if found:
+                sentence, self.waiting = self.waiting[: found.start()], self.waiting[found.end() :]
+            elif last and self.waiting.strip():
+                sentence, self.waiting = self.waiting, ""
+            else:
+                break
+            out.append(self.admit(sentence, ended=bool(found), last=last and not self.waiting.strip()))
+        if last and not self.done:
+            out.append(self.send(self.lead))
+            self.lead, self.done = "", True
+        return "".join(out)
+
+    def admit(self, sentence, *, ended, last):
+        """Take a whole sentence: return its words if it goes out, else ""."""
+        text = " ".join(DASHES.sub(", ", sentence).split()).strip('"')
+        if ended and sentence.rstrip()[-1:] not in ".!?" and len(text.split()) < self.FALSE_START:
+            return self.stop("start with the line itself, not a stray word")
+        if not text:
+            return ""
+        text = f"{self.lead} {text}".strip()
+        if not self.line and len(text.split()) < self.ALONE and not last:
+            self.lead = text
+            return ""
+        self.lead = ""
+        return self.send(text)
+
+    def send(self, text):
+        """Return the words to show for this text, or "" when the line so far fails."""
+        if not text:
+            return ""
+        candidate = f"{self.line} {text}".strip()
+        problem = self.vet(candidate)
+        if problem:
+            return self.stop(problem)
+        words = f" {text}" if self.line else text
+        self.line = candidate
+        return words
+
+    def stop(self, problem):
+        """End the line where it is, for this reason; return no words."""
+        self.problem, self.done = problem, True
+        return ""
 
 
 def clean_piece(piece, allowed=None):
@@ -391,6 +470,15 @@ def in_trouble(said):
     """Return the words that say they may be in real trouble, or "" when none do."""
     found = TROUBLE.search((said or "").replace("\u2019", "'"))
     return found.group() if found else ""
+
+
+def about_the_task(line, said=""):
+    """Return the words in the line that are about the task, or "" when none are.
+
+    Words the person wrote themselves are theirs to say back.
+    """
+    found = ABOUT_THE_TASK.search(line or "")
+    return found.group() if found and found.group().lower() not in (said or "").lower() else ""
 
 
 def generic(line):

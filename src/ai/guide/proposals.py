@@ -80,6 +80,32 @@ class Dry:
         return next((outcome for outcome in self.outcomes if outcome.failed), None)
 
 
+def read_args(tool, args, user, named):
+    """Return a change's arguments as the tools write them, or raise ToolError.
+
+    A day is a date, a list its number, and a title its id: one given by its name
+    ("heat") is the one ``named`` finds. What the model left empty is left out.
+    """
+    if args is None:
+        raise tools.ToolError(NOT_AN_OBJECT)
+    about = tools.TOOLS[tool]
+    read = {key: value for key, value in args.items() if key in about.params and value is not None}
+    if tools.read_text(read, "date"):
+        read["date"] = tools.read_date(read, "date", user).isoformat()
+    if isinstance(read.get("list_id"), str):
+        # A model sometimes types "new", or a number, in quotes of its own.
+        list_id = read["list_id"].strip(" \"'")
+        read["list_id"] = int(list_id) if list_id.isdecimal() else list_id
+    if "title" in about.required:
+        title = tools.read_text(read, "title", required=True)
+        read["title"] = named(title) or "/".join(tools.parse_title(title))
+    for key in ("season", "episode", "log_id", "change_id"):
+        if key in read:
+            read[key] = tools.read_whole(read, key)
+    return {key: value for key, value in read.items() if value is not None}
+
+
+NOT_AN_OBJECT = "The arguments weren't a valid JSON object."
 # What a log changes, and so what an edit of one needs at least one of.
 LOG_FIELDS = ("stars", "heart", "review", "tags", "spoilers")
 # The kinds a log can be a second time on another day.
@@ -122,17 +148,14 @@ def normalize(calls, user, said=""):
     """Return the calls as the check will run them, with nothing left to read later.
 
     A log with no day is today's, whatever day the check comes on, and says so in
-    ``assumed``; an undo with no change names the latest one it would undo; a list
-    named in quotes, as a model sometimes types it, is the list. A day in what they
-    said (``said``) settles an edit of a log against a new one (settle_day).
+    ``assumed``; an undo with no change names the latest one it would undo. A day in
+    what they said (``said``) settles an edit of a log against a new one (settle_day).
     """
     normal = []
     today = user_calendar.today(user)
     for call in calls:
         tool, args = settle_day(call["tool"], dict(call.get("args") or {}), said, user, today)
         assumed = []
-        if isinstance(args.get("list_id"), str):
-            args["list_id"] = args["list_id"].strip(" \"'")
         if tool == "log" and not tools.read_text(args, "date"):
             args["date"] = today.isoformat()
             assumed.append("date")
@@ -157,12 +180,14 @@ ALREADY_LISTED = "It's already on that list. To take it off, call remove_from_li
 def already_listed(call):
     """Return whether this call adds a title to a list it is already on."""
     args = call["args"]
-    if call["tool"] != "add_to_list" or args.get("position") is not None:
+    if call["tool"] != "add_to_list" or args.get("position") is not None or not isinstance(args.get("list_id"), int):
         return False
-    if not str(args.get("list_id")).isdigit():
+    try:
+        item = find_item(tools.title_ref(args))
+    except tools.ToolError:
+        # The call itself will fail the same way, and say why.
         return False
-    item = find_item(tools.title_ref(args))
-    return item is not None and CustomListItem.objects.filter(custom_list_id=int(args["list_id"]), item=item).exists()
+    return item is not None and CustomListItem.objects.filter(custom_list_id=args["list_id"], item=item).exists()
 
 
 def run_calls(calls, *, scene, chat, turn=None, note_was=False):
@@ -263,7 +288,8 @@ def confirm(turn, *, scene):
     finds nothing waiting. A call that now fails (the world changed since it was shown)
     saves nothing, and the turn is dropped: his line says so plainly, and the reason is
     kept on the turn for the model to read. His line is his reaction when it was ready
-    by now, and a short one when it wasn't.
+    by now, and a short one when it wasn't. Each call is kept as it ran, with the change
+    it made, so an undo finds it.
     """
     await_reaction(turn)
     with timezone.override(user_calendar.calendar_tz(scene.user)), transaction.atomic():
@@ -278,15 +304,22 @@ def confirm(turn, *, scene):
         else:
             view, locked.held_ids = build_view(outcomes, scene, draft=False)
             locked.view = plain(view)
+            locked.calls = [saved_call(outcome) for outcome in outcomes]
             locked.state = Turn.SAVED
             locked.line = locked.after or presets.pick(presets.SAVED, locked.pk)
             locked.replies = presets.saved_replies(outcomes, saved_media(view))
-            locked.save(update_fields=["view", "held_ids", "state", "line", "replies"])
+            locked.save(update_fields=["calls", "view", "held_ids", "state", "line", "replies"])
     if failed is not None:
         locked.state, locked.replies, locked.line = Turn.DROPPED, [], presets.CANT_SAVE
         locked.trace = {**locked.trace, "failed": reason}
         locked.save(update_fields=["state", "replies", "line", "trace"])
     return locked
+
+
+def saved_call(outcome):
+    """Return a call as it is kept once saved: with its change and any list it made."""
+    made = {"list_id": outcome.result["list_id"]} if outcome.tool == "create_list" else {}
+    return {**outcome.call, "args": {**outcome.args, **made}, "change_id": outcome.result.get("change_id")}
 
 
 def saved_media(view):
@@ -336,30 +369,38 @@ def build_view(outcomes, scene, *, draft):
         ]
         return scene.posts_view(posts), []
     if kind == "list":
-        custom_list = same[0][1][0]
-        mine = [subject for _, subject in same if subject[0].pk == custom_list.pk]
-        ringed = [pk for _, rings, _ in mine for pk in rings]
-        # What a change takes off is drawn where it stands until the check, never after.
-        gone = [pair for _, _, leaving in mine for pair in leaving] if draft else []
-        return scene.list_view(custom_list, ringed, gone), []
+        return list_card([pair for pair in same if pair[1][0] == same[0][1][0]], scene, draft=draft), []
     if kind == "title":
         return scene.title_view(same[0][1]), []
     return None, []
+
+
+def list_card(changes, scene, *, draft):
+    """Return a list with what these changes do to it marked, or None once it is gone.
+
+    What a change takes off is drawn where it stands until the check, never after. So
+    is a whole list that an undo takes away again.
+    """
+    list_id = changes[0][1][0]
+    before = changes[0][0].was if draft else None
+    custom_list = CustomList.objects.filter(pk=list_id).first()
+    if custom_list is not None:
+        changed = [item_id for _, (_, item_id) in changes if item_id is not None]
+        return scene.list_view(custom_list, changed, before.titles if before is not None else ())
+    if before is None:
+        return None
+    return {"kind": "list", "list": before.card, "ringed": [], "removed": [row["ref"]["item_id"] for row in before.card["preview_items"]]}
 
 
 def subject_of(outcome, scene):
     """Return what a call is about, as (kind, subject): posts, a list or a title."""
     tool, args = outcome.tool, outcome.args
     if tool == "undo":
-        return undone_subject(outcome, scene)
+        return undone_subject(outcome, scene.user)
+    if tool == "create_list":
+        return "list", (outcome.result["list_id"], None)
     if tool in LIST_TOOLS:
-        list_id = outcome.result.get("list_id") if tool == "create_list" else args.get("list_id")
-        ringed, gone = [], []
-        if tool in ("add_to_list", "move_in_list"):
-            ringed = [item_of(outcome).pk]
-        elif tool == "remove_from_list":
-            gone = [(item_of(outcome).pk, outcome.was)]
-        return "list", (CustomList.objects.get(pk=list_id), ringed, gone)
+        return "list", (args["list_id"], item_of(outcome).pk)
     item = whole_title(item_of(outcome))
     if tool in ("log", "edit_log"):
         return "posts", ("log", item, outcome.result["log_id"])
@@ -370,18 +411,15 @@ def subject_of(outcome, scene):
     return "title", item
 
 
-def undone_subject(outcome, scene):
+def undone_subject(outcome, user):
     """Return what an undo is about, as it stands once it's undone."""
-    original = undone(outcome)
+    call = was.undone_call(outcome.args["change_id"], user)
+    original = Outcome(call, None, failed=False)
     if original.tool == "create_list":
-        return "none", None
-    if original.tool not in LIST_TOOLS:
-        return "title", whole_title(item_of(original))
-    # Undoing an add takes the title off again, and undoing a removal brings it back.
-    kind, (custom_list, ringed, gone) = subject_of(original, scene)
-    if original.tool == "add_to_list":
-        return kind, (custom_list, [], [(pk, outcome.was) for pk in ringed])
-    return kind, (custom_list, [*ringed, *(pk for pk, _ in gone)], [])
+        return "list", (call["args"]["list_id"], None)
+    if original.tool in LIST_TOOLS:
+        return "list", (call["args"]["list_id"], item_of(original).pk)
+    return "title", whole_title(item_of(original))
 
 
 def item_of(outcome):
@@ -399,14 +437,6 @@ def whole_title(item):
         return item
     show = Item.objects.filter(source=item.source, media_id=item.media_id, media_type=MediaTypes.TV.value).first()
     return show or item
-
-
-def undone(outcome):
-    """Return the call that made the change an undo takes back, as an outcome."""
-    change = Change.objects.select_related("turn").get(pk=outcome.args["change_id"])
-    calls = (change.turn.calls if change.turn else []) or [{"tool": change.tool, "args": {}}]
-    original = next((call for call in reversed(calls) if call["tool"] == change.tool), calls[-1])
-    return Outcome(original, outcome.result, failed=False)
 
 
 def day_row(scene, item, day, *, moved):

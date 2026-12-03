@@ -58,9 +58,6 @@ MAX_LIMIT = 100
 # The most titles a read ranked by stars (best, worst, favorites) is held as.
 MOST_RANKED = 40
 SEARCH_LIMIT = 10
-# Most titles the guide's reads keep ids for: a grid's first page, and the "+N" page
-# behind it.
-GRID_READ_LIMIT = 100
 # Most options a question shows: enough for every list most people have.
 ASK_LIMIT = 10
 # Most rows a list tool reads, and most it shows.
@@ -910,20 +907,25 @@ def my_library(context, args):
             media_type=kind,
             status=STATUSES[status] if status else None,
             ordering=LIBRARY_SORTS[sort] if sort else None,
-            # The guide holds a grid of them, and the page behind it reads as many.
-            page_size=max(limit, GRID_READ_LIMIT) if context.memory else limit,
+            page_size=limit,
+            every=every_title(context),
         )
         counts[kind] = body.get("count") or 0
         results = body.get("results", [])
         rows.append([{**brief(row["media"]), **tracking_facts(row.get("tracking"))} for row in results])
-        found.append([row["media"]["ref"]["item_id"] for row in results])
+        found.append(body.get("every", []))
     # A row of each kind in turn, so one big kind doesn't crowd out the rest.
     titles = [title for turn in zip_longest(*rows) for title in turn if title is not None]
     answer = {"counts": counts, "titles": titles[:limit]}
     if context.memory:
         ids = [item_id for turn in zip_longest(*found) for item_id in turn if item_id is not None]
-        answer["result"] = context.memory.remember(ids, total=sum(counts.values()))
+        answer["result"] = context.memory.remember(ids)
     return answer
+
+
+def every_title(context):
+    """Ask a read for every title behind its page, when the guide may hold them."""
+    return "true" if context.memory else None
 
 
 # The days the diary falls back on when a week they said loosely is empty.
@@ -972,7 +974,7 @@ def my_diary(context, args):
             f"{fallback.last}. Head them 'Last {LAST_DAYS} days' and say in your facts that the week was empty."
         )
     if context.memory:
-        hold_diary(context, answer, results, body.get("count"), asked, ranked, fallback)
+        hold_diary(context, answer, body["every"], asked, ranked, fallback)
     return answer
 
 
@@ -1000,7 +1002,8 @@ def diary_filters(context, args, asked):
         "q": read_text(args, "query"),
         "sort": "your_rating" if by_stars else None,
         "direction": ("asc" if sort == "lowest" else "desc") if by_stars else None,
-        "page_size": MAX_LIMIT if ranked else read_limit(args),
+        "page_size": read_limit(args),
+        "every": every_title(context),
     }
     return filters, ranked
 
@@ -1028,17 +1031,19 @@ def last_days(context, filters):
     return LastDays(body, first, today, f"{newest.get('title', 'one title')}{when}")
 
 
-def hold_diary(context, answer, results, total, asked, ranked, fallback):
-    """Keep a diary read's titles for the guide to hold, and say what was kept."""
+def hold_diary(context, answer, every, asked, ranked, fallback):
+    """Keep a diary read's titles for the guide to hold, and say what was kept.
+
+    ``every`` is each log's title and rating. A few they asked for ("top 10") are all
+    there are to hold; a higher limit only says how many the model reads.
+    """
     # A title logged twice is held once, with the stars of the log that came first.
     stars = {}
-    for entry in results:
-        stars.setdefault(entry["media"]["ref"]["item_id"], entry.get("rating"))
-    if asked and total is not None:
-        # A few they asked for ("top 10") are all there are to hold.
-        total = min(total, asked)
-    answer["result"] = context.memory.remember(list(stars), total=total, stars=stars, ranked=ranked)
+    for item_id, rating in every[:asked] if asked and asked < MOST_RANKED else every:
+        stars.setdefault(item_id, rating / 2 if rating else None)
+    answer["result"] = context.memory.remember(list(stars), stars=stars, ranked=ranked)
     source = context.memory.sources[answer["result"]]
+    answer["titles"] = source.total
     if fallback:
         source.newest = fallback.newest
     if source.cut:

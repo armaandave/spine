@@ -164,6 +164,7 @@ class TrackingListView(MediaExposureMixin, APIView):
         response.data["completion"] = completion
         if streaming is not None:
             response.data["streaming"] = streaming
+        response.data.update(filter_service.every_row(queryset, request.query_params, "item_id"))
         return response
 
 

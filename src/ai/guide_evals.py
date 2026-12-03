@@ -79,6 +79,8 @@ class Played:
     seconds: float = 0.0
     kinds: list = field(default_factory=list)
     steered: list = field(default_factory=list)
+    # The words of his line as they reached the screen: the line itself, to the letter.
+    streamed: str = ""
     # What was saved by the time the step ended: the logs' titles, the changes' words.
     logs: list = field(default_factory=list)
     changes: list = field(default_factory=list)
@@ -580,22 +582,32 @@ def marked_removed(*titles):
 # What every turn must be, whatever the case: reported with the step that broke it.
 
 
-def house_rules(step, run):
-    """Return what is wrong with a turn the app got, by the rules every turn follows."""
+def line_problems(step):
+    """Return what is wrong with his line in a turn the app got."""
     turn = step.turn
     problems = []
-    texts = [reply["text"] for reply in turn["replies"]]
-    if replies.fit_texts(texts) != texts:
-        problems.append(f"replies don't fit a row: {texts}")
     if not turn["line"].strip():
         problems.append("no line")
-    elif step.step.startswith("say") or step.step.startswith("pick"):
+    elif step.step.startswith(("say", "pick")):
         if voice.too_long(turn["line"], turn["said"]):
             problems.append(f"line is too long: {turn['line']!r}")
         if half := voice.misnamed(turn["line"], notes.names_on(turn["view"])):
             problems.append(f"{half} is not named as written: {turn['line']!r}")
+        if step.streamed != turn["line"]:
+            problems.append(f"streamed {step.streamed!r}, but the line is {turn['line']!r}")
     if stock := voice.generic(turn["line"]):
         problems.append(f"stock praise {stock!r}: {turn['line']!r}")
+    if task := voice.about_the_task(turn["line"], turn["said"]):
+        problems.append(f"talk about the task {task!r}: {turn['line']!r}")
+    return problems
+
+
+def house_rules(step, run):
+    """Return what is wrong with a turn the app got, by the rules every turn follows."""
+    turn = step.turn
+    texts = [reply["text"] for reply in turn["replies"]]
+    problems = [f"replies don't fit a row: {texts}"] if replies.fit_texts(texts) != texts else []
+    problems += line_problems(step)
     if turn["state"] == Turn.WAITING:
         if not any(reply.get("drop") for reply in turn["replies"]):
             problems.append("a waiting change has no never mind")
@@ -673,6 +685,8 @@ def collect(events, name):
         step.kinds.append(event["type"])
         if event["type"] == "replies" and event.get("steer"):
             step.steered = event["replies"]
+        elif event["type"] == "line":
+            step.streamed += event["text"]
         elif event["type"] == "turn_done":
             step.turn = event["turn"]
         elif event["type"] == "error":

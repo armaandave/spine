@@ -12,7 +12,7 @@ from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory, force_authenticate
 from rest_framework.utils.encoders import JSONEncoder
 
-from ai import api_calls
+from ai import api_calls, tools
 from api.serializers.common import (
     media_summary_from_item,
     prime_viewer_state,
@@ -21,7 +21,9 @@ from api.serializers.common import (
 from api.services import activity, activity_rows
 from api.services import media as media_service
 from api.views.lists import LIST_PREVIEW_ITEM_LIMIT, list_payload
-from app.models import Item
+from app import exposure
+from app.models import Item, MediaTypes
+from lists.models import CustomListItem
 
 # Most titles a grid sends: the rest open behind "+N" a page at a time.
 GRID_LIMIT = 24
@@ -72,6 +74,7 @@ def plain(value):
     return json.loads(json.dumps(value, cls=JSONEncoder))
 
 
+SHOW_PARTS = (MediaTypes.SEASON.value, MediaTypes.EPISODE.value)
 # What each view that is a row of titles keeps them in.
 ROWS = {"titles": "titles", "posts": "posts", "suggest": "suggestions", "choice": "choices"}
 
@@ -102,7 +105,11 @@ def bar_number(value):
 
 
 class Scene:
-    """Builds the pieces of what he holds for one person, with one request."""
+    """Builds the pieces of what he holds for one person, with one request.
+
+    Stars are 0.5 to 5 for every kind of title, as the app reads them. The scale is set
+    here because an answer streams after the request that chose it has ended.
+    """
 
     def __init__(self, user, outer_request):
         """Keep the person and a request the app's serializers can read."""
@@ -119,13 +126,13 @@ class Scene:
     def summaries(self, items):
         """Return each Item's summary by id: the person's state, year and colors."""
         items = list(items)
-        prime_viewer_state(items, self.user)
-        summaries = {}
+        with tools.stars_on_the_wire():
+            prime_viewer_state(items, self.user)
+            summaries = {item.pk: media_summary_from_item(item, request=self.request, user=self.user) for item in items}
         for item in items:
-            summary = media_summary_from_item(item, request=self.request, user=self.user)
+            summary = summaries[item.pk]
             summary["release_date"] = item.release_date.isoformat() if item.release_date else None
             summary["year"] = item.release_year or (item.release_date.year if item.release_date else None)
-            summaries[item.pk] = summary
         posters = {
             pk: summary.get("custom_poster_url") or summary.get("poster_url") or summary.get("image_url")
             for pk, summary in summaries.items()
@@ -202,85 +209,39 @@ class Scene:
             "results": self.held_items(items, stars=stars),
         }
 
-    def list_view(self, custom_list, ringed=(), gone=()):
-        """Return the list as the app shows it, with what the change does to it marked.
+    def list_view(self, custom_list, changed=(), before=()):
+        """Return the list as the app shows it, with what a change does to it marked.
 
-        Titles just added or moved are ``ringed``. Titles the change takes off are
-        ``removed``: each is drawn where it stands now until the check, so ``gone`` is
-        the item id of each and what was there before it went (was.Was).
+        Titles the change put on it or moved (``changed``) are ringed. ``before`` is
+        what the list held before it, in order: a title no longer on it is ``removed``,
+        and is drawn where it stood until the check. Every marked title is on the card,
+        however long the list is.
         """
         data = list_payload(custom_list, self.request, include_preview_items=True)
-        ringed = [pk for pk in ringed if pk is not None]
-        shown = {row["ref"]["item_id"] for row in data["preview_items"]}
-        # A title put at the end of a long list is past the preview: show it anyway.
-        extra = self.listed_rows(custom_list, [pk for pk in ringed if pk not in shown])
-        leaving = self.leaving_rows(custom_list, [pair for pair in gone if pair[0] not in ringed], ranked=data["is_ranked"])
-        if extra or leaving:
-            if data["is_ranked"]:
-                # Titles below one that left moved up a place: back where they are now.
-                for row in sorted((row for row in leaving if row["position"] is not None), key=lambda row: row["position"]):
-                    for other in (*data["preview_items"], *extra):
-                        if other["position"] is not None and other["position"] >= row["position"]:
-                            other["position"] += 1
-            head = data["preview_items"][: max(LIST_PREVIEW_ITEM_LIMIT - len(extra) - len(leaving), 0)]
-            data["preview_items"] = sorted([*head, *extra, *leaving], key=lambda row: (row["position"] is None, row["position"] or 0))
-        removed = [row["ref"]["item_id"] for row in leaving]
+        order = titles_on(custom_list.pk)
+        held = set(order)
+        ringed = [pk for pk in changed if pk in held]
+        removed = [pk for pk in before if pk not in held]
+        for pk in removed:
+            place = before.index(pk)
+            order.insert(order.index(before[place - 1]) + 1 if place else 0, pk)
+        marked = {*ringed, *removed}
+        if marked:
+            rest = [pk for pk in order if pk not in marked][: max(LIST_PREVIEW_ITEM_LIMIT - len(marked), 0)]
+            data["preview_items"] = self.list_rows(order, {*marked, *rest}, data["preview_items"])
         return {"kind": "list", "list": data, "ringed": ringed, "removed": removed}
 
-    def listed_rows(self, custom_list, item_ids):
-        """Return the rows of titles that are on the list, as its preview rows read."""
-        rows = custom_list.customlistitem_set.select_related("item").filter(item_id__in=item_ids)
-        prime_viewer_state([row.item for row in rows], self.user)
-        return [
-            {
-                **media_summary_from_item(row.item, request=self.request, user=self.user, include_user_state=False),
-                "position": row.position,
-            }
-            for row in rows
-        ]
+    def list_rows(self, order, shown, rows):
+        """Return the rows of a list's ``shown`` titles in order, numbered by place.
 
-    def leaving_rows(self, custom_list, gone, *, ranked):
-        """Return the rows of the titles a change takes off the list, as they stand now.
-
-        The list is as it is after the change by now, so a title that left has its
-        place from what was read before: ``gone`` is (item id, was.Was) pairs, in the
-        order the calls ran.
+        ``rows`` are the ones the list's own payload has; the others are built the same.
         """
-        still_on = set(custom_list.customlistitem_set.filter(item_id__in=[pk for pk, _ in gone]).values_list("item_id", flat=True))
-        leaving = {pk: found for pk, found in gone if pk not in still_on}
-        items = Item.objects.in_bulk(list(leaving))
+        rows = {row["ref"]["item_id"]: row for row in rows}
+        items = Item.objects.in_bulk([pk for pk in shown if pk not in rows])
         prime_viewer_state(list(items.values()), self.user)
-        positions = self.first_positions([found.position if found is not None else None for found in leaving.values()], ranked=ranked)
-        return [
-            {
-                **media_summary_from_item(items[pk], request=self.request, user=self.user, include_user_state=False),
-                "position": position,
-            }
-            for (pk, _), position in zip(leaving.items(), positions, strict=True)
-            if pk in items
-        ]
-
-    @staticmethod
-    def first_positions(positions, *, ranked):
-        """Return the positions titles had before any left, in the order they left.
-
-        Each was read just before its own removal: on a ranked list a title below one
-        that left already moved up a place, so it is moved back down.
-        """
-        if not ranked:
-            return positions
-        first = []
-        for position in positions:
-            first.append(None if position is None else Scene.before_any_left(position, first))
-        return first
-
-    @staticmethod
-    def before_any_left(position, first):
-        """Return a position as it was before the titles at ``first`` left the list."""
-        for earlier in sorted(found for found in first if found is not None):
-            if earlier <= position:
-                position += 1
-        return position
+        for pk, item in items.items():
+            rows[pk] = media_summary_from_item(item, request=self.request, user=self.user, include_user_state=False)
+        return [{**rows[pk], "position": place} for place, pk in enumerate(order, 1) if pk in shown]
 
     def choice_view(self, summaries):
         """Return two to six titles to pick from, each with what tells them apart."""
@@ -304,7 +265,8 @@ class Scene:
 
     def feed_items(self, rows):
         """Return the feed's items for these rows, as GET /feed/ sends them."""
-        return activity.page_response(self.request, rows).data["results"]
+        with tools.stars_on_the_wire():
+            return activity.page_response(self.request, rows).data["results"]
 
     def post(self, item, *, draft=None, standing=None):
         """Return a post: the feed's item and, for a progress day, where its bar goes.
@@ -315,6 +277,21 @@ class Scene:
         if draft is not None:
             item = {**item, "id": -draft, "created_at": None, "object": {**item["object"], "id": 0}}
         return {"item": item, "standing": standing}
+
+
+def shows_of(ids):
+    """Return the id of the title each Item is of: a season's or an episode's show."""
+    rows = list(Item.objects.filter(pk__in=ids).values_list("pk", "media_type", "source", "media_id"))
+    parts = {pk: (source, media_id) for pk, kind, source, media_id in rows if kind in SHOW_PARTS}
+    shows = Item.objects.filter(media_type=MediaTypes.TV.value, media_id__in={media_id for _, media_id in parts.values()})
+    named = {(source, media_id): pk for pk, source, media_id in shows.values_list("pk", "source", "media_id")} if parts else {}
+    return {pk: named.get(parts.get(pk), pk) for pk, *_ in rows}
+
+
+def titles_on(list_id):
+    """Return the ids of the titles on a list, in the order the app shows them."""
+    rows = CustomListItem.objects.filter(custom_list_id=list_id, item__media_type__in=exposure.media_types())
+    return list(rows.values_list("item_id", flat=True))
 
 
 def choice_label(summary):

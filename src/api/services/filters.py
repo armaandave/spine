@@ -98,6 +98,16 @@ def bool_param(params, key):
     return str(value).lower() in {"1", "true", "yes", "on"}
 
 
+def every_row(queryset, params, *fields):
+    """Return these fields of every row behind a page, in its order, when asked for.
+
+    ``every=true`` is for the guide: it holds all the titles of a read, not a page.
+    """
+    if not bool_param(params, "every"):
+        return {}
+    return {"every": list(queryset.values_list(*fields, flat=len(fields) == 1))}
+
+
 def decimal_param(params, key):
     """Return a decimal query parameter when valid."""
     value = params.get(key)
