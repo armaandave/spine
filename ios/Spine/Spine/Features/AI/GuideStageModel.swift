@@ -1,0 +1,746 @@
+import Foundation
+import Observation
+import SketchedSpine
+import SwiftUI
+import UIKit
+
+/// One exchange as the stage shows it: what they said, his line, what he holds, and what they can answer.
+struct GuidePage: Identifiable {
+    enum Phase: Equatable {
+        /// Sent; he is working on it and nothing has come back yet.
+        case thinking
+        /// Part of his answer is in.
+        case arriving
+        case settled
+        /// Nothing came of it; this is what he says instead.
+        case failed(String)
+    }
+
+    /// What "try again" does on a page that failed.
+    enum Retry {
+        case load
+        case send(GuideRequest)
+    }
+
+    /// Never changes, even when the server's id for the exchange arrives or the page is made again.
+    let key: Int
+    /// The server's id: 0 for the opening page, nil until it is told.
+    var turnID: Int?
+    var said: String
+    var line: String
+    var offer: GuideOffer?
+    var replies: [GuideReply]
+    var state: GuideTurn.State
+    var phase: Phase
+    /// His line has been said out loud once; from now on it shows whole.
+    var spoken: Bool
+    /// The replies came early, to steer his answer: his own set replaces them when he is done.
+    var repliesSteer = false
+    var retry: Retry?
+
+    var id: Int { key }
+    var isOpening: Bool { turnID == 0 }
+
+    init(
+        key: Int, turnID: Int? = nil, said: String = "", line: String = "", offer: GuideOffer? = nil,
+        replies: [GuideReply] = [], state: GuideTurn.State = .answered, phase: Phase = .settled, spoken: Bool = true
+    ) {
+        self.key = key
+        self.turnID = turnID
+        self.said = said
+        self.line = line
+        self.offer = offer
+        self.replies = replies
+        self.state = state
+        self.phase = phase
+        self.spoken = spoken
+    }
+
+    init(key: Int, turn: GuideTurn, spoken: Bool) {
+        self.init(
+            key: key, turnID: turn.id, said: turn.said, line: turn.line, offer: turn.view, replies: turn.replies,
+            state: turn.state, phase: .settled, spoken: spoken
+        )
+    }
+
+    var isFailed: Bool {
+        if case .failed = phase { true } else { false }
+    }
+
+    var isPending: Bool {
+        phase == .thinking || phase == .arriving
+    }
+}
+
+/// The words he says when something goes wrong: plain, and short, like everything he says.
+enum GuideCopy {
+    static let offline = "can't reach the server. check your connection, then say it again."
+    static let broke = "something broke on my end. say it again in a moment."
+    static let cutOff = "i lost my train of thought. say it again."
+    static let notSaved = "that didn't save. try the check again."
+    static let aiOff = "turn on ai in settings first."
+    static let retry = "try again"
+    /// Shown when the server has no opening to send.
+    static let fallbackOpening = "i'm here. say anything."
+
+    /// What the field says while it is empty: in his voice, and it follows what he waits for.
+    static let placeholder = "i'm listening"
+    static let placeholderWaiting = "or say what's different"
+    static let placeholderFailed = "say it again"
+
+    /// What he says for an error: the server's own words when it sent a plain reason, else his.
+    static func message(for error: Error) -> String {
+        if let error = error as? APIError {
+            switch error {
+            case .network:
+                return offline
+            case let .httpStatus(code, _) where code >= 500:
+                return broke
+            case .httpStatus(403, _):
+                return aiOff
+            case .httpStatus:
+                return error.errorDescription ?? broke
+            case .decoding, .invalidResponse, .invalidURL, .unauthorized:
+                return broke
+            }
+        }
+        return error is URLError ? offline : broke
+    }
+}
+
+/// The soft taps that go with him: a tick for each word he says, and the beats of a send, an arrival and a save.
+@MainActor
+enum GuideHaptics {
+    private static let tick = UIImpactFeedbackGenerator(style: .soft)
+    private static let beat = UIImpactFeedbackGenerator(style: .light)
+    private static let notify = UINotificationFeedbackGenerator()
+    private static let select = UISelectionFeedbackGenerator()
+
+    /// Ready before he starts speaking, so the first tick is on time.
+    static func prepareToSpeak() { tick.prepare() }
+    static func word() { tick.impactOccurred(intensity: 0.34) }
+    static func sent() { beat.impactOccurred(intensity: 0.7) }
+    static func arrived() { beat.impactOccurred(intensity: 0.45) }
+    static func saved() { notify.notificationOccurred(.success) }
+    static func changedPage() { select.selectionChanged() }
+}
+
+/// Their words, from where they were typed to his opening.
+struct GuideWordsFlight: Equatable {
+    let text: String
+    /// The field they were typed in, and the head they go to, in the stage's space.
+    let from: CGRect
+    let to: CGPoint
+}
+
+/// The AI tab's one screen: what is on it, what he is doing, and every rule about what gets saved. The views only draw
+/// this and report where things are.
+@MainActor
+@Observable
+final class GuideStageModel {
+    // MARK: What is on the screen
+
+    /// Every exchange, oldest first: the earlier ones from the server, this session's opening, and what is said now.
+    private(set) var pages: [GuidePage] = []
+    /// The page on screen.
+    private(set) var currentKey: Int?
+    /// What they are typing.
+    var draft = ""
+    /// The type the tab searches, "" for all of them. It goes with every message and lasts the session.
+    var mediaType = ""
+    /// A change is being saved or dropped right now.
+    private(set) var isChecking = false
+    /// An earlier page is being fetched.
+    private(set) var isLoadingEarlier = false
+    /// The server has exchanges older than the first one here.
+    private(set) var hasEarlier = false
+    /// Their words on their way into his opening, while they travel.
+    private(set) var flight: GuideWordsFlight?
+    /// The first moments are over: he has come down and his line may begin.
+    private(set) var hasArrived = false
+    /// His line is not finished: it is being said or waits behind a tap. His replies stay back until it is.
+    var isSpeaking = false
+
+    /// Letters are coming out right now, which is when he speaks.
+    var isTalking = false {
+        didSet { if isTalking != oldValue { refreshMood() } }
+    }
+
+    /// How many times something was sent or picked: the screen takes the keyboard down for each.
+    private(set) var sends = 0
+
+    /// The keyboard is up.
+    var isKeyboardUp = false {
+        didSet { if isKeyboardUp != oldValue { refreshMood() } }
+    }
+
+    /// Where the field, the send button and his head are, in the stage's space: for his eyes and for the flight of
+    /// their words.
+    var fieldFrame: CGRect = .zero
+    var sendCenter: CGPoint = .zero
+    var headCenter: CGPoint = .zero
+
+    var fieldCenter: CGPoint { CGPoint(x: fieldFrame.midX, y: fieldFrame.midY) }
+
+    /// The page he has just let go of, kept a moment so its things can be seen going.
+    private(set) var leaving: GuidePage?
+
+    /// Made when first used, so a screen that builds this model again and keeps the first one pays nothing for the rest.
+    @ObservationIgnored lazy var guide = Guide(mark: { HomeMarkShape().path(in: $0) })
+
+    /// The clock, so a long time away can be tried without waiting for it.
+    var now: () -> Date = { Date() }
+
+    private let repository: AIRepository
+    private let onUnauthorized: () -> Void
+    private var nextKey = 0
+    private var stream: Task<Void, Never>?
+    /// Which send's events count: a stream that was dropped can still deliver a last piece, and it is ignored.
+    private var generation = 0
+    private var pleasedUntil: Date = .distantPast
+    private var offeringUntil: Date = .distantPast
+    private var moodTimer: Task<Void, Never>?
+    private var leavingTask: Task<Void, Never>?
+    private var awaySince: Date?
+
+    /// How long away counts as a long time: coming back after it opens a new opening page.
+    static let longAway: TimeInterval = 30 * 60
+    /// Earlier pages are asked for when this few are left behind the one on screen.
+    private static let earlierMargin = 4
+    /// Points of spine he climbs for each page that is scrolled back.
+    static let climbStep: CGFloat = 96
+
+    init(repository: AIRepository, onUnauthorized: @escaping () -> Void, guide: Guide? = nil) {
+        self.repository = repository
+        self.onUnauthorized = onUnauthorized
+        if let guide { self.guide = guide }
+    }
+
+    // MARK: Reading the state
+
+    var current: GuidePage? {
+        pages.first { $0.key == currentKey }
+    }
+
+    var currentIndex: Int? {
+        pages.firstIndex { $0.key == currentKey }
+    }
+
+    /// The page on screen is the latest one: the field, the replies and the check belong to it.
+    var isNewest: Bool {
+        currentKey != nil && currentKey == pages.last?.key
+    }
+
+    /// How many exchanges lie between the page on screen and the latest.
+    var pagesBack: Int {
+        guard let index = currentIndex else { return 0 }
+        return pages.count - 1 - index
+    }
+
+    var climbDistance: CGFloat {
+        CGFloat(pagesBack) * Self.climbStep
+    }
+
+    var trimmedDraft: String {
+        draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var canSend: Bool {
+        !trimmedDraft.isEmpty
+    }
+
+    /// A change waits for their check, and nothing they typed is in the way.
+    var showsCheck: Bool {
+        guard isNewest, let page = current, page.state == .waiting, page.turnID != nil else { return false }
+        return trimmedDraft.isEmpty
+    }
+
+    /// The answers he offers under his line.
+    var replies: [GuideReply] {
+        guard isNewest, let page = current else { return [] }
+        switch page.phase {
+        case .thinking, .arriving:
+            return page.repliesSteer ? page.replies : []
+        case .settled:
+            return isSpeaking ? [] : page.replies
+        case .failed:
+            return page.retry != nil && !isSpeaking ? [GuideReply(text: GuideCopy.retry)] : []
+        }
+    }
+
+    // MARK: Opening the tab
+
+    /// The tab was opened: fetches the latest exchanges and the opening page.
+    func start() async {
+        guard pages.isEmpty else { return }
+        await load()
+    }
+
+    private func load() async {
+        do {
+            let thread = try await repository.guideThread(before: nil)
+            hasEarlier = thread.hasMore
+            var loaded = thread.turns.map { GuidePage(key: makeKey(), turn: $0, spoken: true) }
+            loaded.append(opening(thread.opening))
+            pages = loaded
+            currentKey = loaded.last?.key
+        } catch {
+            if case APIError.unauthorized = error {
+                onUnauthorized()
+                return
+            }
+            let message = GuideCopy.message(for: error)
+            var page = GuidePage(
+                key: makeKey(), turnID: 0, line: message, phase: .failed(message), spoken: false
+            )
+            page.retry = .load
+            pages = [page]
+            currentKey = page.key
+        }
+        guide.climb = 0
+        refreshMood()
+        if !hasArrived {
+            if guide.reduceMotion {
+                // Nothing comes down with less motion: he is there from the start.
+                hasArrived = true
+            } else {
+                Task {
+                    try? await Task.sleep(for: .seconds(0.9))
+                    hasArrived = true
+                }
+            }
+        }
+    }
+
+    private func opening(_ turn: GuideTurn?) -> GuidePage {
+        var page = GuidePage(key: makeKey(), turn: turn ?? GuideTurn(id: 0, line: GuideCopy.fallbackOpening), spoken: false)
+        page.turnID = 0
+        return page
+    }
+
+    /// The tab went off screen or the app went to the background.
+    func leave() {
+        if awaySince == nil { awaySince = now() }
+        // A flight cut short by leaving must not hold the screen: their words are simply where they were going.
+        if flight != nil {
+            flight = nil
+            refreshMood()
+        }
+    }
+
+    /// The tab is back. After a long time away he opens the way he does on a first visit; before that, it is where they
+    /// left it.
+    func returned() async {
+        defer { awaySince = nil }
+        guard let since = awaySince, now().timeIntervalSince(since) >= Self.longAway, !pages.isEmpty,
+              let thread = try? await repository.guideThread(before: nil) else { return }
+        // An opening nobody answered is out of date by now: the new one takes its place.
+        if let last = pages.last, last.isOpening { pages.removeLast() }
+        let page = opening(thread.opening)
+        pages.append(page)
+        show(page.key)
+    }
+
+    // MARK: Going through the exchanges
+
+    /// Shows the page with `key`. His hands let go of what he held, and take hold of what this page has once it is drawn.
+    func show(_ key: Int) {
+        guard key != currentKey, pages.contains(where: { $0.key == key }) else { return }
+        letGo(of: currentKey)
+        finishSpeaking(of: currentKey)
+        currentKey = key
+        isSpeaking = false
+        isTalking = false
+        guide.hold([])
+        guide.climb = climbDistance
+        GuideHaptics.changedPage()
+        refreshMood()
+        loadEarlierIfNeeded()
+    }
+
+    func goBack() {
+        guard let index = currentIndex, index > 0 else { return }
+        show(pages[index - 1].key)
+    }
+
+    func goForward() {
+        guard let index = currentIndex, index < pages.count - 1 else { return }
+        show(pages[index + 1].key)
+    }
+
+    func goToNewest() {
+        guard let key = pages.last?.key else { return }
+        show(key)
+    }
+
+    /// Asks for the exchanges before the first one here, when the person is close to it.
+    func loadEarlierIfNeeded() {
+        guard hasEarlier, !isLoadingEarlier, let index = currentIndex, index <= Self.earlierMargin,
+              let oldest = pages.first(where: { ($0.turnID ?? 0) > 0 })?.turnID else { return }
+        isLoadingEarlier = true
+        Task {
+            defer { isLoadingEarlier = false }
+            guard let thread = try? await repository.guideThread(before: oldest) else { return }
+            hasEarlier = thread.hasMore
+            let earlier = thread.turns.map { GuidePage(key: makeKey(), turn: $0, spoken: true) }
+            pages.insert(contentsOf: earlier, at: 0)
+            guide.climb = climbDistance
+        }
+    }
+
+    // MARK: Where he holds things
+
+    /// What the page with `key` has drawn and where. His hands take hold of them when it is the page on screen.
+    func held(_ places: [Guide.Hold], for key: Int) {
+        if key == currentKey { guide.hold(places) }
+    }
+
+    // MARK: Saying something
+
+    /// Sends what they typed.
+    func send() {
+        let text = trimmedDraft
+        guard !text.isEmpty else { return }
+        draft = ""
+        begin(GuideRequest(message: text, mediaType: mediaTypeToSend), said: text, typed: true)
+    }
+
+    /// A reply was tapped: it says its words, takes its pick, drops the waiting change, or tries again.
+    func tap(_ reply: GuideReply) {
+        if reply.drop == true {
+            neverMind()
+        } else if let page = current, page.isFailed, let retry = page.retry, reply.text == GuideCopy.retry {
+            tryAgain(retry, said: page.said)
+        } else if let pick = reply.pick, let id = current?.turnID, id > 0 {
+            begin(GuideRequest(turn: id, pick: pick, mediaType: mediaTypeToSend), said: reply.text, typed: false)
+        } else {
+            begin(GuideRequest(message: reply.text, mediaType: mediaTypeToSend), said: reply.text, typed: false)
+        }
+    }
+
+    /// A poster he offered was tapped: the pick goes to him.
+    func pick(_ choice: GuideChoice) {
+        guard let id = current?.turnID, id > 0 else { return }
+        begin(
+            GuideRequest(turn: id, pick: choice.pick, mediaType: mediaTypeToSend),
+            said: choice.media.displayTitle, typed: false
+        )
+    }
+
+    private func tryAgain(_ retry: GuidePage.Retry, said: String) {
+        switch retry {
+        case .load:
+            pages = []
+            currentKey = nil
+            Task { await load() }
+        case let .send(request):
+            // Their words were put back in the field to be changed; sending them again empties it.
+            if draft == said { draft = "" }
+            begin(request, said: said, typed: false)
+        }
+    }
+
+    private var mediaTypeToSend: String? {
+        mediaType.isEmpty ? nil : mediaType
+    }
+
+    /// Starts an exchange: a new page opens with their words, he starts thinking, and the answer streams in.
+    private func begin(_ request: GuideRequest, said: String, typed: Bool) {
+        stream?.cancel()
+        generation += 1
+        sends += 1
+        letGo(of: currentKey)
+        // The running exchange ends here: what has come of it stays, and a page with nothing in it goes.
+        retireRunningPage()
+        // A change that was waiting is dropped by the next thing said, as the server does it.
+        if let last = pages.last, last.state == .waiting {
+            update(last.key) { $0.state = .dropped; $0.replies = [] }
+        }
+        // A page that only said something went wrong is replaced by the next try.
+        if let last = pages.last, last.isFailed, !last.isOpening {
+            pages.removeLast()
+        }
+
+        var page = GuidePage(key: makeKey(), said: said, phase: .thinking, spoken: false)
+        page.retry = .send(request)
+        pages.append(page)
+        finishSpeaking(of: currentKey)
+        currentKey = page.key
+        isSpeaking = false
+        isTalking = false
+        guide.hold([])
+        guide.climb = 0
+        if typed, headCenter != .zero, fieldFrame != .zero {
+            flight = GuideWordsFlight(text: said, from: fieldFrame, to: headCenter)
+            GuideHaptics.sent()
+        } else {
+            guide.take(from: fieldCenter)
+        }
+        refreshMood()
+        run(request, for: page.key, giveBack: typed ? said : "")
+    }
+
+    private func retireRunningPage() {
+        guard let last = pages.last, last.isPending else { return }
+        if last.line.isEmpty, last.offer == nil {
+            pages.removeLast()
+        } else {
+            update(last.key) { $0.phase = .settled; $0.spoken = true; $0.replies = [] }
+        }
+    }
+
+    private func run(_ request: GuideRequest, for key: Int, giveBack said: String) {
+        let generation = generation
+        stream = Task { [weak self] in
+            guard let self else { return }
+            var ended = false
+            do {
+                for try await event in repository.guide(request) {
+                    guard generation == self.generation else { return }
+                    ended = apply(event, to: key, giveBack: said) || ended
+                }
+                guard generation == self.generation else { return }
+                if !ended { fail(key, with: GuideCopy.cutOff, giveBack: said) }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard generation == self.generation else { return }
+                if case APIError.unauthorized = error {
+                    onUnauthorized()
+                } else {
+                    fail(key, with: GuideCopy.message(for: error), giveBack: said)
+                }
+            }
+        }
+    }
+
+    /// Shows one piece of his answer; returns true once the answer has ended.
+    private func apply(_ event: GuideEvent, to key: Int, giveBack said: String) -> Bool {
+        switch event {
+        case let .turn(id):
+            update(key) { $0.turnID = id }
+        case let .replies(replies, steer):
+            update(key) { $0.replies = replies; $0.repliesSteer = steer }
+        case let .view(offer):
+            update(key) { $0.offer = offer; if $0.phase == .thinking { $0.phase = .arriving } }
+            if offer != nil { markOffering() }
+        case let .line(piece):
+            update(key) { $0.line += piece; $0.spoken = false; if $0.phase == .thinking { $0.phase = .arriving } }
+        case let .done(turn):
+            finish(key, with: turn)
+            return true
+        case let .error(message):
+            fail(key, with: message, giveBack: said)
+            return true
+        }
+        refreshMood()
+        return false
+    }
+
+    /// The exchange as the server saved it wins over the pieces.
+    private func finish(_ key: Int, with turn: GuideTurn) {
+        update(key) { page in
+            let streamed = page.line
+            page.turnID = turn.id
+            if !turn.said.isEmpty { page.said = turn.said }
+            page.line = turn.line
+            page.offer = turn.view
+            page.replies = turn.replies
+            page.repliesSteer = false
+            page.state = turn.state
+            page.phase = .settled
+            page.retry = nil
+            // The same words, or the pieces were the start of them: whatever was said stays said.
+            if turn.line != streamed, !turn.line.hasPrefix(streamed) { page.spoken = false }
+        }
+        announce(turn.line)
+        refreshMood()
+    }
+
+    /// He couldn't answer: what he says instead, and their words back in the field.
+    private func fail(_ key: Int, with message: String, giveBack said: String) {
+        update(key) { page in
+            page.phase = .failed(message)
+            page.line = message
+            page.offer = nil
+            page.replies = []
+            page.spoken = false
+        }
+        if draft.isEmpty, !said.isEmpty { draft = said }
+        refreshMood()
+    }
+
+    // MARK: The check
+
+    /// The green check: the change that waits is saved.
+    func confirm() {
+        resolve(yes: true)
+    }
+
+    /// "Never mind": the change that waits is dropped.
+    func neverMind() {
+        resolve(yes: false)
+    }
+
+    private func resolve(yes: Bool) {
+        guard isNewest, let page = current, page.state == .waiting, let id = page.turnID, !isChecking else { return }
+        isChecking = true
+        refreshMood()
+        let key = page.key
+        Task {
+            defer {
+                isChecking = false
+                refreshMood()
+            }
+            do {
+                let turn = try await repository.checkGuideTurn(id: id, yes: yes)
+                settle(key, with: turn)
+            } catch {
+                if case APIError.unauthorized = error {
+                    onUnauthorized()
+                } else {
+                    update(key) { $0.line = GuideCopy.notSaved; $0.spoken = false }
+                }
+            }
+        }
+    }
+
+    /// The server answered the check with the exchange as it stands now.
+    private func settle(_ key: Int, with turn: GuideTurn) {
+        let before = pages.first { $0.key == key }?.state
+        update(key) { page in
+            page.turnID = turn.id
+            page.line = turn.line
+            page.offer = turn.view
+            page.replies = turn.replies
+            page.state = turn.state
+            page.spoken = false
+        }
+        guard before == .waiting else { return }
+        if turn.state == .saved {
+            guide.spark(HomeDesign.Palette.rewatchGreen)
+            pleasedUntil = Date().addingTimeInterval(1.6)
+            GuideHaptics.saved()
+            for ref in Self.refs(in: turn.view) { MediaStateChange.post(ref: ref) }
+        } else if turn.state == .dropped {
+            guide.shake()
+        }
+    }
+
+    /// The first title on the page on screen: the art that lights the stage behind what he holds.
+    var glowMedia: MediaSummary? {
+        switch current?.offer {
+        case let .posts(posts)?: posts.first?.item.media
+        case let .title(held)?: held.media
+        case let .titles(group)?: group.titles.first?.media
+        case let .list(list)?: list.list.previewItems?.first
+        case let .choice(choices)?: choices.first?.media
+        case let .suggest(suggestions)?: suggestions.first?.media
+        case nil: nil
+        }
+    }
+
+    /// The titles a saved change touched, so the rest of the app reloads what shows them.
+    static func refs(in offer: GuideOffer?) -> [MediaRef] {
+        switch offer {
+        case let .posts(posts)?: posts.compactMap { $0.item.media?.ref }
+        case let .title(held)?: [held.media.ref]
+        default: []
+        }
+    }
+
+    // MARK: Him
+
+    /// His mood now, from what is happening on the screen: the one place that decides it.
+    var mood: Guide.Mood {
+        let now = Date()
+        if let page = current, page.isFailed { return .puzzled }
+        if pleasedUntil > now { return .pleased }
+        if isChecking { return .thinking }
+        // Their words are still on their way to him: he takes them in before he starts working on them.
+        if flight != nil { return .listening }
+        if let last = pages.last, last.phase == .thinking { return .thinking }
+        if isKeyboardUp, !trimmedDraft.isEmpty { return .listening }
+        if offeringUntil > now { return .offering }
+        if isTalking { return .speaking }
+        if showsCheck { return .waiting }
+        return .resting
+    }
+
+    /// Where he looks: at what they are typing, or at the check when it is the thing to do next.
+    private var gaze: CGPoint? {
+        if isKeyboardUp, !trimmedDraft.isEmpty, fieldCenter != .zero { return fieldCenter }
+        if showsCheck, sendCenter != .zero { return sendCenter }
+        return nil
+    }
+
+    func refreshMood() {
+        guide.mood = mood
+        guide.look(at: gaze)
+        scheduleMoodChange()
+    }
+
+    /// A mood that lasts a moment (`.offering`, `.pleased`) ends by itself: the mood is worked out again then.
+    private func scheduleMoodChange() {
+        moodTimer?.cancel()
+        let now = Date()
+        guard let next = [pleasedUntil, offeringUntil].filter({ $0 > now }).min() else { return }
+        moodTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(next.timeIntervalSince(now) + 0.02))
+            guard !Task.isCancelled else { return }
+            self?.refreshMood()
+        }
+    }
+
+    private func markOffering() {
+        offeringUntil = Date().addingTimeInterval(0.9)
+        refreshMood()
+    }
+
+    /// Their words reached him: the light in his opening flares and the flight is over.
+    func wordsArrived() {
+        guard let flight else { return }
+        guide.take(from: CGPoint(x: flight.from.midX, y: flight.from.midY))
+        self.flight = nil
+        refreshMood()
+    }
+
+    // MARK: Small things
+
+    private func update(_ key: Int, _ change: (inout GuidePage) -> Void) {
+        guard let index = pages.firstIndex(where: { $0.key == key }) else { return }
+        change(&pages[index])
+    }
+
+    /// Keeps the page he is leaving drawn for the moment its things take to be let go and reeled in.
+    private func letGo(of key: Int?) {
+        guard let key, let page = pages.first(where: { $0.key == key }), page.offer != nil else { return }
+        leaving = page
+        leavingTask?.cancel()
+        leavingTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(0.5))
+            guard !Task.isCancelled else { return }
+            self?.leaving = nil
+        }
+    }
+
+    private func finishSpeaking(of key: Int?) {
+        guard let key else { return }
+        update(key) { $0.spoken = true }
+    }
+
+    /// His line has been said out loud.
+    func spoke(_ key: Int) {
+        update(key) { $0.spoken = true }
+    }
+
+    private func makeKey() -> Int {
+        defer { nextKey += 1 }
+        return nextKey
+    }
+
+    private func announce(_ line: String) {
+        guard UIAccessibility.isVoiceOverRunning, !line.isEmpty else { return }
+        UIAccessibility.post(notification: .announcement, argument: line)
+    }
+}

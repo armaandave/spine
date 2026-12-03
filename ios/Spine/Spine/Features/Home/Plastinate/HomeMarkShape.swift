@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The Spine mark (the logo, 710 x 803 in its own units) as a shape, filled even-odd so its opening is a plain cut-out.
 /// Its body is units 72 to 600 and its three prongs, the two wings and the tail, hang below to 875.
-struct HomeMarkShape: Shape {
+nonisolated struct HomeMarkShape: Shape {
     /// The logo's own box.
     private static let box = CGRect(x: -355, y: 72, width: 710, height: 803)
 
