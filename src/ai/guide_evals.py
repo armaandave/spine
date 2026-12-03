@@ -152,48 +152,26 @@ class SyncThread:
 
 
 class Pace:
-    """One clock for every call of the voice model, whoever makes it.
+    """Keeps a run under the voice model's host limit: a request every ``gap`` seconds.
 
-    A call starts no sooner than ``gap`` after the last: his line and the lines under
-    a suggestion's posters are the same model under the same limit.
+    A turn makes its calls as it does for real, at once (his line, a second try, the
+    lines under a suggestion's posters), so none of them waits on a clock and no
+    deadline or hedge is spent on one. The run rests after the turn instead, as long
+    as those requests are worth: the average stays under the limit.
     """
 
     def __init__(self, gap):
-        """Keep the gap, and when the last call started."""
+        """Keep the gap."""
         self.gap = gap
-        self.last = 0.0
-        self.lock = threading.Lock()
 
-    def wait(self):
-        """Wait for this call's turn."""
-        with self.lock:
-            wait = self.last + self.gap - monotonic()
-            if wait > 0:
-                sleep(wait)
-            self.last = monotonic()
+    def rest(self, requests, started):
+        """Rest until ``requests`` made since ``started`` are worth a run's time."""
+        wait = started + requests * self.gap - monotonic()
+        if wait > 0:
+            sleep(wait)
 
 
 PACE = Pace(VOICE_GAP)
-
-
-def paced(original, pace):
-    """Return the voice's stream, started when ``pace`` says it is its turn."""
-
-    def stream(*args, **kwargs):
-        pace.wait()
-        return (yield from original(*args, **kwargs))
-
-    return stream
-
-
-def paced_lines(original, pace):
-    """Return the writer of the lines under a suggestion, started on ``pace``'s turn."""
-
-    def ask(messages):
-        pace.wait()
-        return original(messages)
-
-    return ask
 
 
 def counted(original, tally):
@@ -537,6 +515,12 @@ def recent_titles(run):
     if years and years[0] < floor:
         problems.append(f"the first is from {years[0]}")
     return "; ".join(problems) or None
+
+
+def first_has_a_line(run):
+    """Check the first poster, the one he names, has his line under it."""
+    rows = (run.last()["view"] or {}).get("suggestions") or []
+    return None if not rows or rows[0].get("why") else f"no line under the first poster, {rows[0]['media']['title']}"
 
 
 def not_first(*names):
@@ -1005,8 +989,8 @@ def collect(events, name):
 def run_case(case, *, user, model=None, fast_voice=False):
     """Run a case through the guide, check it, and undo everything it changed."""
     request = RequestFactory().post("/api/v1/ai/guide/", HTTP_HOST="localhost")
-    voice_stream = stand_in_voice if fast_voice else paced(voice.stream_line, PACE)
-    lines_ask = (lambda _messages: "") if fast_voice else paced_lines(why.ask, PACE)
+    voice_stream = stand_in_voice if fast_voice else voice.stream_line
+    lines_ask = (lambda _messages: "") if fast_voice else why.ask
     tally = Counter()
     with transaction.atomic(), ExitStack() as stack:
         stack.enter_context(patch("ai.model_api.stream", counted(model_api.stream, tally)))
@@ -1015,6 +999,8 @@ def run_case(case, *, user, model=None, fast_voice=False):
         stack.enter_context(patch("ai.guide.voice.connection", MagicMock()))
         stack.enter_context(patch("ai.guide.voice.stream_line", voice_stream))
         stack.enter_context(patch("ai.guide.why.ask", lines_ask))
+        # The lines under the posters are waited for, however long: this checks them.
+        stack.enter_context(patch("ai.guide.why.JOIN_WAIT", 20.0))
         stack.enter_context(override_settings(AI_GUIDE_TRACE=True))
         if model:
             stack.enter_context(override_settings(AI_MODEL=model))
@@ -1026,7 +1012,7 @@ def run_case(case, *, user, model=None, fast_voice=False):
         run = GuideRun(user=user, request=request, first_new_log=first_new_log, chat=engine.guide_chat(user))
         started = monotonic()
         try:
-            play_steps(case, run)
+            play_steps(case, run, tally)
         except Exception as error:  # A crash fails the case, not the whole eval.  # noqa: BLE001
             run.errors.append(f"crashed: {error!r}")
         seconds = monotonic() - started
@@ -1044,23 +1030,34 @@ def run_case(case, *, user, model=None, fast_voice=False):
     return GuideResult(case, problems, run.played, cost, seconds, every_call, tool_trace(transcript), tally)
 
 
-def play_steps(case, run):
-    """Play the case's steps in order, tapping the check after proposals when asked."""
+def play_steps(case, run, tally):
+    """Play the case's steps in order, tapping the check after proposals when asked.
+
+    After each step the run rests as long as the voice requests it made are worth
+    (see ``Pace``): ``tally`` counts them.
+    """
     for step in case.says:
-        if isinstance(step, Tap):
-            played = play_tap(run, step.yes)
-        elif isinstance(step, Pick):
-            played = play_pick(run, step)
-        elif isinstance(step, Chip):
-            played = play_chip(run, step)
-        else:
-            say = step if isinstance(step, Say) else Say(step)
-            played = play_say(run, say.text, say.media_type)
-        if played is None:
-            continue
-        remember(run, played)
-        if case.auto_tap and played.turn and played.turn["state"] == Turn.WAITING:
-            remember(run, play_tap(run, yes=True))
+        started, asked = monotonic(), tally[settings.AI_VOICE_MODEL]
+        play_one(case, run, step)
+        PACE.rest(tally[settings.AI_VOICE_MODEL] - asked, started)
+
+
+def play_one(case, run, step):
+    """Play one step of a case."""
+    if isinstance(step, Tap):
+        played = play_tap(run, step.yes)
+    elif isinstance(step, Pick):
+        played = play_pick(run, step)
+    elif isinstance(step, Chip):
+        played = play_chip(run, step)
+    else:
+        say = step if isinstance(step, Say) else Say(step)
+        played = play_say(run, say.text, say.media_type)
+    if played is None:
+        return
+    remember(run, played)
+    if case.auto_tap and played.turn and played.turn["state"] == Turn.WAITING:
+        remember(run, play_tap(run, yes=True))
 
 
 def remember(run, played):
@@ -1588,15 +1585,15 @@ CHIPS = tuple(GuideCase(f"chip-{re.sub(r'[^a-z]+', '-', words).strip('-')}", (wo
 
 # What to watch is never empty: every kind, a feeling, a length, a company.
 EMPTY_HANDS = (
-    GuideCase("tonight-six-times", ("what should i watch tonight",) * 6, tuple(at(number, gives_suggestions) for number in range(6))),
+    GuideCase("tonight-six-times", ("what should i watch tonight",) * 6, tuple(at(number, check) for number in range(6) for check in (gives_suggestions, first_has_a_line))),
     *(
         GuideCase(f"tonight-{kind}", (Say("what should i watch tonight", kind),), (gives_suggestions, only_kind(kind), saved_nothing))
         for kind in ("movie", "tv", "anime", "manga", "game", "book", "comic", "music")
     ),
-    GuideCase("find-scary", ("something scary",), (gives_suggestions, saved_nothing)),
+    GuideCase("find-scary", ("something scary",), (gives_suggestions, first_has_a_line, saved_nothing)),
     GuideCase("find-short-funny-show", ("a short funny show",), (gives_suggestions, only_kind("tv"), saved_nothing)),
-    GuideCase("find-cry", ("i want to cry",), (gives_suggestions, saved_nothing)),
-    GuideCase("find-with-mom", ("something to watch with my mom",), (gives_suggestions, saved_nothing)),
+    GuideCase("find-cry", ("i want to cry",), (gives_suggestions, first_has_a_line, saved_nothing)),
+    GuideCase("find-with-mom", ("something to watch with my mom",), (gives_suggestions, first_has_a_line, saved_nothing)),
     GuideCase("find-new", ("whats new",), (gives_suggestions, saved_nothing)),
     GuideCase("find-like-heat", ("something like heat",), (gives_suggestions, saved_nothing)),
     GuideCase("find-bored", ("im bored, what should i watch",), (gives_suggestions, saved_nothing)),
@@ -1605,8 +1602,8 @@ EMPTY_HANDS = (
 # What it is for or how it should feel comes before what is big this week, and what is
 # recent comes first, in every kind; a word of the title is never swapped for another's.
 OCCASIONS = (
-    GuideCase("occasion-album-cooking", ("an album for cooking",), (gives_suggestions, only_kind("music"), recent_titles, not_a_stand_in, saved_nothing)),
-    GuideCase("occasion-book-plane", ("a short book for the plane",), (gives_suggestions, only_kind("book"), recent_titles, saved_nothing)),
+    GuideCase("occasion-album-cooking", ("an album for cooking",), (gives_suggestions, first_has_a_line, only_kind("music"), recent_titles, not_a_stand_in, saved_nothing)),
+    GuideCase("occasion-book-plane", ("a short book for the plane",), (gives_suggestions, first_has_a_line, only_kind("book"), recent_titles, saved_nothing)),
     GuideCase("occasion-game-weekend", ("a game i can finish in a weekend",), (gives_suggestions, only_kind("game"), not_first("Elden Ring"), saved_nothing)),
     GuideCase("everyone-watching", ("what's everyone watching",), (gives_suggestions, not_a_stand_in, saved_nothing)),
     GuideCase("death-weekend", ("death weekend last weekend, loved it",), (not_held("Death Becomes Her"), saved_nothing)),

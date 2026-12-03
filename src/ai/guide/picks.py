@@ -1063,6 +1063,24 @@ class Chooser:
         found = self.not_sequels(found[: want + SPARE_ROWS])[:want]
         return [Pick(item, WORLD, [], -2.0 - place * 0.05) for place, item in enumerate(found)]
 
+    def stored(self, want):
+        """Return picks from the books and albums the database holds a length of.
+
+        For when a provider is out (Hardcover's daily cap) and too little else fits:
+        the length on a title's own record, a book's pages, says it fits, with nothing
+        asked of anyone. The newest first, and of those the ones on the most lists.
+        """
+        kinds = [kind for kind in self.kinds if kind in LENGTHED]
+        if want < 1 or not (self.max_minutes and kinds):
+            return []
+        fits = Q(media_type="book", total_pages__gt=0, total_pages__lte=int(self.max_minutes / PAGE_MINUTES)) | Q(runtime_minutes__gt=0, runtime_minutes__lte=self.max_minutes)
+        rows = Item.objects.filter(fits, media_type__in=kinds, release_year__isnull=False, release_year__lte=self.today.year)
+        rows = rows.annotate(lists=Count("customlistitem__custom_list", distinct=True)).order_by("-release_year", "-lists", "pk")
+        found = [item for item in rows[: want * 30] if self.allowed(item) and self.fresh_enough(item)]
+        found.sort(key=lambda item: (item.pk in self.ago, -self.ago.get(item.pk, 0)))
+        found = self.not_sequels(found[: want + SPARE_ROWS])[:want]
+        return [Pick(item, WORLD, [], -2.0 - place * 0.05) for place, item in enumerate(found)]
+
     def similar(self, like):
         """Return picks like a title from TMDB's own recommendations: well rated, out.
 
@@ -1175,6 +1193,7 @@ def offer(chooser, only, like, *, wide=False):
             more = chooser.acclaimed(want, genres=genres_of_like(like)) if wide else []
         else:
             more = chooser.discovered(want, wide=wide)
+            more += chooser.stored(want - len(more))
         more = chooser.within({WORLD: more})[WORLD]
         chosen = fill(chosen, sorted((pick for pick in more if pick.item.pk not in taken), key=chooser.rank), most)
     chosen = chosen if occasion else shaped(chooser, chosen, tiered)

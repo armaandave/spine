@@ -114,14 +114,18 @@ def overview_of(media):
     return cut[: stop + 1] if stop > OVERVIEW // 2 else cut.rstrip(" ,;") + "..."
 
 
-def about_title(media):
-    """Say a title: name, year, what the person did with it, and what it is about."""
+def about_title(media, *, told=True):
+    """Say a title: name, year, what the person did with it, and what it is about.
+
+    ``told`` is whether to say what it is about: a note about many titles says it of
+    the one he names only.
+    """
     year = media.get("year") or str(media.get("release_date") or "")[:4]
     standing = standing_of(media)
     parts = [f"{title_of(media)}{f' ({year})' if year else ''}"]
     if standing:
         parts.append(standing)
-    overview = overview_of(media)
+    overview = overview_of(media) if told else ""
     return ", ".join(parts) + (f". overview: {overview}" if overview else "")
 
 
@@ -226,7 +230,7 @@ def suggest_note(finish, facts=()):
     it is the one his line names: left to choose, he reached for the older one.
     """
     rows = finish.view["suggestions"]
-    picks = [f"{about_title(row['media'])}.{f' why: {row['why']}' if row['why'] else ''}" for row in rows]
+    picks = [f"{about_title(row['media'], told=not number)}.{f' why: {row['why']}' if row['why'] else ''}" for number, row in enumerate(rows)]
     asked = finish.facts.strip() or "they want something to start."
     first = title_of(rows[0]["media"])
     note = (

@@ -58,6 +58,23 @@ class HardcoverCappedTests(TestCase):
         Book.objects.create(user=self.user, item=item, status=Status.PLANNING.value)
         return item
 
+    def stored(self, title, pages, year):
+        """Put a book with known pages in the database, on nobody's planning."""
+        return Item.objects.create(
+            source=Sources.HARDCOVER.value,
+            media_type="book",
+            media_id=str(5000 + pages + year),
+            title=title,
+            image="https://example.com/cover.jpg",
+            release_year=year,
+            total_pages=pages,
+        )
+
+    def cap(self):
+        """Have Hardcover's cap known: it said to try again in 4537 seconds."""
+        until = datetime.now(UTC) + timedelta(seconds=4537)
+        services.redis_db.set(quota._key("blocked", "hardcover"), until.timestamp(), ex=4538)
+
     def hold(self):
         """Return the titles held for "a short book for the plane", in order."""
         return [pick.item.title for pick in picks.choose(self.user, None, **THE_PLANE)]
@@ -75,8 +92,7 @@ class HardcoverCappedTests(TestCase):
 
     def test_with_the_cap_already_known_hardcover_is_not_asked_at_all(self):
         self.planned("Slim Planned", 180)
-        until = datetime.now(UTC) + timedelta(seconds=4537)
-        services.redis_db.set(quota._key("blocked", "hardcover"), until.timestamp(), ex=4538)
+        self.cap()
 
         held = self.hold()
 
@@ -91,4 +107,17 @@ class HardcoverCappedTests(TestCase):
         held = self.hold()
 
         self.assertEqual(sorted(held), ["Planned 1", "Planned 2", "Planned 3"])
+        self.asked.assert_not_called()
+
+    def test_with_nothing_named_or_planned_the_newest_short_books_the_database_holds_are_held(self):
+        self.enterContext(patch("ai.guide.named.ask", return_value={}))
+        self.stored("Newest Slim", 96, 2026)
+        self.stored("Last Year Slim", 180, 2025)
+        self.stored("Four Years Slim", 120, 2022)
+        self.stored("Doorstopper", 800, 2026)
+        self.cap()
+
+        held = self.hold()
+
+        self.assertEqual(held, ["Newest Slim", "Last Year Slim", "Four Years Slim"])
         self.asked.assert_not_called()
