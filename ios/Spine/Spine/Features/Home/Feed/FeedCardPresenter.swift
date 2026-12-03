@@ -387,7 +387,7 @@ enum FeedCardPresenter {
 
     /// What the card's headline shows, in words. Where the person is isn't on the card (its bar shows it, and the bar
     /// says it to VoiceOver), so it isn't said here.
-    private static func headlineWords(_ headline: FeedHeadline?, item: ActivityItem, pages: Int?) -> String? {
+    static func headlineWords(_ headline: FeedHeadline?, item: ActivityItem, pages: Int?) -> String? {
         let spokenPages = pages.map(PercentPages.spoken)
         switch headline {
         case .marks(_, _, let rewatch, let repeatLabel, let amount, _):
@@ -408,7 +408,7 @@ enum FeedCardPresenter {
         }
     }
 
-    private static func accessibilityLabel(
+    static func accessibilityLabel(
         username: String,
         dayLabel: String?,
         title: String,

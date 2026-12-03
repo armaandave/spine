@@ -60,14 +60,11 @@ enum GuideHeldCards {
     /// them doesn't show, and where a tap leads.
     private static func spoken(_ card: FeedCardModel, for post: GuidePost, state: GuideTurn.State) -> FeedCardModel {
         var card = card
-        let name = card.username + ", "
-        if !card.username.isEmpty, card.accessibilityLabel.hasPrefix(name) {
-            card.accessibilityLabel.removeFirst(name.count)
-        }
-        if let engagement = card.engagement {
-            let counts = ", " + PostEngagementSummary.accessibilityText(for: engagement)
-            if card.accessibilityLabel.hasSuffix(counts) { card.accessibilityLabel.removeLast(counts.count) }
-        }
+        card.accessibilityLabel = FeedCardPresenter.accessibilityLabel(
+            username: "", dayLabel: card.dayLabel, title: card.title, tag: card.tag ?? card.seasonTag,
+            headlineWords: FeedCardPresenter.headlineWords(card.headline, item: post.item, pages: card.amountPages),
+            details: card.details, engagement: nil
+        )
         if post.isDraft {
             card.accessibilityHint = "Opens the title"
             if state == .waiting { card.accessibilityLabel += ", not saved yet" }
@@ -196,11 +193,6 @@ enum GuideHeldCards {
 extension ProgressMeterModel {
     /// The same bar with nothing lit: where they stand before the change.
     fileprivate var unlit: ProgressMeterModel { ProgressMeterModel(kind: kind, unit: unit, from: from, to: from) }
-
-    /// Where they are, without the day's part: "Episode 18 of 28".
-    var spokenPlace: String {
-        accessibilityLabel.components(separatedBy: ", ").first ?? accessibilityLabel
-    }
 }
 
 /// Answers the feed's standing for each post he holds from what he sent with it.

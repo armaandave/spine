@@ -11,11 +11,9 @@ struct GuideChoiceView: View {
     @Environment(\.guideOpen) private var open
     /// The poster tapped on this page, so the others let go at once, before the stage says which was picked.
     @State private var tapped: Int?
-    /// The line under a poster grows with the text size, so the rows are laid out with it.
-    @ScaledMetric(relativeTo: .footnote) private var lineHeight: CGFloat = 16
 
     var body: some View {
-        let plan = GuideChoicePlan.make(count: choices.count, area: context.area, lineHeight: lineHeight)
+        let plan = GuideChoicePlan.make(count: choices.count, area: context.area)
         let lines = GuideHeldCards.choiceLines(for: choices)
         let picked = context.picked ?? tapped
         VStack(spacing: GuideChoicePlan.rowGap) {
@@ -94,7 +92,7 @@ private struct GuideChoicePoster: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .dynamicTypeSize(...HomeDesign.Text.maxCategory)
-                        .frame(width: width)
+                        .frame(width: width, height: GuideChoicePlan.lineHeight)
                 }
                 .contentShape(Rectangle())
             }

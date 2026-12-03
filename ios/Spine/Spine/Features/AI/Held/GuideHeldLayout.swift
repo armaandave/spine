@@ -41,6 +41,59 @@ nonisolated enum GuidePostPlan {
     }
 }
 
+/// The rails he holds, fitted to the room they are given. They shrink together, but only down to `smallestScale`: below
+/// that they give up the lines under each title (a review, the bar), and when they still don't fit some of them stand
+/// aside for a "+N more" line, so what is drawn is always big enough to read. A room too small for even one rail at that
+/// size is the one case that shrinks it further.
+struct GuideRailsPlan: Equatable {
+    /// The least the rails shrink to while there is anything else to give up.
+    static let smallestScale: CGFloat = 0.8
+    /// The "+N more" line's height, which is 13 pt semibold, as the media page says it.
+    static let moreHeight: CGFloat = 16
+
+    /// The cards drawn, in order: each as it was or without its detail lines.
+    let cards: [FeedCardModel]
+    let layouts: [FeedPostLayout]
+    /// How many rails stand aside, said in a line after the last, or nil when all of them are drawn.
+    let more: Int?
+    /// What the rails and the line take before they shrink.
+    let size: CGSize
+    let scale: CGFloat
+
+    static func make(cards: [FeedCardModel], area: CGSize) -> GuideRailsPlan {
+        var plan = fit(cards, leftOut: 0, in: area)
+        guard plan.scale < smallestScale else { return plan }
+        // Without the lines under each title, then fewer of them.
+        let plain = cards.map(withoutDetails)
+        plan = fit(plain, leftOut: 0, in: area)
+        var shown = cards.count - 1
+        while plan.scale < smallestScale, shown >= 1 {
+            plan = fit(Array(plain.prefix(shown)), leftOut: cards.count - shown, in: area)
+            shown -= 1
+        }
+        return plan
+    }
+
+    private static func fit(_ cards: [FeedCardModel], leftOut: Int, in area: CGSize) -> GuideRailsPlan {
+        let layouts = GuidePostPlan.layouts(for: cards, width: area.width)
+        var height = layouts.reduce(0) { $0 + $1.height } + HomeFeedSpec.postGap * CGFloat(max(layouts.count - 1, 0))
+        if leftOut > 0 { height += HomeFeedSpec.postGap + moreHeight }
+        let size = CGSize(width: area.width, height: height)
+        return GuideRailsPlan(
+            cards: cards, layouts: layouts, more: leftOut > 0 ? leftOut : nil, size: size,
+            scale: GuideHeldLayout.scale(toFit: size, in: area)
+        )
+    }
+
+    /// The card with only its author line, title and marks: no review, spoiler chip or favorite, no bar.
+    private static func withoutDetails(_ card: FeedCardModel) -> FeedCardModel {
+        var card = card
+        card.details = []
+        card.meter = nil
+        return card
+    }
+}
+
 /// How a `titles` answer is drawn.
 nonisolated enum GuideTitlesMode: Equatable {
     /// A few titles with nothing said about them, each hanging on its own strand with its bar under it: the opening
@@ -243,6 +296,8 @@ nonisolated struct GuideChoicePlan: Equatable {
     static let widest: CGFloat = 104
     /// From a poster to the line under it.
     static let lineGap: CGFloat = 6
+    /// The line under a poster: one line of 13 pt, which keeps its size whatever the text size.
+    static let lineHeight: CGFloat = 16
     static let rowGap: CGFloat = 14
     /// The most posters in a row.
     static let perRow = 4
@@ -257,8 +312,7 @@ nonisolated struct GuideChoicePlan: Equatable {
     /// - Parameters:
     ///   - count: how many posters he offers.
     ///   - area: the room between his arms and the dialogue.
-    ///   - lineHeight: how tall the line under a poster is at the text size in use.
-    static func make(count: Int, area: CGSize, lineHeight: CGFloat) -> GuideChoicePlan {
+    static func make(count: Int, area: CGSize) -> GuideChoicePlan {
         let count = max(count, 1)
         // Up to four stand in one row; five and six in two rows of as even a count as they allow.
         let rowCount = (count + perRow - 1) / perRow
@@ -297,11 +351,11 @@ nonisolated struct GuideChoicePlan: Equatable {
 }
 
 /// Which poster of a list's strip is brought to the middle so the one that changed shows.
-nonisolated enum GuideListPlan {
-    /// The strip's own metrics, `CustomListRail`'s: a 52 pt poster, 6 pt apart, 18 pt in from the card's edge.
-    static let posterWidth: CGFloat = 52
-    static let spacing: CGFloat = 6
-    static let inset: CGFloat = 18
+enum GuideListPlan {
+    /// The strip's own metrics, `CustomListRail`'s.
+    static let posterWidth = PosterSlot.listRail.size.width
+    static let spacing = CustomListRailMetrics.spacing
+    static let inset = CustomListRailMetrics.inset
 
     /// The poster to scroll to the middle of a card `width` wide, or nil when the first one that changed already stands in
     /// full view without scrolling.

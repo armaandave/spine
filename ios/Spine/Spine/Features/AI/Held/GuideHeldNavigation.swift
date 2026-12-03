@@ -25,6 +25,11 @@ struct GuideTitlesRoute {
     let total: Int
     /// One page of everything behind the grid, counting from 1.
     let loadPage: (Int) async throws -> GuideTitlesPage
+
+    /// What VoiceOver says for the grid or the wall: the page's name, then how many.
+    var spoken: String {
+        [heading, "\(total.formatted()) \(total == 1 ? "title" : "titles")"].compactMap { $0 }.joined(separator: ", ")
+    }
 }
 
 extension EnvironmentValues {

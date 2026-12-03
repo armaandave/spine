@@ -78,7 +78,7 @@ struct FeedCardModel: Identifiable, Equatable {
     let tag: String?
     var headline: FeedHeadline?
     /// Zero, one or two lines under the headline (one when a meter takes the other).
-    let details: [FeedDetailRow]
+    var details: [FeedDetailRow]
     var meter: ProgressMeterModel?
     /// Likes and comments, read-only. Nil on a Planning card, which has neither.
     let engagement: PostEngagement?

@@ -425,10 +425,7 @@ nonisolated enum TileClosedRow: Equatable {
     /// another. `top` is the posters' top in the tile's coordinates, `poster` and `step` the size of each and the way from one
     /// to the next; with `peeks`, the title after the last of the three stands in the next place, so the edge of the room cuts
     /// it, as Home's rows run off the screen.
-    case centered(
-        top: CGFloat, poster: CGSize = HomeDesign.Metric.stripPoster, step: CGFloat = HomeDesign.Metric.stripStep,
-        peeks: Bool = false
-    )
+    case centered(top: CGFloat, poster: CGSize, step: CGFloat, peeks: Bool)
 
     /// Where poster `index` of `count` stands while the tile rests on `rest`, in the tile's coordinates.
     func fan(index: Int, rest: Int, count: Int, side: CGFloat, contentWidth: CGFloat) -> HomeDesign.Metric.Fan {

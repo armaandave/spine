@@ -126,10 +126,10 @@ private struct GuideTitleGrid: View {
     @Environment(\.guideOpen) private var open
 
     var body: some View {
-        let allSquare = !titles.isEmpty && titles.allSatisfy {
-            PosterSlot.usesSquareArtwork(mediaType: $0.media.ref.mediaType, orientation: $0.media.posterOrientation)
-        }
-        let plan = GuideGridPlan.make(area: context.area, loaded: titles.count, total: total, allSquare: allSquare)
+        let plan = GuideGridPlan.make(
+            area: context.area, loaded: titles.count, total: total,
+            allSquare: StatsTopGridMetrics.isSquare(titles.map(\.media))
+        )
         // A room too small for even one row shrinks the plate before anything is cut off.
         let scale = GuideHeldLayout.scale(toFit: plan.plate, in: context.area)
         let id = "\(context.turnID)-titles"
@@ -137,9 +137,15 @@ private struct GuideTitleGrid: View {
             ZStack(alignment: .topLeading) {
                 GlassRailSurface()
                 ForEach(0 ..< plan.posters, id: \.self) { index in
+                    let held = titles[index]
                     let origin = plan.origin(ofCell: index)
-                    GuideTitleCell(held: titles[index], size: plan.cell) { open(.title(titles[index].media.ref)) }
-                        .offset(x: origin.x, y: origin.y)
+                    StatsTopGridPoster(
+                        media: held.media, rank: nil, accessibilityText: GuideHeldCards.spokenWords(for: held),
+                        action: { open(.title(held.media.ref)) },
+                        foot: { scale in GuidePosterPill(held: held, scale: scale) }
+                    )
+                    .frame(width: plan.cell.width, height: plan.cell.height)
+                    .offset(x: origin.x, y: origin.y)
                 }
                 if let more = plan.more {
                     let origin = plan.origin(ofCell: plan.posters)
@@ -151,7 +157,7 @@ private struct GuideTitleGrid: View {
             .scaleEffect(scale, anchor: .topLeading)
             .frame(width: plan.plate.width * scale, height: plan.plate.height * scale, alignment: .topLeading)
             .accessibilityElement(children: .contain)
-            .accessibilityLabel([route.heading, "\(total.formatted()) titles"].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityLabel(route.spoken)
         }
         .guideHold(id, grips: GuideHeldLayout.cornerGrips)
         .frame(width: context.area.width, height: context.area.height, alignment: .bottom)
@@ -187,7 +193,7 @@ private struct GuideTitleWall: View {
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel([route.heading, "\(total.formatted()) titles"].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityLabel(route.spoken)
             .accessibilityHint("Opens all of them")
             .accessibilityAddTraits(.isButton)
         }
