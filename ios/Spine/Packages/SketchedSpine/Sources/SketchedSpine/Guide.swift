@@ -195,15 +195,14 @@ public final class Guide {
 
     /// Hand what changed to the observed properties, after the view update that asked for it is done.
     private func publish() {
-        let calm = engine.isCalm
-        let moving = engine.movingIDs
-        let held = engine.heldIDs
-        guard calm != isCalm || moving != movingIDs || held != heldIDs else { return }
+        guard engine.isCalm != isCalm || engine.movingIDs != movingIDs || engine.heldIDs != heldIDs else { return }
+        // What the engine is by then, not what it was when this was asked: an order in between must not be undone.
         Task { @MainActor [weak self] in
             guard let self else { return }
-            if self.isCalm != calm { self.isCalm = calm }
-            if self.movingIDs != moving { self.movingIDs = moving }
-            if self.heldIDs != held { self.heldIDs = held }
+            let calm = engine.isCalm, moving = engine.movingIDs, held = engine.heldIDs
+            if isCalm != calm { isCalm = calm }
+            if movingIDs != moving { movingIDs = moving }
+            if heldIDs != held { heldIDs = held }
         }
     }
 }

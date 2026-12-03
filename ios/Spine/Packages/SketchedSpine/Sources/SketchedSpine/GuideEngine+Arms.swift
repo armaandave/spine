@@ -191,22 +191,24 @@ struct HoldState {
         settled = false
     }
 
-    /// The stage changed what it knows of this thing (its place, say): it stays where it is and glides to the new place.
-    mutating func update(_ new: Guide.Hold) {
+    /// The stage changed what it knows of this thing (its place, say): it stays where it is and glides to the new place, or,
+    /// with Reduce Motion, is at the new place at once. Returns how far its offset grew to keep it where it was.
+    mutating func update(_ new: Guide.Hold, reduce: Bool) -> V2 {
         let before = anchorStage
-        // A thing whose place has changed is moving again, so its view ticks from the frame it is laid out at the new place:
-        // while it counted as settled the view stayed paused, and showed it at the new place without the glide for a frame.
+        // A thing whose place has changed is moving again, so its view ticks from the first frame it is laid out at the new place.
         if hold != new { settled = false }
         hold = new
         let n = Double(max(new.grips.count, 1))
         anchorUnit = V2(
             new.grips.reduce(0) { $0 + Double($1.x) } / n, new.grips.reduce(0) { $0 + Double($1.y) } / n
         )
-        offset.x += before - anchorStage
+        let shift = reduce ? .zero : before - anchorStage
+        offset.x += shift
         if phase == .leaving {
             phase = .held
             settled = false
         }
+        return shift
     }
 
     private mutating func swing(to target: Double, ax: Double, dt: Double, omega: Double = 6.3, zeta: Double = 0.32) {
@@ -360,24 +362,21 @@ extension GuideEngine {
             var tip = V2.zero
             var land = V2(0, 1)
             var pinned = false
-            var itemOpacity = 1.0
-            var itemScale = 1.0
             var flying = false
             if let id = ropes[r].holdID, let hi = holds.firstIndex(where: { $0.hold.id == id }) {
                 let hs = holds[hi]
                 tip = hs.gripStage(ropes[r].gripIndex)
                 tip.x += ropes[r].bias * 3.2 * u
                 pinned = true
-                itemOpacity = hs.opacity
-                itemScale = hs.scale.x
+                // The fingertips follow what it holds, and, once it is gone, fade out on what it last was.
+                ropes[r].item = hs.opacity
+                ropes[r].scale = hs.scale.x
                 flying = hs.phase != .held
             } else {
                 (tip, land) = idleTip(ropes[r], p0: p0)
             }
-            let wantHeld = pinned && itemOpacity > 0.25 ? 1.0 : 0.0
+            let wantHeld = pinned && ropes[r].item > 0.25 ? 1.0 : 0.0
             ropes[r].held += (wantHeld - ropes[r].held) * min(1, dt * 12)
-            ropes[r].item = itemOpacity
-            ropes[r].scale = itemScale
             var weightTarget = 0.0
             if ropes[r].isBase { weightTarget = appear }
             if pinned { weightTarget = max(weightTarget, 1) }
@@ -420,7 +419,14 @@ extension GuideEngine {
         for h in list {
             order.append(h.id)
             if let i = holds.firstIndex(where: { $0.hold.id == h.id }) {
-                holds[i].update(h)
+                let shift = holds[i].update(h, reduce: reduceMotion)
+                if shift != .zero {
+                    // The last two steps, which pose() draws a blend of, still have it where it was: move them with it.
+                    prevKin.shiftHold(h.id, by: shift)
+                    kin.shiftHold(h.id, by: shift)
+                    blended = nil
+                    cached = nil
+                }
             } else {
                 let spread = (Double(fresh) - Double(list.count - 1) / 2) * 0.10 * height.x
                 let tuck = headPoint(V2(mark.tailPort)) + V2(spread, 0.22 * height.x)

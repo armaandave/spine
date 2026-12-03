@@ -103,7 +103,7 @@ final class GuideFarBody {
 
     /// The bones on the stage, `slide` units along: the body as one frame draws it.
     func place(slide: Double, time: Double, strength: Double, around head: V2) -> FarDraw? {
-        guard !pieces.isEmpty, strength > 0.0005 else { return nil }
+        guard pieces.count == Self.count, strength > 0.0005 else { return nil }
         let length = curve.length
         let s = slide.truncatingRemainder(dividingBy: period)
         let margin = pitch

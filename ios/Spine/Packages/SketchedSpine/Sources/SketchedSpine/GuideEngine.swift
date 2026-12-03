@@ -100,6 +100,11 @@ struct Kin {
     /// The lights running down the spine: arc above the neck, and strength.
     var signals: [V2] = []
 
+    /// Move the thing held as `id` by `shift`.
+    mutating func shiftHold(_ id: String, by shift: V2) {
+        if let i = holds.firstIndex(where: { $0.id == id }) { holds[i].offset += shift }
+    }
+
     static func blend(_ a: Kin, _ b: Kin, _ t: Double) -> Kin {
         var k = b
         k.time = lerp(a.time, b.time, t)
@@ -521,6 +526,8 @@ final class GuideEngine {
             return
         }
         var gap = date.timeIntervalSince(last)
+        // The clock was set back: carry on from the new time.
+        if gap < 0 { lastDate = date }
         // The same display frame, seen by another view.
         if gap < 0.002 { return }
         if gap > 1.0 {

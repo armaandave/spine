@@ -121,11 +121,30 @@ final class GuideTests: XCTestCase {
         g.hold([moved])
 
         XCTAssertEqual(g.engine.movingIDs, ["card"], "its view has to tick from the first frame it is laid out at the new place")
+        XCTAssertEqual(g.pose("card").offset.height, 90, accuracy: 1e-6, "in the frame it is told, it is drawn where it was")
         g.advance(by: 1.0 / 60)
         XCTAssertEqual(g.pose("card").offset.height, 90, accuracy: 10, "it is still about where it was")
         g.advance(by: 4)
         XCTAssertEqual(g.pose("card").offset.height, 0, accuracy: 0.05)
         XCTAssertTrue(g.engine.movingIDs.isEmpty)
+    }
+
+    func testWithReduceMotionAThingWhosePlaceChangesIsAtItsNewPlaceAtOnce() {
+        let g = makeGuide(reduceMotion: true)
+        g.hold([card])
+        g.advance(by: 2)
+        XCTAssertTrue(g.engine.movingIDs.isEmpty)
+
+        g.hold([Guide.Hold(id: "card", rest: card.rest.offsetBy(dx: 30, dy: -90), grips: card.grips)])
+        XCTAssertEqual(g.pose("card").offset, .zero, "no glide: it is there in the frame it is told")
+        g.advance(by: 1.0 / 60)
+        XCTAssertEqual(g.pose("card").offset, .zero)
+        let state = g.engine.holds[0]
+        for rope in g.engine.ropes where rope.holdID == "card" {
+            XCTAssertLessThan((rope.nodes[rope.nodes.count - 1] - state.gripStage(rope.gripIndex)).length, 1e-6, "and so are his hands")
+        }
+        g.advance(by: 1.0 / 60)
+        XCTAssertTrue(g.engine.movingIDs.isEmpty, "its view may stop ticking: nothing is left to glide")
     }
 
     func testArrivalIsVisibleAtOnceAndSettlesWithinASecond() {
@@ -169,6 +188,21 @@ final class GuideTests: XCTestCase {
         XCTAssertTrue(g.engine.heldIDs.isEmpty)
         XCTAssertTrue(g.engine.holds.isEmpty)
         XCTAssertTrue(g.engine.ropes.filter { !$0.isBase && $0.holdID == nil }.allSatisfy { $0.weight < 0.01 })
+    }
+
+    func testAPutAwayThingTakesItsFingertipsWithIt() {
+        let g = makeGuide()
+        g.hold([card])
+        g.advance(by: 3)
+        XCTAssertFalse(g.engine.currentFrame().tips.isEmpty)
+        g.hold([])
+        var gone = false
+        for _ in 0 ..< 240 {
+            g.advance(by: 1.0 / 240)
+            let tips = g.engine.currentFrame().tips.count
+            if tips == 0 { gone = true } else { XCTAssertFalse(gone, "the fingertips do not flash back once he has put it away") }
+        }
+        XCTAssertTrue(gone)
     }
 
     func testAThingTakenBackWhileLeavingStays() {
@@ -309,6 +343,26 @@ final class GuideTests: XCTestCase {
         _ = g.tick(t0.addingTimeInterval(1.0 / 60))
         _ = g.tick(t0.addingTimeInterval(1.0 / 60 + 0.0005))
         XCTAssertEqual(g.engine.time, time, accuracy: 1e-12)
+    }
+
+    func testAClockSetBackDoesNotFreezeHimUntilItCatchesUp() {
+        let g = realClockGuide()
+        for i in 0 ..< 60 { _ = g.tick(t0.addingTimeInterval(Double(i) / 60)) }
+        let before = g.engine.time
+        let back = t0.addingTimeInterval(-3600)
+        for i in 0 ..< 60 { _ = g.tick(back.addingTimeInterval(Double(i) / 60)) }
+        XCTAssertGreaterThan(g.engine.time - before, 0.5, "he carries on from the new time at once")
+    }
+
+    func testAnOrderIsNotUndoneByAnEarlierFrameBeingPublished() async throws {
+        let g = realClockGuide()
+        g.hold(posters)
+        // Settled, with the news of it not yet delivered to the views (it is handed over after the frame that made it).
+        for i in 0 ... 180 { _ = g.tick(t0.addingTimeInterval(Double(i) / 60)) }
+        g.hold([card])
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(g.heldIDs, g.engine.heldIDs)
+        XCTAssertEqual(g.movingIDs, g.engine.movingIDs)
     }
 
     func testALongPauseIsAGreetingNotAJump() {
@@ -630,6 +684,25 @@ final class GuideTests: XCTestCase {
             XCTAssertGreaterThan(bone.center.y, last - 120, "the body runs one way")
             last = bone.center.y
         }
+    }
+
+    func testTheFarBodyIsNotShownWhenOneOfItsBonesCannotBeMade() throws {
+        // A bone's image is not made when it would come out 8 px or less across: size the bones so that is true of some of
+        // them, not all.
+        let shorter = (0 ..< GuideFarBody.count).map { k -> Double in
+            let art = GuideBoneArt(index: GuideFarBody.firstBone + k)
+            var box = art.body.boundingRect
+            for layer in art.layers { box = box.union(layer.path.boundingRect) }
+            return Double(min(box.width, box.height))
+        }.sorted()
+        var shape = GuideFarBody.Shape.chosen
+        shape.blur = -1.17
+        shape.times = 8 / shorter[GuideFarBody.count / 2] / GuideFarBody.reference
+        let far = GuideFarBody(shape: shape)
+        let made = far.prepare(now: true).count
+        XCTAssertGreaterThan(made, 0)
+        XCTAssertLessThan(made, GuideFarBody.count)
+        XCTAssertNil(far.place(slide: 10, time: 0, strength: 1, around: V2(201, 100)))
     }
 
     func testTheFarBodyPatternRepeatsAfterItsPeriodSoSlidingNeverEnds() throws {

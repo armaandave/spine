@@ -38,15 +38,18 @@ public struct GuideFront: View {
     }
 
     public var body: some View {
-        TimelineView(.animation(minimumInterval: guide.isCalm ? 1.0 / 30 : nil, paused: !guide.isActive)) { context in
-            let frame = guide.tick(context.date)
-            Canvas(rendersAsynchronously: false) { ctx, _ in
-                var c = ctx
-                GuideDraw.front(frame, &c)
+        // Nothing to lay over while he holds nothing: no canvas, no timeline.
+        if !guide.heldIDs.isEmpty {
+            TimelineView(.animation(minimumInterval: guide.isCalm ? 1.0 / 30 : nil, paused: !guide.isActive)) { context in
+                let frame = guide.tick(context.date)
+                Canvas(rendersAsynchronously: false) { ctx, _ in
+                    var c = ctx
+                    GuideDraw.front(frame, &c)
+                }
             }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
