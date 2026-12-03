@@ -51,6 +51,8 @@ class Source:
     stars: dict = field(default_factory=dict)
     # What a count knows about its stretch (counts.Counted), or None for any other read.
     counted: object = None
+    # What keeping the best (or worst) of a ranked read left out, for the heading.
+    cut: str = ""
 
 
 @dataclass
@@ -66,6 +68,10 @@ class Finish:
     options: list = field(default_factory=list)
     stars: dict = field(default_factory=dict)
     counted: object = None
+    # They're just talking to him: no read answers it, and his voice does.
+    talk: bool = False
+    # What he says when his own words can't be written, instead of the kind's.
+    stand_in: str = ""
 
 
 class Memory:
@@ -96,8 +102,12 @@ class Memory:
                 return signal.same - 1
         return 0
 
-    def remember(self, ids, total, *, stars=None, counted=None):
-        """Keep the titles a read found; return the handle ``answer`` names them by."""
+    def remember(self, ids, total, *, stars=None, counted=None, ranked=""):
+        """Keep the titles a read found; return the handle ``answer`` names them by.
+
+        A read ranked by stars (``ranked``: best, worst or favorites) keeps only what
+        that means, at most MOST_RANKED titles, and remembers what it left out.
+        """
         shows = {}
         for item in self.scene.items_in_order(ids):
             show = whole(item)
@@ -106,8 +116,12 @@ class Memory:
         own = {}
         for pk, rating in (stars or {}).items():
             own.setdefault(shows.get(pk, pk), rating)
+        cut = ""
+        if ranked:
+            ordered, cut = ranked_cut(ordered, own, ranked)
+            total = len(ordered)
         handle = f"r{len(self.sources) + 1}"
-        self.sources[handle] = Source(ordered, total if total is not None else len(ordered), own, counted)
+        self.sources[handle] = Source(ordered, total if total is not None else len(ordered), own, counted, cut)
         return handle
 
     def source(self, handle):
@@ -119,6 +133,35 @@ class Memory:
         if handle not in self.sources:
             raise ToolError(f"There's no result {handle}. Use one of: {', '.join(self.sources)}.")
         return self.sources[handle]
+
+
+# Best means 4 stars and up and worst 2 and under; neither shows more than the most, and
+# a person who never rated that high (or low) gets their highest (lowest) few.
+BEST_STARS = 4
+WORST_STARS = 2
+MOST_RANKED = tools.MOST_RANKED
+FEW_RANKED = 10
+
+
+def ranked_cut(ids, stars, ranked):
+    """Return the titles a ranked read keeps, and the words that say what they are.
+
+    ``ids`` come in order: most stars first for best and favorites, fewest first for
+    worst. "Best" is four stars and up, "worst" two and under, "favorites" all they
+    hearted; more than MOST_RANKED of them are cut to the top (bottom) ones.
+    """
+    rated = [pk for pk in ids if stars.get(pk) not in (None, "")]
+    if ranked == "favorites":
+        kept, words = ids, ""
+    elif ranked == "worst":
+        kept, words = [pk for pk in rated if float(stars[pk]) <= WORST_STARS], f"{WORST_STARS} stars and under"
+    else:
+        kept, words = [pk for pk in rated if float(stars[pk]) >= BEST_STARS], f"{BEST_STARS} stars and up"
+    if len(kept) > MOST_RANKED:
+        return kept[:MOST_RANKED], f"{'bottom' if ranked == 'worst' else 'top'} {MOST_RANKED}"
+    if not kept and ranked in ("best", "worst"):
+        return rated[:FEW_RANKED], f"your {'lowest' if ranked == 'worst' else 'highest'} rated"
+    return kept, words
 
 
 def whole(item):
@@ -255,14 +298,17 @@ def answer(context, args):
     memory = context.memory
     scene = memory.scene
     hold = tools.read_choice(args, "hold", HOLDS, required=True)
-    facts = tools.read_text(args, "facts") or ""
+    talk = args.get("talk") is True and hold == "nothing"
+    facts = tools.read_text(args, "facts", required=not talk) or ""
     heading = tools.read_text(args, "heading")
-    finish = Finish(kind=hold, facts=facts, replies=read_replies(args))
+    finish = Finish(kind=hold, facts=facts, replies=read_replies(args), talk=talk)
     if hold == "title":
         item = held_item(context, tools.read_text(args, "title", required=True))
         finish.view = scene.title_view(item) if item is not None else scene.row_view(memory.rows[title_id_of(args)])
     elif hold in ("titles", "wall"):
         source = memory.source(tools.read_text(args, "result"))
+        if source.cut:
+            heading = f"{heading}, {source.cut}" if heading else source.cut.capitalize()
         finish.view = scene.titles_view(source.ids, total=source.total, heading=heading, dense=hold == "wall", stars=source.stars)
         finish.held_ids = source.ids
         finish.stars = source.stars
@@ -275,6 +321,13 @@ def answer(context, args):
         finish.view = scene.list_view(custom_list)
     memory.finish = finish
     return {"done": "Shown. Your turn is over: write nothing more."}
+
+
+def title_card(scene, memory, key):
+    """Return the card of a searched title: its stored page, or the search's own row."""
+    source, media_type, media_id = tools.parse_title(key)
+    item = find_item({"source": source, "media_type": media_type, "media_id": media_id, "season_number": None, "episode_number": None})
+    return scene.title_view(item) if item is not None else scene.row_view(memory.rows[key])
 
 
 def title_id_of(args):
@@ -591,7 +644,8 @@ GUIDE_ONLY = [
         "End the turn by saying what he holds in his hands, and the plain facts for his line. hold: title (one title, "
         "from search or get_title: pass title), titles (a grid of what an earlier read found: pass result, its "
         "handle, and a heading that names it: their library, planning or diary is always titles), wall (the same, for a "
-        "how-many answer), list (only a list they made: pass its list_id from my_lists), nothing (words only). "
+        "how-many answer), list (only a list they made: pass its list_id from my_lists), nothing (words only: small talk, "
+        "an opinion, or what can't be done here). "
         "Never type posters, stars or numbers: he fills them in.",
         {
             "hold": choice(HOLDS, "What he holds."),
@@ -599,10 +653,18 @@ GUIDE_ONLY = [
             "result": string('A read\'s "result" handle, like "r1". Leave out for the latest.'),
             "list_id": integer("The list's id from my_lists.", minimum=1),
             "heading": string('What the full page is called, like "Planning" or "Films in 2026".'),
-            "facts": string("The plain facts his line is made from: what they asked and what the data says, in your words."),
+            "facts": string(
+                "The plain facts his line is made from: what they asked and what the data says, in your words. "
+                "Leave out only when talk is true.",
+            ),
+            "talk": {
+                "type": "boolean",
+                "description": "true when they're just talking to him: hi, thanks, goodnight, a joke, an insult, a question "
+                "about him, a feeling. Hold nothing and leave facts out: his voice answers, as him.",
+            },
             "replies": REPLIES,
         },
-        ["hold", "facts"],
+        ["hold"],
         answer,
     ),
     make(
@@ -671,8 +733,9 @@ GUIDE_ONLY = [
 ASK = "ask"
 ENDING = ("answer", "suggest", ASK)
 NAMES_AN_EPISODE = re.compile(
-    r"\d|\b(?:next|previous|finale|premiere|pilot|first|second|third|fourth|fifth|another|again"
-    r"|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b|\blast (?:episode|one)\b",
+    r"\d|\b(?:next|previous|finale|premiere|pilot|first|second|third|fourth|fifth|another|again|more|rest"
+    r"|season|finished|finish|caught up|catch up|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b"
+    r"|\blast (?:episode|one)\b",
     re.IGNORECASE,
 )
 NO_EPISODE = (

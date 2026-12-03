@@ -64,6 +64,20 @@ def take_pick(chat, asked, pick):
     return None, pick_label(row.turn, pick), result
 
 
+def said_in(turn_id):
+    """Return what they said in a turn, for a pick that answers its question."""
+    return Turn.objects.filter(pk=turn_id).values_list("said", flat=True).first() if turn_id else None
+
+
+def pending_day(chat, *, exclude):
+    """Return the "which day?" the chat's last turn asked, as it saved it, or None.
+
+    Only the very last turn counts: anything they said since has gone on from it.
+    """
+    last = chat.turns.filter(done=True).exclude(pk=exclude.pk).order_by("-pk").first()
+    return (last.trace or {}).get("day") or None if last is not None else None
+
+
 def close_question(chat):
     """Return the result that closes the open question when words answer it, or None."""
     _, call = open_question(chat)

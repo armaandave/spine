@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from ai import tools
-from ai.guide import fame, steer
+from ai.guide import days, fame, steer
 
 # A title as people type it: words, numbers and the marks inside names.
 TITLE = r"(?P<title>[\w'\u2019:&.-]+(?: [\w'\u2019:&.-]+){0,6}?)"
@@ -70,16 +70,21 @@ class Plan:
     read: str | None = None
 
 
-def plan(text):
-    """Return the Plan for a whole, plain message, or None to leave it to the model."""
+def plan(text, today=None):
+    """Return the Plan for a whole, plain message, or None to leave it to the model.
+
+    A log's day words that only point toward a day ("last weekend") aren't part of the
+    title: it is searched without them, and the engine asks which day.
+    """
     text = " ".join((text or "").split())
     if not text or len(text) > 80:
         return None
     if steer.PLAIN_ASK.match(text):
         found = WANT.search(text)
         return Plan("suggest", {"to": TO_WORDS[found.group(1).lower()]} if found else {})
+    logged = days.split_off(text, today)[0] if today is not None else text
     for index, pattern in enumerate(PATTERNS):
-        found = pattern.match(text)
+        found = pattern.match(logged if index == 0 else text)
         if found:
             title = found.group("title").strip(" .")
             if len(title) < 2 or NOT_ONE.search(title):

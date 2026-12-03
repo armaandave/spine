@@ -55,6 +55,8 @@ SINGLE_TYPES = {"movie", "music"}
 OPEN_STATUSES = {STATUSES[key] for key in ("planning", "in_progress", "paused", "dropped")}
 DEFAULT_LIMIT = 25
 MAX_LIMIT = 100
+# The most titles a read ranked by stars (best, worst, favorites) is held as.
+MOST_RANKED = 40
 SEARCH_LIMIT = 10
 # Most titles the guide's reads keep ids for: a grid's first page, and the "+N" page
 # behind it.
@@ -934,11 +936,15 @@ def my_library(context, args):
         "from": string('Only logs on or after this day, like "2026-01-01".'),
         "to": string("Only logs on or before this day."),
         "min_stars": number("Only logs with at least these stars.", minimum=0.5, maximum=5),
+        "max_stars": number("Only logs with at most these stars.", minimum=0.5, maximum=5),
         "hearted": boolean("true for only logs with a heart."),
         "has_review": boolean("true for only logs with a review."),
         "tag": string("Only logs with this tag."),
         "query": string("Only titles matching these words."),
-        "sort": choice(("newest", "stars"), "The order: newest first (default), or most stars first."),
+        "sort": choice(
+            ("newest", "stars", "lowest"),
+            "The order: newest first (default), most stars first, or fewest stars first.",
+        ),
         "limit": LIMIT,
     },
 )
@@ -948,7 +954,16 @@ def my_diary(context, args):
     start = read_date(args, "from", context.user)
     end = read_date(args, "to", context.user)
     min_stars = read_stars(args, "min_stars")
-    by_stars = read_choice(args, "sort", ("newest", "stars")) == "stars"
+    max_stars = read_stars(args, "max_stars")
+    hearted = read_flag(args, "hearted")
+    sort = read_choice(args, "sort", ("newest", "stars", "lowest"))
+    # Unless they asked for a few ("top 10"), the guide holds a read ranked by stars as
+    # best, worst or favorites: it reads them all and keeps what that means.
+    asked = read_whole(args, "limit", low=1)
+    ranked = ""
+    if context.memory and (not asked or asked >= MOST_RANKED):
+        ranked = "worst" if sort == "lowest" else "favorites" if hearted else "best" if sort == "stars" else ""
+    by_stars = sort in ("stars", "lowest") or bool(ranked)
     body = context.get(
         "diary/",
         # A show's logs include its seasons' and episodes'.
@@ -957,22 +972,33 @@ def my_diary(context, args):
         watched_to=end.isoformat() if end else None,
         # Stored ratings are doubled stars.
         rating_min=min_stars * 2 if min_stars else None,
-        liked="true" if read_flag(args, "hearted") else None,
+        rating_max=max_stars * 2 if max_stars else None,
+        liked="true" if hearted else None,
         has_review="true" if read_flag(args, "has_review") else None,
         tag=read_text(args, "tag"),
         q=read_text(args, "query"),
         sort="your_rating" if by_stars else None,
-        direction="desc" if by_stars else None,
-        page_size=read_limit(args),
+        direction=("asc" if sort == "lowest" else "desc") if by_stars else None,
+        page_size=MAX_LIMIT if ranked else read_limit(args),
     )
-    answer = {"count": body.get("count"), "logs": [log_row(entry) for entry in body.get("results", [])]}
+    results = body.get("results", [])
+    answer = {"count": body.get("count"), "logs": [log_row(entry) for entry in results[: read_limit(args)]]}
     if context.memory:
-        logs = body.get("results", [])
         # A title logged twice is held once, with the stars of the log that came first.
         stars = {}
-        for entry in logs:
+        for entry in results:
             stars.setdefault(entry["media"]["ref"]["item_id"], entry.get("rating"))
-        answer["result"] = context.memory.remember(list(stars), total=body.get("count"), stars=stars)
+        total = body.get("count")
+        if asked and total is not None:
+            # A few they asked for ("top 10") are all there are to hold.
+            total = min(total, asked)
+        answer["result"] = context.memory.remember(list(stars), total=total, stars=stars, ranked=ranked)
+        source = context.memory.sources[answer["result"]]
+        if source.cut:
+            # Say what was kept, so the line doesn't count the whole diary.
+            answer["count"] = source.total
+            answer["kept"] = f"held {source.total} {'title' if source.total == 1 else 'titles'}: {source.cut}"
+            answer["logs"] = answer["logs"][: source.total]
     return answer
 
 

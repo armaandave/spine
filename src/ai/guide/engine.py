@@ -10,7 +10,9 @@ works, replies that steer a suggestion are shown at once (steer.py).
 
 import json
 import logging
+import re
 from concurrent.futures import FIRST_COMPLETED, wait
+from datetime import date
 from time import monotonic, sleep, time
 
 from django.db import IntegrityError, transaction
@@ -20,6 +22,7 @@ from ai import chat as chat_loop
 from ai import model_api, tools
 from ai.guide import (
     counts,
+    days,
     facts,
     failures,
     history,
@@ -39,8 +42,12 @@ from ai.models import Chat, ChatMessage, Turn
 from api.serializers.common import find_item
 from app import user_calendar
 from app.models import Item
+from lists.models import CustomList
 
 logger = logging.getLogger(__name__)
+
+# What stands between the words of a name and of a message when they are compared.
+WORDS = re.compile(r"[^a-z0-9]+")
 
 # Most rounds of tool calls in one turn; a model stuck in a loop stops here.
 MAX_ROUNDS = 6
@@ -57,6 +64,7 @@ READ_FIRST = (
 )
 GUESS_FIRST = "Not run: another change in this round has to be asked about first."
 ONE_ENDING = "Not run: a turn ends with one tool."
+WHICH_DAY = "Not run: they only pointed toward a day, so he asks which one first. Nothing more to do this turn."
 NOT_PROPOSED = "Nothing was proposed, because {tool} failed. Fix that and call every change again."
 PROPOSED = '{"proposed": true, "note": "Shown. It waits for their green check: your turn is over."}'
 # The fields of a turn the engine fills in, saved together when the turn ends.
@@ -72,6 +80,8 @@ ASKED_TO = {
 }
 # What he says when his own words can't be written.
 STAND_INS = {"answer": "here", "suggest": "try these", "ask": "which one?", "nothing": "say that again?"}
+# What he says when he asks which day and his own words can't be written.
+WHICH_DAY_STAND_IN = "which day?"
 
 
 def guide_chat(user):
@@ -96,8 +106,10 @@ def converse(user, request, *, text=None, asked=None, pick=None, media_type=None
     end is deleted, so the thread never shows half of one.
     """
     chat = guide_chat(user)
+    original = None
     if pick is not None:
         refused, said, answer = history.take_pick(chat, asked, pick)
+        original = history.said_in(asked)
     else:
         refused, said, answer = None, text, history.close_question(chat)
     if refused:
@@ -110,7 +122,7 @@ def converse(user, request, *, text=None, asked=None, pick=None, media_type=None
         if answer is not None:
             ChatMessage.objects.create(chat=chat, turn=turn, data=answer)
         yield {"type": "turn", "id": turn.pk}
-        exchange = Exchange(user, request, chat, turn, text=text, answer=answer, greeting=greeting)
+        exchange = Exchange(user, request, chat, turn, text=text, answer=answer, greeting=greeting, original=original)
         yield from exchange.run()
     except Exception:
         # Whatever broke, the app gets a line in his words and the half turn goes.
@@ -124,10 +136,11 @@ def converse(user, request, *, text=None, asked=None, pick=None, media_type=None
 class Exchange:
     """The work of one turn: the model's rounds, what they run, how it ends."""
 
-    def __init__(self, user, request, chat, turn, *, text, answer, greeting):
+    def __init__(self, user, request, chat, turn, *, text, answer, greeting, original=None):
         """Get ready to answer ``turn``, made for ``text`` (or for a pick).
 
-        ``answer`` is the result that closes the question this turn takes up, if any.
+        ``answer`` is the result that closes the question this turn takes up, if any,
+        and ``original`` what they said that the question was about.
         """
         self.user = user
         self.chat = chat
@@ -135,12 +148,16 @@ class Exchange:
         self.text = text
         self.answer = answer
         self.greeting = greeting
+        # The words that tell a change's day: a pick goes on with what they first said.
+        self.pointing = text or original or ""
         self.media_type = turn.media_type or None
         self.scene = Scene(user, request)
         self.memory = toolset.Memory(self.scene, offered=history.offered(chat), said=text or "")
         self.recent = history.recent_lines(chat, exclude=turn)
         self.started = monotonic()
         self.calls = []
+        # The lists the model's calls named, for a turn that ends in words about one.
+        self.lists_named = []
         self.trace = {"rounds": [], "tools": [], "usage": []}
 
     def run(self):
@@ -175,15 +192,40 @@ class Exchange:
         """Make in code the moves a plain message settles; return if the turn ended."""
         if self.answer is not None:
             return False
+        if (yield from self.day_at_once(messages)):
+            return True
         if (yield from self.when_at_once(messages)):
             return True
-        first = prefetch.plan(self.text)
+        first = prefetch.plan(self.text, user_calendar.today(self.user))
         if first is None:
             return False
         if first.tool == "suggest":
             return (yield from self.suggest_at_once(first, messages, quick))
         self.search_at_once(first, messages)
         return (yield from self.call_at_once(first, messages))
+
+    def day_at_once(self, messages):
+        """Make the changes a "which day?" waited on once they say it; return if done.
+
+        What they tap or type is the day of the logs he held back, which are proposed
+        as they were, with that day. Anything that isn't a day goes to the model.
+        """
+        pending = history.pending_day(self.chat, exclude=self.turn)
+        if pending is None or not self.text:
+            return False
+        offered = [date.fromisoformat(day) for day in pending["days"]]
+        day = days.answered(self.text, offered, user_calendar.today(self.user))
+        if day is None:
+            return False
+        calls = [
+            prefetch.call_for(held["tool"], {**held["args"], **({"date": day.isoformat()} if held["tool"] == "log" else {})}, self.turn.pk, str(number))
+            for number, held in enumerate(pending["calls"])
+        ]
+        asked = {"role": "assistant", "content": None, "tool_calls": calls}
+        ChatMessage.objects.create(chat=self.chat, turn=self.turn, data=asked, model="code")
+        messages.append(asked)
+        self.trace["at_once"] = "day"
+        return (yield from self.run_round(calls, messages))
 
     def when_at_once(self, messages):
         """Answer "which month" or "which year" under a count in code; return if done.
@@ -333,6 +375,7 @@ class Exchange:
 
     def run_round(self, calls, messages):
         """Run one round's tool calls, saving their results; return if the turn ends."""
+        self.lists_named += [number for call in calls if (number := self.list_of(call)) is not None]
         results = {}
         reads, writes, endings = self.sort_calls(calls, results)
         question = next((call for call in endings if call["function"]["name"] == toolset.ASK), None)
@@ -350,9 +393,16 @@ class Exchange:
         if writes and self.answer is None and self.guessing(writes, endings, results):
             self.save_results(calls, results, messages)
             return False
+        vague = self.pointing_toward_a_day(writes)
+        if vague is not None:
+            return (yield from self.ask_which_day(vague, writes, calls, results, messages))
         proposed = self.propose(writes, results) if writes else None
         self.run_endings(endings, results, blocked=bool(writes))
         self.save_results(calls, results, messages)
+        return (yield from self.end_round(proposed))
+
+    def end_round(self, proposed):
+        """End the turn with the change a round proposed or what he holds, if it did."""
         if proposed is not None and proposed.failed is None:
             yield from self.end_with_proposal(proposed)
             return True
@@ -360,6 +410,96 @@ class Exchange:
             yield from self.end_with_finish(self.memory.finish)
             return True
         return False
+
+    @staticmethod
+    def list_of(call):
+        """Return the id of the list a tool call names, or None."""
+        number = (chat_loop.call_arguments(call) or {}).get("list_id")
+        return int(number) if str(number).isdigit() else None
+
+    def held_for_words(self):
+        """Return what a turn that ended in words holds: the list or title it was about.
+
+        Words alone are for small talk, an opinion and what can't be done here. A
+        question about a list holds the list, and one about a title its poster: the one
+        title the search found that their words name (the clear one, among namesakes).
+        """
+        for list_id in self.lists_named:
+            custom_list = CustomList.objects.filter(pk=list_id, owner=self.user).first()
+            if custom_list is not None:
+                return self.scene.list_view(custom_list)
+        key = self.title_named()
+        return toolset.title_card(self.scene, self.memory, key) if key else None
+
+    def title_named(self):
+        """Return the id of the one searched title their words name, or None."""
+        said = f" {WORDS.sub(' ', (self.text or '').lower()).strip()} "
+        named = {}
+        for key, row in self.memory.rows.items():
+            name = WORDS.sub(" ", (row.get("display_title") or row.get("title") or "").lower()).strip()
+            if name and f" {name} " in said:
+                named[key] = len(name)
+        longest = [key for key, size in named.items() if size == max(named.values(), default=0)]
+        if len(longest) > 1:
+            longest = [key for key in longest if (signal := self.memory.signals.get(key)) is not None and signal.clear]
+        return longest[0] if len(longest) == 1 else None
+
+    def pointing_toward_a_day(self, writes):
+        """Return the Vague they said, when a log here has only a pointer to a day."""
+        if not any(call["function"]["name"] == "log" for call in writes):
+            return None
+        return days.vague(self.pointing, user_calendar.today(self.user))
+
+    def ask_which_day(self, vague, writes, calls, results, messages):
+        """Ask which day instead of guessing one; return if the turn ended.
+
+        They said "last weekend" or "the other night": the title they named stays in
+        view as a card, the likeliest days are replies, and the logs wait in the turn
+        (day_at_once) for the day they pick. The check comes after, on the card.
+        """
+        held = []
+        for call in writes:
+            arguments = chat_loop.call_arguments(call)
+            if arguments is None:
+                return False
+            name = call["function"]["name"]
+            held.append({"tool": name, "args": {key: value for key, value in arguments.items() if not (name == "log" and key == "date")}})
+        for call in calls:
+            results[call["id"]] = (WHICH_DAY, True)
+        self.save_results(calls, results, messages)
+        self.trace["day"] = {"phrase": vague.phrase, "days": [day.isoformat() for day in vague.days], "calls": held}
+        keys = [one["args"]["title"] for one in held if one["tool"] == "log" and isinstance(one["args"].get("title"), str)]
+        names = [self.name_of_title(key) for key in dict.fromkeys(keys)]
+        options = " or ".join(f"{label} ({day:%B} {day.day})" for label, day in zip(vague.labels, vague.days, strict=True))
+        facts_ = (
+            f"they said they watched {' and '.join(names)} {vague.phrase}, without saying which day. "
+            f"you need the day: {options}. ask which, in a few words, and nothing else."
+        )
+        finish = toolset.Finish(
+            kind="ask",
+            view=self.card_of_title(keys[0]) if keys else None,
+            facts=facts_,
+            replies=replies.as_replies(vague.labels),
+            stand_in=WHICH_DAY_STAND_IN,
+        )
+        yield from self.end_with_finish(finish)
+        return True
+
+    def name_of_title(self, key):
+        """Return a searched or stored title's name, as the app writes it."""
+        row = self.memory.rows.get(key)
+        if row is not None:
+            return notes.title_of(row)
+        source, kind, media_id = tools.parse_title(key)
+        item = find_item({"source": source, "media_type": kind, "media_id": media_id, "season_number": None, "episode_number": None})
+        return item.shown_title if item is not None else "it"
+
+    def card_of_title(self, key):
+        """Return the card of a title they named, or None when it can't be drawn."""
+        try:
+            return toolset.title_card(self.scene, self.memory, key)
+        except (KeyError, tools.ToolError):
+            return None
 
     def guessing(self, writes, endings, results):
         """Refuse the changes of a round that guess between titles; return if any did.
@@ -547,9 +687,9 @@ class Exchange:
     def finish_facts(self, finish):
         """Return what the person's own data says about the thing he holds."""
         view = finish.view
-        if view is None:
-            return []
         today, zone = user_calendar.today(self.user), user_calendar.calendar_tz(self.user)
+        if view is None:
+            return facts.glance(self.user, today, zone, timezone.now(), seed=self.turn.pk) if finish.talk else []
         if view["kind"] == "title":
             # A title only found by searching has no stored item, and no history here.
             item_id = view["title"]["media"]["ref"].get("item_id")
@@ -564,20 +704,26 @@ class Exchange:
 
     def end_with_finish(self, finish):
         """End the turn with an answer, suggestions or a question: show it, say it."""
+        if finish.kind == "nothing" and finish.view is None:
+            finish.view = self.held_for_words()
         view = finish.view = plain(finish.view)
+        trouble = finish.talk and view is None and bool(voice.in_trouble(self.text))
         chips = replies.fit(finish.replies)
         if finish.counted is not None and view is not None and view.get("dense"):
             # What follows a count is known: the best of it, another kind, when.
             chips = replies.fallback(view, finish.counted)
         elif not chips and finish.kind != "ask":
             chips = replies.fallback(view)
+        if not chips and finish.kind == "nothing" and view is None and not trouble:
+            # Words alone are small talk, an opinion or what can't be done: two ways on.
+            chips = replies.after_words(self.turn.pk)
         about = self.finish_facts(finish)
         if finish.kind == "suggest":
             note = notes.suggest_note(finish, about)
         elif finish.kind == "ask":
             note = notes.choice_note(finish)
         else:
-            note = notes.answer_note(finish, about)
+            note = notes.answer_note(finish, about, trouble=trouble)
         wall = view is not None and view["kind"] == "titles" and view.get("dense")
         turn = self.turn
         turn.view, turn.held_ids, turn.replies = view, finish.held_ids, chips
@@ -592,15 +738,20 @@ class Exchange:
             count=view["total"] if wall else None,
             heading=view["heading"] if wall else "",
             names=notes.names_on(view),
+            stand_in=finish.stand_in,
         )
         self.finish_turn()
         yield {"type": "turn_done", "turn": thread.turn_json(turn)}
 
     def end_with_words(self, text):
-        """End the turn when the model answered in words: they are his line's facts."""
-        yield from self.end_with_finish(toolset.Finish(kind="nothing", facts=text.strip()))
+        """End the turn when the model answered in words: rough notes for his line.
 
-    def say(self, note, kind, *, count=None, heading="", names=()):
+        With nothing read this turn it was small talk, which his voice answers himself.
+        """
+        talk = not self.trace["tools"]
+        yield from self.end_with_finish(toolset.Finish(kind="nothing", facts=text.strip(), talk=talk))
+
+    def say(self, note, kind, *, count=None, heading="", names=(), stand_in=""):
         """Write his line with the voice model, yielding it as it comes.
 
         A line that is empty, says a number the notes didn't give him, runs past its
@@ -624,7 +775,7 @@ class Exchange:
             if problem:
                 self.trace["voice_problem"] = problem
                 line = self.settled(line, required, given, said, (count, heading))
-        line = line or STAND_INS.get(kind, STAND_INS["answer"])
+        line = line or stand_in or STAND_INS.get(kind, STAND_INS["answer"])
         if not shown:
             yield {"type": "line", "text": line}
         return line

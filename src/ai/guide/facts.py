@@ -7,6 +7,7 @@ They are all it knows of the diary besides the notes, so nothing here is guessed
 nothing calls a provider.
 """
 
+from datetime import date
 from decimal import Decimal
 
 from django.apps import apps
@@ -187,3 +188,47 @@ def for_titles(user, ids, total, today, zone):
         return []
     facts = about_shelf(user, items, zone, today) + about_makers(items) + about_recent(user, items, today, total)
     return facts[:MOST]
+
+
+# How many days back "lately" reaches, and the rating that is loved (stored out of ten).
+LOVED_SINCE = 90
+LOVED_AT = 9
+
+
+def time_of_day(hour):
+    """Say the hour the way a person would: "late at night", "the morning"."""
+    if hour >= 22 or hour < 5:
+        return "late at night"
+    if hour < 12:
+        return "the morning"
+    return "the afternoon" if hour < 18 else "the evening"
+
+
+def glance(user, today, zone, moment, seed=0):
+    """Return a few true things about their diary and the hour, for small talk.
+
+    Small talk reads no diary, so he knows only these: the hour, and one of their latest
+    log, the title they came back to most, what they loved lately and how long they've
+    been logging (``seed`` turns which; every third time none). Each is true from the
+    database and none is praise: one is few enough that he doesn't lean on them.
+    """
+    found = [f"it's {time_of_day(moment.astimezone(zone).hour)} for them."]
+    logs = DiaryEntry.objects.filter(user=user).exclude(item__media_type__in=("season", "episode"))
+    latest = logs.select_related("item").order_by("-consumed_at").first()
+    if latest is None:
+        return found
+    others = []
+    stars = f", {stars_of(latest.rating)} stars" if latest.rating is not None else ""
+    others.append(f"their latest log is {name_of(latest.item)}{stars}, {when(latest.consumed_at, today, zone)}.")
+    again = logs.values("item").annotate(times=Count("id")).filter(times__gte=2).order_by("-times", "-item").first()
+    item = Item.objects.filter(pk=again["item"]).first() if again else None
+    if item is not None:
+        others.append(f"they logged {name_of(item)} {again['times']} times, more than anything else.")
+    start = date.fromordinal(today.toordinal() - LOVED_SINCE)
+    loved = logs.filter(rating__gte=LOVED_AT, consumed_at__date__gte=start).select_related("item").order_by("-rating", "-consumed_at").first()
+    if loved is not None:
+        others.append(f"they gave {name_of(loved.item)} {stars_of(loved.rating)} stars lately.")
+    first = logs.order_by("consumed_at").values_list("consumed_at", flat=True).first()
+    if first is not None:
+        others.append(f"they've been logging since {month_of(first.astimezone(zone).date(), today)}.")
+    return found + ([others[seed % len(others)]] if seed % 3 else [])

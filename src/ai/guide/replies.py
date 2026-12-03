@@ -97,6 +97,14 @@ OTHER_COUNTED = {
 WHICH_MONTH = "which month"
 WHICH_YEAR = "which year"
 WHEN = {WHICH_MONTH: "month", WHICH_YEAR: "year"}
+# What they'd say after words that hold nothing (small talk, an opinion, what he can't
+# do): each is a message he really does something with.
+AFTER_WORDS = (
+    ("what to watch", "my best films"),
+    ("surprise me", "my favorites"),
+    ("what to watch", "my favorites"),
+    ("surprise me", "my best films"),
+)
 # What to ask for next, by the kind of title that was put down.
 WHAT_NEXT = {
     "movie": "pick for me",
@@ -358,6 +366,15 @@ def title_replies(media):
     if status or state.get("diary_count"):
         return ["log it again", more_like(media)]
     return ["plan it", "log it", more_like(media)]
+
+
+def after_words(seed):
+    """Return two things to say after words that hold nothing: ways on he can really do.
+
+    ``seed`` turns the pairs around, so two chats in a row don't end the same way.
+    """
+    pair = AFTER_WORDS[seed % len(AFTER_WORDS)]
+    return as_replies(fit_texts(list(pair)))
 
 
 def after_when(kind):
