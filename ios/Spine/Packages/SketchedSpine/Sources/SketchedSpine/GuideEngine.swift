@@ -332,7 +332,8 @@ final class GuideEngine {
     // The rest of his body, far behind.
     var farBody = GuideFarBody()
     var farSlide = 0.0
-    var farGain = Dial(0)
+    /// How far it has come up: 0 gone, 1 all there (it only shows while he thinks, see `stepFarBody`).
+    var farFade = 0.0
 
     // The arms and what they hold.
     var ropes: [Rope] = []
@@ -896,7 +897,7 @@ final class GuideEngine {
         k.flow = flowPhase
         k.think = thinkDial.x
         k.far = farSlide
-        k.farStrength = farGain.x
+        k.farStrength = smooth(farFade)
         k.nodes = nodes
         k.arms = ropes.map { r in
             var a = ArmKin()

@@ -66,8 +66,10 @@ public final class Guide {
     public var sendPoint: CGPoint?
     /// The rest of his body, far behind the scene: the same bones as his spine, about two and a quarter times the size of
     /// his biggest, out of focus and lit a hair from above, coming round from the top right, behind him and off on the left,
-    /// sliding slowly along that curve (faster while he thinks). It is there on a dark screen and gone in daylight. Each
-    /// bone is an image made once on a background thread, so it costs nine image draws a frame. Off: it fades away.
+    /// sliding slowly along that curve (faster while he thinks). It is only there while he thinks, in the dark of an empty
+    /// stage: it comes up over 0.7 s once he has been thinking for 0.4 s, goes in 0.35 s the moment he stops, and never
+    /// shows with anything held or at rest. Each bone is an image made once on a background thread, so it costs nine image
+    /// draws a frame. Off: it never shows.
     public var showsFarBody = true
 
     // MARK: What the views read
@@ -78,6 +80,10 @@ public final class Guide {
     public internal(set) var movingIDs: Set<String> = []
     /// The things he holds or is letting go of, in the order they were given.
     public internal(set) var heldIDs: [String] = []
+
+    /// The stage's size, as `GuideBack` measures it: how wide it is sets how big the spine's bones may grow (nothing of
+    /// the spine goes past a fifth of the width from his centre line).
+    @ObservationIgnored var stageSize = CGSize(width: 402, height: 874)
 
     @ObservationIgnored let engine: GuideEngine
 
@@ -184,6 +190,7 @@ public final class Guide {
         engine.climb = Double(climb)
         engine.sendPoint = sendPoint.map(V2.init)
         engine.showsFarBody = showsFarBody
+        engine.stage = stageSize
     }
 
     /// Hand what changed to the observed properties, after the view update that asked for it is done.

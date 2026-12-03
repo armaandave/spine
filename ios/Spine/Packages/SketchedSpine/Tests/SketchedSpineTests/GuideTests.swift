@@ -498,40 +498,101 @@ final class GuideTests: XCTestCase {
 
     // MARK: The far body
 
-    func testTheFarBodySlidesAlongItsCurveAndGoesWhenSwitchedOff() {
+    func testTheFarBodyShowsOnlyWhileHeThinksComingUpAfterAShortWhileAndGoingAtOnce() {
         let g = makeGuide()
-        XCTAssertTrue(g.showsFarBody)
-        g.advance(by: 4)
-        let a = g.engine.currentFrame().far
-        XCTAssertNotNil(a)
-        g.advance(by: 2)
-        let b = g.engine.currentFrame().far
-        // The same few images, moved: it is drawn once.
-        XCTAssertEqual(g.engine.farBody.pieces.count, GuideFarBody.count)
-        for bone in b?.bones ?? [] { XCTAssertTrue(g.engine.farBody.pieces.contains { $0.image === bone.piece.image }) }
-        // A bone's length in about 12 s while he idles.
-        let far = g.engine.farBody
-        XCTAssertEqual((b?.slide ?? 0) - (a?.slide ?? 0), far.idleRate * 2, accuracy: 0.5)
-        XCTAssertEqual(far.idleRate * GuideFarBody.idleSeconds, far.pitch, accuracy: 1e-9)
-        // Faster while he thinks.
+        g.advance(by: 6)
+        XCTAssertNil(g.engine.currentFrame().far, "never at rest")
+        XCTAssertTrue(g.engine.farBody.pieces.isEmpty, "its bones are not even made until he thinks")
         g.mood = .thinking
-        g.advance(by: 5)
-        let c = g.engine.currentFrame().far?.slide ?? 0
-        g.advance(by: 1)
-        let d = g.engine.currentFrame().far?.slide ?? 0
-        XCTAssertGreaterThan(d - c, 3 * far.idleRate)
-        g.showsFarBody = false
-        g.advance(by: 5)
-        g.advance(by: 5)
+        g.advance(by: GuideFarBody.thinkingDelay - 0.1)
+        XCTAssertNil(g.engine.currentFrame().far, "not until he has thought for a moment")
+        XCTAssertEqual(g.engine.farBody.pieces.count, GuideFarBody.count, "made by then, so it can come up at once")
+        // Up over about 0.7 s: half-way half-way through, there at the end of it.
+        g.advance(by: 0.1 + GuideFarBody.riseSeconds / 2)
+        let half = g.engine.currentFrame().far?.strength ?? 0
+        XCTAssertGreaterThan(half, 0.3 * GuideFarBody.Shape.chosen.strength)
+        XCTAssertLessThan(half, 0.7 * GuideFarBody.Shape.chosen.strength * 1.3)
+        g.advance(by: GuideFarBody.riseSeconds / 2 + 0.05)
+        let full = g.engine.currentFrame().far?.strength ?? 0
+        XCTAssertGreaterThan(full, half)
+        XCTAssertGreaterThan(full, 0.9 * GuideFarBody.Shape.chosen.strength)
+        XCTAssertLessThanOrEqual(full, 1.3 * GuideFarBody.Shape.chosen.strength + 1e-9)
+        // The same few images, moved: it is drawn once.
+        for bone in g.engine.currentFrame().far?.bones ?? [] {
+            XCTAssertTrue(g.engine.farBody.pieces.contains { $0.image === bone.piece.image })
+        }
+        g.advance(by: 3)
+        XCTAssertNotNil(g.engine.currentFrame().far, "and it stays while he thinks")
+        // Gone in a third of a second from the moment he stops.
+        g.mood = .resting
+        g.advance(by: GuideFarBody.fallSeconds / 2)
+        let going = g.engine.currentFrame().far?.strength ?? 0
+        XCTAssertGreaterThan(going, 0)
+        XCTAssertLessThan(going, 0.7 * full)
+        g.advance(by: GuideFarBody.fallSeconds / 2 + 0.05)
         XCTAssertNil(g.engine.currentFrame().far)
     }
 
-    func testTheFarBodyStandsStillWithReduceMotion() {
+    func testTheFarBodyNeverShowsWithAnythingHeldOrWhenSwitchedOff() {
+        let g = makeGuide()
+        g.advance(by: 6)
+        g.hold(posters)
+        g.mood = .thinking
+        g.advance(by: 6)
+        XCTAssertNil(g.engine.currentFrame().far, "never with anything held")
+        g.hold([])
+        g.advance(by: 6)
+        XCTAssertTrue(g.engine.holds.isEmpty)
+        XCTAssertNotNil(g.engine.currentFrame().far, "once his hands are empty and he is still thinking, it comes up")
+        g.hold(posters)
+        g.advance(by: GuideFarBody.fallSeconds + 0.1)
+        XCTAssertNil(g.engine.currentFrame().far, "and goes the moment he takes something up")
+        let off = makeGuide()
+        off.showsFarBody = false
+        off.advance(by: 6)
+        off.mood = .thinking
+        off.advance(by: 6)
+        XCTAssertNil(off.engine.currentFrame().far)
+        XCTAssertTrue(off.engine.farBody.pieces.isEmpty, "switched off, its bones are never made")
+        let late = makeGuide()
+        late.advance(by: 6)
+        late.mood = .thinking
+        late.advance(by: 4)
+        XCTAssertNotNil(late.engine.currentFrame().far)
+        late.showsFarBody = false
+        late.advance(by: GuideFarBody.fallSeconds + 0.1)
+        XCTAssertNil(late.engine.currentFrame().far, "switched off while it shows, it goes as it does when he stops")
+    }
+
+    func testTheFarBodySlidesAboutAsFastAgainWhileHeThinks() {
+        let g = makeGuide()
+        g.advance(by: 4)
+        let far = g.engine.farBody
+        XCTAssertEqual(far.idleRate * GuideFarBody.idleSeconds, far.pitch, accuracy: 1e-9)
+        // A bone's length in about 12 s while he idles (it is not shown then, but it goes on).
+        let a = g.engine.farSlide
+        g.advance(by: 2)
+        XCTAssertEqual(g.engine.farSlide - a, far.idleRate * 2, accuracy: 0.5)
+        g.mood = .thinking
+        g.advance(by: 5)
+        let b = g.engine.farSlide
+        g.advance(by: 1)
+        XCTAssertGreaterThan(g.engine.farSlide - b, 3 * far.idleRate)
+        XCTAssertEqual(g.engine.currentFrame().far?.slide ?? 0, g.engine.farSlide, accuracy: 1e-9)
+    }
+
+    func testTheFarBodyStandsStillWithReduceMotionButStillComesAndGoes() {
         let g = makeGuide(reduceMotion: true)
         g.advance(by: 4)
-        let a = g.engine.currentFrame().far?.slide
+        g.mood = .thinking
         g.advance(by: 3)
-        XCTAssertEqual(g.engine.currentFrame().far?.slide, a)
+        let a = g.engine.currentFrame().far
+        XCTAssertNotNil(a)
+        g.advance(by: 3)
+        XCTAssertEqual(g.engine.currentFrame().far?.slide, a?.slide)
+        g.mood = .resting
+        g.advance(by: GuideFarBody.fallSeconds + 0.1)
+        XCTAssertNil(g.engine.currentFrame().far)
     }
 
     func testTheFarBodyComesRoundFromTheTopRightBehindHimAndLeavesOnTheLeft() throws {
@@ -803,6 +864,128 @@ final class GuideTests: XCTestCase {
         XCTAssertEqual(
             GuideSpineLayout.arc(ofBone: atCap - 1e-6, u: 1), GuideSpineLayout.arc(ofBone: atCap + 1e-6, u: 1), accuracy: 0.01
         )
+    }
+
+    // MARK: The spine on a stage of a given width
+
+    func testTheSizeOfBonesIsTheOriginalLawUntilItEasesOntoItsPlateauWithNoCorner() {
+        for u in [0.8, 1.0, 95.0 / 90, 4.0 / 3] {
+            for width in [320.0, 375, 402, 440] {
+                let plateau = GuideSpineLayout.plateau(width: width)
+                let law = GuideSpineLayout.Law(u: u, plateau: plateau)
+                let note = "u \(u) width \(width)"
+                XCTAssertGreaterThanOrEqual(law.P, 1.05 * law.h0, note)
+                XCTAssertLessThanOrEqual(law.P, GuideSpineLayout.cap * law.h0 + 1e-9, note)
+                // The same as ever on the way up, ...
+                for d in stride(from: -30.0, through: law.arc1, by: 7.0) {
+                    XCTAssertEqual(law.half(at: d), GuideSpineLayout.half(at: d, u: u), accuracy: 1e-9, note)
+                }
+                // ... then it eases onto the plateau and stays on it.
+                XCTAssertEqual(law.half(at: law.arc2), law.P, accuracy: 1e-9, note)
+                XCTAssertEqual(law.half(at: law.arc2 + 500), law.P, accuracy: 1e-12, note)
+                var last = 0.0
+                for d in stride(from: -30.0, through: law.arc2 + 100, by: 0.5) {
+                    let h = law.half(at: d)
+                    XCTAssertGreaterThanOrEqual(h, last - 1e-9, "\(note) arc \(d)")
+                    XCTAssertLessThanOrEqual(h, law.P + 1e-9, "\(note) arc \(d)")
+                    last = h
+                }
+                // No corner: the size and its slope go on across both ends of the easing.
+                let e = 1e-4
+                for d in [law.arc1, law.arc2] {
+                    XCTAssertEqual(law.half(at: d - e), law.half(at: d + e), accuracy: 1e-3, note)
+                    let before = (law.half(at: d) - law.half(at: d - 2 * e)) / (2 * e)
+                    let after = (law.half(at: d + 2 * e) - law.half(at: d)) / (2 * e)
+                    XCTAssertEqual(before, after, accuracy: 2e-3, "\(note) slope at arc \(d)")
+                }
+                // The arc never stalls or jumps, and above the neck a bone's pitch is its half-width (the arc is the sum of
+                // them), whichever piece of the law it is on.
+                var previous = law.arc(ofBone: -2)
+                for b in stride(from: -2.0, through: 14.0, by: 0.05) {
+                    let arc = law.arc(ofBone: b)
+                    XCTAssertGreaterThan(arc, previous - 1e-12, "\(note) bone \(b)")
+                    previous = arc
+                    guard b >= 0.01 else { continue }
+                    let slope = (law.arc(ofBone: b + 1e-4) - law.arc(ofBone: b - 1e-4)) / 2e-4
+                    XCTAssertEqual(slope, law.half(at: arc), accuracy: 2e-3 * max(law.half(at: arc), 1), "\(note) bone \(b)")
+                }
+            }
+        }
+    }
+
+    func testABoneKeepsItsSizeInsideWhatIsAllowedAndNeverEndsUpPastIt() {
+        let cap = GuideSpineLayout.reachCap(width: 402)
+        XCTAssertEqual(GuideSpineLayout.fit(reach: 0.5 * cap, scale: 0.5 * GuideSpineLayout.maxScale, reachCap: cap), 1)
+        XCTAssertEqual(GuideSpineLayout.fit(reach: GuideSpineLayout.knee * cap, scale: 1, reachCap: cap), 1)
+        var lastReach = 0.0, lastScale = 0.0
+        for i in 0 ... 400 {
+            let x = Double(i) / 100
+            let byReach = GuideSpineLayout.fit(reach: x * cap, scale: 1, reachCap: cap)
+            let byScale = GuideSpineLayout.fit(reach: 10, scale: x * GuideSpineLayout.maxScale, reachCap: cap)
+            XCTAssertLessThanOrEqual(byReach, 1)
+            XCTAssertGreaterThan(byReach, 0)
+            XCTAssertLessThan(x * cap * byReach, cap, "a reach of \(x) caps never ends past one")
+            XCTAssertLessThan(x * GuideSpineLayout.maxScale * byScale, GuideSpineLayout.maxScale, "nor a scale of \(x) caps")
+            // The bigger it would be, the bigger it is: easing, never a step.
+            XCTAssertGreaterThanOrEqual(x * cap * byReach, lastReach - 1e-9)
+            XCTAssertGreaterThanOrEqual(x * GuideSpineLayout.maxScale * byScale, lastScale - 1e-9)
+            lastReach = x * cap * byReach
+            lastScale = x * GuideSpineLayout.maxScale * byScale
+        }
+        XCTAssertLessThan(GuideSpineLayout.fit(reach: 3 * cap, scale: 1, reachCap: cap), 0.4)
+    }
+
+    /// How far from the stage's centre line anything of the spine is drawn (the bones' real paths, wings and pencil, and the
+    /// fibres) while a head `height` tall with its crown `crown` from the top idles and then thinks, and his biggest bone's
+    /// drawing scale.
+    private func spineReach(width: Double, height: Double, crown: Double, thinking: Bool) -> (reach: Double, scale: Double) {
+        GuideEngine.sessionHasEntered = true
+        let g = Guide(mark: { rect in TestMark().path(in: rect) })
+        g.isManual = true
+        g.showsFarBody = false
+        g.stageSize = CGSize(width: width, height: 874)
+        g.place(head: CGPoint(x: width / 2, y: crown + height / 2), height: CGFloat(height), animated: false)
+        g.advance(by: 4)
+        if thinking { g.mood = .thinking }
+        var worst = 0.0, biggest = 0.0
+        for _ in 0 ..< (thinking ? 70 : 10) {
+            g.advance(by: 0.1)
+            let spine = g.engine.currentFrame().spine
+            for b in spine.bones {
+                let place = CGAffineTransform(translationX: b.center.x, y: b.center.y).rotated(by: b.rotation)
+                    .scaledBy(x: b.scale * b.widthScale, y: b.scale)
+                var box = b.art.body.applying(place).boundingRect
+                for layer in b.art.layers { box = box.union(layer.path.applying(place).boundingRect) }
+                guard box.maxY > 0, box.minY < 874 else { continue }
+                biggest = max(biggest, b.scale)
+                worst = max(worst, width / 2 - box.minX, box.maxX - width / 2)
+            }
+            for r in spine.fibres { worst = max(worst, width / 2 - r.path.boundingRect.minX, r.path.boundingRect.maxX - width / 2) }
+        }
+        return (worst, biggest)
+    }
+
+    func testNothingOfTheSpineGoesPastTheCapFromHisCentreWhateverHisSizeAndPlaceAndWhileHeThinks() {
+        var widest = [402.0: 0.0, 375.0: 0.0]
+        for width in [402.0, 375.0] {
+            let cap = GuideSpineLayout.reachShare * width
+            for height in [72.0, 95, 120] {
+                for crown in [70.0, 105, 190, 230] {
+                    for thinking in [false, true] {
+                        let r = spineReach(width: width, height: height, crown: crown, thinking: thinking)
+                        let note = "width \(width) head \(height) crown \(crown) \(thinking ? "thinking" : "at rest")"
+                        XCTAssertLessThanOrEqual(r.reach, cap, note)
+                        XCTAssertLessThanOrEqual(r.scale, GuideSpineLayout.maxScale + 1e-9, "no bone is drawn coarse: \(note)")
+                        widest[width] = max(widest[width] ?? 0, r.reach)
+                    }
+                }
+            }
+        }
+        // The cap goes with the width: a narrower stage keeps the spine narrower.
+        XCTAssertLessThan(widest[375] ?? 0, widest[402] ?? 0)
+        // A phone a fifth narrower still has the room: the usual stage is not changed by the cap.
+        let usual = spineReach(width: 402, height: 78, crown: 105, thinking: false)
+        XCTAssertGreaterThan(usual.reach, 55, "the usual layout keeps bones as big as ever")
     }
 
     func testATallSpineFromALowHeadStillDraws() {
