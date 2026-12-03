@@ -310,7 +310,7 @@ class CommentQuerySet(models.QuerySet):
 
 
 class Comment(models.Model):
-    """A comment on a log or on a day's progress, or a reply to one.
+    """A comment on a log, a day's progress or a list, or a reply to one.
 
     Replies go one level deep: a reply's parent is always a top-level comment.
     """
@@ -329,6 +329,13 @@ class Comment(models.Model):
     )
     progress_post = models.ForeignKey(
         ProgressPost,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="comments",
+    )
+    custom_list = models.ForeignKey(
+        "lists.CustomList",
         null=True,
         blank=True,
         on_delete=models.CASCADE,
@@ -353,12 +360,43 @@ class Comment(models.Model):
         constraints = [
             models.CheckConstraint(
                 condition=(
-                    Q(diary_entry__isnull=False, progress_post__isnull=True)
-                    | Q(diary_entry__isnull=True, progress_post__isnull=False)
+                    Q(
+                        diary_entry__isnull=False,
+                        progress_post__isnull=True,
+                        custom_list__isnull=True,
+                    )
+                    | Q(
+                        diary_entry__isnull=True,
+                        progress_post__isnull=False,
+                        custom_list__isnull=True,
+                    )
+                    | Q(
+                        diary_entry__isnull=True,
+                        progress_post__isnull=True,
+                        custom_list__isnull=False,
+                    )
                 ),
                 name="social_comment_on_one_post",
             ),
         ]
+
+    @property
+    def target(self):
+        """Return what it's on, as likes and notifications name it: a type and an id."""
+        if self.diary_entry_id:
+            return ContentLike.DIARY_ENTRY, self.diary_entry_id
+        if self.progress_post_id:
+            return ContentLike.PROGRESS_POST, self.progress_post_id
+        return ContentLike.CUSTOM_LIST, self.custom_list_id
+
+    @property
+    def target_owner_id(self):
+        """Return whose log, day or list it's on."""
+        if self.diary_entry_id:
+            return self.diary_entry.user_id
+        if self.progress_post_id:
+            return self.progress_post.actor_id
+        return self.custom_list.owner_id
 
 
 class PushDevice(models.Model):

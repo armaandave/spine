@@ -10,6 +10,7 @@ from api.services import notifications
 from api.tests.test_post_comments import PostTestCase, at
 from api.tests.test_social_v1 import PUSH_KEY
 from app.models import DiaryEntry, Item, MediaTypes, Sources
+from lists.models import CustomList
 from social.models import Block, Comment, Follow, Notification
 
 PAGE = "/api/v1/me/notifications/"
@@ -99,6 +100,22 @@ class NotificationPageTests(NotificationTestCase):
                 "owner replied to your comment on Past Lives: “Same”",
             ],
         )
+
+    def test_a_comment_on_a_list_opens_its_comments_and_a_like_only_the_list(self):
+        custom_list = CustomList.objects.create(
+            owner=self.owner,
+            name="Quiet films",
+            visibility=CustomList.Visibility.PUBLIC,
+        )
+        path = f"/api/v1/lists/{custom_list.id}/"
+        self.as_user(self.friend).post(f"{path}like/")
+        self.client.post(f"{path}comments/", {"body": "Where's Aftersun?"})
+
+        comment, like = self.page(self.owner)
+
+        self.assertEqual(comment["text"], "friend commented on your list Quiet films: “Where's Aftersun?”")
+        self.assertEqual(comment["route"], {"kind": "list", "id": custom_list.id, "comments": True})
+        self.assertEqual(like["route"], {"kind": "list", "id": custom_list.id})
 
     def test_a_spoiler_log_keeps_comments_out_of_their_lines(self):
         entry = self.log(contains_spoilers=True)

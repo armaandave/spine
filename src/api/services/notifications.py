@@ -159,12 +159,13 @@ def comment_removed(comment):
 
 
 def _comment_line(comment, recipient, kind):
+    target_type, target_id = comment.target
     line = Notification.objects.create(
         recipient=recipient,
         actor=comment.user,
         kind=kind,
-        target_type=ContentLike.DIARY_ENTRY if comment.diary_entry_id else ContentLike.PROGRESS_POST,
-        target_id=comment.diary_entry_id or comment.progress_post_id,
+        target_type=target_type,
+        target_id=target_id,
         comment=comment,
     )
     if not recipient.push_comments:
@@ -172,7 +173,7 @@ def _comment_line(comment, recipient, kind):
     target = _targets([line]).get((line.target_type, line.target_id))
     if target is not None:
         text, _ = _comment_text(line, target)
-        push.notify(recipient, text, target["route"])
+        push.notify(recipient, text, _comment_route(target))
 
 
 def _bump(recipient, actor, kind):
@@ -237,9 +238,12 @@ def _row(line, targets, likers, request):
         text, bold = _comment_text(line, target)
     else:
         text, bold = _follow_text(line)
-    route = target["route"] if target else (
-        {"kind": "follow_requests"} if line.kind == Notification.FOLLOW_REQUEST else _profile_route(line.actor)
-    )
+    if line.kind in {Notification.COMMENT, Notification.REPLY}:
+        route = _comment_route(target)
+    elif target:
+        route = target["route"]
+    else:
+        route = {"kind": "follow_requests"} if line.kind == Notification.FOLLOW_REQUEST else _profile_route(line.actor)
     return {
         "id": line.id,
         "kind": line.kind,
@@ -406,6 +410,12 @@ def _comment_text(line, target):
     if len(body) > QUOTE_LENGTH:
         body = body[: QUOTE_LENGTH - 1].rstrip() + "…"
     return f"{sentence}: “{body}”", [name, title]
+
+
+def _comment_route(target):
+    """Return what a tap on a comment opens; a list's comments are over its page."""
+    route = target["route"]
+    return {**route, "comments": True} if route["kind"] == "list" else route
 
 
 def _likes_on(target_type, target_id):
