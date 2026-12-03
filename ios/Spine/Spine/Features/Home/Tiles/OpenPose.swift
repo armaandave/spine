@@ -302,20 +302,21 @@ nonisolated enum OpenPose {
 
     // MARK: The spine
 
-    // As a tile opens the spine comes apart where its straight down the left edge starts (`HomeSpine.Flight`). The part above
-    // lets go of the mark, slides down its own line and shoots off the left of the screen. The straight part stays beside Up
-    // next and the feed, its top narrowed to a tip. The other stays away while the tile is open, and a close plays it
-    // backwards, so it comes in the way it went and eases into the mark and the straight part. All of it is worked out from
-    // its own progress `q` (0 whole, 1 gone), because it leaves faster than it comes back (`TileMotion.spineFlight`).
+    // As a tile opens the spine is pulled off the left of the screen by the end of its bend, where its straight down the left
+    // edge starts. All above it lets go of the mark, slides down its own line and shoots off after it. The straight part stays
+    // beside Up next and the feed, and runs off the screen there in one wide curve. It is one spine all the way, and a close
+    // plays it backwards. All of it is worked out from its own progress `q` (0 whole, 1 gone), because it leaves faster than it
+    // comes back (`TileMotion.spineFlight`).
 
-    /// How far the two parts have come apart where they meet: how much of a tip the straight part has.
-    static func spineApart(_ q: CGFloat) -> CGFloat { ease(clamp(q / 0.63)) }
+    /// How far (points) the end of its bend has been pulled out of its place: off the screen, and then up, as the closed row's
+    /// headings above it get out of the way.
+    static func spinePull(_ q: CGFloat) -> CGVector {
+        CGVector(dx: -100 * ease(clamp(q / 0.75)), dy: -50 * ease(q * q))
+    }
 
-    /// How far (points) the end of the part that leaves has moved left of the straight part, out past the screen's edge.
-    static func spineAside(_ q: CGFloat) -> CGFloat { 74 * spineApart(q) }
-
-    /// How much of its way off the screen it has slid: gently out of the mark, then faster and faster.
-    static func spineSlide(_ q: CGFloat) -> CGFloat { pow(clamp((q - 0.05) / 0.95), 2.6) }
+    /// How much of all above it (a share of its length) has been wound up out there by now, faster and faster: the pull alone
+    /// doesn't bring its free end off the screen.
+    static func spineReel(_ q: CGFloat) -> CGFloat { 0.85 * pow(clamp((q - 0.4) / 0.6), 1.75) }
 
     /// How far (points) its free end swings out on the way.
     static func spineWhip(_ q: CGFloat) -> CGFloat { 24 * 16 * q * q * (1 - q) * (1 - q) }
@@ -335,9 +336,9 @@ extension TileMotion {
     /// The part of the spine that leaves is off the screen this long after a tile starts to open, as the tile's words come in,
     /// and takes this long to come back.
     static let spineLeaves = 0.3
-    static let spineReturns = 0.6
+    static let spineReturns = 0.65
 
-    /// One linear sweep of the spine's own progress (`OpenPose.spineSlide` and the others): out from the moment a tile opens,
+    /// One linear sweep of the spine's own progress (`OpenPose.spinePull` and the others): out from the moment a tile opens,
     /// and back so that it reaches the mark as the close ends.
     static func spineFlight(opening: Bool, swiped: Bool, reduceMotion: Bool) -> Animation {
         guard !reduceMotion else { return HomeDesign.Motion.reduced }

@@ -5,7 +5,7 @@ import XCTest
 
 /// Home's main cord as a hand-sketched spine: how wide it is along the line, its bones (every one its own, the first at the
 /// mark's tail), the fibres parting around the drops, that the page top and the feed's rows draw one spine with no seam, and
-/// how it comes apart as a tile opens.
+/// how it leaves the screen as a tile opens.
 final class HomeSpineTests: XCTestCase {
     private let accuracy: CGFloat = 0.000_1
 
@@ -141,9 +141,9 @@ final class HomeSpineTests: XCTestCase {
         }
     }
 
-    // MARK: Coming apart as a tile opens
+    // MARK: Leaving as a tile opens
 
-    /// Where each line of a layer starts and where it ends. A spine with a gap in it has fewer of them than a whole one.
+    /// Both ends of every line of a layer, in the order they are drawn.
     private func points(in layer: HomeSpineTop.Layer) -> [CGPoint] {
         var points: [CGPoint] = []
         var start = CGPoint.zero
@@ -174,24 +174,30 @@ final class HomeSpineTests: XCTestCase {
         )
     }
 
-    /// How far open the tile is when the spine is `q` of its way apart: on the way out, and on the way back.
+    /// How far open the tile is when the spine is `q` of its way off the screen: on the way out, and on the way back.
     private func openProgress(q: CGFloat) -> [CGFloat] {
         [TileMotion.spineLeaves, TileMotion.spineReturns].map { q * $0 / TileMotion.openDuration }
     }
 
-    func testOnlyItsStraightPartIsOnScreenWhileATileIsOpen() {
+    func testItRunsOffTheScreensEdgeWhileATileIsOpen() {
         for width: CGFloat in [375, 390, 402, 430, 440] {
             let layout = HomeHeaderLayout(width: width, topInset: 62)
             for p in openProgress(q: 1) + [1] {
+                let top = spine(p: p, q: 1, width: width)
                 let shift = OpenPose.pageShift(p: p, layout: layout)
+                // All there is of it on the screen is down the left edge, from a little above what follows the closed row.
+                let seen = top.flatMap(points).filter { $0.x > 0 }
                 let bendEnd = HomeSectionSpec.bendEnd(rowTop: layout.rowTop) + shift
-                // The last moment the part that leaves is drawn, and after it.
-                for q: CGFloat in [0.9999, 1] {
-                    let seen = spine(p: p, q: q, width: width).flatMap(points).filter { $0.x > 0 }
-                    XCTAssertTrue(seen.allSatisfy { abs($0.x - HomeSectionSpec.cordX) < 14 }, "\(width) pt wide, \(p) open")
-                    // From beside the top of what follows the closed row, to the page top's bottom edge.
-                    XCTAssertEqual(seen.map(\.y).min() ?? 0, bendEnd, accuracy: 14, "\(width) pt wide, \(p) open")
-                    XCTAssertGreaterThanOrEqual(seen.map(\.y).max() ?? 0, 720 + shift)
+                XCTAssertLessThan(seen.map(\.x).max() ?? 0, HomeSectionSpec.cordX + 14, "\(width) pt wide, \(p) open")
+                XCTAssertGreaterThan(seen.map(\.y).min() ?? 0, bendEnd - 50, "\(width) pt wide, \(p) open")
+                // It starts outside and crosses the edge once, so it has no end on the screen.
+                for index in HomeSpine.fibres.indices {
+                    let fibre = points(ofFibre: index, in: top)
+                    let onScreen = fibre.drop { $0.x < 0 }
+                    XCTAssertLessThan(onScreen.count, fibre.count)
+                    XCTAssertEqual(onScreen.first?.x ?? 100, 0, accuracy: 2, "fibre \(index), \(width) pt wide, \(p) open")
+                    XCTAssertGreaterThan(onScreen.map(\.x).min() ?? -100, -2, "fibre \(index), \(width) pt wide, \(p) open")
+                    XCTAssertGreaterThanOrEqual(onScreen.last?.y ?? 0, 720 + shift)
                 }
             }
         }
@@ -205,7 +211,7 @@ final class HomeSpineTests: XCTestCase {
         XCTAssertEqual(whole.count, almost.count)
         for (a, b) in zip(whole, almost) {
             let pairs = zip(points(in: a), points(in: b))
-            XCTAssertEqual(points(in: a).count, points(in: b).count, "no gap where its two parts meet")
+            XCTAssertEqual(points(in: a).count, points(in: b).count)
             XCTAssertLessThan(pairs.map { hypot($0.x - $1.x, $0.y - $1.y) }.max() ?? 0, 0.2)
         }
     }

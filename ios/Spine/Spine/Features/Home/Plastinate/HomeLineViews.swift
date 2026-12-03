@@ -23,8 +23,8 @@ final class HomeHeaderTintModel {
 /// While a tile opens they stay attached (`OpenPose`): the header's prongs rise and shrink with the word, the open tile's
 /// posters (up to ten) each hang on a strand that leaves the mark along its prongs by how far the poster is from the
 /// center and the other tile's strands shorten into its wing. Only the cord lets go: down to the end of its bend it slides off
-/// the left of the screen, and comes back as the tile closes; its straight down the left edge stays. The carousel's position
-/// is read here, as it scrolls, so a swipe re-ties the strands with no snapping.
+/// the left of the screen, and comes back as the tile closes; its straight down the left edge stays, and runs off the screen
+/// there too. The carousel's position is read here, as it scrolls, so a swipe re-ties the strands with no snapping.
 ///
 /// It is drawn into one `Canvas` that is only a background of the page top, so it never takes part in layout: it reads the
 /// posters' places from the same numbers the row lays them out with, and the page's width, so the lines land on the
@@ -408,16 +408,16 @@ nonisolated enum HomeSpineTop {
     }
 
     /// The line the spine runs along (`HomeSpine.line`) at open progress `p` and its own `q`, in a page top `height` tall: from
-    /// the mark's tail, where the header has taken it, to the bend, where the page has moved it, and straight down the left
-    /// edge, or, for the part that leaves, out past it.
+    /// the mark's tail, where the header has taken it, to the bend, where the page has moved it and the spine is pulled off the
+    /// screen, and straight down the left edge.
     struct Track: Equatable {
         var start: CGPoint
         var tailY: CGFloat
         var centerX: CGFloat
-        var edgeX: CGFloat
         var bendStart: CGFloat
         var bendEnd: CGFloat
         var endY: CGFloat
+        var pull: CGVector
 
         init(p: CGFloat, q: CGFloat, layout: HomeHeaderLayout, height: CGFloat) {
             let header = OpenPose.header(p: p, layout: layout)
@@ -426,21 +426,22 @@ nonisolated enum HomeSpineTop {
             start = CGPoint(x: tail.x, y: tail.y - HomeLineGeometry.insideMark * header.scale)
             tailY = tail.y
             centerX = layout.centerX
-            edgeX = HomeSectionSpec.cordX - OpenPose.spineAside(q)
             bendStart = HomeSectionSpec.bendStart(rowTop: layout.rowTop) + shift
             bendEnd = HomeSectionSpec.bendEnd(rowTop: layout.rowTop) + shift
             endY = height
+            pull = OpenPose.spinePull(q)
         }
 
         var line: HomeSpine.Line {
             HomeSpine.line(
-                start: start, tailY: tailY, centerX: centerX, edgeX: edgeX, bendStart: bendStart, bendEnd: bendEnd, endY: endY
+                start: start, tailY: tailY, centerX: centerX, edgeX: HomeSectionSpec.cordX, bendStart: bendStart,
+                bendEnd: bendEnd, endY: endY, pull: pull
             )
         }
     }
 
     /// What the page top's spine is drawn from: its line with the tile closed, which its bones are made for, the line that
-    /// carries them now, and how far it has come apart.
+    /// carries them now, and how far off the screen it is.
     struct Key: Equatable {
         var rest: Track
         var track: Track
@@ -459,11 +460,10 @@ nonisolated enum HomeSpineTop {
         let envelope = HomeSpine.Envelope(
             tip: HomeLineGeometry.insideMark + tailLift, bendStart: rest.bendStart, bendEnd: rest.bendEnd, end: rest.end
         )
-        let flight = HomeSpine.Flight(
-            foot: CGPoint(x: HomeSectionSpec.cordX, y: key.track.endY), tip: OpenPose.spineApart(key.q),
-            slide: OpenPose.spineSlide(key.q) * rest.bendEnd, whip: OpenPose.spineWhip(key.q)
+        let drawing = HomeSpine.top(
+            line: key.track.line, envelope: envelope, reel: OpenPose.spineReel(key.q) * rest.bendEnd,
+            whip: OpenPose.spineWhip(key.q)
         )
-        let drawing = HomeSpine.top(line: key.track.line, envelope: envelope, flight: key.q > 0 ? flight : nil)
         let layers = drawing.layers.map { Layer(path: Path($0.path), width: $0.width, opacity: Double($0.opacity)) }
         memo.keep(layers, for: key)
         return layers
