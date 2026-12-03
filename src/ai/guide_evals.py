@@ -17,6 +17,7 @@ title he names is named as written, and no turn ends in an error.
 
 import re
 import threading
+from collections import Counter
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
@@ -24,6 +25,7 @@ from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Max
 from django.test import RequestFactory, override_settings
@@ -192,6 +194,18 @@ def paced_lines(original, pace):
         return original(messages)
 
     return ask
+
+
+def counted(original, tally):
+    """Return the model stream, counting every request by the model it is made to."""
+    lock = threading.Lock()
+
+    def stream(messages, tools, *, model=None, **extra):
+        with lock:
+            tally[model or settings.AI_MODEL] += 1
+        return original(messages, tools, model=model, **extra)
+
+    return stream
 
 
 def stand_in_voice(recent, said, note, *, model=None):
@@ -900,6 +914,8 @@ class GuideResult:
     seconds: float
     calls: list
     trace: list = field(default_factory=list)
+    # How many requests each model was sent in this case.
+    requests: Counter = field(default_factory=Counter)
 
 
 def play_say(run, text, media_type):
@@ -991,7 +1007,9 @@ def run_case(case, *, user, model=None, fast_voice=False):
     request = RequestFactory().post("/api/v1/ai/guide/", HTTP_HOST="localhost")
     voice_stream = stand_in_voice if fast_voice else paced(voice.stream_line, PACE)
     lines_ask = (lambda _messages: "") if fast_voice else paced_lines(why.ask, PACE)
+    tally = Counter()
     with transaction.atomic(), ExitStack() as stack:
+        stack.enter_context(patch("ai.model_api.stream", counted(model_api.stream, tally)))
         stack.enter_context(patch("celery.app.task.Task.apply_async"))
         stack.enter_context(patch("ai.guide.voice.threading", SimpleNamespace(Thread=SyncThread)))
         stack.enter_context(patch("ai.guide.voice.connection", MagicMock()))
@@ -1023,7 +1041,7 @@ def run_case(case, *, user, model=None, fast_voice=False):
         problems += [problem for check in case.checks if (problem := checked(check, run))]
         cost = cost_of(run)
         transaction.set_rollback(True)
-    return GuideResult(case, problems, run.played, cost, seconds, every_call, tool_trace(transcript))
+    return GuideResult(case, problems, run.played, cost, seconds, every_call, tool_trace(transcript), tally)
 
 
 def play_steps(case, run):
@@ -1153,6 +1171,18 @@ def voice_summary(results):
     rate = 100 * stood / lines if lines else 0.0
     head = f"his voice wrote {lines} lines: {retried} needed a second try, {settled} were cut back, {stood} were a stand-in ({rate:.1f} in 100, aim under 2)"
     return [head, *causes]
+
+
+def requests_summary(results):
+    """Return how many requests each model was sent over these results, and per turn.
+
+    The voice model's host allows 20 requests a minute: what a turn asks of it counts.
+    """
+    turns = sum(1 for result in results for step in result.played if step.turn) or 1
+    total = sum((result.requests for result in results), Counter())
+    names = {settings.AI_VOICE_MODEL: "voice", settings.AI_MODEL: "tool model", settings.AI_FAST_MODEL: "fast model"}
+    lines = [f"{total[model]} {name} requests in {turns} turns, {total[model] / turns:.2f} a turn" for model, name in names.items()]
+    return [f"model requests: {'; '.join(lines)}"]
 
 
 # The cases.

@@ -27,7 +27,8 @@ from django.apps import apps
 from django.db import connection
 from django.db.models import Count, Q
 
-from ai.guide import bulk, discover, facts, named
+from ai.guide import bulk, discover, facts, named, notes
+from api.serializers.common import synopsis_from_payload
 from api.services.item_metadata import album_runtime_minutes
 from app import user_calendar
 from app.models import (
@@ -653,12 +654,16 @@ class Chooser:
             page = (self.page(item, self.lengths_by) if item.media_type in LENGTHED else None) or found_page
             minutes = minutes_of(item, page)
             fresh = self.fresh_enough(item)
-            if (self.max_minutes and minutes and minutes > self.max_minutes) or not self.allowed(item) or not (fresh or wide):
+            # What they want it for takes older named titles too, until enough are new.
+            if (self.max_minutes and minutes and minutes > self.max_minutes) or not self.allowed(item) or not (fresh or wide or self.for_occasion):
                 continue
             if item.media_type not in LENGTHED and (not self.watchable(item, page) or self.sequel_of_unseen(item, page)):
                 continue
             reasons = length_reason(item.media_type, minutes) if minutes and self.max_minutes and item.media_type in LENGTHED else []
             picks.append(Pick(item, WORLD, reasons, (0.5 if fresh else -1.5) - place * 0.05, named=True))
+        if self.for_occasion and not wide and sum(1 for pick in picks if pick.score > 0) >= SUGGEST_MIN:
+            # Enough of them are new: the older ones are not named.
+            picks = [pick for pick in picks if pick.score > 0]
         return picks
 
     def fits_genre(self, items):
@@ -1173,7 +1178,8 @@ def offer(chooser, only, like, *, wide=False):
         more = chooser.within({WORLD: more})[WORLD]
         chosen = fill(chosen, sorted((pick for pick in more if pick.item.pk not in taken), key=chooser.rank), most)
     chosen = chosen if occasion else shaped(chooser, chosen, tiered)
-    return assign(describe(not_older_first(speakable_first(chooser, dated(chooser, chosen), tiered=tiered))))
+    chosen = assign(describe(not_older_first(speakable_first(chooser, dated(chooser, chosen), tiered=tiered))))
+    return with_a_reason(chosen) if occasion else chosen
 
 
 def assemble(chooser, ranked_by, most, *, tiered):
@@ -1201,10 +1207,14 @@ def assemble(chooser, ranked_by, most, *, tiered):
 def for_occasion(chooser, pools, most, *, tiered):
     """Return the set for what they said it is for: their words first, the charts last.
 
-    The titles the model named for exactly that come first, then those like what they
-    loved lately, their planning, and last the charts' own, which only fill what is
-    left. In each the recent ones come first (those shown before after the new ones,
-    the longest ago first); one title older than ten years is only ever the last.
+    The titles the model named for exactly that come first, the newest first: before
+    anything of their own, and before every title of the charts, which only fill what is
+    left. With three or more of them new, only one older than ten years is named and it
+    comes after the new; with fewer, the older ones are named too, for the new ones
+    would not make a row. After the named come the titles like what they loved lately
+    and their planning, then the charts' own, the recent ones first (those shown before
+    after the new ones, the longest ago first); an older one only when nothing else is
+    left.
     """
     by_source = {
         NAMED: [pick for pick in pools[WORLD] if pick.named],
@@ -1216,42 +1226,64 @@ def for_occasion(chooser, pools, most, *, tiered):
     def age_of(pick):
         return chooser.age(pick) if tiered else MIDDLE
 
-    seen, recent, older = set(), [], []
+    seen, ordered = set(), {}
     for source in FOR_OCCASION:
-        for pick in sorted(by_source[source], key=lambda pick: (age_of(pick), chooser.rank(pick))):
-            if pick.item.pk not in seen:
-                seen.add(pick.item.pk)
-                (older if age_of(pick) == OLD else recent).append(pick)
-    chosen = fill([], recent, most)
-    return fill(chosen, older[: max(1, SUGGEST_MIN - len(chosen))], most)
+        ranked = sorted(by_source[source], key=lambda pick: (age_of(pick), chooser.rank(pick)))
+        ordered[source] = [pick for pick in ranked if not (pick.item.pk in seen or seen.add(pick.item.pk))]
+    new = [pick for pick in ordered[NAMED] if age_of(pick) != OLD]
+    older = [pick for pick in ordered[NAMED] if age_of(pick) == OLD]
+    chosen = fill([], [*new, *(older[:1] if len(new) >= SUGGEST_MIN else older)], most)
+    rest = [pick for source in (LOVED, SHELF, WORLD) for pick in ordered[source]]
+    chosen = fill(chosen, [pick for pick in rest if age_of(pick) != OLD], most)
+    return fill(chosen, [pick for pick in rest if age_of(pick) == OLD][: max(1, SUGGEST_MIN - len(chosen))], most)
+
+
+def synopsis_of(page):
+    """Return what a provider's page says a title is about, a sentence or two, or "".
+
+    It is what the voice has to say something true of a title it doesn't know by heart.
+    """
+    return notes.overview_of({"overview": synopsis_from_payload(page or {}) or ""})
 
 
 def speakable(chooser, pick):
     """Return whether there is something real to say of a pick: one he can talk about.
 
-    One they named or have of their own, one with a reason of its own, or one that came
-    out before this year, which he knows. Not a title big this week that he knows
-    nothing of.
+    One they named or have of their own, one with a reason of its own, or one whose page
+    says what it is about. Not a title that is only big this week with nothing known of
+    it, which he could say nothing true of.
     """
-    year = pick.item.release_year or (pick.item.release_date.year if pick.item.release_date else None)
-    return pick.named or pick.source != WORLD or any(kind != EVERYONE for kind, _ in pick.reasons) or (year is not None and year < chooser.today.year)
+    return pick.named or pick.source != WORLD or any(kind != EVERYONE for kind, _ in pick.reasons) or bool(synopsis_of(chooser.page(pick.item)))
 
 
 def speakable_first(chooser, picks, *, tiered):
     """Put first the first title there is something real to say of: he names it.
 
-    Never a trending title he knows nothing about when another of the same age has
-    more to say. New first still holds: an older title stays where it is.
+    Never a title that is only big this week when another has more to say. The first of
+    the first's own age goes first; with none of that age, the first of the other
+    recent years. An older title never jumps ahead of a younger one.
     """
-    first_age = chooser.age(picks[0]) if tiered and picks else None
-    for place, pick in enumerate(picks):
-        if tiered and chooser.age(pick) != first_age:
-            continue
-        if speakable(chooser, pick):
-            if place:
-                picks.insert(0, picks.pop(place))
+    if not picks:
+        return picks
+    first = chooser.age(picks[0]) if tiered else None
+    for ages in ((first,), (YOUNG, MIDDLE)) if tiered else ((None,),):
+        found = next((place for place, pick in enumerate(picks) if (not tiered or chooser.age(pick) in ages) and speakable(chooser, pick)), None)
+        if found is not None:
+            if found:
+                picks.insert(0, picks.pop(found))
             break
     return picks
+
+
+def with_a_reason(picks):
+    """Return the set without a chart title that has no reason, while three remain.
+
+    Three good ones are better than six: under the poster of a title of the charts that
+    has nothing true to say stands nothing at all. Only the charts' own: a title they
+    named or have of their own is there for itself.
+    """
+    kept = [pick for pick in picks if pick.named or pick.source != WORLD or pick.reasons[0]]
+    return kept if len(kept) >= SUGGEST_MIN else picks
 
 
 def shaped(chooser, chosen, tiered):

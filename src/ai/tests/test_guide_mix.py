@@ -121,15 +121,17 @@ class YoungFirstTests(PicksTestCase):
         self.assertEqual(len(found), 3)
         self.assertTrue(found[2].startswith("Old"))
 
-    def test_a_title_from_the_middle_years_never_comes_before_a_young_one(self):
+    def test_a_title_from_the_middle_years_comes_first_only_when_no_young_one_has_anything_to_say(self):
         self.young(3, rank=2)
         middle = self.movie("Middle", year=2018, status=Status.PLANNING.value, added=200)
         self.trend(middle, 1)
 
         found = self.titles()
 
-        self.assertEqual(found[-1], "Middle")
-        self.assertEqual(sorted(found[:3]), ["Young A", "Young B", "Young C"])
+        # Its own planning, waiting since the spring, is what he can speak of: the young
+        # ones are only big this week. They follow it, and it is never after them again.
+        self.assertEqual(found[0], "Middle")
+        self.assertEqual(sorted(found[1:]), ["Young A", "Young B", "Young C"])
 
     def test_with_little_that_is_new_the_row_still_has_three(self):
         self.young(1)

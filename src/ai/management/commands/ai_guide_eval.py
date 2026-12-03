@@ -52,7 +52,8 @@ class Command(BaseCommand):
     def line(self, result):
         """Return one case's result on one line, and what went wrong under it."""
         mark = "pass" if not result.problems else "FAIL"
-        line = f"  {mark}  {result.case.name}  {result.seconds:.1f}s  ${result.cost:.4f}"
+        voice_requests = result.requests[settings.AI_VOICE_MODEL]
+        line = f"  {mark}  {result.case.name}  {result.seconds:.1f}s  ${result.cost:.4f}  voice x{voice_requests}"
         for problem in result.problems:
             line += f"\n        {problem}"
         if result.problems:
@@ -72,6 +73,8 @@ class Command(BaseCommand):
         self.stdout.write("\nHis lines")
         for line in guide_evals.voice_summary([result for _, result in results]):
             self.stdout.write(f"  {line.strip()}" if line.startswith("his") else f"    {line.strip()}")
+        for line in guide_evals.requests_summary([result for _, result in results]):
+            self.stdout.write(f"  {line}")
 
     def saved(self, number, result):
         """Return one result as JSON for the turns file."""

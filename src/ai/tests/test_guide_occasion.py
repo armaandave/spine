@@ -7,6 +7,7 @@ from unittest.mock import patch
 from django.test import SimpleTestCase
 
 from ai.guide import named, picks
+from ai.tests.test_guide_discover import LETTERS, row
 from ai.tests.test_guide_named import row_of
 from ai.tests.test_guide_picks import NETFLIX, PicksTestCase
 from app.models import Item, MediaTypes, Sources
@@ -112,17 +113,85 @@ class NamedFirstTests(OccasionTestCase):
         self.assertEqual(found[:2], ["Kitchen Groove", "Follows It"])
 
 
+class NamedBeforeChartsTests(OccasionTestCase):
+    """What the model named comes before every title of the charts, old or new."""
+
+    def finds(self, count, *, genres=("Drama",)):
+        """Have discover find recent albums, as it fills in a short row."""
+        self.asked.return_value = [row(f"Find {LETTERS[number]}", 800 + number, kind="music", genres=genres) for number in range(count)]
+
+    def test_an_old_title_the_model_named_still_comes_before_a_recent_one_of_the_charts(self):
+        self.names = [album("Kitchen Groove", "1", 2023), album("Old Soul", "2", 1995)]
+        self.finds(4, genres=("Jazz",))
+
+        found = self.offered(occasion="cooking")
+
+        self.assertEqual(found[:2], ["Kitchen Groove", "Old Soul"])
+
+    def test_with_three_new_ones_named_the_older_ones_are_left_out(self):
+        self.names = [album("Old Soul", "1", 1995), album("New A", "2", 2024), album("Older Still", "3", 1980), album("New B", "4", 2023), album("New C", "5", 2022)]
+
+        found = self.offered(occasion="cooking")
+
+        self.assertEqual(found, ["New A", "New B", "New C"])
+
+    def test_with_fewer_than_three_new_ones_named_the_older_ones_are_named_too_before_anything_else(self):
+        self.names = [album("New A", "1", 2024), album("Old Soul", "2", 1995), album("Older Still", "3", 1980)]
+        self.finds(4, genres=("Jazz",))
+
+        found = self.offered(occasion="cooking")
+
+        self.assertEqual(found[:3], ["New A", "Old Soul", "Older Still"])
+
+    def test_the_newest_of_the_named_come_first(self):
+        self.names = [album("Middle Years", "1", 2018), album("Brand New", "2", 2026), album("Last Year", "3", 2025)]
+
+        self.assertEqual(self.offered(occasion="cooking"), ["Brand New", "Last Year", "Middle Years"])
+
+
+class WithAReasonTests(OccasionTestCase):
+    """A chart title with nothing to say for it has no place: three good beat six."""
+
+    def finds(self, *genres):
+        """Have discover find recent albums of these genres, one each."""
+        self.asked.return_value = [row(f"Find {LETTERS[number]}", 800 + number, kind="music", genres=(genre,) if genre else ()) for number, genre in enumerate(genres)]
+
+    def test_a_title_of_the_charts_with_no_reason_is_left_out_while_three_remain(self):
+        self.names = [album("Kitchen Groove", "1", 2023), album("Sunday Sauce", "2", 2021)]
+        self.finds("Comedy", "", "Romance", "")
+
+        found = self.offered(mood="sad")
+
+        self.assertEqual(sorted(found), ["Find A", "Find C", "Kitchen Groove", "Sunday Sauce"])
+
+    def test_a_title_with_no_reason_stays_when_without_it_there_are_not_three(self):
+        self.names = [album("Kitchen Groove", "1", 2023)]
+        self.finds("Comedy", "", "")
+
+        found = self.offered(mood="sad")
+
+        self.assertEqual(found, ["Kitchen Groove", "Find A", "Find B", "Find C"])
+
+    def test_a_title_they_named_needs_no_reason(self):
+        self.names = [album("Kitchen Groove", "1", 2023), album("Sunday Sauce", "2", 2021), album("Low Heat", "3", 2024)]
+        self.finds("", "")
+
+        found = self.offered(mood="sad")
+
+        self.assertEqual(sorted(found), ["Kitchen Groove", "Low Heat", "Sunday Sauce"])
+
+
 class RecentFirstTests(OccasionTestCase):
     """At least half are recent, and recent ones come first, in every kind."""
 
-    def test_recent_books_lead_and_a_classic_is_only_ever_the_last(self):
+    def test_recent_books_lead_and_the_classics_named_only_follow_them(self):
         self.names = [book("Old Classic", "1", 1952), book("Newish", "2", 2018), book("New One", "3", 2024), book("Another Old", "4", 1937)]
 
         found = self.offered("book", occasion="the plane", max_minutes=300)
 
+        # Two new ones make no row: the older ones named are named too, after them.
         self.assertEqual(found[:2], ["New One", "Newish"])
-        self.assertLessEqual(sum(title in ("Old Classic", "Another Old") for title in found), 1)
-        self.assertNotIn(found[0], ("Old Classic", "Another Old"))
+        self.assertEqual(sorted(found[2:]), ["Another Old", "Old Classic"])
 
     def test_the_model_is_asked_for_titles_of_the_last_ten_years_first(self):
         with patch.object(named.model_api, "stream") as stream, patch.object(named.model_api, "warm_client"), patch.object(named.model_api, "collect", return_value=SimpleNamespace(text="{}")):
@@ -147,43 +216,63 @@ class WatchableTests(OccasionTestCase):
 
 
 class SpeakableTests(SimpleTestCase):
-    """The title he names is one there is something real to say of."""
+    """The title he names first is one there is something real to say of."""
 
-    chooser = SimpleNamespace(today=date(2026, 12, 3), age=lambda pick: picks.OLD if pick.item.release_year < 2015 else picks.YOUNG)
+    chooser = SimpleNamespace(
+        today=date(2026, 12, 3),
+        age=lambda pick: picks.Chooser.age(SimpleNamespace(today=date(2026, 12, 3)), pick),
+        page=lambda item: {"synopsis": "A thief takes one last job."} if item.title == "Told Of" else None,
+    )
 
     @staticmethod
     def pick(title, year, source=picks.WORLD, reasons=(), *, named=False):
         item = Item(title=title, media_type=MediaTypes.MOVIE.value, release_year=year)
         return picks.Pick(item, source, list(reasons), named=named)
 
-    def test_a_trending_title_he_knows_nothing_of_is_not_first_when_another_has_more_to_say(self):
+    def first(self, *found):
+        return picks.speakable_first(self.chooser, list(found), tiered=True)[0].item.title
+
+    def test_a_trending_title_is_not_first_when_another_of_its_age_has_more_to_say(self):
         trending = self.pick("Big This Week", 2026, reasons=[(picks.EVERYONE, "big this week")])
         theirs = self.pick("Their Own", 2026, picks.LOVED, [(picks.GAVE, "you gave it a 5")])
 
-        self.assertEqual(picks.speakable_first(self.chooser, [trending, theirs], tiered=True), [theirs, trending])
+        self.assertEqual(self.first(trending, theirs), "Their Own")
 
-    def test_a_trending_title_from_an_earlier_year_is_one_he_knows(self):
-        known = self.pick("Last Year's", 2025, reasons=[(picks.EVERYONE, "big this week")])
-        other = self.pick("Other", 2026, picks.LOVED)
+    def test_a_trending_title_of_an_earlier_year_is_not_one_he_knows_for_that(self):
+        trending = self.pick("Last Year's", 2025, reasons=[(picks.EVERYONE, "big this week")])
+        theirs = self.pick("Their Own", 2026, picks.SHELF)
 
-        self.assertEqual(picks.speakable_first(self.chooser, [known, other], tiered=True), [known, other])
+        self.assertEqual(self.first(trending, theirs), "Their Own")
+
+    def test_a_trending_title_whose_page_says_what_it_is_about_is_one_he_can_talk_about(self):
+        told = self.pick("Told Of", 2026, reasons=[(picks.EVERYONE, "big this week")])
+        theirs = self.pick("Their Own", 2026, picks.LOVED)
+
+        self.assertEqual(self.first(told, theirs), "Told Of")
 
     def test_a_title_the_model_named_and_a_great_one_are_things_to_say_something_of(self):
         trending = self.pick("Big This Week", 2026, reasons=[(picks.EVERYONE, "big this week")])
         great = self.pick("A Great", 2026, reasons=[(picks.GREAT, "on the oscars list")])
         chosen = self.pick("Chosen", 2026, named=True)
 
-        self.assertEqual(picks.speakable_first(self.chooser, [trending, chosen], tiered=True)[0].item.title, "Chosen")
-        self.assertEqual(picks.speakable_first(self.chooser, [trending, great], tiered=True)[0].item.title, "A Great")
+        self.assertEqual(self.first(trending, chosen), "Chosen")
+        self.assertEqual(self.first(trending, great), "A Great")
+
+    def test_with_nothing_to_say_of_any_of_its_age_a_title_of_the_middle_years_that_has_goes_first(self):
+        trending = self.pick("Big This Week", 2026, reasons=[(picks.EVERYONE, "big this week")])
+        also = self.pick("Big Too", 2025, reasons=[(picks.EVERYONE, "everyone's on it this week")])
+        waiting = self.pick("Waiting Long", 2018, picks.SHELF, [(picks.WAITING, "waiting since june")])
+
+        self.assertEqual(self.first(trending, also, waiting), "Waiting Long")
 
     def test_an_older_title_never_jumps_ahead_of_the_new_ones(self):
         trending = self.pick("Big This Week", 2026, reasons=[(picks.EVERYONE, "big this week")])
         classic = self.pick("A Classic", 1995, picks.LOVED)
 
-        self.assertEqual(picks.speakable_first(self.chooser, [trending, classic], tiered=True), [trending, classic])
+        self.assertEqual(self.first(trending, classic), "Big This Week")
 
     def test_when_nothing_has_more_to_say_the_order_stays(self):
         one = self.pick("One", 2026, reasons=[(picks.EVERYONE, "big this week")])
         two = self.pick("Two", 2026)
 
-        self.assertEqual(picks.speakable_first(self.chooser, [one, two], tiered=True), [one, two])
+        self.assertEqual(self.first(one, two), "One")

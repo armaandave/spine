@@ -12,11 +12,12 @@ import json
 import logging
 import re
 from time import monotonic
+from types import SimpleNamespace
 
 from django.conf import settings
 
 from ai import model_api
-from ai.guide import notes, steer, voice
+from ai.guide import notes, picks, steer, voice
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +27,8 @@ CALL_TIME = 6.0
 JOIN_WAIT = 1.0
 # Six short lines in json, with room for the thinking the voice does first.
 TOKENS = 700
+# How long the pages of titles that came with no overview are waited for, in seconds.
+PAGE_WAIT = 0.8
 # What a line is: about eight words, about forty characters; never more than this.
 MOST_WORDS = 10
 MOST_CHARS = 56
@@ -39,14 +42,16 @@ ASK = (
     "anyone ends up (they spoil, and you misremember them), never a word that fits "
     "anything ('loud', 'serious', 'tense', 'a great pick'), never what kind of title it is, never the overview said "
     "back, no numbers, and nothing about what they did with it or how long it has waited. a title too "
-    "new for you gets one thing out of its overview, a character or the place. when you aren't sure of one true "
-    "thing about a title, null: a guess is worse than nothing. these show the feel and the length, not the "
+    "new for you gets one thing out of its overview, a character or the place. the first title is the one he "
+    "names out loud, so it gets a line whenever its overview or what you know gives you one true thing, and "
+    "one thing its overview says is enough. when you aren't sure of one true thing about a title, null: a "
+    "guess is worse than nothing. these show the feel and the length, not the "
     "words: 'the sisters in arcane carry the whole thing', "
     "'hades makes dying feel like progress'. write the apostrophes in contractions (it's, don't). answer with json "
     'only, one entry for each title in this order: {"lines": ["...", null, "..."]}'
 )
 # What each title is told with: whether he knows it, which decides what he may say.
-KNOWS = "you know it well: say only what you're sure of"
+KNOWS = "you may know it: say what you're sure of, or what its overview says"
 TOO_NEW = "too new for you to know: only what its overview says"
 NOTHING = ("null", "none", "n/a", "")
 JSON = re.compile(r"\{.*\}", re.DOTALL)
@@ -136,10 +141,37 @@ def ask(messages):
     return "" if reply.finish == "length" else reply.text
 
 
+def told(rows):
+    """Return the rows with what each title's page says it is about, where none came.
+
+    The posters are out and his own words are being written: in that time the pages of
+    the titles that came with no overview are read, and a moment waited for. A title
+    whose page isn't in time is left as it was.
+    """
+    refs = {}
+    for number, (media, _) in enumerate(rows):
+        ref = media.get("ref") or {}
+        if not media.get("overview") and all(ref.get(key) for key in ("source", "media_type", "media_id")):
+            refs[number] = SimpleNamespace(source=ref["source"], media_type=ref["media_type"], media_id=ref["media_id"])
+    for ref in refs.values():
+        picks.detail(ref)
+    until = monotonic() + PAGE_WAIT
+    told_rows = list(rows)
+    for number, ref in refs.items():
+        if text := picks.synopsis_of(picks.detail(ref, until - monotonic())):
+            told_rows[number] = ({**rows[number][0], "overview": text}, rows[number][1])
+    return told_rows
+
+
+def lines_after_pages(rows, said):
+    """Return his line for each title, once the pages that say what they are are in."""
+    return lines_for(told(rows), said)
+
+
 def begin(view, said=""):
     """Start writing his lines for a suggestion's titles, beside his own line."""
     rows = [(row["media"], row.get("why") or "") for row in view["suggestions"]]
-    return steer.POOL.submit(lines_for, rows, said)
+    return steer.POOL.submit(lines_after_pages, rows, said)
 
 
 def end(later, view):

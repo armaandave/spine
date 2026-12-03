@@ -21,7 +21,7 @@ from datetime import UTC, datetime
 from django.conf import settings
 from django.core.cache import cache
 
-from app.providers import hardcover, igdb, services
+from app.providers import hardcover, igdb, quota, services
 from app.providers.search_rank import normalize_search_text
 
 logger = logging.getLogger(__name__)
@@ -95,9 +95,23 @@ def configured(provider):
     return bool(settings.HARDCOVER_API.strip() if provider == "hardcover" else settings.IGDB_ID and settings.IGDB_SECRET)
 
 
+def available(provider):
+    """Return whether a provider can be asked now: it has keys and isn't left alone."""
+    return configured(provider) and not cooling(provider)
+
+
 def cooling(provider):
-    """Return whether a provider failed a moment ago and is left alone for now."""
-    return bool(cache.get(f"guide:cool:{provider}"))
+    """Return whether a provider is left alone for now.
+
+    It failed a moment ago, or it said when to come back ("try again in 4537 seconds":
+    its daily cap) and that time has not come.
+    """
+    if cache.get(f"guide:cool:{provider}"):
+        return True
+    try:
+        return quota.blocked_until(provider) is not None
+    except Exception:  # noqa: BLE001 - nothing to read the block from: no block known.
+        return False
 
 
 def failed(provider, error):

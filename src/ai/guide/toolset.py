@@ -737,6 +737,10 @@ def suggest(context, args):
         raise ToolError("The providers gave nothing back just now. Tell them so in a few words, and offer to try again.")
     items = [pick.item for pick in chosen]
     summaries = scene.summaries(items)
+    for pick in chosen:
+        # What each title is about, where its page is at hand: his words can lean on it.
+        if overview := picks.synopsis_of(picks.detail(pick.item)):
+            summaries[pick.item.pk]["overview"] = overview
     memory.finish = Finish(
         kind="suggest",
         view=scene.suggest_view([(summaries[pick.item.pk], pick.reasons[0]) for pick in chosen]),

@@ -27,6 +27,7 @@ from django.utils import timezone
 from ai import model_api
 from ai.guide import bulk, discover, voice
 from api.services import media as media_service
+from app.providers import openlibrary
 from app.providers import services as provider_services
 from app.providers.search_rank import normalize_search_text
 
@@ -98,13 +99,32 @@ def ask(asked, said="", occasion=""):
     return found
 
 
+def at_open_library(name):
+    """Return a search row for the book of exactly this name at Open Library, or None.
+
+    For when Hardcover is capped or down: the app's search asks it first and falls back
+    here, so nothing is asked of it at all.
+    """
+    wanted = normalize_search_text(name)
+    for result in openlibrary.search(name, 1, timeout=LOOK_WAIT).get("results") or []:
+        title = result.get("title") or ""
+        # A book found by an edition's name is "Edition: Title": its name is the end.
+        if result.get("media_id") and wanted in (normalize_search_text(title), normalize_search_text(title.rsplit(": ", 1)[-1])):
+            ref = {"source": result["source"], "media_type": result["media_type"], "media_id": result["media_id"]}
+            return {"ref": ref, "display_title": title, "image_url": result.get("image") or ""}
+    return None
+
+
 def find(user, request, kind, name):
     """Return the app's search row for the title of exactly this name, or None.
 
     The row is the first of the ranked search the app's own Search gives, so of two
     titles by one name it is the better known. A title the provider doesn't have, or
-    has only under other names, is none: the name was a guess.
+    has only under other names, is none: the name was a guess. A book while Hardcover
+    can't be asked is looked for at Open Library.
     """
+    if kind == "book" and not bulk.available("hardcover"):
+        return at_open_library(name)
     wanted = normalize_search_text(name)
     steps = media_service.search_all_media_steps(media_types=[kind], query=name, first_wait=LOOK_WAIT, request=request, user=user)
     try:
@@ -156,10 +176,15 @@ def candidates(user, request, asked, said="", occasion=""):
     """
     names = ask(asked, said, occasion)
     found = []
-    for kind in bulk.KINDS.values():
-        found += [(bulk.search_row(page), page) for page in bulk.find(kind, names.get(kind) or [])]
+    lists = []
+    for provider, kind in bulk.KINDS.items():
+        titles = names.get(kind) or []
+        found += [(bulk.search_row(page), page) for page in bulk.find(kind, titles)]
+        if titles and kind == "book" and not bulk.available(provider):
+            # Capped or down: the books are looked for at Open Library, name by name.
+            lists.append([(kind, name) for name in titles])
     # One name of each kind in turn, so no kind takes all the looks.
-    lists = [[(kind, name) for name in titles] for kind, titles in names.items() if kind not in bulk.KINDS.values()]
+    lists += [[(kind, name) for name in titles] for kind, titles in names.items() if kind not in bulk.KINDS.values()]
     turns = [pair for group in zip_longest(*lists) for pair in group if pair][:MOST_LOOKS]
     found += searched(user, request, turns)
     refs = set()

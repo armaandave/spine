@@ -1,5 +1,6 @@
 import threading
 from datetime import UTC, date, datetime
+from time import monotonic
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
@@ -171,6 +172,18 @@ class StreamedLineTests(GuideTestCase):
 
         self.assertEqual(turn_of(events)["line"], "i live in here.")
         self.assertEqual(len(script.fallen_back), 1)
+
+    def test_a_voice_that_is_rate_limited_is_replaced_at_once_and_not_after_the_hedge(self):
+        script = Scripted(calls(tool_call("answer", hold="nothing", talk=True)), lines=(ModelError("rate limit"),), fallback="i live in here.")
+        started = monotonic()
+        # Only a dead writer starts the spare this early: the hedge is a minute.
+        with patch.object(voice, "HEDGE_AFTER", 60):
+            events = self.send({"message": "who are you"}, script)
+
+        self.assertLess(monotonic() - started, 5)
+        self.assertEqual(turn_of(events)["line"], "i live in here.")
+        self.assertEqual(len(script.fallen_back), 1)
+        self.assertNotIn("stand_in", Turn.objects.get(pk=turn_of(events)["id"]).trace)
 
     def test_a_voice_that_wrote_a_wrong_line_is_asked_again_and_not_replaced(self):
         events = self.talk("who are you", "you have 4711 films.", "i live in here.")
