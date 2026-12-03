@@ -149,7 +149,8 @@ class RepliesTests(TestCase):
         def texts(view):
             return [reply["text"] for reply in replies.fallback(view)]
 
-        self.assertEqual(texts(suggestions("movie", "tv")), ["shorter ones", "more like heat"])
+        self.assertEqual(texts(suggestions("movie", "movie")), ["shorter ones", "more like heat"])
+        self.assertEqual(texts(suggestions("movie", "tv")), ["a movie", "a show", "shorter ones"])
         self.assertEqual(texts(suggestions("book")), ["different ones", "more like heat"])
         self.assertEqual(texts({"kind": "list"}), ["add something", "take one off"])
         self.assertEqual([texts({"kind": "posts"}), texts({"kind": "choice"}), texts(None)], [[], [], []])

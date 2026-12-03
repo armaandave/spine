@@ -79,6 +79,27 @@ def moved(steps):
     return sum((end - start for start, end in spans(found)), ZERO), unit_of(found)
 
 
+# What a save is counted in, by the argument that gives it: a manga's or comic's is its
+# own, whichever that is.
+UNITS = {"pages": PAGE, "percent": PERCENT, "hours": MINUTE}
+
+
+def back_from(steps, key):
+    """Return where these steps took a title back from, as ``key`` says it, or None.
+
+    A book they read in percent and one they read in pages are both told in what they
+    just typed: at page 200 of 400, "40%" is back from 50.
+    """
+    found = saves(steps, first=UNITS.get(key))
+    if not found:
+        return None
+    reached = spans(found)
+    start, end = reached[0][0], reached[-1][1]
+    if end >= start:
+        return None
+    return start / 60 if key == "hours" else bar_number(start)
+
+
 def moves_of(steps):
     """Return the moves between statuses among these steps, as the feed stores them."""
     return [step.current_progress["move"] for step in steps if step.current_progress["kind"] == ProgressChange.STATUS]

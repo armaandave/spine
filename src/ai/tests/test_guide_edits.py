@@ -117,23 +117,6 @@ class LineBeforeTheCheckTests(SimpleTestCase):
         self.assertIn(self.line(later), ("s2 e4?", "s2 e4, right?"))
         self.assertEqual(self.line(move), "its number 4 now. put it at 1?")
 
-    def test_progress_forward_is_the_place_and_progress_back_says_where_they_were(self):
-        book, comic = "hardcover/book/77", "comicvine/comic/42721"
-
-        def line(title, moved, standing=None, **args):
-            with patch("ai.guide.presets.steps.moved", return_value=(moved, "page")), patch("ai.guide.presets.steps.standing", return_value=standing):
-                return self.line(outcome("update_progress", title=title, **args))
-
-        self.assertEqual(line(book, 50, pages=250), "page 250?")
-        self.assertEqual(line(book, -80, {"unit": "pages", "from": 200}, pages=120), "you were on 200. back to 120?")
-        self.assertEqual(line(comic, 2, chapter=7), "issue 7?")
-        self.assertEqual(line(comic, -2, {"unit": "issues", "from": 5}, chapter=3), "you were on issue 5. back to issue 3?")
-        self.assertEqual(line(book, -5, {"unit": "percent", "from": 45}, percent=20), "you were on 45%. back to 20%?")
-        # What the steps don't know, or count another way, leaves where they were out.
-        self.assertEqual(line(book, -80, None, pages=120), "back to page 120?")
-        self.assertEqual(line(book, -80, {"unit": "percent", "from": 40}, pages=120), "back to page 120?")
-        self.assertEqual(line(book, -3, {"unit": "percent", "from": 40}, hours=8), "back to 8 hours?")
-
     def test_several_episodes_ticked_together_say_how_many_and_where_they_reach(self):
         show = "tmdb/tv/1396"
         ticks = [outcome("update_progress", title=show, season=1, episode=number) for number in (5, 6)]

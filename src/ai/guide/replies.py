@@ -447,10 +447,14 @@ def suggest_replies(view):
     """Return what they'd say after suggestions: shorter, more of the first, funnier.
 
     "More like" the first names a title, so it leads somewhere; "funnier ones" is last
-    because it is the one to go when the three are too wide for the row.
+    because it is the one to go when the three are too wide for the row. Films and shows
+    together are steered to one or the other, in the words shown while he was thinking:
+    gone before they could be read, those were no use.
     """
     found = [(row.get("media") or {}) for row in view.get("suggestions") or []]
     kinds = {kind_of(media) for media in found} - {None}
+    if len(kinds) > 1 and kinds & WATCHED:
+        return ["a movie", "a show", "shorter ones"]
     top = more_like(found[0]) if found else "more like it"
     if kinds and kinds <= WATCHED:
         return ["shorter ones", top, "funnier ones"]
