@@ -728,7 +728,9 @@ class Exchange:
             others=self.memory.alternatives(self.calls),
         )
         self.trace["reaction_at"] = time()
-        voice.after_in_background(turn.pk, self.recent, turn.said, notes.saved_note(dry.outcomes, self.log_facts()))
+        voice.after_in_background(
+            turn.pk, self.recent, turn.said, notes.saved_note(dry.outcomes, self.log_facts()), notes.names_on(turn.view)
+        )
         yield {"type": "view", "view": turn.view}
         yield {"type": "replies", "replies": turn.replies, "steer": False}
         yield {"type": "line", "text": turn.line}
@@ -875,7 +877,7 @@ class Exchange:
             if not line:
                 self.trace["voice_problem"] = again or problem
                 counted = (count, heading)
-                line = self.settled(rewritten, required, given, said, counted) or self.settled(written, required, given, said, counted)
+                line = self.settled(rewritten, required, given, said, counted, names) or self.settled(written, required, given, said, counted, names)
         if not line:
             self.trace["stand_in"] = True
         line = line or stand_in or STAND_INS.get(kind, STAND_INS["answer"])
@@ -884,7 +886,7 @@ class Exchange:
         return line
 
     @staticmethod
-    def settled(line, required, given, said, counted):
+    def settled(line, required, given, said, counted, names=()):
         """Return the line once he has been asked twice: the data's, or what's right.
 
         A sentence that says a number nobody gave him, praise for anybody, or something
@@ -893,7 +895,7 @@ class Exchange:
         """
         if required:
             return notes.count_line(*counted)
-        return voice.settle(line, said, given)
+        return voice.settle(line, said, given, names)
 
     def speak(self, note, *, by, stream, vet, required=None, given=()):
         """Run the voice once; show its sentences if ``stream``, each once it is right.
@@ -952,9 +954,9 @@ class Exchange:
         numbers = Exchange.number_problem(line, required, given)
         if numbers:
             return numbers
-        task = voice.about_the_task(line, said)
-        if task:
-            return f'write only what you would text them, with no "{task}" in it'
+        wrong = voice.not_a_line(line, said, names, given)
+        if wrong:
+            return wrong
         stock = voice.generic(line)
         if stock:
             return f'"{stock}" would be true of anybody: say one specific thing from the notes instead, or just react'
