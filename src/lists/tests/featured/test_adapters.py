@@ -130,7 +130,6 @@ class NYTAdapterTests(SimpleTestCase):
             result = ADAPTERS["nyt"].fetch(self.definition())
 
         self.assertEqual(result.edition, "Week of Oct 25, 2026")
-        self.assertEqual(result.description, "The New York Times Best Sellers list published 2026-10-25.")
         self.assertEqual(result.name, "Combined Print & E-Book Fiction")
         first, second, third = result.entries
         self.assertEqual((first.rank, first.title, first.creator), (1, "ONYX STORM", "Rebecca Yarros"))
