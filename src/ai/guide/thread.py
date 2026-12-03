@@ -60,7 +60,13 @@ def check(user, request, turn, *, yes):
 
 
 def titles_page(user, request, turn, page):
-    """Return one page of everything behind a turn's grid, as the "+N" page reads it."""
+    """Return one page of everything behind a turn's grid, as the "+N" page reads it.
+
+    A grid with nothing kept behind it is whole as it was shown.
+    """
+    if not turn.held_ids:
+        rows = (turn.view or {}).get("titles", [])
+        return {"count": len(rows), "next": None, "results": rows if page == 1 else []}
     # Turns once kept a log with no stars as "None".
     stars = {int(pk): rating for pk, rating in turn.held_stars.items() if rating != "None"}
     return Scene(user, request).titles_page(turn.held_ids, page, stars=stars)

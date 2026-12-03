@@ -393,13 +393,15 @@ class Exchange:
                 results[call["id"]] = (READ_FIRST.format(again=again or "your answer"), True)
             self.save_results(calls, results, messages)
             return False
-        if writes and self.answer is None and self.guessing(writes, endings, results):
+        changes = self.read_changes(writes, results)
+        if changes is None:
+            self.run_endings(endings, results, blocked=True)
             self.save_results(calls, results, messages)
             return False
-        vague = self.pointing_toward_a_day(writes)
+        vague = self.pointing_toward_a_day(changes)
         if vague is not None:
-            return (yield from self.ask_which_day(vague, writes, calls, results, messages))
-        proposed = self.propose(writes, results) if writes else None
+            return (yield from self.ask_which_day(vague, changes, calls, results, messages))
+        proposed = self.propose(changes, results) if changes else None
         self.run_endings(endings, results, blocked=bool(writes))
         self.save_results(calls, results, messages)
         return (yield from self.end_round(proposed))
@@ -417,8 +419,31 @@ class Exchange:
     @staticmethod
     def list_of(call):
         """Return the id of the list a tool call names, or None."""
-        number = (chat_loop.call_arguments(call) or {}).get("list_id")
-        return int(number) if str(number).isdigit() else None
+        number = (history.arguments_of(call) or {}).get("list_id")
+        return int(number) if str(number).isdecimal() else None
+
+    def read_changes(self, writes, results):
+        """Return the changes these calls ask for, or None when one can't go on.
+
+        One that can't be read, or that guesses between titles, goes back to the model
+        with the reason, as any call that fails does, and the others wait for it.
+        """
+        changes, why = [], ""
+        for call in writes:
+            name = call["function"]["name"]
+            try:
+                with tools.type_locked(self.media_type):
+                    args = proposals.read_args(name, history.arguments_of(call), self.user, self.memory.id_named)
+                changes.append({"tool": name, "args": args, "id": call["id"]})
+            except tools.ToolError as error:
+                results[call["id"]], why = (str(error), True), NOT_PROPOSED.format(tool=name)
+        if not why and self.answer is None and self.guessing(changes, results):
+            why = GUESS_FIRST
+        if not why:
+            return changes
+        for call in writes:
+            results.setdefault(call["id"], (why, True))
+        return None
 
     def held_for_words(self):
         """Return what a turn that ended in words holds: the list or title it was about.
@@ -438,32 +463,29 @@ class Exchange:
         """Return the id of the one searched title their words name, or None."""
         return self.memory.title_named()
 
-    def pointing_toward_a_day(self, writes):
+    def pointing_toward_a_day(self, changes):
         """Return the Vague they said, when a log here has only a pointer to a day."""
-        if not any(call["function"]["name"] == "log" for call in writes):
+        if not any(change["tool"] == "log" for change in changes):
             return None
         return days.vague(self.pointing, user_calendar.today(self.user))
 
-    def ask_which_day(self, vague, writes, calls, results, messages):
+    def ask_which_day(self, vague, changes, calls, results, messages):
         """Ask which day instead of guessing one; return if the turn ended.
 
-        They said "last weekend" or "the other night": the title they named stays in
-        view as a card, the likeliest days are replies, and the logs wait in the turn
+        They said "last weekend" or "the other night": the titles they named stay in
+        view, the likeliest days are replies, and the logs wait in the turn
         (day_at_once) for the day they pick. The check comes after, on the card.
         """
-        held = []
-        for call in writes:
-            arguments = chat_loop.call_arguments(call)
-            if arguments is None:
-                return False
-            name = call["function"]["name"]
-            held.append({"tool": name, "args": {key: value for key, value in arguments.items() if not (name == "log" and key == "date")}})
+        held = [
+            {"tool": change["tool"], "args": {key: value for key, value in change["args"].items() if not (change["tool"] == "log" and key == "date")}}
+            for change in changes
+        ]
         for call in calls:
             results[call["id"]] = (WHICH_DAY, True)
         self.save_results(calls, results, messages)
         self.trace["day"] = {"phrase": vague.phrase, "days": [day.isoformat() for day in vague.days], "calls": held}
-        keys = [one["args"]["title"] for one in held if one["tool"] == "log" and isinstance(one["args"].get("title"), str)]
-        names = [self.name_of_title(key) for key in dict.fromkeys(keys)]
+        keys = list(dict.fromkeys(one["args"]["title"] for one in held if one["tool"] == "log"))
+        names = [self.name_of_title(key) for key in keys]
         options = " or ".join(f"{label} ({day:%B} {day.day})" for label, day in zip(vague.labels, vague.days, strict=True))
         facts_ = (
             f"they said they watched {' and '.join(names)} {vague.phrase}, without saying which day. "
@@ -471,7 +493,7 @@ class Exchange:
         )
         finish = toolset.Finish(
             kind="ask",
-            view=self.card_of_title(keys[0]) if keys else None,
+            view=toolset.titles_card(self.scene, self.memory, keys),
             facts=facts_,
             replies=replies.as_replies(vague.labels),
             stand_in=WHICH_DAY_STAND_IN,
@@ -488,32 +510,20 @@ class Exchange:
         item = find_item({"source": source, "media_type": kind, "media_id": media_id, "season_number": None, "episode_number": None})
         return item.shown_title if item is not None else "it"
 
-    def card_of_title(self, key):
-        """Return the card of a title they named, or None when it can't be drawn."""
-        try:
-            return toolset.title_card(self.scene, self.memory, key)
-        except (KeyError, tools.ToolError):
-            return None
-
-    def guessing(self, writes, endings, results):
+    def guessing(self, changes, results):
         """Refuse the changes of a round that guess between titles; return if any did.
 
         A change to a title of a name more than one well known title shares, which the
         search didn't mark clear and their words don't point at, is a question first.
         """
         refused = False
-        for call in writes:
-            arguments = chat_loop.call_arguments(call) or {}
-            title = arguments.get("title")
-            message = None
-            if isinstance(title, str):
-                message = toolset.refuse_guess(self.memory, title) or toolset.refuse_episode_guess(self.memory.said, arguments)
+        for change in changes:
+            title, message = change["args"].get("title"), None
+            if title:
+                message = toolset.refuse_guess(self.memory, title) or toolset.refuse_episode_guess(self.memory.said, change["args"])
             if message and not self.just_shown(title):
-                results[call["id"]] = (message, True)
+                results[change["id"]] = (message, True)
                 refused = True
-        if refused:
-            for call in (*writes, *endings):
-                results.setdefault(call["id"], (CHANGE_ENDS if call in endings else GUESS_FIRST, True))
         return refused
 
     def just_shown(self, title):
@@ -601,26 +611,15 @@ class Exchange:
         self.trace["tools"].append({"tool": name, "ms": round((monotonic() - started) * 1000), "failed": failed})
         return output, failed
 
-    def propose(self, writes, results):
-        """Dry-run the round's changes together; return the Dry, filling in results.
-
-        Returns None when a call's arguments can't be read: nothing runs, and the model
-        is told.
-        """
-        calls = []
-        for call in writes:
-            arguments = chat_loop.call_arguments(call)
-            if arguments is None:
-                results[call["id"]] = ("The arguments weren't valid JSON.", True)
-                return None
-            calls.append({"tool": call["function"]["name"], "args": arguments, "id": call["id"]})
+    def propose(self, changes, results):
+        """Dry-run the round's changes together; return the Dry, filling in results."""
         started = monotonic()
-        self.calls = proposals.normalize(calls, self.user, self.text or "")
+        self.calls = proposals.normalize(changes, self.user, self.text or "")
         with tools.type_locked(self.media_type):
             dry = proposals.dry_run(self.calls, scene=self.scene, chat=self.chat)
         failed = dry.failed
         self.trace["tools"].append({"tool": "dry_run", "ms": round((monotonic() - started) * 1000), "failed": failed is not None})
-        for index, call in enumerate(writes):
+        for index, call in enumerate(changes):
             if failed is None:
                 results[call["id"]] = (PROPOSED, False)
             elif index < len(dry.outcomes) and dry.outcomes[index] is failed:

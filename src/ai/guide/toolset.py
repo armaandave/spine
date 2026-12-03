@@ -132,6 +132,13 @@ class Memory:
         self.sources[handle] = Source(ordered, len(ordered), own, counted, cut)
         return handle
 
+    def id_named(self, name):
+        """Return the id of the one title a search found by this name, or None."""
+        wanted = fame.name_of({"title": name})
+        found = [key for key, row in self.rows.items() if fame.name_of(row) == wanted]
+        found = [key for key in found if self.signals[key].clear] or found
+        return found[0] if len(found) == 1 else None
+
     def title_named(self):
         """Return the id of the one searched title their words name, or None."""
         said = f" {WORDS.sub(' ', (self.said or '').lower()).strip()} "
@@ -351,10 +358,20 @@ def answer(context, args):
 
 
 def title_card(scene, memory, key):
-    """Return the card of a searched title: its stored page, or the search's own row."""
+    """Return the card of a title: its stored page, or the search's own row, or None."""
     source, media_type, media_id = tools.parse_title(key)
     item = find_item({"source": source, "media_type": media_type, "media_id": media_id, "season_number": None, "episode_number": None})
-    return scene.title_view(item) if item is not None else scene.row_view(memory.rows[key])
+    if item is not None:
+        return scene.title_view(item)
+    return scene.row_view(memory.rows[key]) if key in memory.rows else None
+
+
+def titles_card(scene, memory, keys):
+    """Return the card of one title, or a grid of several, stored or only searched."""
+    cards = [card for key in keys if (card := title_card(scene, memory, key)) is not None]
+    if len(cards) < 2:
+        return next(iter(cards), None)
+    return {"kind": "titles", "titles": [card["title"] for card in cards], "total": len(cards), "dense": False, "heading": None}
 
 
 def title_id_of(args):

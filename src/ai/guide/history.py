@@ -37,6 +37,12 @@ NO_QUESTION = failures.NO_QUESTION
 NOT_AN_OPTION = failures.NOT_AN_OPTION
 
 
+def arguments_of(call):
+    """Return a tool call's arguments, or None when they aren't a JSON object."""
+    arguments = chat_loop.call_arguments(call)
+    return arguments if isinstance(arguments, dict) else None
+
+
 def open_question(chat):
     """Return the assistant message and ask call waiting for a pick, or (None, None)."""
     last = chat.messages.filter(data__role="assistant").last()
@@ -161,8 +167,8 @@ def read_back(turn, rows, *, latest=False):
 
 def without_facts(call):
     """Return a tool call as it is read back: an answer's facts are left out."""
-    arguments = chat_loop.call_arguments(call)
-    if call["function"]["name"] not in WITH_FACTS or not isinstance(arguments, dict):
+    arguments = arguments_of(call)
+    if call["function"]["name"] not in WITH_FACTS or arguments is None:
         return call
     arguments.pop("facts", None)
     return {**call, "function": {**call["function"], "arguments": json.dumps(arguments, ensure_ascii=False)}}
@@ -217,7 +223,7 @@ def last_count(chat, *, exclude, offered):
     for row in chat.messages.filter(turn=last, data__role="assistant").order_by("-pk"):
         for call in row.data.get("tool_calls") or []:
             if call["function"]["name"] == "count":
-                return chat_loop.call_arguments(call)
+                return arguments_of(call)
     return None
 
 

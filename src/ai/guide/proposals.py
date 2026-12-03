@@ -80,6 +80,32 @@ class Dry:
         return next((outcome for outcome in self.outcomes if outcome.failed), None)
 
 
+def read_args(tool, args, user, named):
+    """Return a change's arguments as the tools write them, or raise ToolError.
+
+    A day is a date, a list its number, and a title its id: one given by its name
+    ("heat") is the one ``named`` finds. What the model left empty is left out.
+    """
+    if args is None:
+        raise tools.ToolError(NOT_AN_OBJECT)
+    about = tools.TOOLS[tool]
+    read = {key: value for key, value in args.items() if key in about.params and value is not None}
+    if tools.read_text(read, "date"):
+        read["date"] = tools.read_date(read, "date", user).isoformat()
+    if isinstance(read.get("list_id"), str):
+        # A model sometimes types "new", or a number, in quotes of its own.
+        list_id = read["list_id"].strip(" \"'")
+        read["list_id"] = int(list_id) if list_id.isdecimal() else list_id
+    if "title" in about.required:
+        title = tools.read_text(read, "title", required=True)
+        read["title"] = named(title) or "/".join(tools.parse_title(title))
+    for key in ("season", "episode", "log_id", "change_id"):
+        if key in read:
+            read[key] = tools.read_whole(read, key)
+    return {key: value for key, value in read.items() if value is not None}
+
+
+NOT_AN_OBJECT = "The arguments weren't a valid JSON object."
 # What a log changes, and so what an edit of one needs at least one of.
 LOG_FIELDS = ("stars", "heart", "review", "tags", "spoilers")
 # The kinds a log can be a second time on another day.
@@ -122,17 +148,14 @@ def normalize(calls, user, said=""):
     """Return the calls as the check will run them, with nothing left to read later.
 
     A log with no day is today's, whatever day the check comes on, and says so in
-    ``assumed``; an undo with no change names the latest one it would undo; a list
-    named in quotes, as a model sometimes types it, is the list. A day in what they
-    said (``said``) settles an edit of a log against a new one (settle_day).
+    ``assumed``; an undo with no change names the latest one it would undo. A day in
+    what they said (``said``) settles an edit of a log against a new one (settle_day).
     """
     normal = []
     today = user_calendar.today(user)
     for call in calls:
         tool, args = settle_day(call["tool"], dict(call.get("args") or {}), said, user, today)
         assumed = []
-        if isinstance(args.get("list_id"), str):
-            args["list_id"] = args["list_id"].strip(" \"'")
         if tool == "log" and not tools.read_text(args, "date"):
             args["date"] = today.isoformat()
             assumed.append("date")
@@ -157,12 +180,14 @@ ALREADY_LISTED = "It's already on that list. To take it off, call remove_from_li
 def already_listed(call):
     """Return whether this call adds a title to a list it is already on."""
     args = call["args"]
-    if call["tool"] != "add_to_list" or args.get("position") is not None:
+    if call["tool"] != "add_to_list" or args.get("position") is not None or not isinstance(args.get("list_id"), int):
         return False
-    if not str(args.get("list_id")).isdigit():
+    try:
+        item = find_item(tools.title_ref(args))
+    except tools.ToolError:
+        # The call itself will fail the same way, and say why.
         return False
-    item = find_item(tools.title_ref(args))
-    return item is not None and CustomListItem.objects.filter(custom_list_id=int(args["list_id"]), item=item).exists()
+    return item is not None and CustomListItem.objects.filter(custom_list_id=args["list_id"], item=item).exists()
 
 
 def run_calls(calls, *, scene, chat, turn=None, note_was=False):
