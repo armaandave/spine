@@ -111,7 +111,6 @@ final class HomeDesignTests: XCTestCase {
         XCTAssertEqual(components(P.starGold), [255, 212, 92])
         XCTAssertEqual(components(P.heart), [255, 107, 138])
         XCTAssertEqual(components(P.lightInk), [13, 26, 31])
-        XCTAssertEqual(components(P.avatarInk), [27, 27, 27])
         XCTAssertEqual(components(P.pageBackground), [0, 0, 0])
         XCTAssertEqual(P.lightInkMinLuminance, 0.40)
     }

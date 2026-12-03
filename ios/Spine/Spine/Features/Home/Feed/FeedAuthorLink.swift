@@ -20,7 +20,7 @@ struct FeedAuthorLink: View {
                 UserProfileDestination(username: username)
             } label: {
                 HStack(spacing: 6) {
-                    FeedAvatar(username: username, avatarURL: avatarURL, ink: ink)
+                    FeedAvatar(avatarURL: avatarURL, ink: ink)
                     Text(username)
                         .font(HomeDesign.Text.username)
                         .lineLimit(1)
@@ -48,11 +48,10 @@ struct FeedAuthorLink: View {
     }
 }
 
-/// A person's picture at 20 pt, decoded at that size. Without one, their initial on a pastel disc.
+/// A person's picture at 20 pt, decoded at that size. Without one, the app's grey person icon, as in `UserAvatar`.
 struct FeedAvatar: View {
     static let side: CGFloat = 20
 
-    let username: String
     let avatarURL: String?
     let ink: ArtInk
 
@@ -75,10 +74,13 @@ struct FeedAvatar: View {
                     .resizable()
                     .scaledToFill()
             } else {
-                initialDisc
+                Image(systemName: "person.fill")
+                    .font(.system(size: Self.side * 0.4, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.54))
             }
         }
         .frame(width: Self.side, height: Self.side)
+        .background(.white.opacity(0.10), in: Circle())
         .clipShape(Circle())
         .background {
             Circle().inset(by: -0.5).stroke(ringColor, lineWidth: 1)
@@ -93,30 +95,5 @@ struct FeedAvatar: View {
             )
         }
         .accessibilityHidden(true)
-    }
-
-    private var initialDisc: some View {
-        ZStack {
-            Self.discColor(for: username)
-            Text(Self.initial(of: username))
-                .font(.system(size: 10, weight: .heavy))
-                .foregroundStyle(HomeDesign.Palette.avatarInk)
-        }
-    }
-
-    /// The first letter, uppercased; "?" for an empty name.
-    nonisolated static func initial(of username: String) -> String {
-        guard let first = username.first(where: { $0.isLetter || $0.isNumber }) else { return "?" }
-        return String(first).uppercased()
-    }
-
-    /// A pastel that stays the same for a name: its hue comes from the name's characters.
-    nonisolated static func hue(for username: String) -> Double {
-        let sum = username.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) % 360 }
-        return Double(sum) / 360
-    }
-
-    static func discColor(for username: String) -> Color {
-        Color(hue: hue(for: username), saturation: 0.36, brightness: 0.97)
     }
 }

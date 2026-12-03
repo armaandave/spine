@@ -318,16 +318,7 @@ final class FeedCardArtTests: XCTestCase {
         XCTAssertTrue(link.contains("thumbnailSize: FeedCardArt.avatarSize"))
     }
 
-    // MARK: Avatar and author line
-
-    func testTheInitialDiscIsStablePerName() {
-        XCTAssertEqual(FeedAvatar.initial(of: "perf-ava"), "P")
-        XCTAssertEqual(FeedAvatar.initial(of: "_x"), "X")
-        XCTAssertEqual(FeedAvatar.initial(of: ""), "?")
-        XCTAssertEqual(FeedAvatar.hue(for: "maya"), FeedAvatar.hue(for: "maya"))
-        XCTAssertNotEqual(FeedAvatar.hue(for: "maya"), FeedAvatar.hue(for: "theo"))
-        XCTAssertTrue((0 ... 1).contains(FeedAvatar.hue(for: "maximiliano.rodriguez")))
-    }
+    // MARK: Author line
 
     func testTheDayNeverTruncatesAndTheAuthorLineKeepsItsHeight() throws {
         let link = try String(contentsOf: Self.feedFolder.appendingPathComponent("FeedAuthorLink.swift"), encoding: .utf8)
