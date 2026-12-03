@@ -34,7 +34,7 @@ class ChosenKindTests(GuideTestCase):
 
         self.assertEqual((held, page["media_type"]), (["Hades"], "game"))
         self.assertIn(page["line"], ("back to hades?", "still on hades?"))
-        self.assertEqual(page["replies"], [{"text": "pick for me"}, {"text": "whats planned"}])
+        self.assertEqual(page["replies"], [{"text": "pick for me"}, {"text": "what's planned"}])
 
     def test_with_nothing_in_the_middle_he_holds_what_they_planned_that_is_out(self):
         self.title("game", "Grand Theft Auto VI", state=Status.PLANNING.value, release_date=timezone.localdate() + timedelta(days=90))
@@ -54,7 +54,7 @@ class ChosenKindTests(GuideTestCase):
         albums, none = self.opening("music")
 
         self.assertEqual((held, films["line"]), (["Heat"], "you know this one. more like it?"))
-        self.assertEqual((none, albums["view"], albums["line"]), ([], None, "no albums yet. whats one you love"))
+        self.assertEqual((none, albums["view"], albums["line"]), ([], None, "no albums yet. what's one you love"))
 
     def test_every_kinds_lines_and_replies_fit(self):
         longest = Item(title="A Very Long Title That Goes On", media_type=MediaTypes.TV.value)
