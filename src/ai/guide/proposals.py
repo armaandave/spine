@@ -20,7 +20,7 @@ from ai.models import Change, Turn
 from api.serializers.common import find_item
 from app import mixins, user_calendar
 from app.models import DiaryEntry, Item, MediaTypes
-from lists.models import CustomList
+from lists.models import CustomList, CustomListItem
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +109,20 @@ def made_list(call, made):
     return call
 
 
+ALREADY_LISTED = "It's already on that list. To take it off, call remove_from_list."
+
+
+def already_listed(call):
+    """Return whether this call adds a title to a list it is already on."""
+    args = call["args"]
+    if call["tool"] != "add_to_list" or args.get("position") is not None:
+        return False
+    if not str(args.get("list_id")).isdigit():
+        return False
+    item = find_item(tools.title_ref(args))
+    return item is not None and CustomListItem.objects.filter(custom_list_id=int(args["list_id"]), item=item).exists()
+
+
 def run_calls(calls, *, scene, chat, turn=None):
     """Run the calls in order as the person and stop at the first that fails.
 
@@ -118,6 +132,9 @@ def run_calls(calls, *, scene, chat, turn=None):
     outcomes, made = [], None
     for planned in calls:
         call = made_list(planned, made)
+        if already_listed(call):
+            outcomes.append(Outcome(call, ALREADY_LISTED, failed=True))
+            break
         context = tools.Context(user=scene.user, request=scene.request, chat=chat, turn=turn)
         result, failed = tools.run(
             call["tool"],

@@ -507,6 +507,11 @@ def play_pick(run, pick):
     if number is None:
         run.errors.append(f"the options lacked {pick.wanted}: {options}")
         return None
+    shown = Turn.objects.get(pk=row.turn_id).view or {}
+    if shown.get("kind") == "choice":
+        posters = [choice["media"]["ref"] for choice in shown["choices"]]
+        if number >= len(posters) or tools.title_id(posters[number]) != options[number].get("title"):
+            run.errors.append(f"pick {number} is not the poster shown at {number}")
     events = engine.converse(run.user, run.request, asked=row.turn_id, pick=number)
     return collect(events, f"pick {number}")
 
