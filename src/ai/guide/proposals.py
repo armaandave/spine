@@ -82,12 +82,15 @@ def normalize(calls, user):
     """Return the calls as the check will run them, with nothing left to read later.
 
     A log with no day is today's, whatever day the check comes on, and says so in
-    ``assumed``; an undo with no change names the latest one it would undo.
+    ``assumed``; an undo with no change names the latest one it would undo; a list
+    named in quotes, as a model sometimes types it, is the list.
     """
     normal = []
     for call in calls:
         tool, args = call["tool"], dict(call.get("args") or {})
         assumed = []
+        if isinstance(args.get("list_id"), str):
+            args["list_id"] = args["list_id"].strip(" \"'")
         if tool == "log" and not tools.read_text(args, "date"):
             args["date"] = user_calendar.today(user).isoformat()
             assumed.append("date")

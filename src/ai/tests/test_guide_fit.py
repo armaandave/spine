@@ -323,6 +323,12 @@ class PrefetchPlanTests(SimpleTestCase):
             with self.subTest(text):
                 self.assertIsNone(prefetch.plan(text).log)
 
+    def test_a_plain_have_i_seen_and_what_did_i_give_are_reads(self):
+        self.assertEqual(prefetch.plan("have i seen cure?").read, "seen")
+        self.assertEqual(prefetch.plan("what did i give heat").read, "gave")
+        self.assertIsNone(prefetch.plan("log heat 4").read)
+        self.assertIsNone(prefetch.plan("drop heat").read)
+
     def test_a_plain_ask_for_something_to_do_is_a_suggestion_in_code(self):
         self.assertEqual(self.planned("what should i watch tonight"), ("suggest", {"to": "watch"}))
         self.assertEqual(self.planned("what should i read"), ("suggest", {"to": "read"}))

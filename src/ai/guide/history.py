@@ -13,6 +13,7 @@ import json
 from ai import chat as chat_loop
 from ai.guide import failures, proposals
 from ai.models import Turn
+from ai.tools import title_id
 
 # Their latest exchanges the tool model reads back, with what came after each.
 HISTORY_TURNS = 8
@@ -172,6 +173,26 @@ def proposal_result(turn, changes, index):
         note = f"The check failed and nothing was saved: {failed}" if failed else DROPPED_NOTE
         return json.dumps({"dropped": True, "note": note}, ensure_ascii=False)
     return json.dumps({"waiting": True})
+
+
+def holding(chat, *, exclude):
+    """Return a line saying what his last answer showed, so "it" is never lost.
+
+    That is the title of a card, or the titles of a change, with the ids the tools use.
+    None when it showed anything else: a grid, a question, a list.
+    """
+    last = chat.turns.filter(done=True).exclude(pk=exclude.pk).order_by("-pk").first()
+    view = last.view if last is not None else None
+    if not isinstance(view, dict) or view.get("kind") not in ("title", "posts"):
+        return None
+    if view["kind"] == "title":
+        shown = [view["title"]["media"]]
+    else:
+        shown = [post["item"]["media"] for post in view["posts"]]
+    names = [f"{media['title']} ({title_id(media['ref'])})" for media in shown[:3] if media.get("ref")]
+    if not names:
+        return None
+    return f'His last answer showed {", ".join(names)}: "it", "that" and "the one" mean that.'
 
 
 def recent_lines(chat, *, exclude):

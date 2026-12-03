@@ -332,6 +332,27 @@ def refuse_needless(memory, options):
     raise ToolError(message)
 
 
+def refuse_guess(memory, title):
+    """Return why a change to this title is a guess, or None when it isn't one.
+
+    A title that shares its exact name with another well known or tracked one, and
+    that the search didn't mark clear, is chosen by them: with a question. Their own
+    words still win: a year, a kind or a maker pointing at it, or "the other one".
+    """
+    signal, row = memory.signals.get(title), memory.rows.get(title)
+    if signal is None or row is None or signal.clear or signal.same < 2:
+        return None
+    said = memory.said or ""
+    if fame.OTHER.search(said) or fame.points_at(row, said):
+        return None
+    name = fame.name_of(row)
+    for key, other in memory.rows.items():
+        rival = memory.signals[key]
+        if key != title and fame.name_of(other) == name and (rival.fame >= fame.KNOWN or rival.tracked):
+            return GUESSED.format(title=title)
+    return None
+
+
 def shared_card(context, options):
     """Return the card of the one title every option is about, or None."""
     if any(option.get("list_id") is not None or option.get("title") is None for option in options):
@@ -612,6 +633,11 @@ GUIDE_ONLY = [
 # The tools that end a turn by themselves.
 ASK = "ask"
 ENDING = ("answer", "suggest", ASK)
+GUESSED = (
+    "Not run: {title} shares its name with another title they might mean, and none "
+    "is marked clear. Call ask with the ones that fit, the one they're in the middle "
+    "of first."
+)
 # A title can be added to the list a create_list of the same round makes, as "new".
 ADD_TO_LIST = replace(
     tools.TOOLS["add_to_list"],

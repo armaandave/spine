@@ -53,6 +53,7 @@ READ_FIRST = (
     "Not run: you read in this same round, so you hadn't seen what it found. "
     "Now call every change their message needs, all together."
 )
+GUESS_FIRST = "Not run: another change in this round has to be asked about first."
 ONE_ENDING = "Not run: a turn ends with one tool."
 NOT_PROPOSED = "Nothing was proposed, because {tool} failed. Fix that and call every change again."
 PROPOSED = '{"proposed": true, "note": "Shown. It waits for their green check: your turn is over."}'
@@ -150,7 +151,7 @@ class Exchange:
                 return
         elif first is not None:
             self.search_at_once(first, messages)
-            if (yield from self.log_at_once(first, messages)):
+            if (yield from self.call_at_once(first, messages)):
                 return
         for _ in range(MAX_ROUNDS):
             future = steer.POOL.submit(self.model_round, messages)
@@ -198,20 +199,21 @@ class Exchange:
         output, failed = self.run_tool(call)
         self.save_first(call, output, messages, failed=failed)
 
-    def log_at_once(self, first, messages):
-        """Propose the film a plain log names, in code; return whether the turn ended.
+    def call_at_once(self, first, messages):
+        """Make in code the call a plain message's search settles; return if it ended.
 
-        When the search didn't settle which title it is, or the change fails, the model
-        takes over from what was done, as it would have.
+        A log of the film it names is proposed, and a "have i seen" of the title it
+        names is answered. When the search didn't settle which title it is, or the
+        call fails, the model takes over from what was done, as it would have.
         """
         today = user_calendar.today(self.user)
-        call = prefetch.log_call(first, self.memory, today, self.turn.pk)
+        call = prefetch.settled_call(first, self.memory, today, self.turn.pk)
         if call is None:
             return False
         asked = {"role": "assistant", "content": None, "tool_calls": [call]}
         ChatMessage.objects.create(chat=self.chat, turn=self.turn, data=asked, model="code")
         messages.append(asked)
-        self.trace["at_once"] = "log"
+        self.trace["at_once"] = call["function"]["name"]
         return (yield from self.run_round([call], messages))
 
     def save_first(self, call, output, messages, *, failed):
@@ -234,7 +236,14 @@ class Exchange:
     def start_messages(self):
         """Return what the tool model reads: the rules, the thread, and their words."""
         lines = prompt.in_progress_lines(self.scene, media_type=self.media_type)
-        system = prompt.system_blocks(self.user, in_progress=lines, media_type=self.media_type, greeting=self.greeting)
+        holding = history.holding(self.chat, exclude=self.turn)
+        system = prompt.system_blocks(
+            self.user,
+            in_progress=lines,
+            media_type=self.media_type,
+            greeting=self.greeting,
+            holding=holding,
+        )
         messages = [*system, *history.history(self.chat, exclude=self.turn)]
         if self.answer is not None:
             messages.append(self.answer)
@@ -305,6 +314,9 @@ class Exchange:
                 results[call["id"]] = (READ_FIRST, True)
             self.save_results(calls, results, messages)
             return False
+        if writes and self.answer is None and self.guessing(writes, endings, results):
+            self.save_results(calls, results, messages)
+            return False
         proposed = self.propose(writes, results) if writes else None
         self.run_endings(endings, results, blocked=bool(writes))
         self.save_results(calls, results, messages)
@@ -315,6 +327,32 @@ class Exchange:
             yield from self.end_with_finish(self.memory.finish)
             return True
         return False
+
+    def guessing(self, writes, endings, results):
+        """Refuse the changes of a round that guess between titles; return if any did.
+
+        A change to a title of a name more than one well known title shares, which the
+        search didn't mark clear and their words don't point at, is a question first.
+        """
+        refused = False
+        for call in writes:
+            arguments = chat_loop.call_arguments(call) or {}
+            title = arguments.get("title")
+            message = toolset.refuse_guess(self.memory, title) if isinstance(title, str) else None
+            if message and not self.just_shown(title):
+                results[call["id"]] = (message, True)
+                refused = True
+        if refused:
+            for call in (*writes, *endings):
+                results.setdefault(call["id"], (CHANGE_ENDS if call in endings else GUESS_FIRST, True))
+        return refused
+
+    def just_shown(self, title):
+        """Return whether his last turn showed this title: choosing it is no guess."""
+        source, kind, media_id = tools.parse_title(title)
+        item = find_item({"source": source, "media_type": kind, "media_id": media_id, "season_number": None, "episode_number": None})
+        last = self.chat.turns.exclude(pk=self.turn.pk).last()
+        return item is not None and last is not None and item.pk in (last.held_ids or [])
 
     def sort_calls(self, calls, results):
         """Split a round's calls into reads, changes and endings; unknown ones fail."""
@@ -464,7 +502,9 @@ class Exchange:
             return []
         today, zone = user_calendar.today(self.user), user_calendar.calendar_tz(self.user)
         if view["kind"] == "title":
-            item = Item.objects.filter(pk=view["title"]["media"]["ref"]["item_id"]).first()
+            # A title only found by searching has no stored item, and no history here.
+            item_id = view["title"]["media"]["ref"].get("item_id")
+            item = Item.objects.filter(pk=item_id).first() if item_id else None
             return facts.for_title(self.user, item, today, zone)
         if view["kind"] == "titles":
             return facts.for_titles(self.user, finish.held_ids, view["total"], today, zone)

@@ -221,6 +221,18 @@ class ChangeTests(GuideTestCase):
         made = CustomList.objects.get(name="Rainy days")
         self.assertEqual([row.pk for row in made.items.all()], [item.pk])
 
+    def test_a_new_list_named_in_quotes_is_still_the_new_list(self):
+        item = self.movie("329865", "Arrival", year=2016)
+        make = calls(
+            tool_call("create_list", name="Rainy days"),
+            tool_call("add_to_list", list_id='"new"', title=ARRIVAL),
+        )
+
+        turn = turn_of(self.say("make a list called rainy days with arrival", make))
+
+        self.assertEqual(turn["state"], Turn.WAITING)
+        self.assertEqual(turn["view"]["ringed"], [item.pk])
+
     def test_a_question_about_lists_offers_the_three_likeliest_as_words_to_tap(self):
         lists = [CustomList.objects.create(owner=self.user, name=name) for name in ("Best of 2025", "On repeat", "Comfort shows", "Games of a lifetime", "Horror")]
         options = [{"list_id": custom.pk} for custom in lists]
@@ -588,6 +600,51 @@ class DominantMatchTests(GuideTestCase):
         labels = [choice["label"] for choice in turn_of(events)["view"]["choices"]]
         self.assertEqual(labels, ["2021 · Movie", "1984 · Movie", "1989 · Movie"])
 
+    def test_a_change_to_one_of_two_famous_namesakes_is_a_question_first(self):
+        options = [{"title": "tmdb/movie/438631"}, {"title": "tmdb/movie/841"}]
+        with self.search_finds(("Dune", "438631", 2021, 12000), ("Dune", "841", 1984, 2900)):
+            events = self.say(
+                "log dune",
+                calls(tool_call("search", query="dune")),
+                calls(tool_call("log", title="tmdb/movie/438631")),
+                calls(tool_call("ask", question="Which Dune?", options=options)),
+            )
+
+        self.assertIn("Call ask", str(last_result(self.script.rounds[2])))
+        self.assertEqual(turn_of(events)["view"]["kind"], "choice")
+        self.assertFalse(DiaryEntry.objects.exists())
+
+    def test_their_words_pointing_at_one_namesake_let_the_change_through(self):
+        new = {"title": "Dune", "year": 2021, "made_by": ["Denis Villeneuve"], "user_state": {}}
+        old = {"title": "Dune", "year": 1984, "made_by": ["David Lynch"], "user_state": {}}
+        rows = [
+            {**new, "ref": {"source": "tmdb", "media_type": "movie", "media_id": "438631"}},
+            {**old, "ref": {"source": "tmdb", "media_type": "movie", "media_id": "841"}},
+        ]
+        votes = {("tmdb", "movie", "438631"): 12000, ("tmdb", "movie", "841"): 2900}
+        for text in ("log the 2021 dune", "log the dune film", "log dune by denis villeneuve", "nah the other dune"):
+            with self.subTest(text), patch("ai.guide.toolset.search_titles", return_value=(rows, [], votes)):
+                events = self.say(text, calls(tool_call("search", query="dune")), calls(tool_call("log", title="tmdb/movie/438631")))
+
+                self.assertEqual(turn_of(events)["state"], Turn.WAITING)
+
+    def test_a_pick_between_namesakes_is_not_a_guess(self):
+        options = [{"title": "tmdb/movie/438631"}, {"title": "tmdb/movie/841"}]
+        with self.search_finds(("Dune", "438631", 2021, 12000), ("Dune", "841", 1984, 2900)):
+            asked = turn_of(self.say("log dune", calls(tool_call("search", query="dune")), calls(tool_call("ask", question="Which Dune?", options=options))))
+            picked = turn_of(self.send({"turn": asked["id"], "pick": 1}, Scripted(calls(tool_call("search", query="dune")), calls(tool_call("log", title="tmdb/movie/841")))))
+
+        self.assertEqual(picked["state"], Turn.WAITING)
+
+    def test_a_title_he_just_showed_is_not_a_guess(self):
+        found = (("Dune", "438631", 2021, 12000), ("Dune", "841", 1984, 2900))
+        options = [{"title": "tmdb/movie/438631"}, {"title": "tmdb/movie/841"}]
+        with self.search_finds(*found):
+            self.say("log dune", calls(tool_call("search", query="dune")), calls(tool_call("ask", question="Which Dune?", options=options)))
+            events = self.say("the first one", calls(tool_call("search", query="dune")), calls(tool_call("log", title="tmdb/movie/438631")))
+
+        self.assertEqual(turn_of(events)["state"], Turn.WAITING)
+
 
 class SearchRetryTests(GuideTestCase):
     """A kind that fails outright when it is the one searched is asked once more."""
@@ -693,6 +750,20 @@ class PrefetchTests(GuideTestCase):
         args = self.logged_call(turn)
         self.assertEqual((args["heart"], args["rewatch"]), (True, True))
 
+    def test_a_plain_have_i_seen_of_the_clear_title_is_answered_in_code(self):
+        seen = {"diary_count": 2, "status": "Completed", "is_tracked": True, "rating": "4.5", "diary_consumed_at": "2026-05-07"}
+        with self.found(("244786", "Whiplash", seen)):
+            turn = turn_of(self.say("have i seen whiplash", lines=("yep, twice",)))
+
+        self.assertEqual((turn["state"], turn["view"]["kind"], turn["line"]), (Turn.ANSWERED, "title", "yep, twice"))
+        self.assertEqual(self.script.rounds, [], "the tool model was never asked")
+        self.assertIn("in their diary with 2 logs, the last on 2026-05-07; they gave it 4.5 stars", self.script.notes[0])
+        self.assertEqual(Turn.objects.get(pk=turn["id"]).trace["at_once"], "answer")
+
+        with self.found(("244786", "Whiplash", {})):
+            self.say("what did i give whiplash", lines=("nothing yet",))
+        self.assertIn("They asked what they gave it. Whiplash (2014) is not in their library or diary", self.script.notes[0])
+
     def test_the_model_reads_what_code_could_get_wrong(self):
         seen = {"diary_count": 1, "is_tracked": True}
         cases = {
@@ -701,6 +772,7 @@ class PrefetchTests(GuideTestCase):
             "log whiplash last night": [("244786", "Whiplash", {})],
             "log toy story 3": [("862", "Toy Story", {}), ("10193", "Toy Story 3", {})],
             "log dune": [("438631", "Dune", {}), ("841", "Dune", {})],
+            "have i seen dune": [("438631", "Dune", {}), ("841", "Dune", {})],
         }
         for text, rows in cases.items():
             with self.subTest(text), self.found(*rows):
@@ -898,6 +970,16 @@ class ThreadTests(GuideTestCase):
         sent = [message["content"] for message in self.script.rounds[0] if message.get("role") == "tool"]
         self.assertTrue(any('"results"' in text for text in sent), "the search is still there for the pick")
         self.assertFalse(any("Read in an earlier message" in text for text in sent))
+
+    def test_his_last_answer_names_what_it_and_that_mean(self):
+        self.say("log arrival 4.5", calls(tool_call("log", title=ARRIVAL, stars=4.5)))
+        self.say("give it 5", words("ok"))
+        system = self.script.rounds[0][0]["content"][1]["text"]
+
+        self.assertIn(f"His last answer showed Arrival ({ARRIVAL})", system)
+
+        self.say("and now", words("ok"))
+        self.assertNotIn("His last answer showed", self.script.rounds[0][0]["content"][1]["text"], "nothing held, nothing named")
 
     def test_a_turn_that_never_finished_is_not_read_back(self):
         chat = Chat.objects.create(user=self.user, is_guide=True)

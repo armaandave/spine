@@ -7,7 +7,9 @@ as if it had asked: its first round already holds what its second would, and the
 is a model call sooner. A plain "what should i watch tonight" needs no model at all
 before the posters: the suggestion runs in code and he says why. So does a plain
 "log whiplash 4.5" of a film the search marks clear: the change is proposed in code,
-and the model is only asked when there is anything to work out.
+and "have i seen cure" of a title it marks clear is answered in code from what the
+search says about them and it. The model is only asked when there is anything to
+work out.
 
 Only plain, whole messages are taken: a name with an "and", a comma or a kind word
 in it, or anything unclear, is left to the model, which can always search again.
@@ -18,6 +20,7 @@ import re
 from dataclasses import dataclass
 from datetime import timedelta
 
+from ai import tools
 from ai.guide import fame, steer
 
 # A title as people type it: words, numbers and the marks inside names.
@@ -45,11 +48,14 @@ NOT_ONE = re.compile(
 # What a plain ask for a suggestion is, and what it wants to do with it.
 TO_WORDS = {"watch": "watch", "read": "read", "play": "play", "listen": "listen"}
 WANT = re.compile(r"\b(watch|read|play|listen)\b", re.IGNORECASE)
+READS = {1: "seen", 2: "gave"}
 CALL_ID = "call_first_{}"
 # The verbs of a plain log that is proposed in code, for a film: they watched it.
 # "Rate" is stars alone, "finished" is as often a show, and "last night" has a rule.
 WATCHED = frozenset({"log", "logged", "watched", "just watched", "saw", "just saw"})
 LOGGED_AT_ONCE = ("movie",)
+# The kinds a plain "have i seen" or "what did i give" is answered for in code.
+ANSWERED_AT_ONCE = ("movie", "book", "game")
 
 
 @dataclass
@@ -60,6 +66,8 @@ class Plan:
     args: dict
     # What a plain log asks for (stars, a heart, yesterday), or None for anything else.
     log: dict | None = None
+    # "seen" for a plain "have i seen", "gave" for "what did i give", else None.
+    read: str | None = None
 
 
 def plan(text):
@@ -70,13 +78,14 @@ def plan(text):
     if steer.PLAIN_ASK.match(text):
         found = WANT.search(text)
         return Plan("suggest", {"to": TO_WORDS[found.group(1).lower()]} if found else {})
-    for pattern in PATTERNS:
+    for index, pattern in enumerate(PATTERNS):
         found = pattern.match(text)
         if found:
             title = found.group("title").strip(" .")
             if len(title) < 2 or NOT_ONE.search(title):
                 return None
-            return Plan("search", {"query": title}, log=wanted_log(found) if pattern is PATTERNS[0] else None)
+            plain_log = wanted_log(found) if index == 0 else None
+            return Plan("search", {"query": title}, log=plain_log, read=READS.get(index))
     return None
 
 
@@ -98,27 +107,60 @@ def wanted_log(found):
     return wanted
 
 
-def log_call(plan, memory, today, turn_id):
-    """Return the log a plain message asks for, once the search names its title.
+def settled_call(plan, memory, today, turn_id):
+    """Return the call a plain message makes once its search names the title, or None.
 
-    That is a film the search marked clear, and only that one: with any doubt the
-    model is asked, as it always could be. None when the model should take over.
+    That is a title the search marked clear, and only that one: with any doubt the
+    model is asked, as it always could be.
     """
-    if plan.log is None:
-        return None
     clear = [key for key, signal in memory.signals.items() if signal.clear]
     if len(clear) != 1:
         return None
     row = memory.rows.get(clear[0]) or {}
-    if (row.get("ref") or {}).get("media_type") not in LOGGED_AT_ONCE:
-        return None
+    kind = (row.get("ref") or {}).get("media_type")
+    if plan.log is not None and kind in LOGGED_AT_ONCE:
+        return log_call(plan, memory, clear[0], today, turn_id)
+    if plan.read and kind in ANSWERED_AT_ONCE:
+        args = {"hold": "title", "title": clear[0], "facts": facts_of(plan, row)}
+        return call_for("answer", args, turn_id, "answer")
+    return None
+
+
+def facts_of(plan, row):
+    """Return in a sentence what their data says about a title they asked about."""
+    found = tools.brief(row)
+    year = f" ({found['year']})" if found.get("year") else ""
+    name = f"{found['title']}{year}"
+    stars = found.get("your_stars")
+    if found.get("logs"):
+        count = found["logs"]
+        state = f"in their diary with {count} log{'s' if count > 1 else ''}"
+        state += f", the last on {found['last_logged']}" if found.get("last_logged") else ""
+    elif found.get("status"):
+        state = f"marked {found['status'].lower()} in their library, with no log yet"
+    else:
+        state = "not in their library or diary"
+    rating = f"they gave it {stars:g} stars" if stars else "no stars from them"
+    if found.get("hearted"):
+        rating += " and a heart"
+    asked = "what they gave it" if plan.read == "gave" else "whether they have seen it"
+    return f"They asked {asked}. {name} is {state}; {rating}."
+
+
+def log_call(plan, memory, title, today, turn_id):
+    """Return the log a plain message asks for, once the search names its film.
+
+    None when the model should take over: a log of one they've logged may be a
+    change to that log, and a number after the name may be a sequel's.
+    """
+    row = memory.rows.get(title) or {}
     seen = (row.get("user_state") or {}).get("diary_count")
     if seen and plan.log["again"]:
         # Stars on a film they have logged may be a change to that log, not another.
         return None
     if plan.log.get("number") and numbered(memory.rows.values(), plan.args["query"], plan.log["number"]):
         return None
-    args = {"title": clear[0]}
+    args = {"title": title}
     if "stars" in plan.log:
         args["stars"] = plan.log["stars"]
     if plan.log.get("heart"):

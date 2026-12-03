@@ -36,6 +36,17 @@ MUST_ANSWER = ("movie", "tv", "anime", "game", "book")
 CHOICES = 4
 MOST_CHOICES = 6
 # Words that say they want a title other than the one he showed.
+# The words people use for each kind of title ("the dune book", "the film").
+KIND_WORDS = {
+    "movie": ("movie", "film"),
+    "tv": ("show", "series", "tv"),
+    "book": ("book", "novel"),
+    "game": ("game",),
+    "anime": ("anime",),
+    "manga": ("manga",),
+    "comic": ("comic",),
+    "music": ("album", "song"),
+}
 OTHER = re.compile(r"\b(different|other|another|else|wrong|not that)\b", re.IGNORECASE)
 YEAR = re.compile(r"\b(?:19|20)\d{2}\b")
 
@@ -129,13 +140,15 @@ def mark_winner(wanted, rows, signals):
 
 
 def points_at(row, text):
-    """Return whether their words point at this title: its year, or who made it."""
+    """Return whether their words point at this title: its year, kind or maker."""
     years = set(YEAR.findall(text))
     year = str(row.get("year") or str(row.get("release_date") or "")[:4])
     if year and year in years:
         return True
-    makers = [name if isinstance(name, str) else (name or {}).get("name") for name in row.get("made_by") or []]
     lowered = text.lower()
+    if set(re.findall(r"[a-z]+", lowered)) & set(KIND_WORDS.get(kind_of(row), ())):
+        return True
+    makers = [name if isinstance(name, str) else (name or {}).get("name") for name in row.get("made_by") or []]
     return any(maker and maker.lower() in lowered for maker in makers)
 
 
