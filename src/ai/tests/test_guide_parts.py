@@ -3,6 +3,7 @@ import time
 from datetime import date, timedelta
 from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
@@ -725,6 +726,14 @@ class SceneTests(TestCase):
 
         self.assertEqual((view["total"], len(view["titles"]), view["dense"]), (30, 24, False))
         self.assertEqual([row["media"]["ref"]["item_id"] for row in view["titles"]], ids[:24])
+
+    def test_a_wall_shows_titles_with_a_poster_before_ones_without(self):
+        ids = [item.pk for item in self.items]
+        Item.objects.filter(pk__in=ids[:2]).update(image=settings.IMG_NONE)
+
+        view = self.scene.titles_view(ids, dense=True)
+
+        self.assertEqual([row["media"]["ref"]["item_id"] for row in view["titles"]], ids[2:26])
 
     def test_a_title_a_log_showed_with_its_stars_keeps_them(self):
         item = self.items[0]
