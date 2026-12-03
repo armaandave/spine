@@ -211,9 +211,10 @@ These do not block current implementation but should be finalized later:
 
 ## 13) Feature Workflow
 
-Every feature follows this path. Armaan drives it with the prompts in quotes.
+Every feature and fix follows this path. Armaan says what he wants; the prompts in quotes start the later steps.
 
-1. **Start.** "New feature: <what>. New worktree and branch." Work only in that worktree, under `.claude/worktrees/<name>`: inside the repo, so the settings find the main checkout's `.env`. Keep API changes additive. Don't merge or push.
+1. **Start.** Armaan never has to ask for a worktree. Before the first edit to any file in this repo, open a new worktree and branch from the latest `origin/myapp-main`, unless this chat already has one for this work: `git fetch origin`, then `git worktree add .claude/worktrees/<name> -b worktree-<name> origin/myapp-main` (or your own worktree tool, with the same place and base). Never edit in the main checkout: ships need it clean. Questions, research and reviews that change nothing need no worktree.
+   - Work only in that worktree. It's inside the repo, so the settings find the main checkout's `.env`. Keep API changes additive. Don't merge or push.
 2. **Build.** Implement the feature and verify it with the tests for the area you changed (section 6). The full suite waits for the ship.
    - New logic gets a test. A bug fix gets a test that fails before the fix and passes after it.
    - One test per rule, at the layer where the rule lives. Don't repeat the same rule in the API, listing, import and app tests.
