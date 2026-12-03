@@ -189,7 +189,7 @@ def stand_in(call_id):
 def proposal_result(turn, changes, index):
     """Return what became of one proposed change, in the words the model reads."""
     if turn.state == Turn.SAVED:
-        change = changes[index] if index < len(changes) else None
+        change = next((change for change in changes if change["pk"] == turn.calls[index].get("change_id")), None)
         saved = {"saved": True, **({"change_id": change["pk"], "summary": change["summary"]} if change else {})}
         return json.dumps(saved, ensure_ascii=False)
     if turn.state == Turn.DROPPED:

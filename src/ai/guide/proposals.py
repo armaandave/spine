@@ -263,7 +263,8 @@ def confirm(turn, *, scene):
     finds nothing waiting. A call that now fails (the world changed since it was shown)
     saves nothing, and the turn is dropped: his line says so plainly, and the reason is
     kept on the turn for the model to read. His line is his reaction when it was ready
-    by now, and a short one when it wasn't.
+    by now, and a short one when it wasn't. Each call is kept as it ran, with the change
+    it made, so an undo finds it.
     """
     await_reaction(turn)
     with timezone.override(user_calendar.calendar_tz(scene.user)), transaction.atomic():
@@ -278,10 +279,11 @@ def confirm(turn, *, scene):
         else:
             view, locked.held_ids = build_view(outcomes, scene, draft=False)
             locked.view = plain(view)
+            locked.calls = [{**outcome.call, "change_id": outcome.result.get("change_id")} for outcome in outcomes]
             locked.state = Turn.SAVED
             locked.line = locked.after or presets.pick(presets.SAVED, locked.pk)
             locked.replies = presets.saved_replies(outcomes, saved_media(view))
-            locked.save(update_fields=["view", "held_ids", "state", "line", "replies"])
+            locked.save(update_fields=["calls", "view", "held_ids", "state", "line", "replies"])
     if failed is not None:
         locked.state, locked.replies, locked.line = Turn.DROPPED, [], presets.CANT_SAVE
         locked.trace = {**locked.trace, "failed": reason}
@@ -404,8 +406,7 @@ def whole_title(item):
 def undone(outcome):
     """Return the call that made the change an undo takes back, as an outcome."""
     change = Change.objects.select_related("turn").get(pk=outcome.args["change_id"])
-    calls = (change.turn.calls if change.turn else []) or [{"tool": change.tool, "args": {}}]
-    original = next((call for call in reversed(calls) if call["tool"] == change.tool), calls[-1])
+    original = next(call for call in change.turn.calls if call.get("change_id") == change.pk)
     return Outcome(original, outcome.result, failed=False)
 
 
