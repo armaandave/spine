@@ -816,23 +816,18 @@ struct PostTagChip: View {
     var isCompact = false
 
     var body: some View {
-        Label {
-            Text(text)
-                .lineLimit(1)
-        } icon: {
-            Image(systemName: "tag")
-                .font(.system(size: isCompact ? 10 : 11, weight: .bold))
-        }
-        .font(.system(size: isCompact ? 12 : 13, weight: .semibold))
-        .foregroundStyle(.white)
-        .padding(.horizontal, isCompact ? 10 : 12)
-        .frame(height: isCompact ? 25 : PostPageStyle.chipHeight)
-        .background(.white.opacity(0.14), in: Capsule())
-        .overlay { Capsule().strokeBorder(.white.opacity(0.22), lineWidth: 0.5) }
+        Text(text)
+            .lineLimit(1)
+            .font(.system(size: isCompact ? 12 : 13, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, isCompact ? 10 : 12)
+            .frame(height: isCompact ? 25 : PostPageStyle.chipHeight)
+            .background(.white.opacity(0.14), in: Capsule())
+            .overlay { Capsule().strokeBorder(.white.opacity(0.22), lineWidth: 0.5) }
     }
 }
 
-/// The line between a post and its comments.
+/// The line between a post and its comments, beside how many there are.
 struct PostHairline: View {
     var body: some View {
         Rectangle()
