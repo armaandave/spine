@@ -53,6 +53,8 @@ class Source:
     counted: object = None
     # What keeping the best (or worst) of a ranked read left out, for the heading.
     cut: str = ""
+    # Set when the days asked about were empty and these are the last seven: the newest.
+    newest: str = ""
 
 
 @dataclass
@@ -309,6 +311,8 @@ def answer(context, args):
         source = memory.source(tools.read_text(args, "result"))
         if source.cut:
             heading = f"{heading}, {source.cut}" if heading else source.cut.capitalize()
+        if source.newest:
+            finish.facts = f"{finish.facts} the days they asked about were empty. the newest here is {source.newest}.".strip()
         finish.view = scene.titles_view(source.ids, total=source.total, heading=heading, dense=hold == "wall", stars=source.stars)
         finish.held_ids = source.ids
         finish.stars = source.stars

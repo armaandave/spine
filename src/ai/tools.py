@@ -993,9 +993,12 @@ def my_diary(context, args):
         again = context.get("diary/", watched_from=first.isoformat(), watched_to=today.isoformat(), **filters)
         if again.get("results"):
             body, results = again, again["results"]
+            newest = log_row(results[0])
+            when = f", on {date.fromisoformat(newest['date']):%A}" if newest.get("date") else ""
+            newest_said = f"{newest.get('title', 'one title')}{when}"
             widened = (
-                f"nothing from {start} to {end}, so these are the last {LAST_DAYS} days instead, {first} to {today}: "
-                f"say so in your facts, and head them 'Last {LAST_DAYS} days'."
+                f"nothing from {start} to {end}, so these are the last {LAST_DAYS} days instead, {first} to {today}. "
+                f"Head them 'Last {LAST_DAYS} days' and say in your facts that the week was empty."
             )
     answer = {"count": body.get("count"), "logs": [log_row(entry) for entry in results[: read_limit(args)]]}
     if widened:
@@ -1011,6 +1014,8 @@ def my_diary(context, args):
             total = min(total, asked)
         answer["result"] = context.memory.remember(list(stars), total=total, stars=stars, ranked=ranked)
         source = context.memory.sources[answer["result"]]
+        if widened:
+            source.newest = newest_said
         if source.cut:
             # Say what was kept, so the line doesn't count the whole diary.
             answer["count"] = source.total

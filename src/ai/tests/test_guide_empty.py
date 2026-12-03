@@ -65,6 +65,8 @@ class LastWeekTests(GuideTestCase):
         self.assertIn("nothing from 2026-11-23 to 2026-11-29", result["note"])
         self.assertIn("2026-11-27 to 2026-12-03", result["note"])
         self.assertEqual(turn["view"]["total"], 2)
+        note = self.script.notes[0]
+        self.assertIn("the days they asked about were empty. the newest here is Past Lives, on Tuesday.", note)
 
     def test_a_week_with_something_in_it_is_left_alone(self):
         result, turn = self.read("what did i watch last week", **{"from": "2026-11-30", "to": "2026-12-03"})
