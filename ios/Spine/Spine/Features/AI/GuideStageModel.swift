@@ -719,7 +719,7 @@ final class GuideStageModel {
             ride.to.head = layout.head
             ride.to.height = layout.headHeight
         } else {
-            guide.place(head: layout.head, height: layout.headHeight, animated: hasPlaced && !guide.reduceMotion)
+            guide.place(head: layout.head, height: layout.headHeight, animated: hasPlaced && !guide.reduceMotion && !isSnapping)
         }
         hasPlaced = true
     }
@@ -732,6 +732,8 @@ final class GuideStageModel {
         keyboardMoved(compact: isCompact)
         if let ride {
             ride.to.holds = places
+        } else if isSnapping {
+            guide.hold(places.map { var place = $0; place.follows = true; return place })
         } else {
             guide.hold(places)
         }
@@ -752,6 +754,9 @@ final class GuideStageModel {
     @ObservationIgnored private var keyboardDuration = (up: 0.3833, down: 0.3833)
     /// The last time the keyboard said it was on its way, and which way.
     @ObservationIgnored private var announced: (up: Bool, at: CFTimeInterval)?
+    /// A keyboard that takes no time has just changed the layout: he and what he holds take no time either.
+    @ObservationIgnored private var snapUntil: CFTimeInterval = 0
+    private var isSnapping: Bool { CACurrentMediaTime() < snapUntil }
 
     /// The keyboard is about to come up or go down, and takes `duration`. It tells this a moment after the layout has changed,
     /// so a ride that has only just begun takes its time from it, and starts counting it now.
@@ -776,7 +781,11 @@ final class GuideStageModel {
         let from = ride?.current ?? GuideRide.Pose(head: headCenter, height: headHeight, holds: pullBase)
         endRide()
         let duration = compact ? keyboardDuration.up : keyboardDuration.down
-        guard hasPlaced, !guide.reduceMotion, duration > 0 else { return }
+        guard hasPlaced, !guide.reduceMotion else { return }
+        guard duration > 0 else {
+            snapUntil = CACurrentMediaTime() + 0.1
+            return
+        }
         let ride = GuideRide(guide: guide, from: from, duration: duration, isOpening: compact) { [weak self] in self?.ride = nil }
         self.ride = ride
         // It had already said so, a moment before the layout changed.
@@ -982,7 +991,7 @@ final class GuideStageModel {
         case let .replies(replies, steer):
             update(key) { $0.replies = replies; $0.repliesSteer = steer }
         case let .view(offer):
-            update(key) { $0.offer = offer; if $0.phase == .thinking { $0.phase = .arriving } }
+            update(key) { $0.offer = Self.merged(offer, into: $0.offer); if $0.phase == .thinking { $0.phase = .arriving } }
             if let offer {
                 startLanding(for: offer)
                 markOffering()
@@ -1003,6 +1012,15 @@ final class GuideStageModel {
         }
         refreshMood()
         return false
+    }
+
+    /// Suggestions that come again are the same suggestions, now with his reasons: only what he says about each changes, matched
+    /// by title, so the carousel that is drawn from them is not made again.
+    private static func merged(_ new: GuideOffer?, into old: GuideOffer?) -> GuideOffer? {
+        guard case let .suggest(fresh)? = new, case let .suggest(before)? = old, before.count == fresh.count else { return new }
+        let reasons = Dictionary(fresh.map { ($0.media.ref, $0.why) }, uniquingKeysWith: { first, _ in first })
+        guard before.allSatisfy({ reasons[$0.media.ref] != nil }) else { return new }
+        return .suggest(before.map { GuideSuggestion(media: $0.media, why: reasons[$0.media.ref] ?? nil) })
     }
 
     /// The exchange as the server saved it wins over the pieces.

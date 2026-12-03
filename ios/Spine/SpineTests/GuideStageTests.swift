@@ -1389,6 +1389,33 @@ final class GuideStageModelTests: XCTestCase {
         await waitUntil { model.carouselLine == "gon and killua's friendship is the heart of it" }
     }
 
+    func testSuggestionsThatComeAgainWithReasonsChangeOnlyWhatHeSaysAboutEach() async {
+        let bare = suggestionsTurn(why: [nil, nil])
+        let said = suggestionsTurn(why: ["first reason", "second reason"])
+        guard case let .suggest(again)? = said.view else { return XCTFail("Not suggestions") }
+        // The server may list them in another order: they are matched by title.
+        let reversed = GuideOffer.suggest(Array(again.reversed()))
+        let repository = FakeGuide()
+        repository.answers = [.open]
+        let model = makeModel(repository)
+        await model.start()
+        model.draft = "something to watch"
+        model.send()
+        await waitUntil { !repository.open.isEmpty }
+
+        repository.open[0].yield(.view(bare.view))
+        await waitUntil { model.current?.held != nil }
+        repository.open[0].yield(.view(reversed))
+        await waitUntil {
+            guard case let .suggest(list)? = model.current?.held else { return false }
+            return list.contains { $0.why != nil }
+        }
+
+        guard case let .suggest(list)? = model.current?.held else { return XCTFail("Not suggestions") }
+        XCTAssertEqual(list.map(\.id), ids(of: bare), "the posters stay as they were")
+        XCTAssertEqual(list.map(\.why), ["first reason", "second reason"])
+    }
+
     // MARK: The type's opening
 
     func testChoosingATypeOnTheOpeningPageSwapsInItsOpeningAndClearingItBringsTheFirstBackWithoutAsking() async {
@@ -1537,11 +1564,15 @@ final class GuideStageHoldingTests: XCTestCase {
         model.ride?.stop()
     }
 
-    func testAKeyboardThatTakesNoTimeIsNoRide() async {
+    func testAKeyboardThatTakesNoTimeIsNoRideAndHeAndWhatHeHoldsTakeNoTimeEither() async {
         let model = await modelHoldingOnePoster()
         model.keyboardWillMove(up: true, duration: 0)
         model.place(layout(compact: true))
+        model.held([place(210)], for: model.currentKey!, isCompact: true)
         XCTAssertNil(model.ride)
+
+        model.guide.advance(by: 0.02)
+        XCTAssertEqual(model.guide.pose("a").offset.height, 0, accuracy: 0.5, "nothing is sprung back into place")
     }
 
     func testTheRideWaitsForTheKeyboardsWordWhicheverComesFirst() async {
