@@ -766,15 +766,18 @@ class Exchange:
         said = self.turn.said
         given = (note, said, *(text for pair in self.recent for text in pair))
         note = f"{note} {voice.budget_note(said)}"
-        line, shown = yield from self.speak(note, stream=required is None)
-        problem = self.problem_with(line, required, given, said, names)
+        first, shown = yield from self.speak(note, stream=required is None)
+        line, problem = first, self.problem_with(first, required, given, said, names)
         if problem:
             line, more = yield from self.speak(f"{note} ({problem})", stream=False)
             shown = shown or more
             problem = self.problem_with(line, required, given, said, names)
             if problem:
                 self.trace["voice_problem"] = problem
-                line = self.settled(line, required, given, said, (count, heading))
+                counted = (count, heading)
+                # Words already on screen are not swapped for "say that again?": the
+                # first try, cut back to what is right, is the line.
+                line = self.settled(line, required, given, said, counted) or self.settled(first, required, given, said, counted)
         line = line or stand_in or STAND_INS.get(kind, STAND_INS["answer"])
         if not shown:
             yield {"type": "line", "text": line}
@@ -782,20 +785,28 @@ class Exchange:
 
     @staticmethod
     def settled(line, required, given, said, counted):
-        """Return the line once he has been asked twice: the data's, or what stands."""
+        """Return the line once he has been asked twice: the data's, or what's right.
+
+        The clauses that say a number nobody gave him, or praise for anybody, are cut,
+        and so is whatever runs past the box: a short true line, never a wrong one.
+        """
         if required:
             return notes.count_line(*counted)
-        if not line or voice.invented_numbers(line, *given):
-            return ""
-        return voice.trim_to_fit(voice.without_generic(line), said)
+        clauses = [clause for clause in voice.CLAUSE_END.split(line or "") if not voice.invented_numbers(clause, *given)]
+        return voice.trim_to_fit(voice.without_generic(" ".join(clauses)), said)
 
     def speak(self, note, *, stream):
-        """Run the voice once; show its pieces if ``stream``. Returns (line, shown)."""
+        """Run the voice once; show its pieces if ``stream``. Returns (line, shown).
+
+        ``shown`` is the words that went to the screen, "" when none did. No mark that
+        neither the notes nor they wrote goes out, in a piece or in the line.
+        """
         pieces = voice.stream_line(self.recent, self.turn.said, note)
         started = monotonic()
         self.trace.setdefault("voice_notes", []).append(note[:700])
+        marks = voice.marks_in(note, self.turn.said, *(text for pair in self.recent for text in pair))
         lead = voice.Lead()
-        showing, shown = stream, False
+        showing, shown = stream, ""
 
         def visible(text):
             """Return the part of a piece to show: nothing once a tag has begun."""
@@ -806,20 +817,20 @@ class Exchange:
 
         try:
             while True:
-                text = visible(lead.feed(voice.clean_piece(next(pieces)["text"])))
+                text = visible(lead.feed(voice.clean_piece(next(pieces)["text"], marks)))
                 if text:
-                    shown = True
+                    shown += text
                     yield {"type": "line", "text": text}
         except StopIteration as done:
             reply = done.value
         text = visible(lead.release()) if lead.holding else ""
         if text:
-            shown = True
+            shown += text
             yield {"type": "line", "text": text}
         self.trace["voice_ms"] = round((monotonic() - started) * 1000) + self.trace.get("voice_ms", 0)
         self.trace["voice_usage"] = reply.usage if reply else None
         self.trace.setdefault("voice_raw", []).append(reply.text[:300] if reply else None)
-        return (voice.clean(reply.text) if reply else ""), shown
+        return (voice.clean(reply.text, marks) if reply else ""), shown
 
     @staticmethod
     def problem_with(line, required, given, said="", names=()):

@@ -4,9 +4,10 @@ from zoneinfo import ZoneInfo
 from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase
 
-from ai.guide import facts, notes, replies, toolset, voice
+from ai.guide import engine, facts, notes, replies, toolset, voice
+from ai.model_api import ModelError
 from ai.models import Turn
-from ai.tests.guide_support import calls, tool_call, turn_of, words
+from ai.tests.guide_support import calls, kinds_of, tool_call, turn_of, words
 from ai.tests.test_guide import GuideTestCase
 from ai.tests.test_guide_counts import log
 from lists.models import CustomList, CustomListItem
@@ -64,6 +65,51 @@ class SmallTalkTests(GuideTestCase):
         for said in ("this movie killed me", "i could kill for a good thriller", "end it", "who are you"):
             with self.subTest(said=said):
                 self.assertFalse(voice.in_trouble(said))
+
+
+class StreamedLineTests(GuideTestCase):
+    """What streams is what he says: no stray mark, and never swapped for a fallback."""
+
+    def talk(self, text, *lines):
+        """Say small talk and return its events."""
+        return self.say(text, calls(tool_call("answer", hold="nothing", talk=True)), lines=lines)
+
+    @staticmethod
+    def streamed(events):
+        """Return the words that went to the screen as they came."""
+        return "".join(event["text"] for event in events if event["type"] == "line")
+
+    def test_a_stray_mark_in_front_of_a_word_never_reaches_the_stream(self):
+        events = self.talk("who are you", "\u0101same answer as before, i live in here.")
+
+        self.assertNotIn("\u0101", self.streamed(events))
+        self.assertEqual(turn_of(events)["line"], "same answer as before, i live in here.")
+
+    def test_a_stray_mark_inside_a_line_is_dropped_and_a_strange_space_stays_a_space(self):
+        events = self.talk("who are you", "i live\u00a0in here\u200b, always\ufffd.")
+
+        self.assertEqual(turn_of(events)["line"], "i live in here, always.")
+        self.assertNotIn("\u200b", self.streamed(events))
+
+    def test_a_mark_in_a_name_they_typed_is_said_back_as_it_is(self):
+        events = self.talk("who is am\u00e9lie", "am\u00e9lie is a film. i like it.")
+
+        self.assertEqual(turn_of(events)["line"], "am\u00e9lie is a film. i like it.")
+
+    def test_words_on_screen_are_not_swapped_for_a_stand_in_when_the_second_try_fails(self):
+        first = "i live in here, 4711 films deep, and i never left."
+        events = self.talk("who are you", first, ModelError("down"))
+
+        shown = self.streamed(events)
+        self.assertIn("i live in here", shown)
+        self.assertEqual(turn_of(events)["line"], "i live in here, and i never left.")
+        self.assertNotIn(engine.STAND_INS["nothing"], turn_of(events)["line"])
+        self.assertEqual(kinds_of(events).count("turn_done"), 1)
+
+    def test_a_line_with_nothing_right_in_it_is_the_stand_in(self):
+        turn = turn_of(self.talk("who are you", "you have 4711 films.", ModelError("down")))
+
+        self.assertEqual(turn["line"], engine.STAND_INS["nothing"])
 
 
 class EmptyHandsTests(GuideTestCase):
