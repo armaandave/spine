@@ -139,6 +139,40 @@ class CountedFactsTests(TestCase):
         self.assertEqual(counts.a_year_back(TODAY), date(2025, 12, 3))
 
 
+class BiggestMonthTests(SimpleTestCase):
+    """The biggest month is said only when true: months that tie are named together."""
+
+    @staticmethod
+    def months(*sizes):
+        """Return the titles of the months of 2026 from march on, ``sizes`` in each."""
+        return {(2026, 3 + number): set(range(number * 100, number * 100 + size)) for number, size in enumerate(sizes)}
+
+    def test_one_month_ahead_of_the_rest_is_the_biggest(self):
+        self.assertEqual(counts.biggest_month(self.months(2, 5, 3), TODAY), ["april was their biggest month, with 5."])
+
+    def test_months_that_share_the_most_are_named_together(self):
+        self.assertEqual(
+            counts.biggest_month(self.months(4, 2, 4), TODAY),
+            ["march and may tied for their biggest month, with 4 each."],
+        )
+        self.assertEqual(
+            counts.biggest_month(self.months(4, 4, 4, 1), TODAY),
+            ["march, april and may tied for their biggest month, with 4 each."],
+        )
+
+    def test_four_months_that_share_the_most_is_no_month_standing_out(self):
+        self.assertEqual(counts.biggest_month(self.months(4, 4, 4, 4), TODAY), [])
+
+    def test_a_month_of_another_year_says_its_year(self):
+        months = {(2025, 3): {1, 2, 3}, (2026, 4): {4}}
+
+        self.assertEqual(counts.biggest_month(months, TODAY), ["march 2025 was their biggest month, with 3."])
+
+    def test_a_biggest_month_with_too_few_titles_or_nothing_to_compare_is_not_said(self):
+        self.assertEqual(counts.biggest_month(self.months(2, 1), TODAY), [])
+        self.assertEqual(counts.biggest_month(self.months(5), TODAY), [])
+
+
 class SinceTests(SimpleTestCase):
     """How long ago something was, in the words the voice may say."""
 

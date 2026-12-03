@@ -19,6 +19,8 @@ from app.models import Item
 
 # A month is the biggest only with this many titles in it, and others to compare it to.
 MIN_MONTH = 3
+# Months that share the most titles are named together up to this many.
+MAX_TIED = 3
 # A title logged this many times in the stretch is the one they came back to.
 MIN_TIMES = 2
 # The longest a stretch is that the model is handed a month by month breakdown of.
@@ -63,15 +65,28 @@ def by_month(scope):
     return months
 
 
+def month_name(year, month, today):
+    """Return a month as a person says it: "march", or "march 2025" in another year."""
+    name = f"{date(year, month, 1):%B}".lower()
+    return name if year == today.year else f"{name} {year}"
+
+
 def biggest_month(months, today):
-    """Say which month had the most titles, when there are others and a few of them."""
+    """Say which month had the most titles, when there are others and a few of them.
+
+    Months that share the most are named together, and more than three of them is no
+    month standing out, so nothing is said.
+    """
     if len(months) < 2:
         return []
-    (year, month), ids = max(months.items(), key=lambda row: (len(row[1]), row[0]))
-    if len(ids) < MIN_MONTH:
+    most = max(len(ids) for ids in months.values())
+    top = sorted(key for key, ids in months.items() if len(ids) == most)
+    if most < MIN_MONTH or len(top) > MAX_TIED:
         return []
-    name = f"{date(year, month, 1):%B}".lower()
-    return [f"{name if year == today.year else f'{name} {year}'} was their biggest month, with {len(ids)}."]
+    names = [month_name(year, month, today) for year, month in top]
+    if len(names) == 1:
+        return [f"{names[0]} was their biggest month, with {most}."]
+    return [f"{', '.join(names[:-1])} and {names[-1]} tied for their biggest month, with {most} each."]
 
 
 def pace(scope, total, start, end, today):

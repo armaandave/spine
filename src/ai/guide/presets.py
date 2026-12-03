@@ -245,26 +245,26 @@ def new_log_words(said):
 def waiting_replies(outcomes, said, today, others=0):
     """Return the replies for a waiting change: what they'd fix, and never mind.
 
-    A title he picked for them, out of several of the same name, offers "a different
-    one" first. A log of a title they have logged offers to edit the old one, and an
-    edit of a log offers a new log (the day they named): the other way their words
-    may be read comes first. A log whose day was assumed offers yesterday; a log of
-    "the weekend" offers the other day of it.
+    A log of a title they have logged offers to edit the old one, and an edit of a log
+    offers a new log (the day they named): the other way their words may be read is
+    the first reply. A title he picked for them, out of several of the same name,
+    offers "a different one" next. A log whose day was assumed offers yesterday; a log
+    of "the weekend" offers the other day of it. What doesn't fit the row is left out.
     """
-    replies = [DIFFERENT_ONE] if others else []
+    reading, rest = [], []
     first = outcomes[0]
     if first.tool == "edit_log" and len(outcomes) == 1 and first.was is not None:
-        replies.append({"text": new_log_words(said)})
+        reading.append({"text": new_log_words(said)})
     if first.tool == "log" and len(outcomes) == 1:
         if first.was is not None and first.was.logs and not days.ANOTHER_TIME.search(said):
-            replies.append(EDIT_OLD)
+            reading.append(EDIT_OLD)
         day = date.fromisoformat(first.args["date"])
         if "weekend" in said.lower() and day.weekday() in (5, 6):
             other = day + timedelta(days=1) if day.weekday() == 5 else day - timedelta(days=1)
-            replies.append({"text": day_words(other, today)})
+            rest.append({"text": day_words(other, today)})
         elif first.call.get("assumed"):
-            replies.append({"text": "yesterday"})
-    return fit([*replies, NEVER_MIND])
+            rest.append({"text": "yesterday"})
+    return fit([*reading, *([DIFFERENT_ONE] if others else []), *rest, NEVER_MIND])
 
 
 def saved_replies(outcomes, media=None):

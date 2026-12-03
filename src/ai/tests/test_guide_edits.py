@@ -153,6 +153,12 @@ class OtherReadingRepliesTests(SimpleTestCase):
         self.assertEqual(self.texts(new, "log past lives 4.5 yesterday"), ["edit the old one", "never mind"])
         self.assertEqual(self.texts(new, "watched past lives again yesterday"), ["never mind"])
 
+    def test_the_other_reading_comes_before_a_different_one(self):
+        new = outcome("log", Was(day=date(2026, 12, 1), stars=4.0, logs=1), title=LIFE, date="2026-12-02", stars=4.5)
+        replies = [reply["text"] for reply in presets.waiting_replies([new], "log past lives 4.5 yesterday", TODAY, others=2)]
+
+        self.assertEqual(replies, ["edit the old one", "never mind"], "both don't fit in 34 characters")
+
     def test_a_log_with_an_assumed_day_offers_the_old_one_and_yesterday_as_far_as_they_fit(self):
         new = proposals.Outcome(
             {"tool": "log", "args": {"title": LIFE, "date": "2026-12-03"}, "assumed": ["date"]},
