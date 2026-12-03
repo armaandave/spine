@@ -196,6 +196,18 @@ class ServicesTests(TestCase):
         mock_get.assert_called_once()
         mock_sleep.assert_not_called()
 
+    @patch("app.providers.services.time.sleep")
+    @patch("app.providers.services.session.get")
+    def test_a_caller_with_little_patience_waits_that_long_and_no_rate_limit(self, mock_get, mock_sleep):
+        mock_get.side_effect = self._rate_limited_then_ok("1")
+
+        with self.assertRaises(requests.exceptions.HTTPError), services.patience(4):
+            services.api_request("TEST", "GET", "https://example.com/api")
+
+        self.assertEqual(mock_get.call_args.kwargs["timeout"], 4)
+        mock_get.assert_called_once()
+        mock_sleep.assert_not_called()
+
     @patch("app.providers.igdb.cache.delete")
     def test_handle_error_igdb_unauthorized(
         self,

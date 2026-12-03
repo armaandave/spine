@@ -1,9 +1,9 @@
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from django.db import connection, connections
+from django.db import connection, connections, transaction
 from django.test import TransactionTestCase
 
-from app.db_threads import DatabaseThreadPoolExecutor
+from app.db_threads import DatabaseThreadPoolExecutor, give_back_connections
 
 
 class DatabaseThreadPoolTests(TransactionTestCase):
@@ -38,3 +38,14 @@ class DatabaseThreadPoolTests(TransactionTestCase):
             with self.assertRaisesMessage(ValueError, "provider failed after querying"):
                 future.result(timeout=5)
         self.worker_connection.close.assert_called_once_with()
+
+    def test_a_thread_that_waits_gives_its_connection_back_outside_a_transaction(self):
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+
+        with patch.object(connection, "close", wraps=connection.close) as closed:
+            with transaction.atomic():
+                give_back_connections()
+            closed.assert_not_called()
+            give_back_connections()
+            closed.assert_called_once_with()

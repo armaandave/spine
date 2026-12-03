@@ -217,6 +217,7 @@ def ask_fast_model(message, media_type, hour, last):
                 None,
                 model=settings.AI_FAST_MODEL,
                 client=model_api.warm_client(),
+                deadline=monotonic() + DEADLINE,
                 max_tokens=FAST_TOKENS,
                 temperature=0.3,
                 response_format={"type": "json_object"},

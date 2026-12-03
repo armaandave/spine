@@ -18,6 +18,8 @@ NO_QUESTION = "lost track of that question. ask me again?"
 NOT_AN_OPTION = "that wasn't one i showed. tap one of those?"
 # The green check was tapped but the change couldn't be saved.
 CANT_SAVE = "didn't go through, so nothing's saved. try again?"
+# It couldn't be saved just now, and the same card still waits for the check.
+TAP_AGAIN = "couldn't save that. tap the check again?"
 # The check was tapped twice, or on another phone: it already happened.
 SETTLED = "already took care of that one."
 # Someone without AI switched on reached him.
@@ -44,6 +46,7 @@ ALL = (
     NO_QUESTION,
     NOT_AN_OPTION,
     CANT_SAVE,
+    TAP_AGAIN,
     SETTLED,
     SWITCHED_OFF,
     NOT_FOUND,

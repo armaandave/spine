@@ -8,6 +8,7 @@ the usage.
 import json
 import logging
 from dataclasses import dataclass, field
+from time import monotonic
 
 import httpx
 from django.conf import settings
@@ -59,11 +60,12 @@ def warm_client():
     return _client
 
 
-def stream(messages, tools, *, model=None, client=None, **extra):
+def stream(messages, tools, *, model=None, client=None, deadline=None, **extra):
     """Ask the model; yield its words as text events, and return the whole Reply.
 
     ``client`` reuses a connection; ``extra`` adds to the request, such as the reasoning
-    effort or a smaller token limit.
+    effort or a smaller token limit. The reply has until ``deadline`` (on the monotonic
+    clock), however much the host sends to keep the connection open.
     """
     model = model or settings.AI_MODEL
     if not settings.AI_API_KEY:
@@ -83,15 +85,30 @@ def stream(messages, tools, *, model=None, client=None, **extra):
             f"{settings.AI_BASE_URL.rstrip('/')}/chat/completions",
             headers={"Authorization": f"Bearer {settings.AI_API_KEY}"},
             json=body,
-            timeout=TIMEOUT,
+            timeout=TIMEOUT if deadline is None else until(deadline),
         ) as response:
             if response.status_code >= 400:
                 logger.warning("AI model %s answered %s: %s", model, response.status_code, response.read()[:500])
                 raise ModelError(NO_ANSWER)
-            return (yield from read_stream(response.iter_lines(), model))
+            return (yield from read_stream(in_time(response.iter_lines(), model, deadline), model))
     except httpx.HTTPError as error:
         logger.warning("AI model %s failed: %s", model, error)
         raise ModelError(NO_ANSWER) from error
+
+
+def until(deadline):
+    """Return the timeouts that leave no wait longer than what is left until then."""
+    left = max(deadline - monotonic(), 0.001)
+    return httpx.Timeout(min(left, TIMEOUT.read), connect=min(left, TIMEOUT.connect))
+
+
+def in_time(lines, model, deadline):
+    """Yield the lines of a reply until the deadline, if there is one."""
+    for line in lines:
+        if deadline is not None and monotonic() > deadline:
+            logger.warning("AI model %s ran out of time", model)
+            raise ModelError(NO_ANSWER)
+        yield line
 
 
 def collect(stream):

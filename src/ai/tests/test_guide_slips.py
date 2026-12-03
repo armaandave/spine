@@ -24,7 +24,7 @@ class ModelSlipTests(GuideTestCase):
         # Sinners is only known by searching: Spine has no page of it yet.
         rows = {"heat": found("Heat", "949", 1995), "sinners": found("Sinners", "1233413", 2025)}
         votes = {("tmdb", "movie", row["ref"]["media_id"]): 9000 for row in rows.values()}
-        self.enterContext(patch("ai.guide.toolset.search_titles", side_effect=lambda _context, query, _kind: ([rows[query.lower()]], [], votes)))
+        self.enterContext(patch("ai.guide.toolset.search_titles", side_effect=lambda _context, query, _kind, **_: ([rows[query.lower()]], [], votes)))
 
     def refused(self, number=1):
         """Return the reasons the model had read by its round ``number``, from 0."""

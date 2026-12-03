@@ -166,12 +166,13 @@ def talk_note(draft, glance, *, trouble=False):
     the true things he knows of their diary and the hour, and ``trouble`` is set when
     their words may be of someone in real distress: then there is no act.
     """
-    note = "they're just talking to you. nothing was saved or changed, nothing was read, and nothing is on screen."
+    note = "they're just talking to you: answer as yourself, to what they said."
     if trouble:
         note += " they may be in real trouble. drop the act: plain, warm, a few words, no jokes, nothing about their diary."
         return f"{note} say you're glad they said it, and that someone who can really help is worth reaching tonight: a friend, family, or a crisis line where they live."
     if draft:
-        note += f" {ROUGH} {draft}"
+        # Words the tool model wrote can claim a change nobody made.
+        note += f" nothing was saved or changed. {ROUGH} {draft}"
     if glance:
         note += f" true things you know, most lines need none: use at most one, only when it makes the line better, never make one up: {' '.join(glance)}"
     return note

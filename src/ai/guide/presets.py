@@ -8,7 +8,7 @@ real reaction is written at the same time by the voice model and said once it's 
 import zlib
 from datetime import date, timedelta
 
-from ai.guide import days, failures, replies, voice
+from ai.guide import days, replies, voice
 from ai.guide.replies import MAX_REPLIES, as_replies, fit
 from lists.models import CustomList
 
@@ -18,7 +18,6 @@ UNDO = {"text": "undo that"}
 REST = {"text": "and the rest"}
 SAVED = ("done", "saved", "got it", "all yours")
 DROPPED = ("ok, forgot it", "no worries", "never mind then")
-CANT_SAVE = failures.CANT_SAVE
 # The longest a list's name gets in one of his lines.
 NAME_LIMIT = 28
 
@@ -183,6 +182,16 @@ def waiting_line(outcomes, today, seed, said="", *, later=False, instead_of=""):
     return line + rest
 
 
+# Before his line for a card that is up again: what it was made from is no longer so.
+CHANGED = "wait, that changed."
+
+
+def changed_line(line):
+    """Return his line for a card up again: that something changed, when it fits."""
+    whole = f"{CHANGED} {line}"
+    return whole if voice.lines_in(whole) <= voice.SHORT_LINES else line
+
+
 def told(outcomes, today, seed, said, *, was):
     """Say the change that waits, with what it was when ``was`` and it is known."""
     first = outcomes[0]
@@ -240,6 +249,17 @@ def edit_line(args, was, today):
 PROGRESS_LINES = (("pages", "page {}?"), ("chapter", "chapter {}?"), ("percent", "{}%?"), ("hours", "{} hours in?"))
 
 
+def episode_words(args):
+    """Say an episode: "episode 3", or "s2 e3" once its season isn't the first.
+
+    A later season's episode 3 means nothing alone: which season it is can't be seen.
+    """
+    season = args.get("season")
+    if isinstance(season, int) and season > 1:
+        return f"s{season} e{args['episode']}"
+    return f"episode {args['episode']}"
+
+
 def progress_line(args, seed, was=None):
     """Say the progress that waits: the episode, the page, the chapter, the percent.
 
@@ -250,7 +270,8 @@ def progress_line(args, seed, was=None):
         if args.get("catch_up"):
             season = args.get("season")
             return f"everything up to {f'season {season}, ' if season and season > 1 else ''}episode {episode}?"
-        return pick((f"episode {episode}?", f"episode {episode}, right?"), seed)
+        at = episode_words(args)
+        return pick((f"{at}?", f"{at}, right?"), seed)
     now = f"you're at {was.progress}. " if was is not None and was.progress else ""
     for key, text in PROGRESS_LINES:
         if args.get(key) is not None:
@@ -261,15 +282,16 @@ def progress_line(args, seed, was=None):
 def ticks_line(outcomes):
     """Say several episodes of one title ticked together, or "" when it is none.
 
-    "two more, up to 6?": how many, and the one they reach.
+    "two more, up to 6?": how many, and the one they reach, with its season ("up to
+    s2 e3?") whenever that isn't the first.
     """
     args = [outcome.args for outcome in outcomes]
     if not all(outcome.tool == "update_progress" and not call.get("catch_up") and call.get("episode") is not None for outcome, call in zip(outcomes, args, strict=True)):
         return ""
     if len({call.get("title") for call in args}) != 1:
         return ""
-    last, first_season = args[-1], args[0].get("season")
-    where = f"season {last['season']} episode {last['episode']}" if last.get("season") not in (None, first_season) else str(last["episode"])
+    last = args[-1]
+    where = episode_words(last).removeprefix("episode ")
     return f"{count_words(len(args))} more, up to {where}?"
 
 

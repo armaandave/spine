@@ -69,6 +69,9 @@ class Command(BaseCommand):
             self.stdout.write(f"  run {number}: {passed}/{len(mine)} passed, ${cost:.3f}")
         failed = sorted({result.case.name for _, result in results if result.problems and not result.case.read})
         self.stdout.write(f"  failed at least once: {', '.join(failed) or 'none'}")
+        self.stdout.write("\nHis lines")
+        for line in guide_evals.voice_summary([result for _, result in results]):
+            self.stdout.write(f"  {line.strip()}" if line.startswith("his") else f"    {line.strip()}")
 
     def saved(self, number, result):
         """Return one result as JSON for the turns file."""

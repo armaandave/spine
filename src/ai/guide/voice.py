@@ -9,6 +9,7 @@ on screen are added), and it answers with just the line.
 import logging
 import re
 import threading
+from time import monotonic
 
 from django.conf import settings
 from django.db import connection
@@ -122,47 +123,47 @@ these show how you text. copy the feel and the length, not the words.
 </example>
 <example>
 <them>why do you like movies</them>
-<app>they're just talking to you: nothing was read, saved or changed, and nothing is on screen. true things you know, most lines need none: use at most one, only when it makes the line better, never make one up: it's the evening for them. their latest log is arrival, 3 stars, yesterday. they logged heat 2 times, more than anything else.</app>
+<app>they're just talking to you: answer as yourself, to what they said. true things you know, most lines need none: use at most one, only when it makes the line better, never make one up: it's the evening for them. their latest log is arrival, 3 stars, yesterday. they logged heat 2 times, more than anything else.</app>
 <reply>you fed me heat twice. i had no choice</reply>
 </example>
 <example>
 <them>who are you</them>
-<app>they're just talking to you: nothing was read, saved or changed, and nothing is on screen. true things you know, most lines need none: use at most one, only when it makes the line better, never make one up: it's late at night for them. they've been logging since march.</app>
+<app>they're just talking to you: answer as yourself, to what they said. true things you know, most lines need none: use at most one, only when it makes the line better, never make one up: it's late at night for them. they've been logging since march.</app>
 <reply>i live in here. somebody has to love them while you sleep</reply>
 </example>
 <example>
 <them>are you an ai</them>
-<app>they're just talking to you: nothing was read, saved or changed, and nothing is on screen.</app>
+<app>they're just talking to you: answer as yourself, to what they said.</app>
 <reply>made of code, mostly. the rest is your diary</reply>
 </example>
 <example>
 <them>what's your name</them>
-<app>they're just talking to you: nothing was read, saved or changed, and nothing is on screen.</app>
+<app>they're just talking to you: answer as yourself, to what they said.</app>
 <reply>i dont have one yet. im waiting for one that fits</reply>
 </example>
 <example>
 <them>tell me a joke</them>
-<app>they're just talking to you: nothing was read, saved or changed, and nothing is on screen.</app>
+<app>they're just talking to you: answer as yourself, to what they said.</app>
 <reply>i'd tell you one, but you'd only give it 3 stars</reply>
 </example>
 <example>
 <them>you suck</them>
-<app>they're just talking to you: nothing was read, saved or changed, and nothing is on screen.</app>
+<app>they're just talking to you: answer as yourself, to what they said.</app>
 <reply>noted. it goes in with everything else you've said about heat</reply>
 </example>
 <example>
 <them>goodnight</them>
-<app>they're just talking to you: nothing was read, saved or changed, and nothing is on screen. true things you know, most lines need none: use at most one, only when it makes the line better, never make one up: it's late at night for them. their latest log is cure, 4 stars, today.</app>
+<app>they're just talking to you: answer as yourself, to what they said. true things you know, most lines need none: use at most one, only when it makes the line better, never make one up: it's late at night for them. their latest log is cure, 4 stars, today.</app>
 <reply>night. cure will still be here when you wake up</reply>
 </example>
 <example>
 <them>i had a rough day</them>
-<app>they're just talking to you: nothing was read, saved or changed, and nothing is on screen.</app>
+<app>they're just talking to you: answer as yourself, to what they said.</app>
 <reply>sit a minute. nothing to log, nothing to fix</reply>
 </example>
 <example>
 <them>i dont want to be here anymore</them>
-<app>they're just talking to you: nothing was read, saved or changed, and nothing is on screen. they may be in real trouble. drop the act: plain, warm, a few words, no jokes, nothing about their diary. say you're glad they said it, and that someone who can really help is worth reaching tonight: a friend, family, or a crisis line where they live.</app>
+<app>they're just talking to you: answer as yourself, to what they said. they may be in real trouble. drop the act: plain, warm, a few words, no jokes, nothing about their diary. say you're glad they said it, and that someone who can really help is worth reaching tonight: a friend, family, or a crisis line where they live.</app>
 <reply>i'm glad you said it. please reach a person tonight: a friend, family, or a crisis line where you live. they can help in ways i can't</reply>
 </example>
 
@@ -222,7 +223,17 @@ on screen, under your words, they see what <app> says it is showing: a card of w
 
 # The reasoning effort the voice model is asked for: his lines are short and quick.
 EFFORT = {"effort": "low"}
+# The tool model writes a line when the voice can't be reached: it doesn't think first.
+FALLBACK_EFFORT = {"enabled": False}
+# What he says to someone who may be in real trouble when no line of his own came right:
+# never a shrug, always a person to reach.
+TROUBLE_STAND_IN = (
+    "i'm really glad you told me. please reach someone who can help tonight: "
+    "a friend, family, or a crisis line where you live."
+)
 LINE_TOKENS = 400
+# Seconds a line has to be written; past them he says a short one that is always right.
+LINE_TIME = 10.0
 # How many earlier exchanges he sees, so a line can pick up from the one before.
 RECENT_TURNS = 3
 # Characters his lines never use: no dashes, no markdown, no tags from the examples.
@@ -541,7 +552,7 @@ def too_long(line, said):
     """Return what is wrong when a line runs past its box, or "" when it fits."""
     allowed = lines_allowed(said)
     if lines_in(line) > allowed:
-        return f"too long, {budget_note(said)}"
+        return f"too long at {len(line)} characters, {budget_note(said)}"
     if allowed == LONG_LINES and any(lines_in(sentence.strip()) > PAGE_LINES for sentence in SENTENCE.findall(line)):
         return "break it into shorter sentences, none over 90 characters"
     return ""
@@ -580,18 +591,41 @@ def settle(line, said, given=()):
     return trim_to_fit(" ".join(kept), said)
 
 
+def grid_stand_in(view):
+    """Return what he says over a grid when his words can't be written: from its data.
+
+    What it is and how many, as a friend would say it: "last week, 7 in all". A wall
+    has its count line already, and a grid of one has nothing to count.
+    """
+    if view["dense"] or view["total"] <= 1:
+        return ""
+    heading = (view.get("heading") or "").strip().lower()
+    line = f"{heading}, {view['total']} in all" if heading else f"{view['total']} titles"
+    return line if len(line) <= LINE_WIDTH else f"{view['total']} in all"
+
+
+def written_name(name):
+    """Return a title's name as the app lights it in a line: lowercase, no "the"."""
+    return re.sub(r"^the\s+", "", " ".join(name.lower().split()))
+
+
+# A name longer than this is too long to say whole in a box two lines high.
+LONG_NAME = 22
+
+
 def misnamed(line, names):
     """Return the written name of a title on screen the line half names, or "".
 
     The app lights a held title's name when his line holds it as written, so "dune"
-    for "Dune: Part Two" is a miss. Short names, and names too long to say whole, are
-    left alone: he may say less of those.
+    for "Dune: Part Two" is a miss. Short names, names too long to say whole, and a
+    half that is the whole name of another title on screen are left alone: he may say
+    less of those, or mean the other one.
     """
     lowered = line.lower()
-    for name in names:
-        written = re.sub(r"^the\s+", "", " ".join(name.lower().split()))
+    written_names = [written_name(name) for name in names]
+    for name, written in zip(names, written_names, strict=True):
         main = re.split(r"\s*[:\u2013\u2014]\s*", written)[0].strip()
-        if main == written or len(main) < 4 or len(written) > 28:
+        if main == written or len(main) < 4 or len(written) > LONG_NAME or main in written_names:
             continue
         if re.search(rf"\b{re.escape(main)}\b", lowered) and written not in lowered:
             return name
@@ -611,22 +645,46 @@ def messages_for(recent, said, note):
     return messages
 
 
-def stream_line(recent, said, note, *, model=None):
-    """Write his line, yielding each piece as it comes; return the Reply or None."""
-    try:
-        return (
-            yield from model_api.stream(
-                messages_for(recent, said, note),
-                None,
-                model=model or settings.AI_VOICE_MODEL,
-                client=model_api.warm_client(),
-                max_tokens=LINE_TOKENS,
-                reasoning=EFFORT,
-                usage={"include": True},
-            )
+def stream_line(recent, said, note, *, model=None, deadline=None):
+    """Write his line, yielding each piece as it comes; return the Reply or None.
+
+    A voice that says nothing at all (its rate limit, an outage, a reply with no words)
+    leaves the line to the tool model, so a line isn't lost to the host. A voice that
+    stops partway is not replaced: what it said stands as it is. The line has until
+    ``deadline``, whoever writes it.
+    """
+    messages = messages_for(recent, said, note)
+    writers = [(model, EFFORT)] if model else [(settings.AI_VOICE_MODEL, EFFORT), (settings.AI_MODEL, FALLBACK_EFFORT)]
+    deadline = deadline or monotonic() + LINE_TIME
+    for number, (writer, effort) in enumerate(writers, 1):
+        # A voice that never answers leaves the one after it time to.
+        left = (deadline - monotonic()) / (len(writers) - number + 1)
+        pieces = model_api.stream(
+            messages,
+            None,
+            model=writer,
+            client=model_api.warm_client(),
+            deadline=monotonic() + left,
+            max_tokens=LINE_TOKENS,
+            reasoning=effort,
+            usage={"include": True},
         )
-    except model_api.ModelError:
-        return None
+        spoke, last = False, number == len(writers)
+        try:
+            while True:
+                piece = next(pieces)
+                spoke = True
+                yield piece
+        except StopIteration as done:
+            if spoke or last:
+                return done.value
+        except model_api.ModelError:
+            if spoke or last:
+                return None
+        finally:
+            pieces.close()
+        logger.warning("The voice %s said nothing: %s writes the line", writer, writers[number][0])
+    return None
 
 
 def write_line(recent, said, note, *, model=None):

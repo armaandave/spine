@@ -96,9 +96,12 @@ class GuideTestCase(TestCase):
         with patch("ai.model_api.stream", script):
             return events_of(self.client.post(URL, body, format="json"))
 
-    def say(self, text, *steps, lines=("hm",), **body):
-        """Send a message; ``steps`` are the tool model's moves, ``lines`` his words."""
-        return self.send({"message": text, **body}, Scripted(*steps, lines=lines))
+    def say(self, text, *steps, lines=("hm",), fallback=None, **body):
+        """Send a message; ``steps`` are the tool model's moves, ``lines`` his words.
+
+        ``fallback`` is the line the tool model writes when the voice is down.
+        """
+        return self.send({"message": text, **body}, Scripted(*steps, lines=lines, fallback=fallback))
 
     def tap(self, turn, *, yes=True):
         """Tap the green check (or its never mind) on a turn; return the response."""
@@ -212,7 +215,7 @@ class ChangeTests(GuideTestCase):
         self.say("why not", words("the log is gone"))
 
         self.assertEqual(response.json()["turn"]["state"], Turn.DROPPED)
-        self.assertEqual(response.json()["turn"]["line"], presets.CANT_SAVE)
+        self.assertEqual(response.json()["turn"]["line"], failures.CANT_SAVE)
         self.assertFalse(DiaryEntry.objects.exists())
         read_back = [message["content"] for message in self.script.rounds[0] if message.get("role") == "tool"]
         self.assertIn("The check failed and nothing was saved", read_back[0])
@@ -452,6 +455,21 @@ class AnswerTests(GuideTestCase):
         )
 
         self.assertEqual(turn_of(events)["line"], engine.STAND_INS["answer"])
+
+    def test_the_voice_failing_over_a_grid_says_what_it_is_from_the_data(self):
+        for number in range(30):
+            self.movie(str(number), f"Movie {number}", year=2020, status=Status.PLANNING.value)
+        events = self.say(
+            "whats on my planning",
+            calls(tool_call("my_library", status="planning")),
+            lambda messages: Reply(
+                model="fake",
+                tool_calls=[tool_call("answer", hold="titles", result=last_result(messages)["result"], heading="Planning", facts="30")],
+            ),
+            lines=(ModelError("down"), ModelError("down")),
+        )
+
+        self.assertEqual(turn_of(events)["line"], "planning, 30 in all")
 
     def test_an_empty_line_is_written_once_more(self):
         self.movie("329865", "Arrival", year=2016, status=Status.COMPLETED.value)
