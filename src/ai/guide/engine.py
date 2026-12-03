@@ -15,6 +15,7 @@ from concurrent.futures import FIRST_COMPLETED, wait
 from datetime import date
 from time import monotonic, sleep, time
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
@@ -75,6 +76,8 @@ WHICH_DAY = "Not run: they only pointed toward a day, so he asks which one first
 NOT_PROPOSED = "Nothing was proposed, because {tool} failed. Fix that and call every change again."
 PROPOSED = '{"proposed": true, "note": "Shown. It waits for their green check: your turn is over."}'
 LATER = '{"later": true, "note": "Not on this card, so not saved by its check. He says the rest comes after: call it again when they ask for it."}'
+# What a turn's trace is kept for, with settings.AI_GUIDE_TRACE off: the turns after it.
+KEPT_TRACE = ("day", "later", "reaction_at")
 # The fields of a turn the engine fills in, saved together when the turn ends.
 TURN_FIELDS = ("said", "line", "after", "view", "held_ids", "held_stars", "replies", "state", "media_type", "calls", "done", "trace")
 # The tool model doesn't think first: its moves are plain, and a round is faster.
@@ -969,7 +972,7 @@ class Exchange:
         """Save the turn as it ended."""
         self.trace["total_ms"] = round((monotonic() - self.started) * 1000)
         turn = self.turn
-        turn.trace = self.trace
+        turn.trace = self.trace if settings.AI_GUIDE_TRACE else {key: self.trace[key] for key in KEPT_TRACE if key in self.trace}
         turn.done = True
         # Not "after": his reaction is written beside the turn, kept by its own update.
         turn.save(update_fields=[field for field in TURN_FIELDS if field != "after"])

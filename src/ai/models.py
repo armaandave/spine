@@ -185,7 +185,8 @@ class Turn(models.Model):
     calls = models.JSONField(default=list, blank=True)
     # Whether the turn reached its end; one cut short is never shown or read back.
     done = models.BooleanField(default=False)
-    # Where the time and the money went, for the evals.
+    # What the turns after this one go on with: the day he asked for, the changes left
+    # for later. With AI_GUIDE_TRACE, where the time and the money went too.
     trace = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
