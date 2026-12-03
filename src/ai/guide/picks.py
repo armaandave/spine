@@ -26,7 +26,8 @@ from django.apps import apps
 from django.db import connection
 from django.db.models import Count, Q
 
-from ai.guide import discover, facts
+from ai.guide import discover, facts, named
+from api.services.item_metadata import album_runtime_minutes
 from app import user_calendar
 from app.models import (
     DiaryEntry,
@@ -92,6 +93,19 @@ GOOD_IMDB = 6.8
 GOOD_LETTERBOXD = 3.4
 # The longest a film is that fits tonight: later is shorter, a weekend is longer.
 LENGTH_TONIGHT = {"late": 105, "weeknight": 125, "weekend": 150}
+# A length they ask for holds games, books and albums to what their providers say they
+# take: a game's time to beat, a book's pages (a page takes PAGE_MINUTES to read), an
+# album's tracks. One no provider gives a length for isn't offered blind: the model
+# names the ones it knows are short and the provider confirms each (named.py).
+LENGTHED = ("game", "book", "music")
+PAGE_MINUTES = 1.5
+# How long the pages of those held to a length are waited for, how many of a pool's are
+# looked at, and how long the model's names and their lookups have, in seconds.
+LENGTH_WAIT = 2.0
+LENGTH_LOOK = 8
+NAMED_WAIT = 2.2
+# What a game, a book and an album take, said after the time: "about six hours to beat".
+TAKES = {"game": "to beat", "book": "to read", "music": "long"}
 # Statuses that say a title isn't news to them any more.
 KNOWN_STATUSES = ("Completed", "Dropped", "In progress", "Paused")
 SUGGESTED_TYPES = ("movie", "tv", "anime", "game", "book", "manga", "comic", "music")
@@ -103,6 +117,7 @@ REASON_WIDTH = 34
 # title like it, how long it has waited, who is on it, what it is like tonight. A set of
 # picks says each kind once. A title with none has no reason: never its genre or year.
 MAKER, NEXT, GAVE, LIKE, WAITING, EVERYONE, GREAT, MOOD = "maker", "next", "gave", "like", "waiting", "everyone", "great", "mood"
+LENGTH = "length"
 # A title this many days on their planning has waited long enough to say so.
 LONG_WAIT = 60
 # How a genre sounds as a mood. The first genre of a title in this order is what it is
@@ -161,6 +176,7 @@ DATE_KEYS = ("release_date", "first_air_date", "start_date", "publish_date")
 RUNTIME = re.compile(r"(?:(\d+)h)?\s*(?:(\d+)m)?")
 
 _pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="guide-detail")
+_named_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="guide-named-asks")
 _pending = {}
 _lock = threading.Lock()
 
@@ -328,11 +344,44 @@ def key_of(item):
     return (item.source, item.media_type, item.media_id)
 
 
-def minutes_of(item, page):
-    """Return how long a title runs, from its record or else its provider page."""
+def record_minutes(item):
+    """Return how long a title takes by its record: a film's run, a book's pages."""
     if item.runtime_minutes:
         return item.runtime_minutes
-    text = ((page or {}).get("details") or {}).get("runtime") or ""
+    if item.media_type == "book" and item.total_pages:
+        return round(item.total_pages * PAGE_MINUTES)
+    return None
+
+
+def album_minutes(page):
+    """Return an album's minutes from its page, or None unless every track says."""
+    runtime = page.get("runtime")
+    if isinstance(runtime, int) and runtime > 0:
+        return runtime
+    return album_runtime_minutes((page.get("music") or {}).get("representative_release"))
+
+
+def minutes_of(item, page):
+    """Return how long a title takes, from its record or else its provider page.
+
+    A film runs minutes. A game takes its normal time to beat, a book its pages at
+    PAGE_MINUTES each, an album its tracks: what their providers say, or None.
+    """
+    known = record_minutes(item)
+    if known:
+        return known
+    page = page or {}
+    details = page.get("details") or {}
+    if item.media_type == "game":
+        beat = page.get("time_to_beat") or details.get("time_to_beat") or {}
+        seconds = next((beat[key] for key in ("normally", "hastily", "completely") if beat.get(key)), None)
+        return max(round(seconds / 60), 1) if seconds else None
+    if item.media_type == "book":
+        pages = details.get("number_of_pages") or page.get("max_progress")
+        return round(pages * PAGE_MINUTES) if isinstance(pages, int) and pages > 0 else None
+    if item.media_type == "music":
+        return album_minutes(page)
+    text = details.get("runtime") or ""
     found = RUNTIME.fullmatch(text.strip())
     if found and (found.group(1) or found.group(2)):
         return int(found.group(1) or 0) * 60 + int(found.group(2) or 0)
@@ -390,6 +439,9 @@ class Chooser:
         self._fits = None
         # Every title the providers' discover found for this ask, as (source, kind, id).
         self.seen = set()
+        # The model's names of short titles: the call, when it must be answered by, and
+        # what the providers confirmed of them once it was.
+        self._names, self.named_by, self._named = None, 0.0, None
 
     @property
     def blocked(self):
@@ -438,7 +490,104 @@ class Chooser:
         """Return whether a title may be offered: new to them, of a kind asked for."""
         if item.pk in self.blocked or key_of(item) in self.known or item.media_type not in self.kinds:
             return False
-        return not (self.max_minutes and item.runtime_minutes and item.runtime_minutes > self.max_minutes)
+        minutes = record_minutes(item) if self.max_minutes else None
+        return not (minutes and minutes > self.max_minutes)
+
+    def within(self, pools):
+        """Hold the games, books and albums of these pools to the length asked for.
+
+        What a title takes is its record's, else its provider page's: the best ranked
+        few of all the pools without a length on their record have their pages looked
+        up together, in a time of their own. A title not known to fit isn't offered
+        blind; the ones the model names take their place (``named``). Films and shows
+        were held to the length by their own runtime and pass.
+        """
+        if not self.max_minutes:
+            return pools
+        held = [pick for picks in pools.values() for pick in picks if pick.item.media_type in LENGTHED]
+        blank = sorted((pick for pick in held if record_minutes(pick.item) is None), key=self.rank)[:LENGTH_LOOK]
+        if blank:
+            self.deadline = max(self.deadline, monotonic() + LENGTH_WAIT)
+            self.fetch_together([pick.item for pick in blank])
+        looked = {pick.item.pk for pick in blank}
+        return {source: [pick for pick in picks if self.hold(pick, looked)] for source, picks in pools.items()}
+
+    def hold(self, pick, looked):
+        """Return whether a pick fits the length asked for, saying how long it takes."""
+        item = pick.item
+        if item.media_type not in LENGTHED:
+            return True
+        minutes = minutes_of(item, self.page(item) if item.pk in looked else None)
+        if not minutes or minutes > self.max_minutes:
+            return False
+        if not any(kind == LENGTH for kind, _ in pick.reasons):
+            pick.reasons = [*length_reason(item.media_type, minutes), *pick.reasons]
+        return True
+
+    def ask_names(self):
+        """Start asking the model for short games, books and albums it knows by name.
+
+        It runs beside everything else a suggestion reads, so no suggestion waits on it
+        past ``NAMED_WAIT``. Only when a length is asked for among those kinds.
+        """
+        if not self.max_minutes:
+            return
+        asked = {kind: limit_words(kind, self.max_minutes) for kind in self.kinds if kind in LENGTHED}
+        if asked:
+            self.named_by = monotonic() + NAMED_WAIT
+            self._names = _named_pool.submit(named.candidates, self.user, self.request, asked)
+
+    def held(self, pools, only, *, wide):
+        """Hold the pools to the length asked for, and add the model's named titles."""
+        pools = self.within(pools)
+        if only in (None, WORLD):
+            pools[WORLD] = [*pools[WORLD], *self.named(wide=wide)]
+        return pools
+
+    def named(self, *, wide=False):
+        """Return the titles the model named that their providers confirm, as picks.
+
+        A name is waited for only until ``named_by``: a model that fails or is late
+        names none, and the rest of the suggestion stands as it was. Older ones come
+        with ``wide``, as the providers' own do.
+        """
+        if self._names is None:
+            return []
+        if self._named is None:
+            try:
+                found = self._names.result(timeout=max(self.named_by - monotonic(), 0))
+            except Exception:  # noqa: BLE001 - names that fail or come late are left out.
+                if self._names.done():
+                    self._named = []
+                return []
+            self._named = self.confirmed(found)
+        picks = []
+        for place, (item, minutes) in enumerate(self._named):
+            fresh = self.fresh_enough(item)
+            if self.allowed(item) and (fresh or wide):
+                reasons = length_reason(item.media_type, minutes) if minutes else []
+                picks.append(Pick(item, WORLD, reasons, (0.5 if fresh else -1.5) - place * 0.05))
+        return picks
+
+    def confirmed(self, found):
+        """Return [(item, minutes)] of the named titles the providers have, stored.
+
+        ``found`` is [(search row, provider page)]. A title whose length its provider
+        gives is kept when it fits. One it gives none for is kept too: the model
+        named it as short and the provider has it (minutes None). One it says is too
+        long is out.
+        """
+        items = discover.items_for([named.as_row(row) for row, _ in found])
+        confirmed = []
+        for item, (_, page) in zip(items, found, strict=True):
+            year = year_of(page)
+            if year and not item.release_year:
+                item.release_year = year
+                Item.objects.filter(pk=item.pk, release_year__isnull=True).update(release_year=year)
+            minutes = minutes_of(item, page)
+            if not minutes or minutes <= self.max_minutes:
+                confirmed.append((item, minutes))
+        return confirmed
 
     def fits_genre(self, items):
         """Return the ids of these titles in the genres asked for (all if none).
@@ -895,6 +1044,8 @@ def choose(user, request, *, kinds, only=None, like=None, leading=(), **asked):
     left, and with no kind picked a set is not all of one kind unless nothing else is.
     """
     chooser = Chooser(user, request, kinds=kinds, leading=leading, **asked)
+    if not like and only in (None, WORLD):
+        chooser.ask_names()
     chosen = offer(chooser, only, like)
     if len(chosen) < SUGGEST_MIN and chooser.offered:
         chooser.again = True
@@ -930,6 +1081,7 @@ def offer(chooser, only, like, *, wide=False):
             # Their own rows only know genres; the provider's know the feeling.
             for source in (SHELF, LOVED):
                 pools[source] = [pick for pick in pools[source] if key_of(pick.item) in chooser.seen]
+    pools = chooser.held(pools, only, wide=wide)
     taken = set()
     queues, back = {}, []
     for source in SOURCES:
@@ -951,6 +1103,7 @@ def offer(chooser, only, like, *, wide=False):
             more = chooser.acclaimed(want, genres=genres_of_like(like)) if wide else []
         else:
             more = chooser.discovered(want, wide=wide)
+        more = chooser.within({WORLD: more})[WORLD]
         chosen = fill(chosen, sorted((pick for pick in more if pick.item.pk not in taken), key=chooser.rank), most)
     return assign(describe(not_older_first(dated(chooser, chosen))))
 
@@ -1052,6 +1205,29 @@ def length_words(minutes):
         if minutes < limit:
             return words
     return "three hours"
+
+
+def span_words(minutes):
+    """Say how long a game, book or album takes: "forty minutes", "about six hours"."""
+    if minutes < A_HUNDRED - 2:
+        return length_words(minutes)
+    hours = round(minutes / 60)
+    return f"about {number_words(hours)} hours" if hours < A_HUNDRED else "over a hundred hours"
+
+
+def length_reason(kind, minutes):
+    """Return what a title takes as a reason under its poster, [] when it won't fit."""
+    words = f"{span_words(minutes)} {TAKES[kind]}"
+    return [(LENGTH, words)] if len(words) <= REASON_WIDTH else []
+
+
+def limit_words(kind, minutes):
+    """Say a limit in its kind's own unit, for the model: "5 hours at most"."""
+    if kind == "game":
+        return f"{max(round(minutes / 60), 1)} hours at most to finish"
+    if kind == "book":
+        return f"{max(round(minutes / PAGE_MINUTES), 1)} pages at most"
+    return f"{minutes} minutes at most"
 
 
 def said(name, *templates, fallback=None):

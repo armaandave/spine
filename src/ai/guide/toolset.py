@@ -865,7 +865,10 @@ GUIDE_ONLY = [
                 "with their mom, kids or the family, mind_bending.",
             ),
             "new": {"type": "boolean", "description": "true when they ask for what just came out, new releases or the latest."},
-            "max_minutes": integer("Only titles at most this long, when they say short.", minimum=1),
+            "max_minutes": integer(
+                "Only titles taking at most this many minutes, when they say short or give a length: a film's run (short is about 100), a game's time to beat (a weekend is about 960, an evening about 240), a book's reading time at 1.5 minutes a page (a short book is about 300), an album's length (a quick one is about 40).",
+                minimum=1,
+            ),
             "classic": {"type": "boolean", "description": "true only when they ask for classics or older things."},
             "from_year": integer("Only titles from this year on, when they name a period: the 90s is 1990 to 1999.", minimum=1800),
             "to_year": integer("Only titles up to this year, when they name a period.", minimum=1800),
