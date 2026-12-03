@@ -155,13 +155,14 @@ struct FeaturedTypeLayer: View {
             } action: { _, offset in
                 top.scroll.offset = offset
             }
-            // Rails fade out where the page meets the type bar instead of being cut.
+            // Rails fade out where the page meets the type bar instead of being cut, and run on under the tab bar.
             .mask {
                 VStack(spacing: 0) {
                     LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
                         .frame(height: FeaturedKindLayout.plateTop + 8)
                     Color.black
                 }
+                .ignoresSafeArea(edges: .bottom)
             }
 
             FeaturedKindPlate(

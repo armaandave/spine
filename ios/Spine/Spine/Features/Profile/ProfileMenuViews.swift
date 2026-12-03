@@ -2279,8 +2279,8 @@ struct ProfileListDetailView: View {
         }
     }
 
-    /// The description, then when the list is from as one more sentence, dimmer (on its own line when the description
-    /// doesn't end as a sentence). Your own lists have no date.
+    /// The description, then when the list is from, dimmer: one more sentence, or on a line of its own when the
+    /// description doesn't end as a sentence. Your own lists have no date.
     private func descriptionText(_ list: CustomListDetail) -> Text? {
         let description = list.description.trimmingCharacters(in: .whitespacesAndNewlines)
         let date: String? = if let featuredCard {
@@ -2291,11 +2291,12 @@ struct ProfileListDetailView: View {
             nil
         }
         guard let date else { return description.isEmpty ? nil : Text(description) }
+        let followsSentence = description.last.map { ".!?…".contains($0) } ?? false
         // The date stays in one piece.
-        let dimmed = Text(date.replacingOccurrences(of: " ", with: "\u{A0}")).foregroundStyle(.white.opacity(0.55))
-        guard let last = description.last else { return dimmed }
-        let gap = ".!?…".contains(last) ? " " : "\n"
-        return Text("\(Text(description))\(gap)\(dimmed)")
+        let dimmed = Text(date.replacingOccurrences(of: " ", with: "\u{A0}") + (followsSentence ? "." : ""))
+            .foregroundStyle(.white.opacity(0.55))
+        guard !description.isEmpty else { return dimmed }
+        return Text("\(Text(description))\(followsSentence ? " " : "\n")\(dimmed)")
     }
 
     /// A featured list's source, opening its page of every list it made; each of those opens here as this one did.
