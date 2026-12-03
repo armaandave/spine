@@ -483,27 +483,8 @@ struct FeedPostAuthor: View {
     }
 
     private var face: some View {
-        SpineAsyncImage(
-            url: FeedCardArt.url(from: avatarURL),
-            thumbnailSize: FeedCardArt.avatarSize
-        ) { phase in
-            if case let .success(image) = phase {
-                image
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                ZStack {
-                    FeedAvatar.discColor(for: username)
-                    Text(FeedAvatar.initial(of: username))
-                        .font(.system(size: 8, weight: .heavy))
-                        .foregroundStyle(HomeDesign.Palette.avatarInk)
-                }
-            }
-        }
-        .frame(width: Self.avatar, height: Self.avatar)
-        .clipShape(Circle())
-        .overlay { Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 0.5) }
-        .accessibilityHidden(true)
+        UserAvatar(urlString: avatarURL, size: Self.avatar)
+            .overlay { Circle().strokeBorder(Color.white.opacity(0.3), lineWidth: 0.5) }
     }
 }
 

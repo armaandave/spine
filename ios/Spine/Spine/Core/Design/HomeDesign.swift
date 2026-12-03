@@ -104,8 +104,6 @@ nonisolated enum HomeDesign {
         static let spoilerRed = Color(red: 0xC9 / 255, green: 0x52 / 255, blue: 0x4A / 255)
         /// Text on light art.
         static let lightInk = Color(red: 0x0D / 255, green: 0x1A / 255, blue: 0x1F / 255)
-        /// Initials on an avatar disc.
-        static let avatarInk = Color(red: 0x1B / 255, green: 0x1B / 255, blue: 0x1B / 255)
         static let pageBackground = Color.black
         /// WCAG relative luminance of a poster's accent color at or above which its card gets dark text.
         static let lightInkMinLuminance: Double = 0.40

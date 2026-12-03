@@ -125,32 +125,12 @@ struct HomeFriendsStrip: View {
     }
 }
 
-/// A person's picture, decoded at its size, or their initial on a pastel disc (`FeedAvatar`).
+/// A person's picture, or the app's grey person icon (`UserAvatar`), in a thin ring.
 private struct HomeFriendAvatar: View {
     let face: HomeFriendFace
 
     var body: some View {
-        let side = HomeFriendsSpec.faceSide
-        SpineAsyncImage(
-            url: FeedCardArt.url(from: face.avatarUrl),
-            thumbnailSize: CGSize(width: side, height: side)
-        ) { phase in
-            if case let .success(image) = phase {
-                image
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                ZStack {
-                    FeedAvatar.discColor(for: face.username)
-                    Text(FeedAvatar.initial(of: face.username))
-                        .font(.system(size: 11, weight: .heavy))
-                        .foregroundStyle(HomeDesign.Palette.avatarInk)
-                }
-            }
-        }
-        .frame(width: side, height: side)
-        .clipShape(Circle())
-        .overlay { Circle().strokeBorder(HomePlastinate.Ink.ink3, lineWidth: HomeFriendsSpec.ring) }
-        .accessibilityHidden(true)
+        UserAvatar(urlString: face.avatarUrl, size: HomeFriendsSpec.faceSide)
+            .overlay { Circle().strokeBorder(HomePlastinate.Ink.ink3, lineWidth: HomeFriendsSpec.ring) }
     }
 }
