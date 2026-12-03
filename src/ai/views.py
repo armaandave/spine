@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 MAX_MESSAGE = 4000
 MAX_GREETING = 200
 TURNED_OFF = {"detail": failures.SWITCHED_OFF}
+NO_SUCH_KIND = {"media_type": [failures.BAD_KIND]}
 
 
 class McpTokenAuthentication(BaseAuthentication):
@@ -121,11 +122,18 @@ def server_sent(event):
     return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
 
+def chosen_kind(data):
+    """Return the kind of title a request holds him to, or None for every kind."""
+    kind = data.get("media_type") or None
+    return None if kind == "all" else kind
+
+
 class GuideView(APIView):
     """The guide: his thread (GET) and one more exchange with him (POST).
 
     GET sends the newest turns, oldest first, with the opening page he starts a visit
-    on; ``?before=<turn id>`` pages back, with no opening. POST {"message",
+    on, or with ``?media_type=<kind>`` the one for that kind; ``?before=<turn id>``
+    pages back, with no opening. POST {"message",
     "media_type"}, or {"turn", "pick", "media_type"} to answer his question, streams the
     exchange as server-sent events: turn (its id, first), replies, view, line, then
     turn_done with the whole turn, or error.
@@ -139,17 +147,19 @@ class GuideView(APIView):
         before = request.query_params.get("before")
         if before is not None and not before.isdigit():
             return Response({"before": [failures.BAD_PAGE]}, status=status.HTTP_400_BAD_REQUEST)
-        return Response(thread.thread_page(request.user, request, before=int(before) if before else None))
+        media_type = chosen_kind(request.query_params)
+        if media_type is not None and media_type not in tools.TYPES:
+            return Response(NO_SUCH_KIND, status=status.HTTP_400_BAD_REQUEST)
+        before = int(before) if before else None
+        return Response(thread.thread_page(request.user, request, before=before, media_type=media_type))
 
     def post(self, request):
         if not request.user.ai_enabled:
             return Response(TURNED_OFF, status=status.HTTP_403_FORBIDDEN)
         data = request.data if isinstance(request.data, dict) else {}
-        media_type = data.get("media_type") or None
-        if media_type == "all":
-            media_type = None
+        media_type = chosen_kind(data)
         if media_type is not None and media_type not in tools.TYPES:
-            return Response({"media_type": [failures.BAD_KIND]}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(NO_SUCH_KIND, status=status.HTTP_400_BAD_REQUEST)
         pick, asked, text = data.get("pick"), data.get("turn"), None
         if pick is not None:
             if any(isinstance(value, bool) or not isinstance(value, int) for value in (pick, asked)):

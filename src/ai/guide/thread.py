@@ -27,8 +27,11 @@ def guide_chat_of(user):
     return Chat.objects.filter(user=user, is_guide=True).first()
 
 
-def thread_page(user, request, *, before=None):
-    """Return the thread's newest turns, oldest first, with the opening on page one."""
+def thread_page(user, request, *, before=None, media_type=None):
+    """Return the thread's newest turns, oldest first, with the opening on page one.
+
+    The opening is about the kind they chose, when they chose one.
+    """
     chat = guide_chat_of(user)
     turns = Turn.objects.filter(chat=chat, done=True) if chat else Turn.objects.none()
     if before is not None:
@@ -39,7 +42,7 @@ def thread_page(user, request, *, before=None):
     return {
         "turns": [turn_json(turn) for turn in page],
         "has_more": has_more,
-        "opening": None if before is not None else opening.build(user, Scene(user, request), chat),
+        "opening": None if before is not None else opening.build(user, Scene(user, request), chat, media_type=media_type),
     }
 
 
