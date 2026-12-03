@@ -15,6 +15,7 @@ final class MediaDetailViewModel {
     var reviews: [MediaReview] = []
     var reviewCount = 0
     var friends: [MediaFriend] = []
+    var lists = MediaLists()
     var isLoading = true
     var isLoadingReviews = false
     var isSavingProgress = false
@@ -58,6 +59,8 @@ final class MediaDetailViewModel {
     @ObservationIgnored private var scheduledNeed = RefreshNeed.none
     /// A saved log's envelope, handed to `tvFollowUp` once its composer has closed.
     @ObservationIgnored private var deferredTVEnvelope: TVWriteEnvelope?
+    @ObservationIgnored private var listLoads = 0
+    @ObservationIgnored private var shownListLoad = 0
 
     /// The opening ref until a music page loads, then the ref the album answered with (MusicBrainz → Apple Music).
     private(set) var ref: MediaRef
@@ -308,6 +311,23 @@ final class MediaDetailViewModel {
     func loadFriends() async {
         do {
             friends = try await mediaRepository.friends(ref: ref).results
+        } catch {
+            if case APIError.unauthorized = error {
+                onUnauthorized()
+            }
+        }
+    }
+
+    /// An extra, as Friends is. Only the title's page asks for these (`loadsMediaLists`), not Home's sheets. Adding the
+    /// title to several lists loads them several times over, and an older answer never replaces a newer one.
+    func loadLists() async {
+        listLoads += 1
+        let load = listLoads
+        do {
+            let loaded = try await mediaRepository.lists(ref: ref)
+            guard load > shownListLoad else { return }
+            shownListLoad = load
+            if loaded != lists { lists = loaded }
         } catch {
             if case APIError.unauthorized = error {
                 onUnauthorized()
@@ -2125,6 +2145,7 @@ struct MediaDetailView: View {
     @Namespace private var posterTransitionNamespace
     @State private var selectedID: MediaRef.ID?
     @State private var presentedPoster: PosterViewerItem?
+    @State private var presentedLists: MediaListsPresentation?
 
     private let ref: MediaRef
     private let browsingContext: MediaBrowsingContext?
@@ -2217,8 +2238,21 @@ struct MediaDetailView: View {
                     }
                 }
                 .ignoresSafeArea(edges: .top)
-                .scrollDisabled(presentedPoster != nil)
-                .accessibilityHidden(presentedPoster != nil)
+                .scrollDisabled(isCovered)
+                .accessibilityHidden(isCovered)
+            }
+
+            if let presentedLists {
+                MediaListsPage(
+                    viewModel: presentedLists.viewModel,
+                    poster: presentedLists.poster,
+                    flight: presentedLists.flight,
+                    viewerId: currentUserId,
+                    selectedTab: selectedTab,
+                    onClosed: { self.presentedLists = nil },
+                    listPage: presentedLists.listPage
+                )
+                .transition(.identity)
             }
 
             if let presentedPoster {
@@ -2231,9 +2265,12 @@ struct MediaDetailView: View {
             }
         }
         // The page draws its own Home and Search buttons beside its rail. A poster opened full screen takes the
-        // swipes until it closes.
-        .navigationPage(.exploring, showsExplorationButtons: false, allowsSwipeBack: presentedPoster == nil)
+        // swipes until it closes, and so do the title's lists.
+        .navigationPage(.exploring, showsExplorationButtons: false, allowsSwipeBack: !isCovered)
     }
+
+    /// A poster opened full screen or the title's lists are over the page.
+    private var isCovered: Bool { presentedPoster != nil || presentedLists != nil }
 
     private func selectedIndex(in context: MediaBrowsingContext) -> Int {
         context.refs.firstIndex(where: { $0.id == selectedID }) ?? 0
@@ -2260,6 +2297,7 @@ struct MediaDetailView: View {
             posterTransitionNamespace: posterTransitionNamespace,
             presentedPosterID: presentedPoster?.id,
             onOpenPoster: presentPoster,
+            onOpenLists: { presentedLists = $0 },
             onSelectTab: onSelectTab,
             onUnauthorized: onUnauthorized,
             onReturnToOriginSeason: onReturnToOriginSeason,
@@ -2379,6 +2417,7 @@ private struct MediaDetailPageView: View {
     @State private var albumBackdropTint: Color?
     @State private var viewerAvatarURL: String?
     @State private var didRunRailHandoff = false
+    @State private var litPosterFlight = LitPosterFlight()
 
     private let mediaRepository: MediaRepository
     private let musicRepository: MusicRepository
@@ -2392,6 +2431,7 @@ private struct MediaDetailPageView: View {
     private let posterTransitionNamespace: Namespace.ID
     private let presentedPosterID: PosterViewerItem.ID?
     private let onOpenPoster: (PosterViewerItem) -> Void
+    private let onOpenLists: (MediaListsPresentation) -> Void
     private let onSelectTab: (AppTab) -> Void
     private let onUnauthorized: () -> Void
     private let onReturnToOriginSeason: (() -> Void)?
@@ -2416,6 +2456,7 @@ private struct MediaDetailPageView: View {
         posterTransitionNamespace: Namespace.ID,
         presentedPosterID: PosterViewerItem.ID?,
         onOpenPoster: @escaping (PosterViewerItem) -> Void,
+        onOpenLists: @escaping (MediaListsPresentation) -> Void,
         onSelectTab: @escaping (AppTab) -> Void = { _ in },
         onUnauthorized: @escaping () -> Void = {},
         onReturnToOriginSeason: (() -> Void)? = nil,
@@ -2437,6 +2478,7 @@ private struct MediaDetailPageView: View {
         self.posterTransitionNamespace = posterTransitionNamespace
         self.presentedPosterID = presentedPosterID
         self.onOpenPoster = onOpenPoster
+        self.onOpenLists = onOpenLists
         self.onSelectTab = onSelectTab
         self.onUnauthorized = onUnauthorized
         self.onReturnToOriginSeason = onReturnToOriginSeason
@@ -2479,6 +2521,7 @@ private struct MediaDetailPageView: View {
             )
             .scrollContentBackground(.hidden)
             .ignoresSafeArea(edges: .top)
+            .loadsMediaLists(viewModel)
 
             topButtons
                 .padding(.horizontal, 16)
@@ -4493,6 +4536,7 @@ private struct MediaDetailPageView: View {
                         onEdit: { viewModel.formErrorMessage = nil; editingGamePlaythrough = $0 },
                         onDeleteUndated: { viewModel.performGameAction("delete_undated_completion", for: detail) })
                 }
+                listsSection(detail)
             }
             .padding(.horizontal, 14)
             .padding(.top, 8)
@@ -4539,6 +4583,7 @@ private struct MediaDetailPageView: View {
                     presentedCompany = company
                 }
             )
+            listsSection(detail)
             Text(MusicAlbumPresentation.providerAttribution(detail))
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.white.opacity(0.46))
@@ -4579,6 +4624,44 @@ private struct MediaDetailPageView: View {
                 presentedFriend = friend.user
             }
         }
+    }
+
+    private func listsSection(_ detail: MediaDetail) -> some View {
+        let poster = LitPoster(detail: detail)
+        return MediaListsSection(
+            lists: viewModel.lists,
+            poster: poster,
+            viewerId: currentUserId,
+            flight: litPosterFlight,
+            onSeeAll: {
+                onOpenLists(MediaListsPresentation(
+                    viewModel: viewModel,
+                    poster: poster,
+                    flight: litPosterFlight,
+                    listPage: listPage
+                ))
+            },
+            listPage: listPage
+        )
+    }
+
+    private func listPage(_ row: MediaListRow) -> ProfileListDetailView {
+        let repositories = AppRepositories.current()
+        return ProfileListDetailView(
+            listId: row.id,
+            featured: row.featured,
+            profileRepository: repositories.profile,
+            listRepository: listRepository,
+            peopleRepository: peopleRepository,
+            mediaRepository: mediaRepository,
+            trackingRepository: trackingRepository,
+            diaryRepository: diaryRepository,
+            activityRepository: repositories.activity,
+            currentUserId: currentUserId,
+            selectedTab: selectedTab,
+            onSelectTab: onSelectTab,
+            onUnauthorized: onUnauthorized
+        )
     }
 
     /// A long title's whole list, in the sheet Home's card opens, on this page's model (AN-101).
@@ -5519,7 +5602,7 @@ struct SpinePageBackground: View {
     }
 }
 
-private struct CircleIconButton: View {
+struct CircleIconButton: View {
     let systemName: String
     let label: String
     let action: () -> Void

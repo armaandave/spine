@@ -575,7 +575,7 @@ private struct MediaFriendCard: View {
 
 /// Its content at the content's own width, but never wider than `maxWidth`, where longer text wraps or truncates. The
 /// rail's scroll view proposes no width, so `frame(maxWidth:)` alone would let a review run on in one line.
-private struct CappedWidth: Layout {
+struct CappedWidth: Layout {
     let maxWidth: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
