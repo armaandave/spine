@@ -12,6 +12,8 @@ struct GuideOfferContext {
     /// The room between his arms and the dialogue, as wide as the stage.
     var area: CGSize
     let onPick: (GuideChoice) -> Void
+    /// A page is about to open over the stage.
+    let onOpen: () -> Void
     /// Which of a choice's posters was picked (its `GuideChoice.pick`), once one has been: the others let go of theirs and
     /// leave, and that one stays in his grip. The stage sets it when it sends the pick and keeps it while he thinks, until the
     /// card arrives.
@@ -57,7 +59,7 @@ struct GuideOfferView: View {
         // Whatever he holds hangs at the bottom of the room: he comes down to the highest of the things, and a thing in the
         // middle would leave an empty band under it.
         .frame(width: context.area.width, height: context.area.height, alignment: .bottom)
-        .guideOpensPages()
+        .guideOpensPages(onOpen: context.onOpen)
     }
 }
 
