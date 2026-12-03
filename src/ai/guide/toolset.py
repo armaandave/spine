@@ -13,7 +13,7 @@ from datetime import date
 from time import monotonic, sleep
 
 from ai import tools
-from ai.guide import counts, discover, fame, picks, proposals, replies
+from ai.guide import counts, discover, fame, picks, proposals, replies, voice
 from ai.guide.scene import shows_of
 from ai.tools import (
     TITLE,
@@ -370,6 +370,7 @@ def answer(context, args):
         if source.newest:
             finish.facts = f"{finish.facts} the days they asked about were empty: say so, then name the newest here, {source.newest}.".strip()
         finish.view = scene.titles_view(source.ids, total=source.total, heading=heading, dense=hold == "wall", stars=source.stars)
+        finish.stand_in = voice.grid_stand_in(finish.view)
         finish.held_ids = source.ids
         finish.stars = source.stars
         finish.counted = source.counted

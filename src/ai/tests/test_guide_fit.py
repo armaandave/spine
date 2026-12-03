@@ -235,6 +235,16 @@ class FailureWordsTests(SimpleTestCase):
                 self.assertEqual(text, text.lower())
                 self.assertLessEqual(len(text), voice.LINE_WIDTH)
 
+    def test_a_grid_that_cant_be_introduced_says_what_it_is_and_how_many(self):
+        def grid(total, heading, *, dense=False):
+            return {"kind": "titles", "total": total, "heading": heading, "dense": dense}
+
+        self.assertEqual(voice.grid_stand_in(grid(7, "Last week")), "last week, 7 in all")
+        self.assertEqual(voice.grid_stand_in(grid(12, None)), "12 titles")
+        self.assertEqual(voice.grid_stand_in(grid(30, "Everything you finished in 2026")), "30 in all")
+        self.assertEqual(voice.grid_stand_in(grid(150, "Films in 2026", dense=True)), "")
+        self.assertEqual(voice.grid_stand_in(grid(1, "Last week")), "")
+
     def test_the_model_failing_is_lost_thoughts_and_a_server_with_no_model_is_not_set_up(self):
         from ai import model_api  # noqa: PLC0415
 

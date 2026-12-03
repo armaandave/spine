@@ -588,6 +588,19 @@ def settle(line, said, given=()):
     return trim_to_fit(" ".join(kept), said)
 
 
+def grid_stand_in(view):
+    """Return what he says over a grid when his words can't be written: from its data.
+
+    What it is and how many, as a friend would say it: "last week, 7 in all". A wall
+    has its count line already, and a grid of one has nothing to count.
+    """
+    if view["dense"] or view["total"] <= 1:
+        return ""
+    heading = (view.get("heading") or "").strip().lower()
+    line = f"{heading}, {view['total']} in all" if heading else f"{view['total']} titles"
+    return line if len(line) <= LINE_WIDTH else f"{view['total']} in all"
+
+
 def written_name(name):
     """Return a title's name as the app lights it in a line: lowercase, no "the"."""
     return re.sub(r"^the\s+", "", " ".join(name.lower().split()))

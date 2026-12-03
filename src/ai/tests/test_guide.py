@@ -456,6 +456,21 @@ class AnswerTests(GuideTestCase):
 
         self.assertEqual(turn_of(events)["line"], engine.STAND_INS["answer"])
 
+    def test_the_voice_failing_over_a_grid_says_what_it_is_from_the_data(self):
+        for number in range(30):
+            self.movie(str(number), f"Movie {number}", year=2020, status=Status.PLANNING.value)
+        events = self.say(
+            "whats on my planning",
+            calls(tool_call("my_library", status="planning")),
+            lambda messages: Reply(
+                model="fake",
+                tool_calls=[tool_call("answer", hold="titles", result=last_result(messages)["result"], heading="Planning", facts="30")],
+            ),
+            lines=(ModelError("down"), ModelError("down")),
+        )
+
+        self.assertEqual(turn_of(events)["line"], "planning, 30 in all")
+
     def test_an_empty_line_is_written_once_more(self):
         self.movie("329865", "Arrival", year=2016, status=Status.COMPLETED.value)
         events = self.say(
