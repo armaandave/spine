@@ -28,6 +28,9 @@ struct GuideOfferContext {
     /// On the card's page while a picked poster is on its way to it: the card draws its own poster clear, so the poster that
     /// is coming slides into a gap. When it turns false the card's poster fades in (`landingFade`) over the one that landed.
     var landing = false
+    /// On the choice page whose poster was picked, once that poster has landed in the card's place: the card's own poster is
+    /// fading in over it, and he lets go of it, his strand drawn back up into him. It is drawn until the page goes.
+    var landed = false
     /// One page of everything behind a grid's "+N", counting from 1. It tells the app when the session has ended, as
     /// the rest of the stage's requests do.
     var loadTitles: (Int) async throws -> GuideTitlesPage = { _ in throw CancellationError() }
@@ -131,10 +134,12 @@ extension View {
     /// Tells the stage where this hangs. Goes outside `GuideHeld`, so it measures the place, not the flight to it. With
     /// `isHeld` off it tells the stage nothing, and his strands let go of it. A thing that names the one it `hangsFrom` is
     /// not gripped by him: two short strands run to it from that one. A thing that `follows` is moved by something else (a
-    /// carousel under a finger): his strands go where its places and grips go, at once.
+    /// carousel under a finger): his strands go where its places and grips go, at once. A thing that `handsOver` has been
+    /// carried to a place that now belongs to another thing: he lets go of it at once, his strand opening its fingers and
+    /// drawn back up into him, and it stays where it is for as long as it is drawn.
     func guideHold(
         _ id: String, grips: [CGPoint] = [CGPoint(x: 0.5, y: 0)], isHeld: Bool = true, hangsFrom: String? = nil,
-        follows: Bool = false
+        follows: Bool = false, handsOver: Bool = false
     ) -> some View {
         background {
             GeometryReader { proxy in
@@ -143,7 +148,7 @@ extension View {
                     value: isHeld
                         ? [Guide.Hold(
                             id: id, rest: proxy.frame(in: .named(GuideStageSpace.name)), grips: grips, hangsFrom: hangsFrom,
-                            follows: follows
+                            follows: follows, handsOver: handsOver
                         )]
                         : []
                 )

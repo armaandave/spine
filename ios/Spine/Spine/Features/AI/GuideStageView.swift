@@ -171,6 +171,7 @@ struct GuideStageView: View {
                             handoff: model.kept?.key == page.key ? model.handoff : nil,
                             handoffPale: model.current?.waits == true,
                             landing: model.isLanding && page.key == model.currentKey,
+                            landed: model.kept?.key == page.key && model.hasLanded,
                             loadTitles: { try await model.titles(turn: page.turnID ?? 0, page: $0) }
                         )
                     )

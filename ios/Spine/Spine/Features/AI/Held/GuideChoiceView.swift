@@ -33,6 +33,7 @@ struct GuideChoiceView: View {
                             slide: picked == choice.pick ? plan.slide(of: index, width: context.area.width) : .zero,
                             handoff: picked == choice.pick ? context.handoff : nil,
                             handoffPale: context.handoffPale,
+                            landed: picked == choice.pick && context.landed,
                             isCurrent: context.isCurrent
                         ) { select(choice) }
                     }
@@ -84,6 +85,8 @@ private struct GuideChoicePoster: View {
     let handoff: CGRect?
     /// The card it is going to is pale, so the poster goes pale on the way.
     let handoffPale: Bool
+    /// It has landed: the card's own poster is on it, so he lets go of it, and its strand is drawn back up into him.
+    let landed: Bool
     let isCurrent: Bool
     let action: () -> Void
 
@@ -142,7 +145,7 @@ private struct GuideChoicePoster: View {
                 value: isHanding
             )
         }
-        .guideHold(holdID, isHeld: fate != .letGo)
+        .guideHold(holdID, isHeld: fate != .letGo, handsOver: landed)
         // After the hold, so his hands are told the new place and take the poster there. It is not animated: the place
         // changes at once and his hands carry the poster to it.
         .offset(travel)

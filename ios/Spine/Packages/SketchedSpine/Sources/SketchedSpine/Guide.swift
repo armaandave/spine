@@ -37,15 +37,23 @@ public final class Guide {
         /// the thing is not displaced from where it is drawn and sprung back (which is what a change of place is for a thing
         /// that is not moved by anything else). Entering and leaving are as they are.
         public var follows: Bool
+        /// It has been handed over: it was carried to a place that now belongs to another thing (a poster he picked, carried
+        /// to the card that answers it, whose own poster is now there). He lets go of it the moment this is set, though it may
+        /// still be listed: it stays where it is, as it is drawn, and the strand that held it opens its fingers and is drawn
+        /// straight back up into him in a quarter of a second, with nothing to swing it, curl it, or sweep it across what is in
+        /// front of it. Set it once the thing has arrived; what is let go of any other way goes back under him as ever.
+        public var handsOver: Bool
 
         public init(
-            id: String, rest: CGRect, grips: [CGPoint] = [CGPoint(x: 0.5, y: 0)], hangsFrom: String? = nil, follows: Bool = false
+            id: String, rest: CGRect, grips: [CGPoint] = [CGPoint(x: 0.5, y: 0)], hangsFrom: String? = nil, follows: Bool = false,
+            handsOver: Bool = false
         ) {
             self.id = id
             self.rest = rest
             self.grips = grips.isEmpty ? [CGPoint(x: 0.5, y: 0)] : grips
             self.hangsFrom = hangsFrom
             self.follows = follows
+            self.handsOver = handsOver
         }
     }
 
