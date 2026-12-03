@@ -110,6 +110,24 @@ final class GuideTests: XCTestCase {
         XCTAssertTrue(g.engine.movingIDs.isEmpty, "a settled thing needs no ticking")
     }
 
+    func testAThingWhosePlaceChangesIsMovingAtOnceAndGlidesFromWhereItWas() {
+        let g = makeGuide()
+        g.mood = .offering
+        g.hold([card])
+        g.advance(by: 4)
+        XCTAssertTrue(g.engine.movingIDs.isEmpty)
+
+        let moved = Guide.Hold(id: "card", rest: card.rest.offsetBy(dx: 0, dy: -90), grips: card.grips)
+        g.hold([moved])
+
+        XCTAssertEqual(g.engine.movingIDs, ["card"], "its view has to tick from the first frame it is laid out at the new place")
+        g.advance(by: 1.0 / 60)
+        XCTAssertEqual(g.pose("card").offset.height, 90, accuracy: 10, "it is still about where it was")
+        g.advance(by: 4)
+        XCTAssertEqual(g.pose("card").offset.height, 0, accuracy: 0.05)
+        XCTAssertTrue(g.engine.movingIDs.isEmpty)
+    }
+
     func testArrivalIsVisibleAtOnceAndSettlesWithinASecond() {
         let g = makeGuide()
         g.hold(posters)

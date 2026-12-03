@@ -269,40 +269,69 @@ nonisolated struct GuideSuggestPlan: Equatable {
     static let trim: CGFloat = TileGeometry.top - TileGeometry.closeSize
     /// The tile's height once the top is trimmed.
     static let openHeight: CGFloat = tileHeight - trim
-    /// The closed row's top: its posters' middles are level with the middle poster's of the open carousel, so opening is a
-    /// zoom about one point.
+    /// The closed row's top: its posters hang from the line the open carousel's middle poster hangs from, so the strands
+    /// that hold the row are holding the poster it opens into, and opening is a zoom downward from that line.
     static let closedTop: CGFloat = TileGeometry.top
-        + (TileGeometry.posterSize.height - HomeDesign.Metric.stripPoster.height) / 2
-    /// The closed row's foot, in the tile once the top is trimmed.
-    static let closedBottom: CGFloat = closedTop + HomeDesign.Metric.stripPoster.height - trim
     /// How many posters the closed row stands.
     static let rowCount = TileGeometry.fanMountedCount
-    /// The closed row's width: its posters, 8 pt apart.
-    static let rowWidth: CGFloat = HomeDesign.Metric.stripPoster.width * CGFloat(rowCount)
-        + (HomeDesign.Metric.stripStep - HomeDesign.Metric.stripPoster.width) * CGFloat(rowCount - 1)
+    /// The widest a poster of the closed row is: the open carousel's are 120 pt in the middle and about 100 beside it.
+    static let posterWidthCap: CGFloat = 108
+    /// What lies between two posters of the row.
+    static let gap: CGFloat = HomeDesign.Metric.stripStep - HomeDesign.Metric.stripPoster.width
+    /// How much of the poster after the row shows past the room's edge, as a share of its width, when there is one.
+    static let peekShare: CGFloat = 0.3
 
     /// The room he gives it.
     let area: CGSize
+    /// How many suggestions there are.
+    let count: Int
 
     /// The width the tile is laid out at: Home's rows span the page's content width, and this is the room's.
     var width: CGFloat { max(area.width, 0) }
 
-    static func make(area: CGSize) -> GuideSuggestPlan {
-        GuideSuggestPlan(area: area)
+    static func make(area: CGSize, count: Int) -> GuideSuggestPlan {
+        GuideSuggestPlan(area: area, count: count)
     }
+
+    /// How many posters the closed row stands.
+    var shown: Int { min(max(count, 0), Self.rowCount) }
+
+    /// More suggestions than the row stands: the next one peeks in from the edge, as Home's rows run off the screen.
+    var peeks: Bool { count > Self.rowCount }
+
+    /// A poster of the closed row, in the tile's coordinates: as wide as the room lets three be (with the next one peeking,
+    /// a little less), never wider than the cap.
+    var poster: CGSize {
+        let room = peeks
+            ? (width - Self.gap) / (CGFloat(Self.rowCount) + Self.peekShare)
+            : (width - Self.gap * CGFloat(Self.rowCount - 1)) / CGFloat(Self.rowCount)
+        let wide = max(min(Self.posterWidthCap, room), 0)
+        return CGSize(width: wide, height: wide * 1.5)
+    }
+
+    /// From one poster of the row to the next.
+    var step: CGFloat { poster.width + Self.gap }
+
+    /// The closed row's width: the posters it stands, 8 pt apart (the one that peeks is not in it).
+    var rowWidth: CGFloat {
+        poster.width * CGFloat(shown) + Self.gap * CGFloat(max(shown - 1, 0))
+    }
+
+    /// The closed row's foot, in the tile once the top is trimmed.
+    var closedBottom: CGFloat { Self.closedTop + poster.height - Self.trim }
 
     /// How much the tile shrinks, never more than to fit: closed it is the row, open the whole carousel and its words.
     func scale(open: Bool) -> CGFloat {
         let height = max(area.height, 0)
         if open { return min(1, height / Self.openHeight) }
-        return min(1, height / HomeDesign.Metric.stripPoster.height, width / Self.rowWidth)
+        return min(1, height / max(poster.height, 1))
     }
 
     /// Where the trimmed top of the tile is in the room. The open carousel and the closed row both hang at the bottom of it,
     /// as everything he holds does.
     func top(open: Bool) -> CGFloat {
         let scale = scale(open: open)
-        return area.height - (open ? Self.openHeight : Self.closedBottom) * scale
+        return area.height - (open ? Self.openHeight : closedBottom) * scale
     }
 
     /// A rectangle of the tile (in its own coordinates), in the room.
@@ -316,14 +345,51 @@ nonisolated struct GuideSuggestPlan: Equatable {
         )
     }
 
-    /// The closed row in the room when it stands `count` posters: side by side, in the middle, as many as the row takes.
-    func closedRow(count: Int) -> CGRect {
-        let shown = CGFloat(min(max(count, 0), Self.rowCount))
-        let poster = HomeDesign.Metric.stripPoster
-        let width = poster.width * shown + (HomeDesign.Metric.stripStep - poster.width) * max(shown - 1, 0)
-        return areaRect(
-            CGRect(x: (self.width - width) / 2, y: Self.closedTop, width: width, height: poster.height), open: false
-        )
+    /// The closed row in the room: the posters it stands side by side, in the middle.
+    var closedRow: CGRect {
+        areaRect(CGRect(x: (width - rowWidth) / 2, y: Self.closedTop, width: rowWidth, height: poster.height), open: false)
+    }
+
+    /// What he holds in the room: the row while it is closed, and the middle poster of the carousel once it is open. Both
+    /// are as wide as the row and in its place across the room, so opening only moves his hold up and down.
+    func rest(open: Bool) -> CGRect {
+        let row = closedRow
+        guard open else { return row }
+        let middle = areaRect(middlePoster, open: true)
+        return CGRect(x: row.minX, y: middle.minY, width: row.width, height: middle.height)
+    }
+
+    /// Where his strands take hold of the closed row (the top of each poster, as a share of the row's width) and of the
+    /// open carousel (the top of the middle poster).
+    func grips(open: Bool) -> [CGPoint] {
+        guard !open, rowWidth > 0 else { return [CGPoint(x: 0.5, y: 0)] }
+        return (0 ..< shown).map { place in
+            CGPoint(x: (CGFloat(place) * step + poster.width / 2) / rowWidth, y: 0)
+        }
+    }
+
+    /// The point of the tile his strands hold in both states, in the tile: the middle of the line the posters hang from.
+    var anchor: CGPoint {
+        CGPoint(x: width / 2, y: Self.closedTop)
+    }
+
+    /// Where the tile's own top-left corner is in the room, before it is scaled about its anchor. Opening or closing moves
+    /// his hold, and he glides what he holds to its new place: the tile is laid out there at once, and his glide is what
+    /// carries it, with his strands, from where it was.
+    func origin(open: Bool) -> CGPoint {
+        let rest = rest(open: open)
+        return CGPoint(x: rest.midX - anchor.x, y: rest.minY - anchor.y)
+    }
+
+    /// How far the carousel has to move at open progress `p` for the middle poster to stay on its line. Home places its posters
+    /// under a header that shrinks as a tile opens, and the whole section moves with the header; this tile has no header and
+    /// does not move, so the middle poster would rise above its line mid-way and settle back. The others keep Home's way of
+    /// trailing the middle one.
+    static func headerTerm(p: CGFloat, layout: HomeHeaderLayout) -> CGFloat {
+        let rest = OpenPose.header(p: 0, layout: layout).height
+        let open = OpenPose.header(p: 1, layout: layout).height
+        let height = OpenPose.header(p: p, layout: layout).height
+        return (height - rest) - (open - rest) * OpenPose.posterProgress(p, delay: 0)
     }
 
     /// The middle poster of the open carousel, in the tile.
