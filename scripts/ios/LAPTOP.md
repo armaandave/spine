@@ -5,6 +5,9 @@ simulators and test runs here are slow and wait in the `ios` queue. Armaan's lap
 Pro, M1 Pro, 32 GB, `armaans-macbook-pro-2` on Tailscale) can do that work instead.
 `scripts/ios/laptop.sh` runs it there over SSH; the code still lives and is edited here.
 
+This file is for chats on HomeMac. A chat that runs on the laptop itself builds right there, in
+the laptop's own `ios` queue, and ships as `SHIP.md` says ("Shipping from a chat on the laptop").
+
 ## Ask first, once per checkout
 
 Before the **first** iOS build, simulator or test run, check the saved answer:
@@ -112,6 +115,6 @@ line, for quick commands).
   Armaan's own checkouts (`~/projects/...`), his other simulators, or his apps.
 - Don't open Simulator.app or other windows on the laptop.
 - Stop your simulator (`sim stop`) when you're done.
-- Never merge, push, deploy or point anything at production from the laptop. The rules in
+- Never merge, push, deploy or point anything at production from the laptop's copy. The rules in
   `TEST_ON_IPHONE.md` and `ios/AGENTS.md` all still apply.
 - Phone builds still need Armaan to ask for one, as on HomeMac.

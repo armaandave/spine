@@ -28,3 +28,6 @@ Core rules, in case of doubt:
 5. If the branch changes the iOS app, ask "laptop or HomeMac?" first, in the question picker (`AskUserQuestion`), unless
    `scripts/ios/machine.sh` already has the answer, and save it there. Merge and push only
    through the ship line, `scripts/ship-merge.sh`, so several ships can run at once.
+6. In a chat on the laptop itself (no `~/projects/spine-deploy`), don't ask which machine. The
+   same `scripts/ship-merge.sh` hands the branch to HomeMac's line; `SHIP.md`, "Shipping from a
+   chat on the laptop", has the steps that differ.
