@@ -266,13 +266,26 @@ class AnswerTests(GuideTestCase):
         )
         turn = turn_of(events)
 
-        self.assertEqual(kinds_of(events), ["turn", "view", "replies", "line", "line", "line", "turn_done"])
+        self.assertEqual(kinds_of(events), ["turn", "view", "replies", "line", "line", "turn_done"])
         self.assertEqual(turn["state"], Turn.ANSWERED)
         self.assertEqual(turn["view"]["kind"], "title")
         self.assertEqual(turn["view"]["title"]["media"]["ref"]["item_id"], item.pk)
         self.assertEqual(turn["line"], "yep, you did")
         self.assertIn("they finished it", self.script.notes[0])
         self.assertIn("the card for Arrival", self.script.notes[0])
+
+    def test_a_label_in_front_of_his_line_is_never_shown(self):
+        self.movie("329865", "Arrival", year=2016, status=Status.COMPLETED.value)
+
+        events = self.say(
+            "have i seen arrival",
+            calls(tool_call("answer", hold="title", title=ARRIVAL, facts="they finished it")),
+            lines=("reply: yep you did",),
+        )
+
+        shown = "".join(event["text"] for event in events if event["type"] == "line")
+        self.assertEqual(shown.strip(), "yep you did")
+        self.assertEqual(turn_of(events)["line"], "yep you did")
 
     def test_his_replies_are_checked_and_the_table_fills_in_when_none_are_fit(self):
         self.movie("329865", "Arrival", year=2016, status=Status.COMPLETED.value)
@@ -679,6 +692,22 @@ class ThreadTests(GuideTestCase):
         self.assertIn(f'"change_id": {change.pk}', results[0])
         self.assertIn('"saved": true', results[0])
         self.assertIn('"dropped": true', results[1])
+
+    def test_an_earlier_read_is_read_back_as_a_note_so_the_model_reads_again(self):
+        self.movie("p1", "Planned", year=2020, status=Status.PLANNING.value)
+        read = calls(tool_call("my_library", status="planning"))
+        self.say("whats on my planning", read, calls(tool_call("answer", hold="titles", heading="Planning", facts="one title")))
+
+        self.say("and now", words("sure"))
+
+        sent = self.script.rounds[0]
+        results = [message["content"] for message in sent if message.get("role") == "tool"]
+        self.assertEqual(len(results), 2, "the read and the answer both stay in the thread")
+        self.assertIn("Read in an earlier message", results[0])
+        self.assertNotIn("Planned", results[0])
+        arguments = [call["function"]["arguments"] for message in sent for call in message.get("tool_calls") or []]
+        self.assertFalse(any("one title" in text for text in arguments), "the facts of an answer are not read back")
+        self.assertTrue(any('"heading": "Planning"' in text for text in arguments), "what he held stays")
 
     def test_a_turn_that_never_finished_is_not_read_back(self):
         chat = Chat.objects.create(user=self.user, is_guide=True)

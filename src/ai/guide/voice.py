@@ -120,7 +120,7 @@ these are what you slip into when you're not paying attention:
 <reply>lost in translation, it feels like 3am in a city you dont know</reply>
 </slip>
 
-send just the text itself.
+send just the text itself: no tags, and no label like reply.
 
 on screen, under your words, they see what <app> says it is showing: a card of what is about to be saved, a grid of posters, a list, a few posters to tap, a few suggestions. never describe it or read it back. when <app> says they still have to tap the green check, you are not saying anything about saving yet.
 """
@@ -136,6 +136,8 @@ DASHES = re.compile(r"\s*[\u2014\u2013]\s*")
 TAGS = re.compile(r"<.*", re.DOTALL)
 # The odd character the model host sometimes puts in front of the first word.
 GLITCH = re.compile(r"^[\u0153\u00e6\u200b-\u200f\ufeff\ufffd]+")
+# What the examples' tags sometimes leave in front of a line: "<reply>" or "reply: ".
+LABEL = re.compile(r"^\s*(?:<reply>\s*|reply\b[\s:>\-]*)", re.IGNORECASE)
 NUMBER = re.compile(r"\d+(?:\.\d+)?")
 # How a line sits in the dialogue box: about this many characters a line at 20 pt.
 LINE_WIDTH = 34
@@ -170,8 +172,40 @@ NUMBER_WORDS |= {"thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy":
 
 def clean(text):
     """Return a line as he texts it: lowercase, no markdown, dashes or stray tags."""
-    text = DASHES.sub(", ", MARKUP.sub("", TAGS.sub("", text or "")))
-    return GLITCH.sub("", " ".join(text.split()).strip().strip('"').lower())
+    text = DASHES.sub(", ", MARKUP.sub("", TAGS.sub("", unlabel(text or ""))))
+    return unlabel(" ".join(text.split()).strip().strip('"').lower())
+
+
+def unlabel(text):
+    """Return the start of a line without the odd character or label in front of it."""
+    return LABEL.sub("", GLITCH.sub("", text)).lstrip()
+
+
+class Lead:
+    """Holds back the start of a line as it streams, until it is clear how it begins.
+
+    A label such as "reply:" in front of the first word is never shown: the first few
+    characters wait for it, a piece or two, and then the line flows as it comes.
+    """
+
+    HOLD = 8
+
+    def __init__(self):
+        """Start holding."""
+        self.held = ""
+        self.holding = True
+
+    def feed(self, piece):
+        """Take the next piece; return what can be shown now."""
+        if not self.holding:
+            return piece
+        self.held += piece
+        return self.release() if len(self.held.strip()) >= self.HOLD else ""
+
+    def release(self):
+        """Return what was held, without a label, and let the rest through."""
+        text, self.held, self.holding = unlabel(self.held), "", False
+        return text
 
 
 def clean_piece(piece):
@@ -338,6 +372,7 @@ def after_in_background(turn_id, recent, said, note):
     def work():
         try:
             reply = write_line(recent, said, note)
+            logger.info("The guide's reaction to turn %s, as written: %r", turn_id, reply.text if reply else None)
             line = trim_to_fit(clean(reply.text), said) if reply else ""
             if line and not invented_numbers(line, *given):
                 Turn.objects.filter(pk=turn_id, state__in=(Turn.WAITING, Turn.SAVED)).update(after=line)

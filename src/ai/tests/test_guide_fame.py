@@ -229,8 +229,25 @@ class LineCheckTests(SimpleTestCase):
     def test_a_glitch_before_the_first_word_and_a_stray_tag_are_cut(self):
         self.assertEqual(voice.clean("œyeah that ending"), "yeah that ending")
         self.assertEqual(voice.clean("yeah fair</reply>"), "yeah fair")
-        self.assertEqual(voice.clean("<reply>yeah fair"), "")
+        self.assertEqual(voice.clean("<reply>yeah fair</reply>"), "yeah fair")
         self.assertEqual(voice.clean("\u200bfair"), "fair")
+
+    def test_a_label_before_the_first_word_is_cut(self):
+        self.assertEqual(voice.clean("reply: ripley going back for newt"), "ripley going back for newt")
+        self.assertEqual(voice.clean("Reply which season? episode 9 hits"), "which season? episode 9 hits")
+        self.assertEqual(voice.clean("replying late, sorry"), "replying late, sorry")
+
+    def test_the_start_of_a_streamed_line_is_held_until_it_is_clear(self):
+        def shown(*pieces):
+            lead = voice.Lead()
+            text = "".join(lead.feed(piece) for piece in pieces)
+            return text + (lead.release() if lead.holding else "")
+
+        self.assertEqual(shown("rep", "ly", ":", " ripley", " going back"), "ripley going back")
+        self.assertEqual(shown("<", "reply", ">", "which", " season?"), "which season?")
+        self.assertEqual(shown("which", " season", "?"), "which season?")
+        self.assertEqual(shown("today", "?"), "today?")
+        self.assertEqual(shown("\u0153yeah", " fair that"), "yeah fair that")
 
     def test_numbers_are_read_as_digits_and_as_words(self):
         self.assertEqual(voice.numbers_in("150 films, and 41 of them since october"), {"150", "41"})

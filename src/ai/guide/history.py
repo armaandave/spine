@@ -2,13 +2,16 @@
 
 A change he proposed is read back by what became of it (saved, with its change_id so it
 can be undone, or dropped because they never tapped the check), not by what the model
-was told then. A turn that never finished is never read back.
+was told then. A read is read back as a note that it happened, and the facts of an
+earlier answer are left out, his line stays: what they found may have changed, and only
+a read made this turn can be held, so the model reads again instead of answering from
+what it said before. A turn that never finished is never read back.
 """
 
 import json
 
 from ai import chat as chat_loop
-from ai.guide import failures
+from ai.guide import failures, proposals
 from ai.models import Turn
 
 # Their latest exchanges the tool model reads back, with what came after each.
@@ -19,6 +22,9 @@ RECENT_TURNS = 3
 OFFERED_TURNS = 60
 ASK = "ask"
 DROPPED_NOTE = "They didn't tap the check, so nothing was saved. Their next message may correct it."
+READ_EARLIER = json.dumps({"note": "Read in an earlier message, so it is not kept. Read again to use or hold it."})
+# The endings that carry facts for his line, which are not read back.
+WITH_FACTS = ("answer", "suggest")
 NO_QUESTION = failures.NO_QUESTION
 NOT_AN_OPTION = failures.NOT_AN_OPTION
 
@@ -90,6 +96,7 @@ def read_back(turn, rows):
     """Return one turn's messages: its proposal as it ended up, and his line after."""
     proposed = {call["id"]: index for index, call in enumerate(turn.calls) if call.get("id")}
     changes = list(turn.changes.order_by("pk").values("pk", "summary")) if turn.state == Turn.SAVED else []
+    reads = read_calls(rows)
     messages, waiting, asked = [], [], False
     for data in rows:
         role = data.get("role")
@@ -100,6 +107,10 @@ def read_back(turn, rows):
         if role == "tool" and data.get("tool_call_id") in proposed:
             content = proposal_result(turn, changes, proposed[data["tool_call_id"]])
             message = {**data, "content": content}
+        elif role == "tool" and data.get("tool_call_id") in reads:
+            message = {**data, "content": READ_EARLIER}
+        elif role == "assistant" and data.get("tool_calls"):
+            message = {**data, "tool_calls": [without_facts(call) for call in data["tool_calls"]]}
         messages.append(message)
         if role == "assistant":
             calls = data.get("tool_calls") or []
@@ -111,6 +122,28 @@ def read_back(turn, rows):
     if turn.line and not asked and not waiting:
         messages.append({"role": "assistant", "content": turn.line})
     return messages
+
+
+def without_facts(call):
+    """Return a tool call as it is read back: an answer's facts are left out."""
+    arguments = chat_loop.call_arguments(call)
+    if call["function"]["name"] not in WITH_FACTS or not isinstance(arguments, dict):
+        return call
+    arguments.pop("facts", None)
+    return {**call, "function": {**call["function"], "arguments": json.dumps(arguments, ensure_ascii=False)}}
+
+
+def read_calls(rows):
+    """Return the ids of the reads a turn's rows asked for, by their tool calls."""
+    from ai.guide import toolset  # noqa: PLC0415
+
+    found = set()
+    for data in rows:
+        for call in data.get("tool_calls") or []:
+            name = call["function"]["name"]
+            if name in toolset.REGISTRY and name not in toolset.ENDING and name not in proposals.WRITES:
+                found.add(call["id"])
+    return found
 
 
 def stand_in(call_id):

@@ -519,21 +519,32 @@ class Exchange:
         """Run the voice once; show its pieces if ``stream``. Returns (line, shown)."""
         pieces = voice.stream_line(self.recent, self.turn.said, note)
         started = monotonic()
-        showing, glitch, shown = stream, True, False
+        self.trace.setdefault("voice_notes", []).append(note[:700])
+        lead = voice.Lead()
+        showing, shown = stream, False
+
+        def visible(text):
+            """Return the part of a piece to show: nothing once a tag has begun."""
+            nonlocal showing
+            if "<" in text:
+                text, showing = text.split("<")[0], False
+            return text if showing else ""
+
         try:
             while True:
-                text = voice.clean_piece(next(pieces)["text"])
-                if glitch:
-                    text, glitch = voice.GLITCH.sub("", text), not text.strip()
-                if "<" in text:
-                    text, showing = text.split("<")[0], False
-                if showing and text:
+                text = visible(lead.feed(voice.clean_piece(next(pieces)["text"])))
+                if text:
                     shown = True
                     yield {"type": "line", "text": text}
         except StopIteration as done:
             reply = done.value
+        text = visible(lead.release()) if lead.holding else ""
+        if text:
+            shown = True
+            yield {"type": "line", "text": text}
         self.trace["voice_ms"] = round((monotonic() - started) * 1000) + self.trace.get("voice_ms", 0)
         self.trace["voice_usage"] = reply.usage if reply else None
+        self.trace.setdefault("voice_raw", []).append(reply.text[:300] if reply else None)
         return (voice.clean(reply.text) if reply else ""), shown
 
     @staticmethod
