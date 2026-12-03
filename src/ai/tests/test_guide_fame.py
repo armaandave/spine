@@ -274,6 +274,32 @@ class LineCheckTests(SimpleTestCase):
         self.assertEqual(voice.numbers_in("sixteen deep, three by one director"), {"16", "3", "1"})
         self.assertEqual(voice.numbers_in("a 4.5 for it"), {"4.5"})
 
+    def test_a_day_the_notes_gave_with_a_zero_is_the_same_number(self):
+        note = "the next episode airs 2026-12-09."
+
+        self.assertEqual(voice.invented_numbers("december 9th, so a long wait", note), [])
+        self.assertEqual(voice.invented_numbers("december 10th, so a long wait", note), ["10"])
+        self.assertEqual(voice.invented_numbers("a 0.5 for it", "they gave it 0.5"), [])
+
+    def test_a_voice_that_stopped_mid_word_leaves_no_line_of_the_last_piece(self):
+        gate = voice.Gate(lambda _line: "")
+        gate.feed("december 9th, so a long wait. you")
+        gate.finish(cut=True)
+
+        self.assertEqual(gate.written(), "december 9th, so a long wait.")
+
+        whole = voice.Gate(lambda _line: "")
+        whole.feed("a line with no stop")
+        whole.finish(cut=False)
+
+        self.assertEqual(whole.written(), "a line with no stop")
+
+    def test_a_last_cut_back_line_never_half_names_a_title_on_screen(self):
+        names = ["Dune: Part Two", "Sinners"]
+
+        self.assertEqual(voice.settle("dune part two and sinners, you keep coming back to them", "my favourite films", (), names), "")
+        self.assertEqual(voice.settle("dune: part two and sinners, you keep coming back to them", "my favourite films", (), names), "dune: part two and sinners, you keep coming back to them")
+
     def test_a_number_the_notes_never_gave_is_invented(self):
         note = "saved. they gave heat 4.5 stars. it's their 3rd log of it."
 

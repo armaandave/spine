@@ -413,7 +413,7 @@ class Gate:
         """Start with nothing said; ``allowed`` is the marks a line may carry."""
         self.vet, self.allowed = vet, allowed
         self.raw = self.waiting = self.lead = self.line = self.problem = ""
-        self.opened = self.done = False
+        self.opened = self.done = self.cut = False
 
     def feed(self, piece):
         """Take the next piece the voice writes; return the words that can go out."""
@@ -430,6 +430,7 @@ class Gate:
         A line the voice was cut off in (``cut``) leaves its unfinished last sentence
         unsaid: only a sentence it finished is a sentence.
         """
+        self.cut = cut
         if self.done:
             return ""
         if cut and not self.waiting.rstrip().endswith((".", "!", "?")):
@@ -437,8 +438,15 @@ class Gate:
         return self.release(last=True)
 
     def written(self):
-        """Return everything the voice wrote, as a line, whether or not it went out."""
-        return clean(self.raw, self.allowed)
+        """Return everything the voice wrote, as a line, whether or not it went out.
+
+        A voice that was cut off, or that stopped being read when a sentence went wrong,
+        leaves a last sentence that stops in the middle of a word: that one is no line.
+        """
+        text = clean(self.raw, self.allowed)
+        if self.cut and not text.rstrip().endswith((".", "!", "?")):
+            text = " ".join(self.SENTENCE_END.split(text)[:-1])
+        return text
 
     def release(self, last):
         """Return the words of the whole sentences waiting, each one that is right."""
@@ -504,7 +512,8 @@ def clean_piece(piece, allowed=None):
 
 def numbers_in(text):
     """Return the numbers a line says, as digits or as number words, as strings."""
-    found = {match.group() for match in NUMBER.finditer(text)}
+    # "09" and "9" are one number: a date in the notes ("2026-12-09") is "december 9th".
+    found = {str(int(match.group())) if match.group().isdigit() else match.group() for match in NUMBER.finditer(text)}
     found |= {str(NUMBER_WORDS[word]) for word in re.findall(r"[a-z]+", text.lower()) if word in NUMBER_WORDS}
     return found
 
@@ -667,7 +676,8 @@ def settle(line, said, given=(), names=()):
     """Return what is right in a line that wasn't, whole sentences only: or "".
 
     A sentence with a number nobody gave him, stock praise, a label, only a title's
-    name, or talk about the task or about his own slip is dropped, and of the rest, his
+    name, half a title's name, or talk about the task or about his own slip is dropped,
+    and of the rest, his
     first sentences that the box holds are the line. Nothing is ever cut in the middle
     of a sentence.
     """
@@ -679,6 +689,7 @@ def settle(line, said, given=(), names=()):
         and not about_the_task(sentence, said)
         and not labelled(sentence, said, *names, *given[1:])
         and not only_the_name(sentence, names)
+        and not misnamed(sentence, names)
         and not generic(sentence)
     ]
     return trim_to_fit(" ".join(kept), said)
