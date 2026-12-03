@@ -35,7 +35,6 @@ MUST_ANSWER = ("movie", "tv", "anime", "game", "book")
 # The most choices a question offers, and when it may offer more.
 CHOICES = 4
 MOST_CHOICES = 6
-# Words that say they want a title other than the one he showed.
 # The words people use for each kind of title ("the dune book", "the film").
 KIND_WORDS = {
     "movie": ("movie", "film"),
@@ -47,6 +46,7 @@ KIND_WORDS = {
     "comic": ("comic",),
     "music": ("album", "song"),
 }
+# Words that say they want a title other than the one he showed.
 OTHER = re.compile(r"\b(different|other|another|else|wrong|not that)\b", re.IGNORECASE)
 YEAR = re.compile(r"\b(?:19|20)\d{2}\b")
 

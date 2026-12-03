@@ -29,6 +29,8 @@ READ_EARLIER = json.dumps(
         "answers above: use those, or read again. Never say you can't."
     },
 )
+# Where each view that shows several titles keeps its rows.
+VIEW_ROWS = {"choice": "choices", "titles": "titles", "suggest": "suggestions"}
 # The endings that carry facts for his line, which are not read back.
 WITH_FACTS = ("answer", "suggest")
 NO_QUESTION = failures.NO_QUESTION
@@ -175,24 +177,45 @@ def proposal_result(turn, changes, index):
     return json.dumps({"waiting": True})
 
 
+def last_view(chat, *, exclude):
+    """Return the view his last finished turn put on screen, or None."""
+    last = chat.turns.filter(done=True).exclude(pk=exclude.pk).order_by("-pk").first()
+    view = last.view if last is not None else None
+    return view if isinstance(view, dict) else None
+
+
+def medias_of(view):
+    """Return the titles a view shows, as the app's summaries with their refs."""
+    kind = (view or {}).get("kind")
+    if kind == "title":
+        return [view["title"]["media"]]
+    if kind == "posts":
+        found = [post["item"]["media"] for post in view["posts"]]
+    elif kind in VIEW_ROWS:
+        found = [row["media"] for row in view[VIEW_ROWS[kind]]]
+    else:
+        return []
+    return [media for media in found if media.get("ref")]
+
+
 def holding(chat, *, exclude):
     """Return a line saying what his last answer showed, so "it" is never lost.
 
     That is the title of a card, or the titles of a change, with the ids the tools use.
     None when it showed anything else: a grid, a question, a list.
     """
-    last = chat.turns.filter(done=True).exclude(pk=exclude.pk).order_by("-pk").first()
-    view = last.view if last is not None else None
-    if not isinstance(view, dict) or view.get("kind") not in ("title", "posts"):
+    view = last_view(chat, exclude=exclude)
+    if view is None or view.get("kind") not in ("title", "posts"):
         return None
-    if view["kind"] == "title":
-        shown = [view["title"]["media"]]
-    else:
-        shown = [post["item"]["media"] for post in view["posts"]]
-    names = [f"{media['title']} ({title_id(media['ref'])})" for media in shown[:3] if media.get("ref")]
+    names = [f"{media['title']} ({title_id(media['ref'])})" for media in medias_of(view)[:3]]
     if not names:
         return None
     return f'His last answer showed {", ".join(names)}: "it", "that" and "the one" mean that.'
+
+
+def shown_ids(chat, *, exclude):
+    """Return the ids of the titles his last turn put on screen, in the tools' form."""
+    return {title_id(media["ref"]) for media in medias_of(last_view(chat, exclude=exclude))}
 
 
 def recent_lines(chat, *, exclude):

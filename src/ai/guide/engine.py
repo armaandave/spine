@@ -351,10 +351,7 @@ class Exchange:
 
     def just_shown(self, title):
         """Return whether his last turn showed this title: choosing it is no guess."""
-        source, kind, media_id = tools.parse_title(title)
-        item = find_item({"source": source, "media_type": kind, "media_id": media_id, "season_number": None, "episode_number": None})
-        last = self.chat.turns.exclude(pk=self.turn.pk).last()
-        return item is not None and last is not None and item.pk in (last.held_ids or [])
+        return "/".join(tools.parse_title(title)) in history.shown_ids(self.chat, exclude=self.turn)
 
     def sort_calls(self, calls, results):
         """Split a round's calls into reads, changes and endings; unknown ones fail."""

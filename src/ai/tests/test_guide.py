@@ -651,12 +651,16 @@ class DominantMatchTests(GuideTestCase):
 
     def test_a_title_he_just_showed_is_not_a_guess(self):
         found = (("Dune", "438631", 2021, 12000), ("Dune", "841", 1984, 2900))
-        options = [{"title": "tmdb/movie/438631"}, {"title": "tmdb/movie/841"}]
         with self.search_finds(*found):
-            self.say("log dune", calls(tool_call("search", query="dune")), calls(tool_call("ask", question="Which Dune?", options=options)))
-            events = self.say("the first one", calls(tool_call("search", query="dune")), calls(tool_call("log", title="tmdb/movie/438631")))
+            self.say("nah the other dune", calls(tool_call("log", title="tmdb/movie/438631")))
+            events = self.say(
+                "make it yesterday",
+                calls(tool_call("search", query="dune")),
+                calls(tool_call("log", title="tmdb/movie/438631", date="2026-01-01")),
+            )
 
         self.assertEqual(turn_of(events)["state"], Turn.WAITING)
+        self.assertNotIn("Call ask", str(self.script.rounds[-1]))
 
 
 class SearchRetryTests(GuideTestCase):
