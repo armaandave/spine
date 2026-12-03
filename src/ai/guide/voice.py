@@ -400,7 +400,9 @@ class Gate:
     is always the words that went out, and nothing else.
     """
 
-    SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n\s*\n")
+    # A line break ends a sentence too: a title on a line of its own is never glued to
+    # the sentence under it ("avatar 14 things waiting").
+    SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n")
     # How much of the start waits for a label such as "reply:" to be told from a word.
     OPENING = 8
     # A few words before a blank line are a false start, not a line: "no", then more.
