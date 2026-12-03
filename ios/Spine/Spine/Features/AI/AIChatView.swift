@@ -33,6 +33,10 @@ struct AIChatView: View {
         }
         // The page is black whatever the phone's setting: grey words and glass have to read on it.
         .environment(\.colorScheme, .dark)
+        // The tab bar's glass is made for the black too, from the first frame: on a phone in light mode it starts light and
+        // takes most of a second to notice the black behind it. Only while this tab is the one on screen: the page stays
+        // loaded once opened, and the other tabs are not dark.
+        .preferredColorScheme(selectedTab == .ai ? .dark : nil)
         .environment(\.guideRepository, repository)
     }
 }
