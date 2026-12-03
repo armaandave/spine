@@ -100,25 +100,30 @@ struct MediaTypeBar: View {
 
     private func segment(_ type: String) -> some View {
         let isShown = type == shown
-        let isWaiting = !isShown && loadedTypes?.contains(type) == false
-        let opacity = isWaiting ? 0.2 : isShown || loadedTypes != nil ? 1 : 0.55
         let theme = MediaTypeTheme.theme(for: type)
 
         return Button {
             select(type)
         } label: {
             MediaTypeGlyph(theme: theme, size: MediaTypeBarStyle.glyphSize)
-                .opacity(opacity)
-                .animation(.easeInOut(duration: 0.2), value: opacity)
+                .opacity(glyphOpacity(type))
+                .animation(.easeInOut(duration: 0.2), value: isShown)
+                .animation(.easeInOut(duration: 0.4), value: loadedTypes)
                 .frame(maxWidth: .infinity)
                 .frame(height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(MediaTypeBarPressStyle(reduceMotion: reduceMotion))
         .accessibilityLabel(theme.displayName)
-        .accessibilityValue(isWaiting ? "Not in yet" : "")
+        .accessibilityValue(!isShown && loadedTypes?.contains(type) == false ? "Still searching" : "")
         .accessibilityAddTraits(isShown ? .isSelected : [])
         .accessibilityHint(isShown && allowsEmptySelection ? "Double-tap to show all media" : "")
+    }
+
+    private func glyphOpacity(_ type: String) -> Double {
+        if type == shown { return 1 }
+        guard let loadedTypes else { return 0.55 }
+        return loadedTypes.contains(type) ? 1 : 0.2
     }
 
     private func select(_ type: String) {

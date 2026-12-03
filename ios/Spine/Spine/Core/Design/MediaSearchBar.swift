@@ -81,6 +81,17 @@ struct MediaSearchBar: View {
                 }
             }
         }
+        // Over the container, since glass covers what's drawn inside it, and only as far as the round ✕.
+        .overlay {
+            ZStack {
+                if isLoading {
+                    SearchGlint()
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.3), value: isLoading)
+            .padding(.trailing, isSearching ? 52 : 0)
+        }
         .animation(.smooth(duration: 0.35), value: isSearching)
         // The pages it sits on are dark; light glass would wash out the white words.
         .environment(\.colorScheme, .dark)
@@ -115,16 +126,6 @@ struct MediaSearchBar: View {
         .frame(minHeight: 44)
         .glassEffect(.regular, in: .capsule)
         .glassEffectID("field", in: glass)
-        // After the glass, which would wash it out.
-        .overlay {
-            ZStack {
-                if isLoading {
-                    SearchGlint()
-                        .transition(.opacity)
-                }
-            }
-            .animation(.easeInOut(duration: 0.3), value: isLoading)
-        }
     }
 
     private var searchPlaceholder: String {
@@ -161,7 +162,7 @@ private struct SearchGlint: View {
     /// How far it reaches behind its brightest point and ahead of it, as parts of the edge.
     private static let tail = 0.34
     private static let nose = 0.04
-    private static let strokes = 18
+    private static let strokes = 48
 
     var body: some View {
         TimelineView(.animation(paused: reduceMotion)) { timeline in
@@ -177,7 +178,7 @@ private struct SearchGlint: View {
                 for stroke in 1 ... Self.strokes {
                     let reach = pow(Double(stroke) / Double(Self.strokes), 1.6)
                     let piece = edge.stretch(from: head - Self.tail * reach, to: head + Self.nose * reach)
-                    context.stroke(piece, with: .color(.white.opacity(0.08)), lineWidth: 1)
+                    context.stroke(piece, with: .color(.white.opacity(0.03)), lineWidth: 1)
                 }
             }
         }
