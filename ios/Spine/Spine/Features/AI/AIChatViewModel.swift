@@ -29,10 +29,13 @@ final class AIChatViewModel {
 
     private var chatID: Int?
     private var nextID = 0
+    /// The title the chat is about, when it's opened from that title's page.
+    private let subject: SpineSubject?
     private let repository: AIRepository
     private let onUnauthorized: () -> Void
 
-    init(repository: AIRepository, onUnauthorized: @escaping () -> Void) {
+    init(repository: AIRepository, subject: SpineSubject? = nil, onUnauthorized: @escaping () -> Void) {
+        self.subject = subject
         self.repository = repository
         self.onUnauthorized = onUnauthorized
     }
@@ -42,11 +45,19 @@ final class AIChatViewModel {
     }
 
     func send() {
+        guard canSend else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !isAnswering else { return }
         draft = ""
+        ask(text)
+    }
+
+    /// Sends these words and leaves a half-typed draft alone. The chat's title goes with every message, unseen: the
+    /// server reads back only the latest ones.
+    func ask(_ text: String) {
+        guard !isAnswering else { return }
         append(.mine(text))
-        start(AIChatRequest(message: text, chat: chatID))
+        let message = subject.map { "\($0.context)\n\n\(text)" } ?? text
+        start(AIChatRequest(message: message, chat: chatID))
     }
 
     /// A tap on one of the open question's options.

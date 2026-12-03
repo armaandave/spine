@@ -2125,6 +2125,8 @@ struct MediaDetailView: View {
     @Namespace private var posterTransitionNamespace
     @State private var selectedID: MediaRef.ID?
     @State private var presentedPoster: PosterViewerItem?
+    /// The Spine chat over this page. One for the whole pager, so the pages can't move under it.
+    @State private var askSpine = AskSpineModel()
 
     private let ref: MediaRef
     private let browsingContext: MediaBrowsingContext?
@@ -2220,6 +2222,8 @@ struct MediaDetailView: View {
                 .scrollDisabled(presentedPoster != nil)
                 .accessibilityHidden(presentedPoster != nil)
             }
+            // The Spine chat's keyboard must not push the page up under it.
+            .ignoresSafeArea(.keyboard, edges: .bottom)
 
             if let presentedPoster {
                 PosterViewer(
@@ -2230,9 +2234,7 @@ struct MediaDetailView: View {
                 .zIndex(100)
             }
         }
-        // The page draws its own Home and Search buttons beside its rail. A poster opened full screen takes the
-        // swipes until it closes.
-        .navigationPage(.exploring, showsExplorationButtons: false, allowsSwipeBack: presentedPoster == nil)
+        .modifier(AskSpineHost(model: askSpine, isPosterOpen: presentedPoster != nil))
     }
 
     private func selectedIndex(in context: MediaBrowsingContext) -> Int {
@@ -2260,6 +2262,7 @@ struct MediaDetailView: View {
             posterTransitionNamespace: posterTransitionNamespace,
             presentedPosterID: presentedPoster?.id,
             onOpenPoster: presentPoster,
+            askSpine: askSpine,
             onSelectTab: onSelectTab,
             onUnauthorized: onUnauthorized,
             onReturnToOriginSeason: onReturnToOriginSeason,
@@ -2277,6 +2280,31 @@ struct MediaDetailView: View {
         withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.9)) {
             presentedPoster = nil
         }
+    }
+}
+
+/// The page's place on its stack, and the Spine chat over it. A modifier of its own, because it reads the chat's state:
+/// opening the chat then runs this again and not the whole page.
+private struct AskSpineHost: ViewModifier {
+    let model: AskSpineModel
+    let isPosterOpen: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if model.isPresented {
+                    // It animates itself in and out.
+                    AskSpineView(model: model)
+                        .transition(.identity)
+                }
+            }
+            // The page draws its own Home and Search buttons beside its rail. A poster opened full screen, or the Spine
+            // chat, takes the swipes until it closes.
+            .navigationPage(
+                .exploring,
+                showsExplorationButtons: false,
+                allowsSwipeBack: !isPosterOpen && !model.isPresented
+            )
     }
 }
 
@@ -2327,6 +2355,7 @@ private struct MediaDetailPageView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.askSpineRepository) private var askSpineRepository
     /// What you did today on each title, shared from Home: the Your Tracking bar lights today's part.
     @Environment(HomeTodayStore.self) private var todayStore: HomeTodayStore?
     @State private var viewModel: MediaDetailViewModel
@@ -2392,6 +2421,8 @@ private struct MediaDetailPageView: View {
     private let posterTransitionNamespace: Namespace.ID
     private let presentedPosterID: PosterViewerItem.ID?
     private let onOpenPoster: (PosterViewerItem) -> Void
+    /// Only handed on: reading its state in this body would run the whole page again mid-animation.
+    private let askSpine: AskSpineModel
     private let onSelectTab: (AppTab) -> Void
     private let onUnauthorized: () -> Void
     private let onReturnToOriginSeason: (() -> Void)?
@@ -2416,6 +2447,7 @@ private struct MediaDetailPageView: View {
         posterTransitionNamespace: Namespace.ID,
         presentedPosterID: PosterViewerItem.ID?,
         onOpenPoster: @escaping (PosterViewerItem) -> Void,
+        askSpine: AskSpineModel,
         onSelectTab: @escaping (AppTab) -> Void = { _ in },
         onUnauthorized: @escaping () -> Void = {},
         onReturnToOriginSeason: (() -> Void)? = nil,
@@ -2437,6 +2469,7 @@ private struct MediaDetailPageView: View {
         self.posterTransitionNamespace = posterTransitionNamespace
         self.presentedPosterID = presentedPosterID
         self.onOpenPoster = onOpenPoster
+        self.askSpine = askSpine
         self.onSelectTab = onSelectTab
         self.onUnauthorized = onUnauthorized
         self.onReturnToOriginSeason = onReturnToOriginSeason
@@ -2485,7 +2518,7 @@ private struct MediaDetailPageView: View {
                 .padding(.top, resolvedTopSafeAreaInset + 6)
 
             if progressUpdateDetail == nil, let detail = viewModel.detail {
-                bottomActionRail(detail)
+                bottomBar(detail)
                 .padding(.bottom, 8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
@@ -2494,10 +2527,15 @@ private struct MediaDetailPageView: View {
                 ExplorationSearchButton(glass: .clear.interactive())
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .frame(
+                        maxWidth: .infinity,
+                        maxHeight: .infinity,
+                        alignment: askSpineRepository == nil ? .bottomLeading : .bottomTrailing
+                    )
             }
 
-            if progressUpdateDetail == nil {
+            // With Spine at the left, Search takes Home's place in the Search tab.
+            if progressUpdateDetail == nil, askSpineRepository == nil || selectedTab != .search {
                 ExplorationHomeButton(glass: .clear.interactive())
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
@@ -3675,6 +3713,33 @@ private struct MediaDetailPageView: View {
 
     private func isShowingTitleLogo(_ detail: MediaDetail) -> Bool {
         showsTitleLogo && supportsTitleLogo(detail)
+    }
+
+    /// The rail, with Spine's button at its left while AI is on.
+    @ViewBuilder
+    private func bottomBar(_ detail: MediaDetail) -> some View {
+        if let askSpineRepository {
+            // The loaded title's ref: an album can answer with another than the page opened with.
+            SpineDock(
+                model: askSpine,
+                refID: detail.ref.id,
+                onOpen: { openSpine(detail, repository: askSpineRepository) }
+            ) {
+                bottomActionRail(detail)
+            }
+        } else {
+            bottomActionRail(detail)
+        }
+    }
+
+    private func openSpine(_ detail: MediaDetail, repository: AIRepository) {
+        dismissRatingPicker()
+        askSpine.open(
+            SpineSubject(detail: detail, status: currentStatus(detail), isFinished: isEyeCompleted(detail)),
+            repository: repository,
+            reduceMotion: reduceMotion,
+            onUnauthorized: onUnauthorized
+        )
     }
 
     @ViewBuilder

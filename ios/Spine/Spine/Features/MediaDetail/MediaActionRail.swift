@@ -48,6 +48,36 @@ enum RailHandoff: Equatable {
     }
 }
 
+/// Spine reeling the title page's rail into its own circle, buttons and glass, or letting it out again.
+struct RailPull: Equatable {
+    static let circleSize: CGFloat = 58
+    /// How long reeling in takes: the chat opens as it ends.
+    static let duration = 0.28
+
+    var isIn = false
+    /// From the rail's middle to the middle of Spine's circle.
+    var travel: CGFloat = 0
+
+    /// The rail and the arms that hold it move on this one curve, so an arm never lets go of its button.
+    static func animation(isIn: Bool, reduceMotion: Bool) -> Animation? {
+        if reduceMotion { return nil }
+        return isIn ? .timingCurve(0.5, 0, 0.35, 1, duration: duration) : .spring(duration: 0.6, bounce: 0.26)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var railPull = RailPull()
+}
+
+/// How many buttons the rail has, for the arms that reach them.
+struct RailButtonCountKey: PreferenceKey {
+    static let defaultValue = 0
+
+    static func reduce(value: inout Int, nextValue: () -> Int) {
+        value = max(value, nextValue())
+    }
+}
+
 /// The media page's Liquid Glass action rail, and Home's Trending panel's: a "+" (or Home's state slot), the eye, the
 /// stars and the heart in one glass pill, with the rating picker growing out of it. Every addition has a default that
 /// gives the page exactly the rail it had.
@@ -74,6 +104,7 @@ struct ActionRail: View {
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.railPull) private var pull
     @State private var isPressing = false
     @State private var pressHaptics = UIImpactFeedbackGenerator(style: .light)
     @State private var actionHaptics = UISelectionFeedbackGenerator()
@@ -128,9 +159,18 @@ struct ActionRail: View {
             }
 
             rail
+                // Scaled about the rail's middle, the buttons shrink and close in together.
+                .scaleEffect(pull.isIn ? 0.1 : 1)
         }
-        .frame(width: surfaceWidth)
+        .frame(width: pull.isIn ? RailPull.circleSize : surfaceWidth)
         .glassEffect(.regular.interactive(), in: glassShape)
+        .offset(x: pull.isIn ? pull.travel : 0)
+        .animation(RailPull.animation(isIn: pull.isIn, reduceMotion: reduceMotion), value: pull.isIn)
+        // Gone only once it lies under Spine's circle, and back before it leaves.
+        .opacity(pull.isIn ? 0 : 1)
+        .animation(.linear(duration: 0.08).delay(pull.isIn && !reduceMotion ? 0.2 : 0), value: pull.isIn)
+        .allowsHitTesting(!pull.isIn)
+        .preference(key: RailButtonCountKey.self, value: buttonCount)
         .onAppear {
             pressHaptics.prepare()
             actionHaptics.prepare()
