@@ -9,6 +9,7 @@ own calendar days.
 import logging
 import uuid
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -24,7 +25,8 @@ from ai.models import Change
 from api.serializers.common import find_item
 from api.services import activity_rows, progress_rows
 from app import single_weight, user_calendar
-from app.models import MediaLike
+from app.mixins import in_dry_run
+from app.models import DiaryEntry, MediaLike
 from app.providers.services import ProviderAPIError
 from lists.models import CustomListItem
 from social.models import ProgressChange
@@ -54,6 +56,9 @@ OPEN_STATUSES = {STATUSES[key] for key in ("planning", "in_progress", "paused", 
 DEFAULT_LIMIT = 25
 MAX_LIMIT = 100
 SEARCH_LIMIT = 10
+# Most titles the guide's reads keep ids for: a grid's first page, and the "+N" page
+# behind it.
+GRID_READ_LIMIT = 100
 # Most options a question shows: enough for every list most people have.
 ASK_LIMIT = 10
 # Most rows a list tool reads, and most it shows.
@@ -88,6 +93,26 @@ class ToolError(Exception):
     """The tool can't do what was asked; the message goes back to the model as is."""
 
 
+# The one kind of title the person chose for this turn, or None for every kind. A title
+# id of another kind is refused and every search and query is held to this one.
+_type_lock = ContextVar("type_lock", default=None)
+
+
+@contextmanager
+def type_locked(media_type):
+    """Hold every tool to one kind of title while the code inside runs."""
+    token = _type_lock.set(media_type or None)
+    try:
+        yield
+    finally:
+        _type_lock.reset(token)
+
+
+def locked_type():
+    """Return the kind of title the tools are held to, or None for every kind."""
+    return _type_lock.get()
+
+
 @dataclass
 class Context:
     """Who a tool acts for, the request that carried the call, and its chat if any.
@@ -99,6 +124,12 @@ class Context:
     user: object
     request: object
     chat: object = None
+    # The guide's exchange a change belongs to, when the green check is saving it.
+    turn: object = None
+    # A progress save's tracking state before and after, for the guide's card.
+    states: tuple = ()
+    # What the guide's turn remembers from its reads: the titles they found, to hold.
+    memory: object = None
     summary: str = ""
     undo: list = field(default_factory=list)
     cant_undo: str = ""
@@ -190,15 +221,19 @@ def mcp_tools():
     return {name: selected for name, selected in TOOLS.items() if not selected.chat_only}
 
 
-def run(name, arguments, *, user, request, chat=None):
+def run(name, arguments, *, user, request, chat=None, turn=None, context=None, registry=None):
     """Run one tool as ``user``; return its result and whether it failed.
 
     A failure's result is one line for the model. Writes run in one transaction, so a
     tool that fails halfway changes nothing. A write that can be put back saves its
-    undo as a Change, and its result gives the change's id.
+    undo as a Change, and its result gives the change's id. A dry run saves no Change:
+    its writes are rolled back, and so would be the Change.
+
+    ``context`` lets the caller read what the write kept (its summary and undo) after,
+    and ``registry`` runs a set of tools other than TOOLS (the guide's).
     """
-    selected = TOOLS[name]
-    context = Context(user=user, request=request, chat=chat)
+    selected = (registry or TOOLS)[name]
+    context = context or Context(user=user, request=request, chat=chat, turn=turn)
     args = arguments if isinstance(arguments, dict) else {}
     started = monotonic()
     ok = False
@@ -209,10 +244,11 @@ def run(name, arguments, *, user, request, chat=None):
             else:
                 with transaction.atomic():
                     result = selected.function(context, args)
-                    if context.summary:
+                    if context.summary and not in_dry_run():
                         change = Change.objects.create(
                             user=user,
                             chat=chat,
+                            turn=turn,
                             tool=name,
                             summary=context.summary[:200],
                             undo=context.undo,
@@ -390,6 +426,11 @@ def read_choice(args, key, choices, *, required=False):
     return value
 
 
+def read_type(args):
+    """Return the kind of title asked for: the one they chose for this turn wins."""
+    return locked_type() or read_choice(args, "type", TYPES)
+
+
 def read_tags(args, key="tags"):
     """Return a list of tags, or None when it's left out."""
     value = args.get(key)
@@ -412,6 +453,8 @@ def parse_title(value):
     parts = [part.strip() for part in str(value or "").strip().split("/", 2)]
     if len(parts) != 3 or not all(parts) or parts[1] not in TYPES:
         raise ToolError(f'"{value}" isn\'t a title id. Use an id from search, like "tmdb/movie/603".')
+    if locked_type() and parts[1] != locked_type():
+        raise ToolError(f"They chose {locked_type()}, so only {locked_type()} titles work here. Search again within {locked_type()}.")
     return parts
 
 
@@ -791,7 +834,7 @@ def reorder(list_id, order):
 def search(context, args):
     """Search one kind of title, or every kind the person has on."""
     query = read_text(args, "query", required=True)
-    media_type = read_choice(args, "type", TYPES)
+    media_type = read_type(args)
     if media_type:
         body = context.get("media/search/", media_type=media_type, q=query)
     else:
@@ -852,26 +895,33 @@ def get_title(context, args):
 )
 def my_library(context, args):
     """Read library rows, one kind at a time, as the Library page does."""
-    media_type = read_choice(args, "type", TYPES)
+    media_type = read_type(args)
     status = read_choice(args, "status", STATUSES)
     sort = read_choice(args, "sort", LIBRARY_SORTS)
     limit = read_limit(args)
     enabled = set(context.user.get_enabled_media_types())
     kinds = [media_type] if media_type else [kind for kind in TYPES if kind in enabled]
-    counts, rows = {}, []
+    counts, rows, found = {}, [], []
     for kind in kinds:
         body = context.get(
             "tracking/",
             media_type=kind,
             status=STATUSES[status] if status else None,
             ordering=LIBRARY_SORTS[sort] if sort else None,
-            page_size=limit,
+            # The guide holds a grid of them, and the page behind it reads as many.
+            page_size=max(limit, GRID_READ_LIMIT) if context.memory else limit,
         )
         counts[kind] = body.get("count") or 0
-        rows.append([{**brief(row["media"]), **tracking_facts(row.get("tracking"))} for row in body.get("results", [])])
+        results = body.get("results", [])
+        rows.append([{**brief(row["media"]), **tracking_facts(row.get("tracking"))} for row in results])
+        found.append([row["media"]["ref"]["item_id"] for row in results])
     # A row of each kind in turn, so one big kind doesn't crowd out the rest.
     titles = [title for turn in zip_longest(*rows) for title in turn if title is not None]
-    return {"counts": counts, "titles": titles[:limit]}
+    answer = {"counts": counts, "titles": titles[:limit]}
+    if context.memory:
+        ids = [item_id for turn in zip_longest(*found) for item_id in turn if item_id is not None]
+        answer["result"] = context.memory.remember(ids, total=sum(counts.values()))
+    return answer
 
 
 @tool(
@@ -888,15 +938,17 @@ def my_library(context, args):
         "has_review": boolean("true for only logs with a review."),
         "tag": string("Only logs with this tag."),
         "query": string("Only titles matching these words."),
+        "sort": choice(("newest", "stars"), "The order: newest first (default), or most stars first."),
         "limit": LIMIT,
     },
 )
 def my_diary(context, args):
     """Read the person's logs through the diary's own filters."""
-    media_type = read_choice(args, "type", TYPES)
+    media_type = read_type(args)
     start = read_date(args, "from", context.user)
     end = read_date(args, "to", context.user)
     min_stars = read_stars(args, "min_stars")
+    by_stars = read_choice(args, "sort", ("newest", "stars")) == "stars"
     body = context.get(
         "diary/",
         # A show's logs include its seasons' and episodes'.
@@ -909,9 +961,19 @@ def my_diary(context, args):
         has_review="true" if read_flag(args, "has_review") else None,
         tag=read_text(args, "tag"),
         q=read_text(args, "query"),
+        sort="your_rating" if by_stars else None,
+        direction="desc" if by_stars else None,
         page_size=read_limit(args),
     )
-    return {"count": body.get("count"), "logs": [log_row(entry) for entry in body.get("results", [])]}
+    answer = {"count": body.get("count"), "logs": [log_row(entry) for entry in body.get("results", [])]}
+    if context.memory:
+        logs = body.get("results", [])
+        # A title logged twice is held once, with the stars of the log that came first.
+        stars = {}
+        for entry in logs:
+            stars.setdefault(entry["media"]["ref"]["item_id"], entry.get("rating"))
+        answer["result"] = context.memory.remember(list(stars), total=body.get("count"), stars=stars)
+    return answer
 
 
 @tool(
@@ -939,7 +1001,7 @@ def my_stats(context, args):
         schema="2",
         start_date=start_text,
         end_date=end_text,
-        media_type=read_choice(args, "type", TYPES),
+        media_type=read_type(args),
     )
     return compact(body)
 
@@ -965,6 +1027,8 @@ def get_list(context, args):
     ranked = bool(info.get("is_ranked"))
     rows = list_rows(context, list_id, ranked=ranked)
     titles = [{"position": row.get("position"), **brief(row)} if ranked else brief(row) for row in rows]
+    if locked_type():
+        titles = [title for title in titles if title.get("type") == locked_type()]
     return {**list_row(info, context.user), "items": titles[:LIST_SHOW_LIMIT]}
 
 
@@ -986,6 +1050,8 @@ def upcoming_episodes(context, args):
             "airs": day_text(airing.get("air_date")),
         }
         episodes.append({key: value for key, value in episode.items() if value is not None})
+    if locked_type():
+        episodes = [episode for episode in episodes if episode.get("type") == locked_type()]
     return {"episodes": episodes}
 
 
@@ -1157,6 +1223,10 @@ def logged_name(row):
 def edit_log(context, args):
     """Change only the log fields passed."""
     log_id = read_whole(args, "log_id", required=True, low=1)
+    if locked_type():
+        kind = DiaryEntry.objects.filter(pk=log_id, user=context.user).values_list("item__media_type", flat=True).first()
+        if ("tv" if kind in ("season", "episode") else kind) != locked_type():
+            raise ToolError(f"That isn't one of their {locked_type()} logs.")
     changes = {}
     if read_text(args, "date") is not None:
         changes["consumed_at"] = read_day(args, "date", context.user).isoformat()
@@ -1331,6 +1401,7 @@ def update_progress(context, args):
     known = saves_of(context.user, item) if rows else set()
     body = progress(context, ref, args, day)
     saved = sorted(saves_of(context.user, item) - known) if rows else []
+    context.states = (before, state_of(body))
     ticked = bool(body.get("changed"))
     progress_undo(context, ref, args, (before, state_of(body)), saved, first_save=first_save, ticked=ticked)
     return {"done": "Saved.", **written(body)}

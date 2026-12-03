@@ -300,6 +300,32 @@ class AllMediaSearchTests(TestCase):
         self.assertEqual([payload["pending_media_types"] for payload in lists], [[MediaTypes.BOOK.value], []])
         self.assertEqual([payload["unavailable_media_types"] for payload in lists], [[], [MediaTypes.BOOK.value]])
 
+    @patch("api.services.media.provider_services.search")
+    def test_the_first_list_waits_only_for_the_types_it_was_told_to(self, provider_search):
+        release = threading.Event()
+
+        def search(media_type, *_args, **_kwargs):
+            if media_type == MediaTypes.BOOK.value:
+                release.wait(timeout=5)
+            return {"results": []}
+
+        provider_search.side_effect = search
+        self.addCleanup(release.set)
+        steps = media_service.search_all_media_steps(
+            media_types=[MediaTypes.MOVIE.value, MediaTypes.BOOK.value],
+            query="dune",
+            first_wait=3,
+            first_wait_for=[MediaTypes.MOVIE.value],
+        )
+        started = time.monotonic()
+        first = next(steps)
+        waited = time.monotonic() - started
+        steps.close()
+
+        self.assertEqual(first["completed_media_types"], [MediaTypes.MOVIE.value])
+        self.assertEqual(first["pending_media_types"], [MediaTypes.BOOK.value])
+        self.assertLess(waited, 2)
+
     @patch("api.services.media.ALL_MEDIA_FIRST_WAIT", 0.05)
     @patch("api.services.media.MADE_BY_WAIT_SECONDS", 30)
     @patch("api.services.media.tmdb.made_by")

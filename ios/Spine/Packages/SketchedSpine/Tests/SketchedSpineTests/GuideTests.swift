@@ -458,9 +458,65 @@ final class GuideTests: XCTestCase {
         }
     }
 
+    /// How the displayed spine meets the top edge: how far to the side of straight above the neck it crosses, and the biggest
+    /// lean (degrees from upright) of any stretch in the upper fifth of what shows and above.
+    private func spineAtTopEdge(_ g: Guide) -> (dx: Double, lean: Double) {
+        let pts = g.engine.spineNodes(g.engine.currentBlend())
+        let neck = pts[0]
+        var dx = 0.0, lean = 0.0
+        for j in 1 ..< pts.count {
+            let a = pts[j - 1], b = pts[j]
+            if a.y > 0, b.y <= 0 { dx = a.x + (b.x - a.x) * (a.y / max(a.y - b.y, 1e-9)) - neck.x }
+            if (a.y + b.y) / 2 < 0.2 * neck.y, b.y > -40 { lean = max(lean, abs(atan2(b.x - a.x, a.y - b.y)) * 180 / .pi) }
+        }
+        return (dx, lean)
+    }
+
+    private func watchTopEdge(_ g: Guide, seconds: Double, worst: inout (dx: Double, lean: Double)) {
+        for _ in 0 ..< Int(seconds * 60) {
+            g.advance(by: 1.0 / 60)
+            let s = spineAtTopEdge(g)
+            worst = (max(worst.dx, abs(s.dx)), max(worst.lean, s.lean))
+        }
+    }
+
+    func testTheSpineBendsLikeSomethingHeavyWhateverHeDoes() {
+        let g = makeGuide()
+        g.advance(by: 6)
+        var worst = (dx: 0.0, lean: 0.0)
+        g.place(head: CGPoint(x: 90, y: 170), height: 90, animated: true)
+        watchTopEdge(g, seconds: 3, worst: &worst)
+        g.place(head: head, height: 90, animated: true)
+        watchTopEdge(g, seconds: 3, worst: &worst)
+        g.shake()
+        watchTopEdge(g, seconds: 3, worst: &worst)
+        g.mood = .thinking
+        watchTopEdge(g, seconds: 8, worst: &worst)
+        g.mood = .offering
+        g.hold(posters)
+        watchTopEdge(g, seconds: 4, worst: &worst)
+        XCTAssertLessThanOrEqual(worst.dx, 14.6, "the top leaves the screen near the middle")
+        XCTAssertLessThanOrEqual(worst.lean, 12.5, "and its bones never lie over")
+    }
+
+    func testTheStagesFirstLayoutsMoveHimBeforeHeIsSeenWithoutAGlide() {
+        GuideEngine.sessionHasEntered = false
+        let g = Guide(mark: { rect in TestMark().path(in: rect) })
+        g.isManual = true
+        g.place(head: CGPoint(x: 135, y: 170), height: 90, animated: false)
+        g.advance(by: 0.05)
+        g.place(head: head, height: 90, animated: true)
+        g.advance(by: 0.05)
+        XCTAssertEqual(g.engine.pivotOut.x, Double(head.x), accuracy: 3, "unseen, he is where he will be, not on his way there")
+        var worst = (dx: 0.0, lean: 0.0)
+        watchTopEdge(g, seconds: 4, worst: &worst)
+        XCTAssertLessThanOrEqual(worst.dx, 14.6)
+        XCTAssertLessThanOrEqual(worst.lean, 12.5)
+    }
+
     // MARK: The far body
 
-    func testTheFarBodyIsOneImageMovedAsALayerAndGoesWhenSwitchedOff() {
+    func testTheFarBodySlidesAlongItsCurveAndGoesWhenSwitchedOff() {
         let g = makeGuide()
         XCTAssertTrue(g.showsFarBody)
         g.advance(by: 4)
@@ -468,17 +524,20 @@ final class GuideTests: XCTestCase {
         XCTAssertNotNil(a)
         g.advance(by: 2)
         let b = g.engine.currentFrame().far
-        XCTAssertTrue(a?.image === b?.image, "it is drawn once")
+        // The same few images, moved: it is drawn once.
+        XCTAssertEqual(g.engine.farBody.pieces.count, GuideFarBody.count)
+        for bone in b?.bones ?? [] { XCTAssertTrue(g.engine.farBody.pieces.contains { $0.image === bone.piece.image }) }
         // A bone's length in about 12 s while he idles.
-        XCTAssertEqual((b?.slide ?? 0) - (a?.slide ?? 0), GuideFarBody.idleRate * 2, accuracy: 0.5)
-        XCTAssertEqual(GuideFarBody.idleRate * 12, GuideFarBody.pitch, accuracy: 1e-9)
+        let far = g.engine.farBody
+        XCTAssertEqual((b?.slide ?? 0) - (a?.slide ?? 0), far.idleRate * 2, accuracy: 0.5)
+        XCTAssertEqual(far.idleRate * GuideFarBody.idleSeconds, far.pitch, accuracy: 1e-9)
         // Faster while he thinks.
         g.mood = .thinking
         g.advance(by: 5)
         let c = g.engine.currentFrame().far?.slide ?? 0
         g.advance(by: 1)
         let d = g.engine.currentFrame().far?.slide ?? 0
-        XCTAssertGreaterThan(d - c, 3 * GuideFarBody.idleRate)
+        XCTAssertGreaterThan(d - c, 3 * far.idleRate)
         g.showsFarBody = false
         g.advance(by: 5)
         g.advance(by: 5)
@@ -493,24 +552,52 @@ final class GuideTests: XCTestCase {
         XCTAssertEqual(g.engine.currentFrame().far?.slide, a)
     }
 
-    func testTheFarBodyStripJoinsUpWithItself() throws {
-        let image = try XCTUnwrap(GuideFarBody.render())
-        let w = image.width, h = image.height
-        XCTAssertEqual(h % 2, 0)
-        var bytes = [UInt8](repeating: 0, count: w * h * 4)
-        bytes.withUnsafeMutableBytes { raw in
-            let ctx = CGContext(
-                data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            )
-            ctx?.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+    func testTheFarBodyComesRoundFromTheTopRightBehindHimAndLeavesOnTheLeft() throws {
+        let far = GuideFarBody()
+        XCTAssertEqual(far.prepare(now: true).count, GuideFarBody.count)
+        let draw = try XCTUnwrap(far.place(slide: 10, time: 0, strength: 1, around: V2(201, 100)))
+        let stage = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let onStage = draw.bones.filter { stage.contains($0.center) }
+        XCTAssertGreaterThanOrEqual(onStage.count, 5, "five or six bones are counted on the stage")
+        XCTAssertLessThanOrEqual(onStage.count, 8)
+        XCTAssertTrue(draw.bones.contains { $0.center.x > 300 && $0.center.y < 110 }, "it enters at the top right")
+        XCTAssertTrue(draw.bones.contains { abs($0.center.x - 201) < 70 && $0.center.y < 200 }, "it passes behind him")
+        XCTAssertTrue(draw.bones.contains { $0.center.x < 60 && $0.center.y > 180 && $0.center.y < 420 }, "it leaves on the left, about a third down")
+        // Every bone is on the curve, and the bones go down it one after another.
+        var last = -Double.infinity
+        for bone in draw.bones.sorted(by: { $0.center.x > $1.center.x }) {
+            XCTAssertGreaterThan(bone.center.y, last - 120, "the body runs one way")
+            last = bone.center.y
         }
-        // Two turns of the same body: what is one turn down is what is here, so sliding it along never meets a seam.
-        let half = w * (h / 2) * 4
-        var worst = 0
-        for i in 0 ..< half { worst = max(worst, abs(Int(bytes[i]) - Int(bytes[half + i]))) }
-        XCTAssertLessThanOrEqual(worst, 2)
-        XCTAssertTrue(bytes.contains { $0 > 40 }, "and it is not empty")
+    }
+
+    func testTheFarBodyPatternRepeatsAfterItsPeriodSoSlidingNeverEnds() throws {
+        let far = GuideFarBody()
+        _ = far.prepare(now: true)
+        let a = try XCTUnwrap(far.place(slide: 123.4, time: 5, strength: 1, around: V2(201, 100)))
+        let b = try XCTUnwrap(far.place(slide: 123.4 + far.period, time: 5, strength: 1, around: V2(201, 100)))
+        XCTAssertEqual(a.bones.count, b.bones.count)
+        for (x, y) in zip(a.bones, b.bones) {
+            XCTAssertEqual(x.center.x, y.center.x, accuracy: 1e-6)
+            XCTAssertEqual(x.center.y, y.center.y, accuracy: 1e-6)
+            XCTAssertTrue(x.piece.image === y.piece.image)
+        }
+    }
+
+    func testTheFarBodyImagesAreSoftAndLitFromTheTop() throws {
+        let far = GuideFarBody()
+        for piece in far.prepare(now: true) {
+            XCTAssertGreaterThan(piece.image.width, 100)
+            XCTAssertLessThan(piece.image.width, 600)
+        }
+        // A gaussian blur keeps the light it is given and spreads it evenly.
+        var plane = [Float](repeating: 0, count: 21 * 21)
+        plane[10 * 21 + 10] = 1
+        let soft = GuideFarBody.blur(plane, 21, 21, sigma: 2)
+        XCTAssertEqual(soft.reduce(0, +), 1, accuracy: 1e-3)
+        XCTAssertEqual(soft[10 * 21 + 8], soft[10 * 21 + 12], accuracy: 1e-6)
+        XCTAssertEqual(soft[8 * 21 + 10], soft[12 * 21 + 10], accuracy: 1e-6)
+        XCTAssertGreaterThan(soft[10 * 21 + 10], soft[10 * 21 + 8])
     }
 
     // MARK: Thinking
@@ -519,16 +606,195 @@ final class GuideTests: XCTestCase {
         let g = makeGuide()
         g.advance(by: 3)
         g.mood = .thinking
-        var most = 0
+        var most = 0, carriedMost = 0
         for _ in 0 ..< 600 {
             g.advance(by: 1.0 / 60)
             most = max(most, g.engine.signals.count)
+            let carried = g.engine.currentFrame().eye.carried
+            carriedMost = max(carriedMost, carried.count)
+            for c in carried { XCTAssertTrue((0 ... 1).contains(c.x), "a light on its way through the bone is between its top and the eye") }
         }
         XCTAssertGreaterThan(most, 0)
         XCTAssertLessThan(most, 6)
+        XCTAssertGreaterThan(carriedMost, 0, "a light that reaches his head is carried on through it to the eye")
         g.mood = .resting
         g.advance(by: 3)
         XCTAssertTrue(g.engine.signals.isEmpty)
+    }
+
+    // MARK: Looking, long holds and being touched
+
+    /// Counts the glances of a long stretch and which kind each was, by watching the two counters the engine keeps.
+    private func glanceKinds(_ g: Guide, seconds: Double) -> (held: Int, person: Int, all: Int) {
+        var held = 0, person = 0, all = 0
+        var next = g.engine.nextGlance
+        for _ in 0 ..< Int(seconds * 60) {
+            g.advance(by: 1.0 / 60)
+            if g.engine.nextGlance != next {
+                next = g.engine.nextGlance
+                all += 1
+                if g.engine.glancesSinceHeld == 0 { held += 1 }
+                if g.engine.glancesSincePerson == 0 { person += 1 }
+            }
+        }
+        return (held, person, all)
+    }
+
+    func testEveryThirdGlanceOrSoGoesToWhatHeHoldsAndNowAndThenAtThePerson() {
+        let g = makeGuide()
+        g.mood = .offering
+        g.hold(posters)
+        g.advance(by: 3)
+        let holding = glanceKinds(g, seconds: 600)
+        XCTAssertGreaterThan(holding.all, 80)
+        let share = Double(holding.held) / Double(holding.all)
+        XCTAssertTrue((0.28 ... 0.45).contains(share), "about a third of his glances are at what he holds, not \(share)")
+        XCTAssertGreaterThan(holding.person, holding.all / 20, "now and then he looks straight at the person")
+        XCTAssertLessThan(holding.person, holding.all / 4)
+        // Holding nothing, none goes to a held thing.
+        let free = makeGuide()
+        free.advance(by: 3)
+        let looking = glanceKinds(free, seconds: 300)
+        XCTAssertEqual(looking.held, 0)
+        XCTAssertTrue(free.engine.heldLooks.isEmpty)
+    }
+
+    func testHeLooksAtEveryThingHeHoldsInTurn() {
+        let g = makeGuide()
+        g.mood = .offering
+        g.hold(posters)
+        _ = glanceKinds(g, seconds: 240)
+        XCTAssertEqual(Set(g.engine.heldLooks.keys), Set(posters.map(\.id)))
+        let latest = g.engine.heldLooks.values.max() ?? 0
+        for time in g.engine.heldLooks.values { XCTAssertGreaterThan(time, latest - 120, "none of them is forgotten") }
+    }
+
+    func testAMinuteOfWaitingForTheCheckNeverRepeats() {
+        let g = makeGuide()
+        g.mood = .waiting
+        g.hold([card])
+        var looks: [Int] = []
+        var step = g.engine.waitingStep
+        for _ in 0 ..< 60 * 180 {
+            g.advance(by: 1.0 / 60)
+            if g.engine.waitingStep != step {
+                step = g.engine.waitingStep
+                looks.append(g.engine.lastWaitingLook)
+            }
+        }
+        XCTAssertGreaterThan(looks.count, 40)
+        // The first three round trips are the card and the button by turns, so it is plain what he waits for.
+        XCTAssertEqual(Array(looks.prefix(6)), [0, 1, 0, 1, 0, 1])
+        let after = Array(looks.dropFirst(6))
+        for (a, b) in zip(after, after.dropFirst()) { XCTAssertNotEqual(a, b, "never the same look twice running") }
+        XCTAssertGreaterThanOrEqual(Set(after).count, 4, "the card, the button, the person and about the room")
+    }
+
+    func testWhatHeHoldsStaysWhereItIsForAMinute() {
+        for items in [[card], posters, posters + [Guide.Hold(id: "d", rest: CGRect(x: 302, y: 370, width: 86, height: 129))]] {
+            for mood in [Guide.Mood.offering, .waiting] {
+                let g = makeGuide()
+                g.mood = mood
+                g.hold(items)
+                g.advance(by: 3)
+                for second in 0 ..< 60 {
+                    g.advance(by: 1)
+                    for item in items {
+                        let pose = g.pose(item.id)
+                        XCTAssertLessThan(hypot(pose.offset.width, pose.offset.height), 1.5, "\(item.id) at \(second) s")
+                        XCTAssertLessThan(abs(pose.angle.radians), 0.3 * .pi / 180, "\(item.id) at \(second) s")
+                    }
+                }
+            }
+        }
+    }
+
+    func testBeingTouchedMakesTheLightLookUpAndHeLeansBackAndSettlesInHalfASecond() {
+        let g = makeGuide()
+        g.advance(by: 6)
+        var kinds: [Int] = []
+        for _ in 0 ..< 8 {
+            g.poke()
+            kinds.append(g.engine.lastPokeKind)
+            XCTAssertLessThan(g.engine.gazeTarget.y, -0.3, "the light looks up at them")
+            var highest = 0.0
+            for _ in 0 ..< 30 {
+                g.advance(by: 1.0 / 60)
+                highest = max(highest, -g.engine.dip.x * g.engine.height.x)
+            }
+            XCTAssertGreaterThan(highest, 2, "he leans back")
+            XCTAssertLessThan(highest, 8, "a little")
+            XCTAssertEqual(g.engine.dip.x * g.engine.height.x, 0, accuracy: 1, "and has settled after half a second")
+            g.advance(by: 3)
+        }
+        for (a, b) in zip(kinds, kinds.dropFirst()) { XCTAssertNotEqual(a, b, "never the same twice running") }
+        XCTAssertGreaterThanOrEqual(Set(kinds).count, 3)
+    }
+
+    func testThreeQuickTouchesGetALongerLookAndASlowBlink() {
+        let g = makeGuide()
+        g.advance(by: 6)
+        g.poke()
+        let single = g.engine.pokeLookUntil - g.engine.time
+        g.advance(by: 4)
+        for _ in 0 ..< 3 {
+            g.poke()
+            g.advance(by: 0.4)
+        }
+        let long = g.engine.pokeLookUntil - g.engine.time
+        XCTAssertGreaterThan(long, single + 0.6, "a longer look")
+        var slowest = 1.0, blinked = 0.0
+        for _ in 0 ..< 240 {
+            g.advance(by: 1.0 / 60)
+            if g.engine.blinkT >= 0 { slowest = min(slowest, g.engine.blinkSpeed) }
+            blinked = max(blinked, g.engine.eyeBlink())
+        }
+        XCTAssertLessThan(slowest, 0.5, "a blink that takes its time")
+        XCTAssertGreaterThan(blinked, 0.9)
+    }
+
+    func testBeingTouchedWithReduceMotionOnlyMovesTheLight() {
+        let g = makeGuide(reduceMotion: true)
+        g.advance(by: 6)
+        let still = g.engine.pivotOut
+        for _ in 0 ..< 6 {
+            g.poke()
+            XCTAssertLessThan(g.engine.gazeTarget.y, -0.3)
+            for _ in 0 ..< 60 {
+                g.advance(by: 1.0 / 60)
+                XCTAssertEqual((g.engine.pivotOut - still).length, 0, accuracy: 0.01)
+                XCTAssertEqual(g.engine.currentFrame().head.roll, 0, accuracy: 1e-6)
+            }
+        }
+    }
+
+    func testADipRunsUpTheSpineAsARippleAndNotAsOneBlock() {
+        let u = 1.0
+        XCTAssertEqual(GuideSpineLayout.carried(0, dip: 6, u: u), 0, accuracy: 1e-12, "the neck goes the whole way with him")
+        XCTAssertEqual(GuideSpineLayout.carried(5000, dip: 6, u: u), 5006, accuracy: 1e-6, "the top does not move")
+        XCTAssertEqual(GuideSpineLayout.carried(120, dip: 0, u: u), 120, accuracy: 1e-12)
+        for dip in [-9.0, -3, 3, 9] {
+            var last = -Double.infinity
+            for a in stride(from: 0.0, through: 900, by: 3) {
+                let c = GuideSpineLayout.carried(a, dip: dip, u: u)
+                XCTAssertGreaterThan(c, last, "bones never cross")
+                last = c
+            }
+        }
+    }
+
+    func testEachFingertipStartsWhereItsStrandEndsAndAsBright() {
+        let g = makeGuide()
+        g.mood = .offering
+        g.hold([card])
+        g.advance(by: 4)
+        let f = g.engine.currentFrame()
+        XCTAssertFalse(f.tips.isEmpty)
+        for tip in f.tips {
+            let strand = f.strands.first { $0.to == tip.from }
+            XCTAssertNotNil(strand, "a tip carries on from the end of one of the strands")
+            XCTAssertEqual(tip.startAlpha, strand?.endAlpha ?? -1, accuracy: 1e-9, "as bright as the strand is there")
+        }
     }
 
     // MARK: Bones and numbers

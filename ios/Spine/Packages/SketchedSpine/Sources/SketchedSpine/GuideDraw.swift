@@ -26,26 +26,19 @@ enum GuideDraw {
 
     // MARK: The far body
 
-    /// The far body: the strip, slid to `far.slide` and repeated down the stage, as the mask of a wash of ivory that is
-    /// strongest at the top of the stage and gone before the words.
+    /// The far body: each bone's soft image, turned and set where the body runs, in ivory at the strength the whole has. The
+    /// images are made already of ivory light, brightest along their top edges.
     static func farBody(_ far: FarDraw, size: CGSize, _ ctx: inout GraphicsContext) {
         let u = Double(size.width) / 402
-        let image = Image(decorative: far.image, scale: GuideFarBody.pixelScale).interpolation(.high)
-        let w = GuideFarBody.width, length = GuideFarBody.length
-        let reach = size.height * 0.7
-        let area = CGRect(x: 0, y: 0, width: size.width, height: reach)
-        var c = ctx
-        c.clip(to: Path(area))
-        c.clipToLayer(opacity: far.strength) { layer in
-            layer.translateBy(x: GuideFarBody.middle * size.width, y: 0)
-            layer.scaleBy(x: u, y: u)
-            // The strip slides up; being two turns long it always covers the stage's top.
-            layer.draw(image, in: CGRect(x: -w / 2, y: -far.slide.truncatingRemainder(dividingBy: length), width: w, height: 2 * length))
+        for b in far.bones where b.alpha > 0.003 {
+            var c = ctx
+            c.opacity = far.strength * b.alpha
+            c.translateBy(x: b.center.x * u, y: b.center.y * u)
+            c.rotate(by: .radians(b.rotation))
+            c.scaleBy(x: u * b.widthScale, y: u)
+            let image = Image(decorative: b.piece.image, scale: GuideFarBody.pixelsPerUnit).interpolation(.high)
+            c.draw(image, in: CGRect(x: -b.piece.anchor.x, y: -b.piece.anchor.y, width: b.piece.size.width, height: b.piece.size.height))
         }
-        let wash = Gradient(stops: [
-            .init(color: ivory, location: 0), .init(color: ivory, location: 0.22), .init(color: ivory.opacity(0), location: 0.68),
-        ])
-        c.fill(Path(area), with: .linearGradient(wash, startPoint: .zero, endPoint: CGPoint(x: 0, y: reach)))
     }
 
     // MARK: Spine
@@ -123,10 +116,11 @@ enum GuideDraw {
         for s in list {
             if s.filled {
                 if s.halo > 0 {
+                    let under = s.shade ?? s.path
                     var shade = ctx
                     shade.translateBy(x: 0.5, y: 1.0)
-                    shade.fill(s.path, with: .color(.black.opacity(s.halo)))
-                    ctx.stroke(s.path, with: .color(.black.opacity(0.4 * s.halo)), style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+                    shade.fill(under, with: .color(.black.opacity(s.halo)))
+                    ctx.stroke(under, with: .color(.black.opacity(0.4 * s.halo)), style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
                 }
                 let gradient = Gradient(colors: [ivory.opacity(s.startAlpha), ivory.opacity(s.endAlpha)])
                 ctx.fill(s.path, with: .linearGradient(gradient, startPoint: s.from, endPoint: s.to))
@@ -212,6 +206,21 @@ enum GuideDraw {
             Path(ellipseIn: CGRect(x: ex - 2.1 * glowR, y: ey - 2.1 * glowR, width: 4.2 * glowR, height: 4.2 * glowR)),
             with: .radialGradient(spillGradient, center: eye, startRadius: 0, endRadius: 2.1 * glowR)
         )
+        // A light that has come down the spine goes on through the bone to the eye, as a warm blush (it fades in at the top of
+        // the head and is gone as the eye takes it).
+        for carried in e.carried {
+            let neck = CGPoint(x: 0, y: -(0.5 - HeadFrame.inset) * H)
+            let px = neck.x + (ex - neck.x) * carried.x, py = neck.y + (ey - neck.y) * carried.x
+            let r = 0.11 * H * e.size
+            let a = 0.7 * carried.y * smooth(carried.x / 0.2) * (1 - 0.5 * smooth((carried.x - 0.8) / 0.2)) * h.alpha
+            let g = Gradient(stops: [
+                .init(color: colour(1.0, a), location: 0), .init(color: colour(0.9, 0.45 * a), location: 0.45), .init(color: colour(0.8, 0), location: 1),
+            ])
+            spill.fill(
+                Path(ellipseIn: CGRect(x: px - r, y: py - r, width: 2 * r, height: 2 * r)),
+                with: .radialGradient(g, center: CGPoint(x: px, y: py), startRadius: 0, endRadius: r)
+            )
+        }
         if e.ripple > 0.001 && e.ripple < 1 {
             // A soft band of light running out over the bone (no edge to read as a ring).
             let r = (0.1 + 0.85 * e.ripple) * H
@@ -254,21 +263,18 @@ enum GuideDraw {
             with: .linearGradient(lip, startPoint: CGPoint(x: oc.x + 0.35 * ohx, y: oc.y + 0.35 * ohy), endPoint: CGPoint(x: oc.x + ohx, y: oc.y + 1.05 * ohy))
         )
         // The glow in the hole, and the core in it.
-        glowAndCore(&cavity, at: eye, H: H, e: e, power: power, alpha: h.alpha)
-        let coreR = 0.021 * H * e.size * (1 + 0.8 * e.flare)
-        for dot in e.trail where dot.strength > 0.02 {
-            let px = oc.x + dot.at.x * 0.40 * ohx, py = oc.y + dot.at.y * 0.32 * ohy
-            let r = coreR * (0.5 + 0.9 * dot.strength)
-            let g = Gradient(colors: [colour(1.1, 0.75 * dot.strength * h.alpha), colour(1, 0)])
-            cavity.fill(
-                Path(ellipseIn: CGRect(x: px - 2 * r, y: py - 2 * r, width: 4 * r, height: 4 * r)),
-                with: .radialGradient(g, center: CGPoint(x: px, y: py), startRadius: 0, endRadius: 2 * r)
-            )
-        }
+        glowAndCore(
+            &cavity, at: eye, H: H, e: e, power: power, alpha: h.alpha,
+            sweep: V2(e.sweep.x * 0.40 * ohx, e.sweep.y * 0.32 * ohy)
+        )
     }
 
-    /// The light itself: the glow, and the small core in it, drawn into `ctx` (clipped to the opening, or free).
-    static func glowAndCore(_ ctx: inout GraphicsContext, at eye: CGPoint, H: Double, e: EyeFrame, power: Double, alpha: Double) {
+    /// The light itself: the glow, and the small core in it, drawn into `ctx` (clipped to the opening, or free). A light that
+    /// is moving (`sweep`, points a second) is stretched along its way by what a shutter would catch, and is always one light:
+    /// nothing is left behind where it was.
+    static func glowAndCore(
+        _ ctx: inout GraphicsContext, at eye: CGPoint, H: Double, e: EyeFrame, power: Double, alpha: Double, sweep: V2 = .zero
+    ) {
         let t = e.tint
         func colour(_ k: Double, _ alpha: Double) -> Color {
             Color(red: min(1, t.x * k), green: min(1, t.y * k), blue: min(1, t.z * k), opacity: max(0, min(1, alpha)))
@@ -290,6 +296,13 @@ enum GuideDraw {
         let squash = max(0.05, e.open) * (1 - 0.5 * e.narrow)
         var core = ctx
         core.translateBy(x: eye.x, y: eye.y)
+        let along = 1 + min(1.2, sweep.length / 60 / (2 * coreR))
+        if along > 1.02 {
+            let way = atan2(sweep.y, sweep.x)
+            core.rotate(by: .radians(way))
+            core.scaleBy(x: along, y: 1 / along.squareRoot())
+            core.rotate(by: .radians(-way))
+        }
         core.scaleBy(x: 1 + 1.1 * e.narrow + 0.9 * (1 - e.open), y: squash)
         let white = Color(red: min(1, 0.42 + 0.58 * t.x), green: min(1, 0.42 + 0.58 * t.y), blue: min(1, 0.42 + 0.58 * t.z))
         let coreGradient = Gradient(stops: [

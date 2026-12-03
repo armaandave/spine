@@ -37,6 +37,44 @@ struct ArmCurve {
 }
 
 extension GuideEngine {
+    /// The spine's centre line as it is drawn: the simulated nodes with the coil wound on (it dies away toward the top, so
+    /// the life is in the lower half), then held to a cone about straight above the neck, like something heavy.
+    func spineNodes(_ k: Kin) -> [V2] {
+        var pts = k.nodes
+        let H = k.height
+        let lambda = max(0.5, k.coilWave) * H
+        let amp = k.coil * 0.16 * H
+        for i in pts.indices {
+            let arc = abs(pts[i].y - k.pivot.y)
+            pts[i].x += amp * ramp(arc, 0.1 * H, 0.9 * H) * (1 - 0.75 * ramp(arc, 0.5 * H, 1.5 * H)) * sin(tau * arc / lambda - k.coilPhase)
+        }
+        return Self.weigh(pts, height: H)
+    }
+
+    /// Held (softly) to what something heavy would do. Each point's sideways offset from straight above the neck stays inside
+    /// a cone, and is never more than `topReach` points wide, so the spine leaves the top edge within that of straight above
+    /// him; and no stretch of it leans more than `leanSlope` from upright in the upper half of what shows. The lower half,
+    /// where the coil and the head's own swing are, keeps its life.
+    static func weigh(_ pts: [V2], height H: Double) -> [V2] {
+        guard let neck = pts.first else { return pts }
+        let shown = max(neck.y, H)
+        var out = pts
+        var prevX = neck.x, prevY = neck.y
+        for i in pts.indices.dropFirst() {
+            let rise = neck.y - pts[i].y
+            guard rise > 0 else { continue }
+            let slope = leanSlope + 0.5 * (1 - ramp(rise, 0.45 * shown, 0.8 * shown))
+            let allowed = min(coneSlope * rise, topReach)
+            var x = neck.x + allowed * tanh((pts[i].x - neck.x) / max(allowed, 1e-6))
+            let step = slope * max(abs(prevY - pts[i].y), 0.5)
+            x = prevX + step * tanh((x - prevX) / step)
+            out[i].x = x
+            prevX = x
+            prevY = pts[i].y
+        }
+        return out
+    }
+
     func buildFrame(_ k: Kin) -> GuideFrame {
         var f = GuideFrame()
         f.time = k.time
@@ -50,18 +88,14 @@ extension GuideEngine {
         f.head = HeadFrame(pivot: k.pivot.cg, roll: k.roll, height: H, reveal: k.reveal, alpha: k.alpha, lift: -k.lift)
         f.eye = EyeFrame(
             gaze: k.gaze, open: k.open, narrow: k.narrow, intensity: k.intensity, size: k.size, tint: k.tint, flare: k.flare,
-            ripple: k.ripple, trail: k.trail
+            ripple: k.ripple, sweep: k.sweep
         )
+        let carry = max(signalCarry(), 1)
+        f.eye.carried = k.signals.filter { $0.x <= 0 }.map { V2(clamp01(-$0.x / carry), $0.y) }
 
-        // The spine, with its coil wound on.
-        var pts = k.nodes
+        // The spine, with its coil wound on, and held to what something heavy would do.
+        let curve = GuideCurve(nodes: spineNodes(k))
         let lambda = max(0.5, k.coilWave) * H
-        let amp = k.coil * 0.16 * H
-        for i in pts.indices {
-            let arc = abs(pts[i].y - k.pivot.y)
-            pts[i].x += amp * ramp(arc, 0.1 * H, 0.9 * H) * sin(tau * arc / lambda - k.coilPhase)
-        }
-        let curve = GuideCurve(nodes: pts)
         let c = cos(k.roll), s = sin(k.roll)
         func toStage(_ m: V2) -> V2 {
             let local = V2(0, (0.5 - HeadFrame.inset) * H) + m * H
@@ -70,7 +104,7 @@ extension GuideEngine {
         let eye = toStage(V2(mark.openingCenter))
         let thinkAmp = 0.9 * k.coil
         f.spine = GuideSpineLayout.layout(
-            curve: curve, u: u, slide: k.slide, cache: boneCache, top: 0, crown: toStage(V2(0, -0.5)).y,
+            curve: curve, u: u, slide: k.slide, dipShift: k.dipShift, cache: boneCache, top: 0, crown: toStage(V2(0, -0.5)).y,
             twist: { d in thinkAmp * sin(tau * d / lambda - k.coilPhase + .pi / 2) }, eye: eye, fibreSlide: k.flow,
             widen: 1 + 0.35 * k.think
         )
@@ -79,8 +113,9 @@ extension GuideEngine {
         if k.light > 0.004 {
             f.light = LightFrame(pivot: (k.pivot - V2(0, k.lift)).cg, height: H, strength: k.light)
         }
-        if k.farStrength > 0.004, let image = farBody.prepare(now: manual) {
-            f.far = FarDraw(image: image, slide: k.far, strength: GuideFarBody.strength * k.farStrength * (1 + 0.3 * k.think))
+        if k.farStrength > 0.004 {
+            _ = farBody.prepare(now: manual)
+            f.far = farBody.place(slide: k.far, time: k.time, strength: k.farStrength * (1 + 0.3 * k.think), around: k.pivot - V2(0, 0.6 * H))
         }
         for signal in k.signals {
             let length = 30 * u
@@ -129,7 +164,9 @@ extension GuideEngine {
         let curlReach = (1 - held) * 8 * u
         let rootHalf = 3.0 * u
         let widthBase = 1.05 * (0.7 + 0.3 * u)
-        var ends: [(point: V2, direction: V2, j: Int, kappa: Double)] = []
+        var ends: [(point: V2, direction: V2, j: Int, kappa: Double, width: Double, alpha: Double)] = []
+        // Where the strands end the grip is on or off (not a switch), so a strand never changes its end's brightness in a step.
+        let grip = smooth((held - 0.35) / 0.3)
         for j in 0 ..< M {
             let hj = hash(arm.seed, j)
             let kappa = -1 + 2 * (Double(j) + 0.5 + 0.35 * (hj - 0.5)) / Double(M)
@@ -156,12 +193,12 @@ extension GuideEngine {
             }
             path.addLine(to: line[count - 1].cg)
             let alpha = (0.62 + 0.38 * hash(arm.seed &+ 11, j)) * weight
-            let endAlpha = held > 0.5 ? 0.95 : 0.3
+            let endAlpha = (0.3 + 0.65 * grip) * alpha
+            let width = widthBase * (0.7 + 0.6 * hash(arm.seed &+ 23, j))
             f.strands.append(StrandDraw(
-                path: path, width: widthBase * (0.7 + 0.6 * hash(arm.seed &+ 23, j)), from: line[0].cg, to: line[count - 1].cg,
-                startAlpha: 0.72 * alpha, endAlpha: endAlpha * alpha, halo: 0
+                path: path, width: width, from: line[0].cg, to: line[count - 1].cg, startAlpha: 0.72 * alpha, endAlpha: endAlpha, halo: 0
             ))
-            ends.append((line[count - 1], curve.tangent[count - 1], j, kappa))
+            ends.append((line[count - 1], curve.tangent[count - 1], j, kappa, width, endAlpha))
         }
 
         // The fingertips: each strand carries on past the grip, fanned over the thing's face, in front of it.
@@ -178,7 +215,9 @@ extension GuideEngine {
             direction = V2(cb * direction.x - sb * direction.y, sb * direction.x + cb * direction.y)
             let length = (10 + 13 * hj) * u * min(1, 0.35 + arm.scale * 0.65)
             let side = V2(-direction.y, direction.x)
-            let start = e.point - e.direction * (1.2 * u)
+            // It starts where its strand ends, as wide and as bright, so the two are one line; the shade under it begins a little
+            // way along, so it never draws a dark edge across the join.
+            let start = e.point
             let tipPoint = e.point + direction * length + side * ((hash(arm.seed &+ 53, e.j) - 0.5) * 3.0 * u)
             let control = e.point + direction * (length * 0.5) + side * ((hj - 0.5) * 6 * u)
             // A fingertip: a hair that thins to nothing, with a soft shade under it, lying on the thing's face.
@@ -188,10 +227,12 @@ extension GuideEngine {
                 let m = 1 - t
                 along.append(start * (m * m) + control * (2 * m * t) + tipPoint * (t * t))
             }
-            let a = lap * weight
+            let fade = smooth(lap / 0.25)
+            let end = widthBase * 0.25
             f.tips.append(StrandDraw(
-                path: taper(along, from: widthBase * 1.05, to: widthBase * 0.25), width: 0, from: start.cg, to: tipPoint.cg,
-                startAlpha: 0.95 * a, endAlpha: 0.55 * a, halo: 0.3 * a, filled: true
+                path: taper(along, from: e.width, to: end), width: 0, from: start.cg, to: tipPoint.cg,
+                startAlpha: e.alpha * fade, endAlpha: 0.58 * e.alpha * fade, halo: 0.3 * lap * weight, filled: true,
+                shade: taper(Array(along.dropFirst(2)), from: lerp(e.width, end, 2.0 / 7), to: end)
             ))
         }
     }

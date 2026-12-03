@@ -130,10 +130,17 @@ struct GuideSpineLayout {
         1 - (1 - topStrength) * clamp01((crown - y) / max(crown - top, 40))
     }
 
+    /// Where a bone that rests `a` along the spine from the neck is when the head has dipped `shift` points (down): the neck
+    /// goes the whole way with him, the bones near it nearly so, and the ones higher up take less and less of it, so a dip
+    /// runs up the spine as a ripple and is not one block moving. Monotone for any dip a head makes.
+    static func carried(_ a: Double, dip shift: Double, u: Double) -> Double {
+        a + shift * (1 - exp(-max(a, 0) / (150 * u)))
+    }
+
     @MainActor
     static func layout(
-        curve: GuideCurve, u: Double, slide: Double, cache: GuideBoneCache, top: Double, crown: Double, twist: (Double) -> Double,
-        eye: V2, fibreSlide: Double, widen: Double
+        curve: GuideCurve, u: Double, slide: Double, dipShift: Double = 0, cache: GuideBoneCache, top: Double, crown: Double,
+        twist: (Double) -> Double, eye: V2, fibreSlide: Double, widen: Double
     ) -> SpineDraw {
         var draw = SpineDraw()
         // The bones on the screen: from the one hidden at the neck up to the one past the top.
@@ -142,8 +149,8 @@ struct GuideSpineLayout {
         let farthest = curve.length
         var tries = 0
         while true {
-            let near = arc(ofBone: HomeSpine.boundary(k) - slide, u: u)
-            let far = arc(ofBone: HomeSpine.boundary(k + 1) - slide, u: u)
+            let near = carried(arc(ofBone: HomeSpine.boundary(k) - slide, u: u), dip: dipShift, u: u)
+            let far = carried(arc(ofBone: HomeSpine.boundary(k + 1) - slide, u: u), dip: dipShift, u: u)
             if far > near, far >= -0.5 * (far - near), near <= farthest { boundaries.append((k, near, far)) }
             tries += 1
             // On up until a bone starts above the screen's top edge: the spine runs off it, never ends on it.

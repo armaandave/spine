@@ -1,0 +1,576 @@
+"""What to suggest tonight: picks that read as hand-chosen, not a shelf dump.
+
+The first three posters differ on purpose. One is from their own planning (the shelf),
+one is like something they loved lately (named, with the stars they gave it) and one is
+what everyone is on this week; the rest follow the same way, and their words may ask for
+just one of the three. Every title is out and can be watched, played or read now, is no
+sequel to something they haven't seen (unless they put it on their planning), and has a
+reason of its own that is true from their data. Everything comes from the database and
+the provider pages already cached; a page not cached in time is left out, never guessed.
+"""
+
+import re
+import threading
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from time import monotonic
+
+from django.apps import apps
+from django.db import connection
+from django.db.models import Q
+
+from ai.guide import facts
+from app import user_calendar
+from app.models import (
+    DiaryEntry,
+    Item,
+    ItemCredit,
+    ItemFilterFacet,
+    MediaSeriesItem,
+    MediaTypes,
+)
+from app.providers import services as provider_services
+from lists import trending
+from streaming import services as streaming_services
+
+SHELF, LOVED, WORLD = "shelf", "loved", "world"
+SOURCES = (SHELF, LOVED, WORLD)
+# The titles a suggestion offers: how few, and how many.
+SUGGEST_MIN = 3
+SUGGEST_MAX = 6
+# What counts as loved lately: this rating (stored out of ten), this many days back.
+LOVED_RATING = 8
+LOVED_DAYS = 120
+LOVED_TITLES = 3
+# The newest releases come first, and what they loved may reach a little further back.
+RECENT_YEARS = 4
+LOVED_YEARS = 10
+# A film this young with nothing to stream, rent or buy yet is still in cinemas.
+CINEMA_DAYS = 60
+# A film this old is assumed to be watchable at home when no page says otherwise.
+HOME_DAYS = 180
+# How many of what everyone is on, and of one title's recommendations, are looked at.
+WORLD_LOOK = 10
+RECOMMENDED_LOOK = 6
+# How long a pick waits for a title's provider page, in seconds, all pages together.
+DETAIL_WAIT = 1.2
+# Providers' recommendations come most relevant first: unrated ones only count this far.
+UNRATED_TOP = 3
+GOOD_IMDB = 6.8
+GOOD_LETTERBOXD = 3.4
+# The longest a film is that fits tonight: later is shorter, a weekend is longer.
+LENGTH_TONIGHT = {"late": 105, "weeknight": 125, "weekend": 150}
+# Statuses that say a title isn't news to them any more.
+KNOWN_STATUSES = ("Completed", "Dropped", "In progress", "Paused")
+SUGGESTED_TYPES = ("movie", "tv", "anime", "game", "book", "manga", "comic", "music")
+# Roles whose other work is "like" what they loved, and how it is said.
+MAKERS = {
+    "director": "same director as",
+    "creator": "from the creator of",
+    "author": "same author as",
+    "artist": "same artist as",
+}
+# A title that says it comes after another: "Part Two", "2", "Chapter 3", "3rd Season".
+SEQUEL_WORDS = re.compile(
+    r"(\b(part|chapter|vol\.?|volume|season)\s+(\d+|[ivx]+|two|three|four|five)\b"
+    r"|\b(\d+(st|nd|rd|th)|second|third|final)\s+season\b|\s(\d|ii|iii|iv|v|vi)$)",
+    re.IGNORECASE,
+)
+# What a provider's page says of a title that isn't out yet.
+NOT_OUT = ("not yet aired", "not yet released", "upcoming", "announced", "planned", "in production", "post production", "rumored")
+STREAMING = ("flatrate", "free", "ads")
+HOME_OFFERS = (*STREAMING, "rent", "buy")
+# The dates a provider's page may keep a title's first day under.
+DATE_KEYS = ("release_date", "first_air_date", "start_date", "publish_date")
+RUNTIME = re.compile(r"(?:(\d+)h)?\s*(?:(\d+)m)?")
+
+_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="guide-detail")
+_pending = {}
+_lock = threading.Lock()
+
+
+@dataclass
+class Pick:
+    """A title to offer, where it came from, and the true reasons it could give."""
+
+    item: Item
+    source: str
+    reasons: list = field(default_factory=list)
+    score: float = 0.0
+    where: str = ""
+    # How well its length fits tonight, which puts the best of the first three first.
+    tonight: float = 0.0
+
+
+# The provider pages: cached for a day, fetched beside the turn.
+
+
+def fetch(item):
+    """Return a title's provider page, from cache or the provider; None if it fails."""
+    try:
+        return provider_services.get_media_metadata(item.media_type, item.media_id, item.source)
+    except Exception:  # noqa: BLE001 - a page that can't be had is a pick left out.
+        return None
+    finally:
+        connection.close()
+
+
+def detail(item, wait=0.0):
+    """Return a title's provider page, waiting up to ``wait`` seconds; or None."""
+    key = (item.source, item.media_type, item.media_id)
+    with _lock:
+        future = _pending.get(key)
+        if future is None:
+            future = _pool.submit(fetch, item)
+            _pending[key] = future
+            future.add_done_callback(lambda _done, key=key: _pending.pop(key, None))
+    try:
+        return future.result(timeout=max(wait, 0.0))
+    except Exception:  # noqa: BLE001 - not there yet: not known.
+        return None
+
+
+def release_of(page):
+    """Return the day a provider's page says a title came out, or None."""
+    page = page or {}
+    details = page.get("details") or {}
+    for value in (*(details.get(key) for key in DATE_KEYS), page.get("release_date")):
+        day = day_of(value)
+        if day is not None:
+            return day
+    return None
+
+
+def not_out(page):
+    """Return whether a provider's page says the title isn't out yet."""
+    status = str(((page or {}).get("details") or {}).get("status") or "").lower()
+    return status in NOT_OUT
+
+
+def warm(user, *, kinds=None):
+    """Start fetching the pages the next suggestion will want, beside whatever runs now.
+
+    The tool model takes a second or two to decide to suggest: pages fetched in that
+    time are cached when it does. Called when a message looks like a request, and when
+    the thread opens; it makes no request of its own on the turn's path.
+    """
+
+    def work():
+        try:
+            chooser = Chooser(user, None, kinds=kinds or SUGGESTED_TYPES)
+            for item in chooser.warm_items():
+                detail(item)
+        finally:
+            connection.close()
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+# Their own data.
+
+
+def known_keys(user):
+    """Return the (source, kind, id) of every title they've logged or started."""
+    keys = set()
+    for source, kind, media_id in DiaryEntry.objects.filter(user=user).values_list("item__source", "item__media_type", "item__media_id"):
+        keys.add((source, MediaTypes.TV.value if kind in (MediaTypes.SEASON.value, MediaTypes.EPISODE.value) else kind, media_id))
+    for kind in SUGGESTED_TYPES:
+        model = apps.get_model("app", kind)
+        rows = model.objects.filter(user=user, status__in=KNOWN_STATUSES).values_list("item__source", "item__media_type", "item__media_id")
+        keys.update(rows)
+    return keys
+
+
+def key_of(item):
+    """Return the (source, kind, id) a title is known by."""
+    return (item.source, item.media_type, item.media_id)
+
+
+def minutes_of(item, page):
+    """Return how long a title runs, from its record or else its provider page."""
+    if item.runtime_minutes:
+        return item.runtime_minutes
+    text = ((page or {}).get("details") or {}).get("runtime") or ""
+    found = RUNTIME.fullmatch(text.strip())
+    if found and (found.group(1) or found.group(2)):
+        return int(found.group(1) or 0) * 60 + int(found.group(2) or 0)
+    return None
+
+
+def day_of(value):
+    """Return a date from a stored or provider date, or None."""
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def same_work(one, other):
+    """Return whether two titles are one work: a re-release, an edition, a deluxe."""
+    first, second = (re.sub(r"\W+", " ", (item.title or "").lower()).strip() for item in (one, other))
+    return len(first) >= 3 <= len(second) and (first.startswith(second) or second.startswith(first))
+
+
+class Chooser:
+    """Everything one suggestion needs about the person and tonight, read once."""
+
+    def __init__(self, user, request, *, kinds, genres=None, max_minutes=None, classic=False, skip=(), now=None):
+        """Read who they are and what they know; ``kinds`` are the kinds to offer."""
+        self.user, self.request = user, request
+        self.kinds = [kind for kind in kinds if kind in user.get_enabled_media_types()]
+        self.genres, self.max_minutes, self.classic = genres, max_minutes, classic
+        self.skip = set(skip)
+        self.today = user_calendar.today(user)
+        self.zone = user_calendar.calendar_tz(user)
+        local = (now or user_calendar.now()).astimezone(self.zone)
+        self.length = LENGTH_TONIGHT["late" if local.hour >= 21 else "weekend" if local.weekday() >= 5 else "weeknight"]
+        self.deadline = monotonic() + DETAIL_WAIT
+        self._known = None
+        self._fits = None
+
+    @property
+    def known(self):
+        """The titles they've logged or started, read when first needed."""
+        if self._known is None:
+            self._known = known_keys(self.user)
+        return self._known
+
+    def page(self, item):
+        """Return a title's provider page if it comes in the time left, else None."""
+        return detail(item, self.deadline - monotonic())
+
+    @staticmethod
+    def fetch_together(items):
+        """Start all of these titles' pages at once, so their waits overlap."""
+        for item in items:
+            detail(item)
+
+    def allowed(self, item):
+        """Return whether a title may be offered: new to them, of a kind asked for."""
+        if item.pk in self.skip or key_of(item) in self.known or item.media_type not in self.kinds:
+            return False
+        return not (self.max_minutes and item.runtime_minutes and item.runtime_minutes > self.max_minutes)
+
+    def fits_genre(self, items):
+        """Return the ids of these titles in the genres asked for (all if none)."""
+        ids = [item.pk for item in items]
+        if not self.genres:
+            return set(ids)
+        facets = ItemFilterFacet.objects.filter(item__in=ids, facet_type=ItemFilterFacet.FacetType.GENRE, value__in=self.genres)
+        return set(facets.values_list("item_id", flat=True))
+
+    # Whether a title is out, and how to watch it.
+
+    def release(self, item, page):
+        """Return when a title came out (a date), True when it is old enough, or None.
+
+        A date wins, from the record or the provider's page; with none, a title from an
+        earlier year is out and one from this year is only out when a rating says so.
+        """
+        day = item.release_date or release_of(page)
+        if day is not None:
+            return day
+        if item.release_year and item.release_year < self.today.year:
+            return True
+        rated = item.imdb_rating is not None or item.letterboxd_rating is not None
+        return True if rated and item.release_year == self.today.year else None
+
+    def watchable(self, item, page, day=None):
+        """Say how to watch a title now: "home", "cinemas", or "" when it can't yet.
+
+        ``day`` is when it came out, when only a list of recommendations says so. A film
+        needs a stream, rental or purchase in their country, or to be new enough that it
+        is still in cinemas; a title no page has been read for needs to be old enough.
+        """
+        came = day or self.release(item, page)
+        if came is None or not_out(page) or (isinstance(came, date) and came > self.today):
+            return ""
+        if item.media_type != "movie":
+            return "home"
+        age = (self.today - came).days if isinstance(came, date) else HOME_DAYS
+        if page is not None:
+            return "home" if self.offers(page) else "cinemas" if age <= CINEMA_DAYS else ""
+        return "home" if age >= HOME_DAYS else ""
+
+    def offers(self, page):
+        """Return the ways to watch in their country: {"flatrate": [names], ...}."""
+        region = streaming_services.effective_region(self.user, self.request) if self.user else None
+        data = ((page or {}).get("providers") or {}).get(region) or {}
+        return {kind: [row.get("provider_name") for row in data.get(kind) or [] if row.get("provider_name")] for kind in HOME_OFFERS if data.get(kind)}
+
+    def service(self, page):
+        """Name the service that streams it, theirs first, or "" when none is known."""
+        region = streaming_services.effective_region(self.user, self.request)
+        data = ((page or {}).get("providers") or {}).get(region) or {}
+        mine = set(streaming_services.user_provider_ids(self.user))
+        rows = [row for kind in STREAMING for row in data.get(kind) or []]
+        rows = [row for row in rows if row.get("provider_id") in mine or row.get("provider_id") in streaming_services.MAJOR_PROVIDER_IDS]
+        rows.sort(key=lambda row: (row.get("provider_id") not in mine, row.get("display_priority", 99)))
+        return (rows[0].get("provider_name") or "").lower() if rows else ""
+
+    # Sequels.
+
+    def sequel_of_unseen(self, item, page):
+        """Return whether a title follows others they haven't seen anything of."""
+        earlier = self.earlier(item, page)
+        if earlier is None:
+            return bool(SEQUEL_WORDS.search(item.title or ""))
+        return bool(earlier) and not any(key in self.known for key in earlier)
+
+    def earlier(self, item, page):
+        """Return the keys of what comes before a title in its series, or None."""
+        mine = MediaSeriesItem.objects.filter(item=item).first()
+        if mine is not None:
+            before = MediaSeriesItem.objects.filter(series_id=mine.series_id).exclude(item=item).select_related("item")
+            return [key_of(row.item) for row in before if (row.position or 0) < (mine.position or 0)]
+        details = (page or {}).get("details") or {}
+        if not details.get("series_id"):
+            return None if page is None else []
+        day = day_of(details.get("release_date"))
+        found = []
+        for name, entries in ((page or {}).get("related") or {}).items():
+            if name == "recommendations":
+                continue
+            for entry in entries:
+                came = day_of(entry.get("release_date"))
+                if str(entry.get("media_id")) != str(item.media_id) and (day is None or (came and came < day)):
+                    found.append(("tmdb", item.media_type, str(entry.get("media_id"))))
+        return found
+
+    # How well a title fits tonight.
+
+    def fit(self, item, page=None):
+        """Score a title's length for tonight: nearer to the right length is higher."""
+        minutes = minutes_of(item, page)
+        if minutes is None or item.media_type != "movie":
+            return 0.0
+        return -abs(minutes - self.length) / 60
+
+    # The three kinds of pick.
+
+    def warm_items(self):
+        """Yield the titles whose provider pages the next suggestion would read."""
+        lists, _ = trending.newest_lists()
+        for kind in ("all", *self.kinds):
+            for item in list(lists.get(kind, ()))[:WORLD_LOOK]:
+                if item.media_type in self.kinds:
+                    yield item
+        for loved, _ in self.loved_logs():
+            yield loved
+            yield from self.recommended(loved, check=False)
+
+    def shelf(self):
+        """Return their planning as picks: out, new to them, fitting tonight."""
+        picks = []
+        rows = []
+        for kind in self.kinds:
+            model = apps.get_model("app", kind)
+            rows += [(row.item, row.created_at) for row in model.objects.filter(user=self.user, status="Planning").select_related("item")]
+        fits = self.fits_genre([item for item, _ in rows])
+        oldest = min((added for _, added in rows), default=None)
+        for item, added in rows:
+            if not self.allowed(item) or item.pk not in fits:
+                continue
+            if not self.watchable(item, self.page(item) if self.release(item, None) is None else None):
+                continue
+            months = max((self.today - added.astimezone(self.zone).date()).days / 30, 0)
+            tonight = self.fit(item)
+            picks.append(Pick(item, SHELF, self.shelf_reasons(item, added, added == oldest), tonight + min(months, 12) * 0.05, tonight=tonight))
+        return picks
+
+    def shelf_reasons(self, item, added, oldest):
+        """Return the true things to say of a title on their planning, best first."""
+        days = (self.today - added.astimezone(self.zone).date()).days
+        since = "last week" if days < 32 else facts.month_of(added.astimezone(self.zone).date(), self.today)
+        reasons = []
+        if oldest and days > 60:
+            reasons.append(f"the longest on your planning, since {since}")
+        if days <= 3:
+            reasons.append("you only just added it")
+        elif days <= 31:
+            reasons.append("you added it a few weeks ago" if days > 10 else "you added it last week")
+        else:
+            reasons.append(f"on your planning since {since}")
+        minutes = item.runtime_minutes
+        if minutes and minutes <= 100:
+            reasons.append(f"only {minutes} minutes")
+        elif minutes and minutes >= 170:
+            reasons.append("a long one, for when you have the time")
+        reasons.append("waiting on your planning")
+        return reasons
+
+    def world(self):
+        """Return what everyone is on this week as picks, out and not a lost sequel."""
+        lists, _ = trending.newest_lists()
+        order = [item for kind in ["all", *self.kinds] for item in lists.get(kind, ())]
+        floor = self.today.year - RECENT_YEARS
+        picks, seen = [], set()
+        candidates = [item for item in dict.fromkeys(order) if self.allowed(item) and (self.classic or (item.release_year or 0) >= floor)]
+        fits = self.fits_genre(candidates)
+        self.fetch_together(candidates[:WORLD_LOOK])
+        for place, item in enumerate(candidates[:WORLD_LOOK]):
+            if item.pk in seen or item.pk not in fits:
+                continue
+            seen.add(item.pk)
+            page = self.page(item)
+            how = self.watchable(item, page)
+            if not how or self.sequel_of_unseen(item, page):
+                continue
+            service = self.service(page) if how == "home" else ""
+            where = "in cinemas now" if how == "cinemas" else f"on {service}" if service else ""
+            tonight = self.fit(item, page)
+            picks.append(Pick(item, WORLD, self.world_reasons(place, where), tonight - place * 0.12 + (0.4 if where else 0), where, tonight))
+        return picks
+
+    @staticmethod
+    def world_reasons(place, where):
+        """Return the true things to say of a title big this week, best first."""
+        place_words = ("the biggest one this week", "second biggest this week", "third biggest this week")
+        reasons = []
+        if where:
+            reasons.append(f"{where}, and big this week")
+        reasons.append(place_words[place] if place < len(place_words) else "everyone's on it this week")
+        reasons += ["everyone's on it this week", "big this week", "on a lot of lists this week"]
+        return reasons
+
+    def loved_logs(self):
+        """Return (Item, rating) of the kinds asked for that they rated high lately."""
+        since = date.fromordinal(self.today.toordinal() - LOVED_DAYS)
+        logs = DiaryEntry.objects.filter(user=self.user, rating__gte=LOVED_RATING, consumed_at__date__gte=since).select_related("item")
+        best = {}
+        for log in logs.order_by("consumed_at"):
+            if log.item.media_type not in ("season", "episode"):
+                best[log.item] = (log.rating, log.consumed_at)
+        ranked = sorted(best.items(), key=lambda row: (-row[1][0], -row[1][1].timestamp()))
+        return [(item, rating) for item, (rating, _) in ranked if item.media_type in self.kinds][:LOVED_TITLES]
+
+    def loved(self, like=None):
+        """Return picks like what they loved lately, each naming the one it is like."""
+        rows = [like] if like else self.loved_logs()
+        picks = []
+        for rank, (item, rating) in enumerate(rows):
+            picks += self.like(item, rating, rank)
+        return picks
+
+    def like(self, loved, rating, rank):
+        """Return picks like one title: what comes next, its maker's work, its kind."""
+        name = facts.name_of(loved)
+        stars = facts.stars_of(rating) if rating is not None else None
+        gave = f"you gave {name} a {stars}" if stars else f"close to {name}"
+        base = 1.0 - rank * 0.3
+        picks = []
+        for other in self.next_in_series(loved):
+            then = f"the next one after {name}, which you gave a {stars}" if stars else f"the next one after {name}"
+            picks.append(Pick(other, LOVED, [then, gave], base + 0.3 + self.fit(other), tonight=self.fit(other)))
+        for other, role in self.same_maker(loved):
+            picks.append(Pick(other, LOVED, [f"{MAKERS[role]} {name}", gave], base + 0.1 + self.fit(other), tonight=self.fit(other)))
+        for place, other in enumerate(self.recommended(loved)):
+            picks.append(Pick(other, LOVED, [gave, f"like {name}"], base - place * 0.05 + self.fit(other), tonight=self.fit(other)))
+        return picks
+
+    def next_in_series(self, loved):
+        """Return the title that follows one in its series, if out and new to them."""
+        mine = MediaSeriesItem.objects.filter(item=loved).first()
+        if mine is None:
+            return []
+        later = MediaSeriesItem.objects.filter(series_id=mine.series_id, position__gt=mine.position or 0).select_related("item").order_by("position")
+        return [row.item for row in later if self.allowed(row.item) and self.watchable(row.item, None)][:1]
+
+    def same_maker(self, loved):
+        """Return (Item, role) of others by whoever made a title, out and new."""
+        credit = ItemCredit.objects.filter(item=loved, role__in=MAKERS).order_by("order").first()
+        if credit is None:
+            return []
+        same = Q(credits__person_source=credit.person_source, credits__person_id=credit.person_id, credits__role=credit.role)
+        others = Item.objects.filter(same, media_type__in=self.kinds).exclude(pk=loved.pk).distinct()
+        found = [
+            other
+            for other in others
+            if self.allowed(other) and not same_work(loved, other) and self.fresh_enough(other) and self.good(other, 0) and self.watchable(other, None)
+        ]
+        return [(other, credit.role) for other in found[:2]]
+
+    def recommended(self, loved, *, check=True):
+        """Return the provider's recommendations for a title that are good and new.
+
+        With ``check``, each is also read on its own page: one that follows something
+        they haven't seen, or has no page in time to show it doesn't, is left out.
+        """
+        page = self.page(loved)
+        rows = ((page or {}).get("related") or {}).get("recommendations") or []
+        found = {item.media_id: item for item in Item.objects.filter(source="tmdb", media_type=loved.media_type, media_id__in=[str(row.get("media_id")) for row in rows])}
+        kept = []
+        for place, row in enumerate(rows):
+            other = found.get(str(row.get("media_id")))
+            if other is None or not self.allowed(other) or same_work(loved, other) or not self.fresh_enough(other) or not self.good(other, place):
+                continue
+            if self.watchable(other, None, day_of(row.get("release_date"))):
+                kept.append(other)
+        fits = self.fits_genre(kept)
+        kept = [other for other in kept if other.pk in fits][:RECOMMENDED_LOOK]
+        if not check:
+            return kept
+        self.fetch_together(kept)
+        pages = {other.pk: self.page(other) for other in kept}
+        return [other for other in kept if pages[other.pk] is not None and not self.sequel_of_unseen(other, pages[other.pk])]
+
+    def fresh_enough(self, item):
+        """Return whether a title is recent enough for what they loved to point at."""
+        return self.classic or (item.release_year or self.today.year) >= self.today.year - LOVED_YEARS
+
+    @staticmethod
+    def good(item, place):
+        """Return whether a title is well rated, or unrated but near a list's top."""
+        if item.imdb_rating is not None or item.letterboxd_rating is not None:
+            return (item.imdb_rating or 0) >= GOOD_IMDB or (item.letterboxd_rating or 0) >= GOOD_LETTERBOXD
+        return place < UNRATED_TOP
+
+
+def choose(user, request, *, kinds, only=None, like=None, **asked):
+    """Return the picks to offer, the first three one of each kind: a list of Pick.
+
+    ``only`` is one of SOURCES when their words ask for just that kind of pick, and
+    ``like`` a (title, rating) when they name a title: then it is all like that title.
+    """
+    chooser = Chooser(user, request, kinds=kinds, **asked)
+    only = LOVED if like else only
+    pools = {
+        SHELF: chooser.shelf() if only in (None, SHELF) else [],
+        LOVED: chooser.loved(like) if only in (None, LOVED) else [],
+        WORLD: chooser.world() if only in (None, WORLD) else [],
+    }
+    taken = set()
+    queues = {}
+    for source in SOURCES:
+        fresh = sorted((pick for pick in pools[source] if pick.item.pk not in taken), key=lambda pick: -pick.score)
+        queues[source] = deque(pick for pick in fresh if not (pick.item.pk in taken or taken.add(pick.item.pk)))
+    return assign(blend(queues))
+
+
+def blend(queues, limit=SUGGEST_MAX):
+    """Order picks: the first three one of each kind, the best fit for tonight first."""
+    leads = sorted((queue[0] for queue in queues.values() if queue), key=lambda pick: (-pick.tonight, SOURCES.index(pick.source)))
+    for lead in leads:
+        queues[lead.source].popleft()
+    picks = list(leads)
+    while len(picks) < limit and any(queues.values()):
+        for source in SOURCES:
+            if queues[source] and len(picks) < limit:
+                picks.append(queues[source].popleft())
+    return picks
+
+
+def assign(picks):
+    """Give each pick the first of its reasons no other pick has taken."""
+    used = set()
+    for pick in picks:
+        why = next((reason for reason in pick.reasons if reason.lower() not in used), pick.reasons[0])
+        used.add(why.lower())
+        pick.reasons = [why]
+    return picks

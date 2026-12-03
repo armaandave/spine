@@ -8,10 +8,10 @@ import SwiftUI
 /// hold whatever he offers.
 ///
 /// The stage owns him through this object: it sets his `mood`, says where his head is (`place`), which things he holds
-/// (`hold`), where to look (`look`), and what just happened (`take`, `nod`, `shake`, `spark`). He does the rest: how he
-/// moves, what he does between orders, how the strands trail. Draw him with `GuideBack` behind the things he holds and
-/// `GuideFront` over them, and put each thing in a `GuideHeld`; all three read the same simulation, so a strand and the
-/// thing it holds never part.
+/// (`hold`), where to look (`look`), and what just happened (`take`, `nod`, `shake`, `spark`, `poke`). He does the rest:
+/// how he moves, what he does between orders, how the strands trail. Draw him with `GuideBack` behind the things he holds
+/// and `GuideFront` over them, and put each thing in a `GuideHeld`; all three read the same simulation, so a strand and
+/// the thing it holds never part.
 ///
 /// Everything is in the stage's space: points from its top-left corner, the space `GuideBack` and `GuideFront` fill.
 @MainActor @Observable
@@ -64,8 +64,10 @@ public final class Guide {
     public var reduceMotion = false
     /// Where waiting looks for the send button (default: the stage's bottom right).
     public var sendPoint: CGPoint?
-    /// The rest of his body, huge, dim and out of focus far behind the scene, sliding slowly along its own curve (faster
-    /// while he thinks). It is drawn once into an image and costs one image a frame. Off: it fades away.
+    /// The rest of his body, far behind the scene: the same bones as his spine, about two and a quarter times the size of
+    /// his biggest, out of focus and lit a hair from above, coming round from the top right, behind him and off on the left,
+    /// sliding slowly along that curve (faster while he thinks). It is there on a dark screen and gone in daylight. Each
+    /// bone is an image made once on a background thread, so it costs nine image draws a frame. Off: it fades away.
     public var showsFarBody = true
 
     // MARK: What the views read
@@ -119,6 +121,14 @@ public final class Guide {
     /// The person's words just rose into his opening: the light flares.
     public func take(from point: CGPoint) {
         engine.take(from: V2(point))
+    }
+
+    /// The person touched him: the light looks up at them, he leans back a little and settles in about half a second, never
+    /// quite the same way twice running; three in quick succession and he looks at them longer and blinks slowly. No words.
+    /// With Reduce Motion only the light answers.
+    public func poke() {
+        sync()
+        engine.poke()
     }
 
     /// A small nod: yes.

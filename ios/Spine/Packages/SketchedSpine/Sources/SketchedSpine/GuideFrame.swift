@@ -57,14 +57,11 @@ struct EyeFrame: Sendable {
     var flare = 0.0
     /// 0...1: how far a ripple of light has run out over the bone (0: none).
     var ripple = 0.0
-    /// The light's recent places in the opening (newest first) with how bright each still is, for the orbit that shows he is
-    /// working.
-    var trail: [V3Trail] = []
-}
-
-struct V3Trail: Sendable {
-    var at: V2
-    var strength: Double
+    /// How fast the light is moving in the opening, in opening units a second: it stretches along its way, as a fast thing
+    /// does to an eye, and is never two lights.
+    var sweep = V2.zero
+    /// Lights on their way through the bone from the top of his head to the eye: how far (0...1) and how strong.
+    var carried: [V2] = []
 }
 
 /// One vertebra to draw: where, how it is turned and how big.
@@ -117,4 +114,6 @@ struct StrandDraw: Sendable {
     var halo: Double = 0
     /// The path is a tapered shape to fill (a fingertip), not a line to stroke.
     var filled = false
+    /// What the soft shade under a fingertip is drawn from, when that is not all of it (it begins a little way along).
+    var shade: Path?
 }
