@@ -21,6 +21,32 @@ nonisolated enum GuideHeldLayout {
     static let cornerGrips = [CGPoint(x: 0.08, y: 0), CGPoint(x: 0.92, y: 0)]
 }
 
+/// How the rails he holds are sized. Home's feed makes a rail's poster as tall as its words, so a log with no stars yet is a
+/// thin strip beside one with stars. A rail he holds alone is the one thing in his hands and never that small; rails he
+/// holds together are all as tall as the tallest of them.
+nonisolated enum GuidePostPlan {
+    /// The poster of the feed's rail with a stars line under a one-line title: its author line, title and marks.
+    static let aloneArtHeight = HomeFeedSpec.authorHeight + HomeFeedSpec.titleTop + HomeFeedSpec.titleLine
+        + HomeFeedSpec.marksTop + HomeFeedSpec.marksHeight
+
+    /// The layouts of `cards`, one under the other, each `width` wide with no room beside it for a cord.
+    static func layouts(for cards: [FeedCardModel], width: CGFloat) -> [FeedPostLayout] {
+        var height: CGFloat = cards.count == 1 ? aloneArtHeight : 0
+        var layouts: [FeedPostLayout] = []
+        // A taller poster is a wider one, which narrows its rail's words and can put them on another line, which makes the
+        // rail taller still: the heights settle within a few rounds.
+        for _ in 0 ..< 4 {
+            layouts = cards.map {
+                FeedPostLayout.make(for: $0, width: width, railLeft: 0, railRight: 0, minimumArtHeight: height)
+            }
+            let tallest = layouts.map(\.artHeight).max() ?? 0
+            if tallest == height { break }
+            height = tallest
+        }
+        return layouts
+    }
+}
+
 /// How a `titles` answer is drawn.
 nonisolated enum GuideTitlesMode: Equatable {
     /// A few titles with nothing said about them, each hanging on its own strand with its bar under it: the opening
@@ -49,6 +75,9 @@ nonisolated enum GuideTitlesMode: Equatable {
 /// The plate a grid of titles stands on: how many posters sit in a row, how many rows the room allows, which posters are
 /// drawn and what the last cell says when there are more than fit. The plate is as wide as its posters, and a short last
 /// row is centered under the others.
+///
+/// Every title is drawn when slightly smaller posters let them all stand in the room: eleven are six and five in two rows.
+/// The last cell says "+N" only for four titles or more.
 nonisolated struct GuideGridPlan: Equatable {
     /// Between the plate's edge and its posters, as a post's rail has between its edge and its poster.
     static let inset: CGFloat = HomeFeedSpec.railPadding
@@ -57,11 +86,13 @@ nonisolated struct GuideGridPlan: Equatable {
     static let rowGap: CGFloat = 8
     /// The widest a poster stands: the size the owner asked for, a quarter or a third under the first design's.
     static let posterWidth: CGFloat = 60
-    /// The narrowest a poster may be made so that a row comes out full: a little under the widest, never a different size.
-    static let narrowestPosterWidth: CGFloat = 54
-    static let columnRange = 3 ... 7
-    /// How much of a row the last one has to fill, or it reads as left over: three under five stand centered, one never does.
-    static let shortestLastRow = 0.6
+    /// The narrowest a poster is made so that every title stands in the room: six columns on the narrowest phone.
+    static let narrowestPosterWidth: CGFloat = 48
+    static let columnRange = 3 ... 6
+    /// How much of a row the last one has to fill, or it reads as left over: three under six stand centered, one never does.
+    static let shortestLastRow = 0.5
+    /// The fewest titles "+N" stands for: "+2" is a cell spent on a number, so it leaves out a few more.
+    static let fewestLeftOut = 4
 
     /// How many posters stand in a row. A plate of one row is only as wide as its posters.
     let columns: Int
@@ -100,11 +131,23 @@ nonisolated struct GuideGridPlan: Equatable {
                 columns: columns, posterWidth: posterWidth, room: room, loaded: loaded, total: total, allSquare: allSquare
             )
         }
-        let widths = columnRange.map { ($0, min(posterWidth, (inner - columnGap * CGFloat($0 - 1)) / CGFloat($0))) }
-        var candidates = widths.filter { $0.1 >= narrowestPosterWidth }.map { plan(columns: $0.0, posterWidth: $0.1) }
+        var candidates: [GuideGridPlan] = []
+        for columns in columnRange {
+            let widest = min(posterWidth, (inner - columnGap * CGFloat(columns - 1)) / CGFloat(columns))
+            guard widest >= narrowestPosterWidth else { continue }
+            candidates.append(plan(columns: columns, posterWidth: widest))
+            // When the rows the titles need don't fit at that size, the same columns at the size they do fit at.
+            if loaded > 0, total <= loaded {
+                let rows = CGFloat((loaded + columns - 1) / columns)
+                let tall: CGFloat = allSquare ? 1 : 1.5
+                let fits = (room - (rows - 1) * rowGap) / (rows * tall)
+                if fits >= narrowestPosterWidth, fits < widest { candidates.append(plan(columns: columns, posterWidth: fits)) }
+            }
+        }
         if candidates.isEmpty {
             // Too narrow a room for any row at the narrowest poster: the fewest columns, at the width they get.
-            candidates = [plan(columns: columnRange.lowerBound, posterWidth: max(widths[0].1, 0))]
+            let widest = (inner - columnGap * CGFloat(columnRange.lowerBound - 1)) / CGFloat(columnRange.lowerBound)
+            candidates = [plan(columns: columnRange.lowerBound, posterWidth: max(widest, 0))]
         }
         return candidates.max { $0.rank.lexicographicallyPrecedes($1.rank) } ?? candidates[0]
     }
@@ -114,7 +157,8 @@ nonisolated struct GuideGridPlan: Equatable {
         columns: Int, posterWidth: CGFloat, room: CGFloat, loaded: Int, total: Int, allSquare: Bool
     ) -> GuideGridPlan {
         let cell = CGSize(width: posterWidth, height: allSquare ? posterWidth : posterWidth * 1.5)
-        let fitting = max(Int(((room + rowGap) / (cell.height + rowGap)).rounded(.down)), 1)
+        // A hair over, so a size worked out to fit exactly doesn't lose its last row to rounding.
+        let fitting = max(Int(((room + rowGap) / (cell.height + rowGap) + 0.0001).rounded(.down)), 1)
         let capacity = columns * fitting
 
         let posters: Int
@@ -123,10 +167,12 @@ nonisolated struct GuideGridPlan: Equatable {
             posters = loaded
             more = nil
         } else {
-            // "+N" ends the grid, and the rows before it are whole, so the last row comes out full.
+            // "+N" ends the grid, and the rows before it are whole, so the last row comes out full. It stands for
+            // `fewestLeftOut` titles at least, so a few posters give up their cells to it when fewer would be left out.
             let drawable = min(loaded, capacity - 1)
             let wholeRows = (drawable + 1) / columns
-            posters = wholeRows > 0 ? wholeRows * columns - 1 : drawable
+            let whole = wholeRows > 0 ? wholeRows * columns - 1 : drawable
+            posters = max(min(whole, total - fewestLeftOut), 0)
             more = total - posters
         }
         let cells = posters + (more == nil ? 0 : 1)
@@ -140,17 +186,19 @@ nonisolated struct GuideGridPlan: Equatable {
         )
     }
 
-    /// What decides between two column counts, most important first: a last row that is not left over (and, when none is,
-    /// the fuller one), the more titles shown, the bigger poster, the fewer rows. The posters of every candidate are within a
-    /// few points of each other, so showing one more of them counts for more than a hair of size.
+    /// What decides between two layouts, most important first: a last row that is not left over (and, when none is, the
+    /// fuller one), the more titles shown, the bigger poster (to the point: a fraction of one is no size), the fewer rows,
+    /// the fuller last row. The posters of every layout are within a few points of each other, so showing one more of
+    /// them counts for more than a hair of size.
     private var rank: [Double] {
         let acceptable = lastRowFill >= Self.shortestLastRow
         return [
             acceptable ? 1 : 0,
             acceptable ? 0 : lastRowFill,
             Double(posters),
-            Double(cell.width),
+            Double(cell.width.rounded()),
             -Double(rows),
+            lastRowFill,
         ]
     }
 

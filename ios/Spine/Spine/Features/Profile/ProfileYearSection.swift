@@ -296,6 +296,15 @@ enum ProfileYearWall {
         case page
         /// A wall that stands alone: every edge dissolves, `edge` points in.
         case alone(edge: CGFloat)
+
+        /// The profile's wall dims its posters so the big numbers on it read. A wall that stands alone has nothing on
+        /// it, and its posters show at full strength.
+        var dimsPosters: Bool {
+            switch self {
+            case .page: true
+            case .alone: false
+            }
+        }
     }
 
     static func cellSize(across: Int, width: CGFloat) -> CGSize {
@@ -450,7 +459,8 @@ enum ProfileYearWallRenderer {
                 )
             },
             fade: fade,
-            sideFade: sideFade
+            sideFade: sideFade,
+            dimmed: key.dissolve.dimsPosters
         )
         let image = await Task.detached(priority: .userInitiated) { plan.draw(posters) }.value
         guard !Task.isCancelled else { return nil }
@@ -474,9 +484,11 @@ private nonisolated struct WallPlan: Sendable {
     let fade: [(location: CGFloat, alpha: CGFloat)]
     /// The same along the width, for a wall whose sides dissolve too; nil leaves them whole.
     let sideFade: [(location: CGFloat, alpha: CGFloat)]?
+    /// Whether the posters are dimmed (see `Dissolve.dimsPosters`) or drawn whole.
+    let dimmed: Bool
 
-    /// Each poster filling its poster-shaped cell over the tile color, 10% less saturated, darkened 22%, at 62%. Then
-    /// the fades applied as the picture's own transparency.
+    /// Each poster filling its poster-shaped cell over the tile color, 10% less saturated, darkened 22%, at 62% (or
+    /// whole, on a wall that isn't dimmed). Then the fades applied as the picture's own transparency.
     func draw(_ posters: [UIImage?]) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
@@ -490,8 +502,10 @@ private nonisolated struct WallPlan: Sendable {
                 guard let poster, poster.size.width > 0, poster.size.height > 0 else { continue }
                 cg.saveGState()
                 cg.clip(to: cell)
-                cg.setAlpha(0.62)
-                cg.beginTransparencyLayer(auxiliaryInfo: nil)
+                if dimmed {
+                    cg.setAlpha(0.62)
+                    cg.beginTransparencyLayer(auxiliaryInfo: nil)
+                }
                 let fill = max(cell.width / poster.size.width, cell.height / poster.size.height)
                 let drawn = CGSize(width: poster.size.width * fill, height: poster.size.height * fill)
                 poster.draw(in: CGRect(
@@ -500,13 +514,15 @@ private nonisolated struct WallPlan: Sendable {
                     width: drawn.width,
                     height: drawn.height
                 ))
-                cg.setBlendMode(.saturation)
-                UIColor(white: 0.5, alpha: 0.1).setFill()
-                cg.fill(cell)
-                cg.setBlendMode(.normal)
-                UIColor(white: 0, alpha: 0.22).setFill()
-                cg.fill(cell)
-                cg.endTransparencyLayer()
+                if dimmed {
+                    cg.setBlendMode(.saturation)
+                    UIColor(white: 0.5, alpha: 0.1).setFill()
+                    cg.fill(cell)
+                    cg.setBlendMode(.normal)
+                    UIColor(white: 0, alpha: 0.22).setFill()
+                    cg.fill(cell)
+                    cg.endTransparencyLayer()
+                }
                 cg.restoreGState()
             }
             // The fades: the picture keeps only as much of itself as the fade allows at each height.

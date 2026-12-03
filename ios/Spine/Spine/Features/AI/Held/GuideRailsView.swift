@@ -2,8 +2,9 @@ import SketchedSpine
 import SwiftUI
 
 /// One to three rails he holds: posts as Home's feed draws them, or one title and where the person stands on it. They are
-/// the feed's own rail, one under the other, hanging from his strands as one thing. When the room is too small for them
-/// they shrink together before anything is cut off.
+/// the feed's own rail, one under the other, hanging from his strands as one thing. One rail alone is never smaller than
+/// the feed's rail with a stars line, and rails together are all as tall as the tallest (`GuidePostPlan`). When the room
+/// is too small for them they shrink together before anything is cut off.
 struct GuideRailsView: View {
     /// Names the hold: "posts" or "title".
     let kind: String
@@ -14,7 +15,7 @@ struct GuideRailsView: View {
 
     var body: some View {
         let width = GuideHeldLayout.width(in: context.area)
-        let layouts = rails.map { FeedPostLayout.make(for: $0.card, width: width, railLeft: 0, railRight: 0) }
+        let layouts = GuidePostPlan.layouts(for: rails.map(\.card), width: width)
         let natural = CGSize(
             width: width,
             height: layouts.reduce(0) { $0 + $1.height } + HomeFeedSpec.postGap * CGFloat(max(rails.count - 1, 0))

@@ -87,6 +87,9 @@ nonisolated struct FeedPostLayout: Equatable {
     /// stands alone (the AI tab's).
     var railLeft: CGFloat = HomeFeedSpec.railLeft
     var railRight: CGFloat = HomeFeedSpec.railRightInset
+    /// A rail that stands alone (the AI tab's) can be made taller than its words are: its art is at least this tall and
+    /// its words are centered beside it. 0, as in Home's feed, leaves the art exactly as tall as the words.
+    var minimumArtHeight: CGFloat = 0
 
     /// The text column's height: its author, title, marks, words and meter.
     var textHeight: CGFloat {
@@ -99,43 +102,60 @@ nonisolated struct FeedPostLayout: Equatable {
         return height
     }
 
-    /// The rail's height: the text (the art is as tall) and the padding above and below.
-    var height: CGFloat { textHeight + 2 * HomeFeedSpec.railPaddingY }
+    /// The art's height: the text's, or `minimumArtHeight` when that is more.
+    var artHeight: CGFloat { max(textHeight, minimumArtHeight) }
+
+    /// How far the text column starts under the art's top: none when it is as tall, else half what it is short, so it
+    /// stands in the middle beside the art.
+    var textInset: CGFloat { ((artHeight - textHeight) / 2).rounded(.down) }
+
+    /// The rail's height: the art (the text is as tall, unless it is made taller) and the padding above and below.
+    var height: CGFloat { artHeight + 2 * HomeFeedSpec.railPaddingY }
 
     /// The words decide how tall a post is and its art is exactly as tall. The art's width narrows the column, which can
     /// only make the words take more lines, so this starts from the art for the fewest lines the words can take (one
-    /// each, often what they do take, so one measuring is enough) and lets the art grow until the two agree.
+    /// each, often what they do take, so one measuring is enough) and lets the art grow until the two agree. A rail made
+    /// at least `minimumArtHeight` tall (never Home's) has its art that tall and its words centered beside it.
     static func make(
         for card: FeedCardModel, width: CGFloat, railLeft: CGFloat = HomeFeedSpec.railLeft,
-        railRight: CGFloat = HomeFeedSpec.railRightInset
+        railRight: CGFloat = HomeFeedSpec.railRightInset, minimumArtHeight: CGFloat = 0
     ) -> FeedPostLayout {
         let aspect = HomeFeedSpec.artAspect(card.art)
         let fewest = FeedPostLayout(
             posterSize: .zero, textLeft: 0, textWidth: 0, titleLines: 1, hasMarks: rendersMarks(card.headline),
             details: card.details.map { Detail(row: $0, lines: 1) },
-            meterHeight: card.meter.map { ProgressMeterMetrics.height(for: $0.kind) }
+            meterHeight: card.meter.map { ProgressMeterMetrics.height(for: $0.kind) },
+            minimumArtHeight: minimumArtHeight
         )
-        var artWidth = (fewest.textHeight * aspect).rounded()
-        var layout = make(for: card, width: width, artWidth: artWidth, railLeft: railLeft, railRight: railRight)
+        var artWidth = (fewest.artHeight * aspect).rounded()
+        var layout = make(
+            for: card, width: width, artWidth: artWidth, railLeft: railLeft, railRight: railRight,
+            minimumArtHeight: minimumArtHeight
+        )
         for _ in 0 ..< 8 {
-            let fits = (layout.textHeight * aspect).rounded()
+            let fits = (layout.artHeight * aspect).rounded()
             if fits == artWidth { break }
             artWidth = fits
-            layout = make(for: card, width: width, artWidth: artWidth, railLeft: railLeft, railRight: railRight)
+            layout = make(
+                for: card, width: width, artWidth: artWidth, railLeft: railLeft, railRight: railRight,
+                minimumArtHeight: minimumArtHeight
+            )
         }
-        return layout.withPoster(CGSize(width: artWidth, height: layout.textHeight))
+        return layout.withPoster(CGSize(width: artWidth, height: layout.artHeight))
     }
 
     private func withPoster(_ size: CGSize) -> FeedPostLayout {
         FeedPostLayout(
             posterSize: size, textLeft: textLeft, textWidth: textWidth, titleLines: titleLines, hasMarks: hasMarks,
-            details: details, meterHeight: meterHeight, railLeft: railLeft, railRight: railRight
+            details: details, meterHeight: meterHeight, railLeft: railLeft, railRight: railRight,
+            minimumArtHeight: minimumArtHeight
         )
     }
 
     /// The post's words in the column left beside art `artWidth` wide.
     private static func make(
-        for card: FeedCardModel, width: CGFloat, artWidth: CGFloat, railLeft: CGFloat, railRight: CGFloat
+        for card: FeedCardModel, width: CGFloat, artWidth: CGFloat, railLeft: CGFloat, railRight: CGFloat,
+        minimumArtHeight: CGFloat
     ) -> FeedPostLayout {
         let textLeft = railLeft + HomeFeedSpec.railPadding + artWidth + HomeFeedSpec.textGap
         let textWidth = max(width - railRight - HomeFeedSpec.railPadding - textLeft, 80)
@@ -180,7 +200,8 @@ nonisolated struct FeedPostLayout: Equatable {
             details: details,
             meterHeight: card.meter.map { ProgressMeterMetrics.height(for: $0.kind) },
             railLeft: railLeft,
-            railRight: railRight
+            railRight: railRight,
+            minimumArtHeight: minimumArtHeight
         )
     }
 

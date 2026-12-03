@@ -25,11 +25,11 @@ final class GuideHeldTests: XCTestCase {
     }
 
     func testTitlesTheAnswerDidNotCarryAreCountedInPlusN() {
-        let plan = GuideGridPlan.make(area: CGSize(width: 370, height: 330), loaded: 10, total: 12, allSquare: false)
+        let plan = GuideGridPlan.make(area: CGSize(width: 370, height: 330), loaded: 24, total: 30, allSquare: false)
 
-        // "+N" takes the last cell, so a loaded title that would stand alone in the last row goes into it.
-        XCTAssertEqual(plan.posters + (plan.more ?? 0), 12)
-        XCTAssertGreaterThanOrEqual(plan.more ?? 0, 2)
+        // The six the answer left out are in the number with the ones the room had no cell for.
+        XCTAssertEqual(plan.posters + (plan.more ?? 0), 30)
+        XCTAssertGreaterThan(plan.more ?? 0, 6)
         XCTAssertEqual(plan.lastRow, plan.columns)
     }
 
@@ -55,9 +55,11 @@ final class GuideHeldTests: XCTestCase {
         for area in [CGSize(width: 343, height: 200), CGSize(width: 343, height: 150)] {
             let plan = GuideGridPlan.make(area: area, loaded: 24, total: 44, allSquare: false)
 
-            XCTAssertEqual(plan.rows, 1)
             XCTAssertLessThanOrEqual(plan.plate.height, area.height)
+            XCTAssertLessThanOrEqual(plan.plate.width, area.width)
             XCTAssertEqual(plan.posters + (plan.more ?? 0), 44)
+            // "+N" ends a full row.
+            XCTAssertEqual(plan.lastRow, plan.columns)
         }
     }
 
@@ -101,6 +103,62 @@ final class GuideHeldTests: XCTestCase {
         XCTAssertTrue(shape(6) == (3, 3))
         XCTAssertTrue(shape(7) == (4, 3))
         XCTAssertTrue(shape(9) == (5, 4))
+    }
+
+    /// The room his arms leave on a 402 x 874 phone: two rows of the widest poster, three of a slightly smaller one.
+    private let phoneRoom = CGSize(width: 370, height: 279)
+
+    func testElevenTitlesStandInSixColumnsOfTwoRowsAndTwelveFillThem() {
+        let eleven = GuideGridPlan.make(area: phoneRoom, loaded: 11, total: 11, allSquare: false)
+        let twelve = GuideGridPlan.make(area: phoneRoom, loaded: 12, total: 12, allSquare: false)
+
+        XCTAssertEqual(eleven.columns, 6)
+        XCTAssertEqual(eleven.rows, 2)
+        XCTAssertEqual(eleven.lastRow, 5)
+        XCTAssertNil(eleven.more)
+        XCTAssertEqual(twelve.columns, 6)
+        XCTAssertEqual(twelve.rows, 2)
+        XCTAssertEqual(twelve.lastRow, 6)
+        XCTAssertNil(twelve.more)
+        XCTAssertLessThan(eleven.cell.width, GuideGridPlan.posterWidth)
+        XCTAssertGreaterThanOrEqual(eleven.cell.width, GuideGridPlan.narrowestPosterWidth)
+    }
+
+    func testEveryTitleIsDrawnWhenSlightlySmallerPostersLetThemAllStand() {
+        for count in 1 ... 18 {
+            let plan = GuideGridPlan.make(area: phoneRoom, loaded: count, total: count, allSquare: false)
+
+            XCTAssertNil(plan.more, "\(count) titles")
+            XCTAssertEqual(plan.posters, count)
+            XCTAssertLessThanOrEqual(plan.plate.height, phoneRoom.height)
+            XCTAssertLessThanOrEqual(plan.plate.width, phoneRoom.width)
+            XCTAssertGreaterThanOrEqual(plan.cell.width, GuideGridPlan.narrowestPosterWidth)
+        }
+    }
+
+    func testPostersKeepTheirFullSizeWhileTheyAllFitAtIt() {
+        for count in 1 ... 10 {
+            let plan = GuideGridPlan.make(area: phoneRoom, loaded: count, total: count, allSquare: false)
+
+            XCTAssertEqual(plan.cell.width, GuideGridPlan.posterWidth, "\(count) titles")
+        }
+    }
+
+    func testPlusNIsOnlyForFourTitlesOrMore() {
+        let rooms = [phoneRoom, CGSize(width: 370, height: 330), CGSize(width: 343, height: 200), CGSize(width: 370, height: 150)]
+        for area in rooms {
+            for square in [false, true] {
+                for count in 1 ... 60 {
+                    let loaded = min(count, 24)
+                    let plan = GuideGridPlan.make(area: area, loaded: loaded, total: count, allSquare: square)
+
+                    XCTAssertEqual(plan.posters + (plan.more ?? 0), count, "\(count) titles in \(area)")
+                    if let more = plan.more {
+                        XCTAssertGreaterThanOrEqual(more, GuideGridPlan.fewestLeftOut, "\(count) titles in \(area)")
+                    }
+                }
+            }
+        }
     }
 
     func testWithPlusNEveryRowIsFullAndPostersStayWithinTheSizeAsked() {
@@ -291,6 +349,72 @@ final class GuideHeldTests: XCTestCase {
         XCTAssertFalse(rail.card.accessibilityLabel.contains("perf-ava"))
         XCTAssertFalse(rail.card.accessibilityLabel.contains("likes"))
         XCTAssertTrue(rail.card.accessibilityLabel.hasSuffix("not saved yet"))
+    }
+
+    // MARK: The rails he holds
+
+    /// What he holds for a log: the rail the guide draws before it is saved, its card.
+    private func waitingCard(rating: String?, title: String = "Dune", review: String? = nil) throws -> FeedCardModel {
+        let item = try FeedTestItems.log(id: -1, rating: rating, review: review, title: title)
+        let rail = try XCTUnwrap(GuideHeldCards.rails(for: [GuidePost(item: item, standing: nil)], state: .waiting).first)
+        return rail.card
+    }
+
+    func testALogWithNoStarsHeldAloneIsAsBigAsOneWithStarsAndItsWordsStandInTheMiddle() throws {
+        let bare = try XCTUnwrap(GuidePostPlan.layouts(for: [waitingCard(rating: nil)], width: 370).first)
+        let starred = try XCTUnwrap(GuidePostPlan.layouts(for: [waitingCard(rating: "4.5", title: "Whiplash")], width: 370).first)
+
+        // The feed's rail with a stars line: 16 + 2 + 18 + 3 + 20.
+        XCTAssertEqual(starred.posterSize.height, 59)
+        XCTAssertEqual(bare.posterSize, starred.posterSize)
+        XCTAssertEqual(bare.height, starred.height)
+        // Two lines, 36 pt, in the 59 beside the poster: 11 above and 12 below.
+        XCTAssertEqual(bare.textHeight, 36)
+        XCTAssertEqual(bare.textInset, 11)
+        XCTAssertEqual(starred.textInset, 0)
+    }
+
+    func testHomesFeedKeepsItsRuleThatAPostersAsTallAsItsWords() throws {
+        let card = try waitingCard(rating: nil)
+        let feed = FeedPostLayout.make(for: card, width: 370)
+
+        XCTAssertEqual(feed.posterSize.height, feed.textHeight)
+        XCTAssertEqual(feed.height, feed.textHeight + 18)
+        XCTAssertEqual(feed.textInset, 0)
+    }
+
+    func testARailWhoseWordsAreTallerThanThatKeepsItsOwnHeight() throws {
+        let long = String(repeating: "Rocky is the best character I've met in years. ", count: 4)
+        let card = try waitingCard(rating: "4", review: long)
+        let layout = try XCTUnwrap(GuidePostPlan.layouts(for: [card], width: 370).first)
+
+        XCTAssertGreaterThan(layout.textHeight, GuidePostPlan.aloneArtHeight)
+        XCTAssertEqual(layout.posterSize.height, layout.textHeight)
+        XCTAssertEqual(layout.textInset, 0)
+    }
+
+    func testRailsHeldTogetherAreAllAsTallAsTheTallest() throws {
+        let long = String(repeating: "Rocky is the best character I've met in years. ", count: 4)
+        let cards = try [
+            waitingCard(rating: nil, title: "Dune"),
+            waitingCard(rating: "4.5", title: "Whiplash"),
+            waitingCard(rating: "4", title: "The Dark Knight Rises", review: long),
+        ]
+        let layouts = GuidePostPlan.layouts(for: cards, width: 370)
+
+        XCTAssertEqual(Set(layouts.map(\.height)).count, 1)
+        XCTAssertEqual(Set(layouts.map(\.posterSize)).count, 1)
+        // The tallest keeps what the feed would give it.
+        let feed = FeedPostLayout.make(for: cards[2], width: 370, railLeft: 0, railRight: 0)
+        XCTAssertEqual(layouts[2].height, feed.height)
+    }
+
+    func testRailsHeldTogetherThatAreAllShortKeepTheFeedsHeight() throws {
+        let cards = try [waitingCard(rating: nil, title: "Dune"), waitingCard(rating: nil, title: "Heat")]
+        let layouts = GuidePostPlan.layouts(for: cards, width: 370)
+
+        XCTAssertEqual(Set(layouts.map(\.height)).count, 1)
+        XCTAssertEqual(layouts[0].posterSize.height, 36)
     }
 
     // MARK: The suggestions' carousel
