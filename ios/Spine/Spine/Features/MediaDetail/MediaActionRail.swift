@@ -58,7 +58,6 @@ struct RailPull: Equatable {
     /// From the rail's middle to the middle of Spine's circle.
     var travel: CGFloat = 0
 
-    /// The rail and the arms that hold it move on this one curve, so an arm never lets go of its button.
     static func animation(isIn: Bool, reduceMotion: Bool) -> Animation? {
         if reduceMotion { return nil }
         return isIn ? .timingCurve(0.5, 0, 0.35, 1, duration: duration) : .spring(duration: 0.6, bounce: 0.26)
@@ -67,15 +66,6 @@ struct RailPull: Equatable {
 
 extension EnvironmentValues {
     @Entry var railPull = RailPull()
-}
-
-/// How many buttons the rail has, for the arms that reach them.
-struct RailButtonCountKey: PreferenceKey {
-    static let defaultValue = 0
-
-    static func reduce(value: inout Int, nextValue: () -> Int) {
-        value = max(value, nextValue())
-    }
 }
 
 /// The media page's Liquid Glass action rail, and Home's Trending panel's: a "+" (or Home's state slot), the eye, the
@@ -170,7 +160,6 @@ struct ActionRail: View {
         .opacity(pull.isIn ? 0 : 1)
         .animation(.linear(duration: 0.08).delay(pull.isIn && !reduceMotion ? 0.2 : 0), value: pull.isIn)
         .allowsHitTesting(!pull.isIn)
-        .preference(key: RailButtonCountKey.self, value: buttonCount)
         .onAppear {
             pressHaptics.prepare()
             actionHaptics.prepare()

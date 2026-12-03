@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The Spine mark with arms that grow out of its own three tips and take hold of things: the title page's buttons, or the
-/// poster in its chat. An arm starts as wide as the tip it leaves, along the way that tip already points, and everything
-/// is one flat color, so there is no seam between the mark and an arm.
+/// The Spine mark with arms that grow out of its own three tips and take hold of the poster in a title's chat. An arm
+/// starts as wide as the tip it leaves, along the way that tip already points, and everything is one flat color, so there
+/// is no seam between the mark and an arm.
 struct SpineCreature: View {
     let height: CGFloat
     let arms: [SpineArm]
@@ -38,18 +38,11 @@ struct SpineCreature: View {
 /// One arm: which tip it leaves, and what it holds. Points are from the mark's center with the mark upright.
 struct SpineArm: Equatable {
     let tip: SpineOutline.Tip
-    var target: CGPoint
+    let target: CGPoint
     /// Where it comes in from, as a part of the arm's length: (-0.3, 0) comes in from the left.
     let approach: CGVector
     /// How far it keeps going the way the tip points before it turns, as a part of its length.
     var launch: CGFloat = 0.3
-
-    /// The arm pulled all the way back into its tip.
-    func pulledIn(markHeight: CGFloat) -> SpineArm {
-        var arm = self
-        arm.target = tip.center(markHeight: markHeight)
-        return arm
-    }
 }
 
 /// The logo's drawing, in its own units.
@@ -152,18 +145,17 @@ private struct SpineArmShape: Shape {
     private static let endRadius: CGFloat = 0.65
     private static let fingertipRadius: CGFloat = 1.5
 
-    var arm: SpineArm
+    let arm: SpineArm
     let markHeight: CGFloat
     var reach: CGFloat
     var sway: CGFloat
     let swayPhase: Double
 
-    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>> {
-        get { AnimatablePair(AnimatablePair(arm.target.x, arm.target.y), AnimatablePair(reach, sway)) }
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(reach, sway) }
         set {
-            arm.target = CGPoint(x: newValue.first.first, y: newValue.first.second)
-            reach = newValue.second.first
-            sway = newValue.second.second
+            reach = newValue.first
+            sway = newValue.second
         }
     }
 
@@ -236,46 +228,6 @@ private struct SpineArmShape: Shape {
         return CGVector(
             dx: (b.x - a.x) * wa + (c.x - b.x) * wb + (d.x - c.x) * wc,
             dy: (b.y - a.y) * wa + (c.y - b.y) * wb + (d.y - c.y) * wc
-        )
-    }
-}
-
-/// How the creature holds the title page's rail: it lies on its side in its circle, its tail on the first button, one
-/// arm over the rail and one under it.
-enum SpineRailHold {
-    static let markHeight: CGFloat = 30
-    /// The mark is turned a quarter left: its tail points at the rail.
-    static let rotation = Angle.degrees(-90)
-    static let opacity = 0.9
-
-    /// The arms for buttons whose centers are `buttonOffsets` points right of the creature's own.
-    static func arms(buttonOffsets: [CGFloat]) -> [SpineArm] {
-        buttonOffsets.enumerated().map { index, x in
-            switch index {
-            case 0:
-                arm(.tail, to: CGPoint(x: x - 12.5, y: 0), from: CGVector(dx: -0.35, dy: 0))
-            case 1:
-                arm(.right, to: CGPoint(x: x, y: -11.5), from: CGVector(dx: -0.3, dy: -0.06), launch: 0.12)
-            case 2:
-                arm(.left, to: CGPoint(x: x, y: 12), from: CGVector(dx: -0.34, dy: 0.07), launch: 0.1)
-            default:
-                arm(.right, to: CGPoint(x: x, y: -11), from: CGVector(dx: -0.3, dy: -0.07), launch: 0.11)
-            }
-        }
-    }
-
-    /// Points as they look on the page, turned to the mark's own upright ones.
-    private static func arm(
-        _ tip: SpineOutline.Tip,
-        to target: CGPoint,
-        from approach: CGVector,
-        launch: CGFloat = 0.3
-    ) -> SpineArm {
-        SpineArm(
-            tip: tip,
-            target: CGPoint(x: -target.y, y: target.x),
-            approach: CGVector(dx: -approach.dy, dy: approach.dx),
-            launch: launch
         )
     }
 }

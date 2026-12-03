@@ -251,8 +251,8 @@ private struct AskSpineChat: View {
     }
 }
 
-/// Spine on top of the poster, holding it, and the title under them. It starts and ends in the page's circle, lying on
-/// its side with its arms in. Once there are lines to read, the two of them shrink to the top.
+/// Spine on top of the poster, holding it, and the title under them. It starts and ends in the page's circle, with
+/// its arms in. Once there are lines to read, the two of them shrink to the top.
 private struct AskSpineHero: View {
     /// The room Spine and the poster take at the top once they're small.
     static let smallHeight: CGFloat = 104
@@ -328,7 +328,7 @@ private struct AskSpineHero: View {
         }
     }
 
-    /// Up and across run on different curves, so Spine swings over in an arc and turns upright on the way.
+    /// Up and across run on different curves, so Spine swings over in an arc.
     private func spine(poster: CGSize) -> some View {
         let markHeight = SpinePosterHold.markHeight
         let home = CGSize(
@@ -350,14 +350,13 @@ private struct AskSpineHero: View {
             )
             .animation(.easeInOut(duration: 0.5), value: isThinking)
         }
-        .scaleEffect(isHome ? SpineRailHold.markHeight / markHeight : 1)
-        .rotationEffect(isHome ? SpineRailHold.rotation : .zero)
+        .scaleEffect(isHome ? SpineDockLayout.markHeight / markHeight : 1)
         .animation(flight(.spring(duration: 0.6, bounce: 0.22)), value: isOpen)
         .offset(x: isHome ? home.width : 0)
         .animation(flight(.spring(duration: 0.62, bounce: 0.08)), value: isOpen)
         .offset(y: isHome ? home.height : 0)
         .animation(flight(.spring(duration: 0.52, bounce: 0.18)), value: isOpen)
-        .opacity(isSpineHere ? SpineRailHold.opacity : 0)
+        .opacity(isSpineHere ? SpineDockLayout.markOpacity : 0)
         // The hand-off from the page's Spine is at once, whatever else moves with it.
         .animation(nil, value: isSpineHere)
         .allowsHitTesting(false)
