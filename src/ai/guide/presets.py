@@ -137,13 +137,17 @@ def list_line(args, seed):
     return pick((f"add it to {name.lower()}?", f"put it on {name.lower()}?"), seed) if name else "add it?"
 
 
-def waiting_replies(outcomes, said, today):
+DIFFERENT_ONE = {"text": "a different one"}
+
+
+def waiting_replies(outcomes, said, today, others=0):
     """Return the replies for a waiting change: what they'd fix, and never mind.
 
-    A log whose day was assumed offers yesterday; a log of "the weekend" offers the
-    other day of it.
+    A title he picked for them, out of several of the same name, offers "a different
+    one" first. A log whose day was assumed offers yesterday; a log of "the weekend"
+    offers the other day of it.
     """
-    replies = []
+    replies = [DIFFERENT_ONE] if others else []
     first = outcomes[0]
     if first.tool == "log" and len(outcomes) == 1:
         day = date.fromisoformat(first.args["date"])

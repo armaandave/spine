@@ -62,18 +62,67 @@ SHOWN = {
 }
 
 
-def answer_note(finish):
+# Told to his voice with every note: how to stay true about a title.
+GUARD = (
+    "if a title came out in the last year, or you don't know it well, say only what this note"
+    " and its overview say. don't give away anything past what they've finished."
+)
+# How many characters of a title's overview the voice reads.
+OVERVIEW = 200
+
+
+def overview_of(media):
+    """Return the start of a title's overview, to the end of a sentence if it fits."""
+    text = " ".join((media.get("overview") or "").split())
+    if len(text) <= OVERVIEW:
+        return text
+    cut = text[:OVERVIEW]
+    stop = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
+    return cut[: stop + 1] if stop > OVERVIEW // 2 else cut.rstrip(" ,;") + "..."
+
+
+def about_title(media):
+    """Say a title: name, year, what the person did with it, and what it is about."""
+    year = media.get("year") or str(media.get("release_date") or "")[:4]
+    standing = standing_of(media)
+    parts = [f"{title_of(media)}{f' ({year})' if year else ''}"]
+    if standing:
+        parts.append(standing)
+    overview = overview_of(media)
+    return ", ".join(parts) + (f". overview: {overview}" if overview else "")
+
+
+def with_facts(note, facts):
+    """Add what the voice may pick from, and the guard, to a note."""
+    picks = f" things you can say, pick one at most and only if it fits: {' '.join(facts)}" if facts else ""
+    return f"{note}{picks} {GUARD}"
+
+
+def count_line(count, heading):
+    """Return a line that says a count, from the data: "150 films in 2026"."""
+    words = (heading or "").strip().lower()
+    return f"{count} {words}".strip() if words else str(count)
+
+
+def answer_note(finish, facts=()):
     """Return the note for an answer: the facts, and what is on screen next to them."""
     words = finish.facts.strip()
-    on_screen = shown(finish.view)
-    return f"{words} showing {on_screen}." if on_screen else words
+    view = finish.view
+    on_screen = shown(view)
+    note = f"{words} showing {on_screen}." if on_screen else words
+    if view and view["kind"] == "title":
+        note += f" the title: {about_title(view['title']['media'])}."
+    if view and view["kind"] == "titles" and view.get("dense"):
+        note += f" say the count, {view['total']}, in your line."
+    return with_facts(note, facts)
 
 
-def suggest_note(finish):
+def suggest_note(finish, facts=()):
     """Return the note for suggestions: the ask, and each title with its reason."""
-    picks = [f"{title_of(row['media'])} ({row['why']})" for row in finish.view["suggestions"]]
+    picks = [f"{about_title(row['media'])}. why: {row['why']}" for row in finish.view["suggestions"]]
     asked = finish.facts.strip() or "they want something to start."
-    return f"{asked} showing these as posters to tap: {'; '.join(picks)}."
+    note = f"{asked} showing these as posters to tap, best first: {' | '.join(picks)}. pick one and say why it is special."
+    return with_facts(note, facts)
 
 
 def choice_note(finish):
@@ -84,17 +133,17 @@ def choice_note(finish):
         for row in view["choices"]:
             standing = standing_of(row["media"])
             options.append(f"{title_of(row['media'])} ({row['label']}{', ' + standing if standing else ''})")
-        return f"not saved yet, need to know which: {', '.join(options)}. showing all of them to tap."
+        return with_facts(f"not saved yet, need to know which: {', '.join(options)}. showing all of them to tap.", ())
     options = [reply["text"] for reply in finish.replies]
     held = f" showing {shown(view)}." if view else ""
-    return f"not saved yet. {finish.facts.strip()} the choices, as words they can tap: {', '.join(options)}.{held}"
+    return with_facts(f"not saved yet. {finish.facts.strip()} the choices, as words they can tap: {', '.join(options)}.{held}", ())
 
 
 def saved_note(outcomes, subjects):
     """Return the note for the reaction after a save: what was saved, and more.
 
-    ``subjects`` are plain facts about each change (a rewatch, how far along a bar is),
-    worked out by the engine from the person's own data.
+    ``subjects`` are plain facts about each change (a rewatch, who it beats on a top
+    list, how far along a bar is), worked out from the person's own data.
     """
     said = " ".join(outcome.summary.rstrip(".") + "." for outcome in outcomes if outcome.summary)
-    return " ".join(["saved.", said, *subjects]).strip()
+    return with_facts(f"saved. {said}".strip(), subjects)

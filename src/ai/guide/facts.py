@@ -1,0 +1,185 @@
+"""Facts worked out from the person's own data, for his voice to pick one from.
+
+A flat line ("a lot of good stuff waiting") says nothing; a true, specific one does
+("sixteen deep, cure's been there longest"). Each function here returns a few plain
+sentences, every one true from the database, and the voice may use one when it fits.
+They are all it knows of the diary besides the notes, so nothing here is guessed, and
+nothing calls a provider.
+"""
+
+from decimal import Decimal
+
+from django.apps import apps
+from django.db.models import Count, Max
+
+from app.models import DiaryEntry, Item, ItemCredit, MediaSeriesItem
+
+# Most facts handed to the voice for one thing: he picks one, so a few are plenty.
+MOST = 4
+# A person with this many titles in a grid (and a fifth of it) is worth naming.
+MANY_BY_ONE = 3
+MAKER_ROLES = ("director", "creator", "author", "artist")
+PLURALS = {"movie": "films", "tv": "shows", "anime": "anime", "game": "games", "book": "books", "music": "albums"}
+
+
+def stars_of(rating):
+    """Say a stored rating (0 to 10) as stars: "4.5" or "4"."""
+    stars = Decimal(rating) / 2
+    return f"{stars:.1f}".removesuffix(".0")
+
+
+def when(moment, today, zone):
+    """Say how long ago a moment was, in a few lowercase words."""
+    day = moment.astimezone(zone).date()
+    days = (today - day).days
+    if days < 1:
+        return "today"
+    if days == 1:
+        return "yesterday"
+    if days < 8:
+        return "earlier this week"
+    if days < 32:
+        return "a few weeks ago"
+    return f"in {month_of(day, today)}"
+
+
+def month_of(day, today):
+    """Name the month of a day, with its year when it is a year or more back."""
+    month = f"{day:%B}".lower()
+    return month if (today - day).days < 330 else f"{month} {day.year}"
+
+
+def name_of(item):
+    """Return a title's name as the voice says it."""
+    return (item.display_title or item.title).lower()
+
+
+def latest_ratings(user, media_type, *, exclude=None, since=None):
+    """Return {Item: rating} for the titles of a kind they rated, by the newest log."""
+    logs = DiaryEntry.objects.filter(user=user, item__media_type=media_type, rating__isnull=False)
+    if since is not None:
+        logs = logs.filter(consumed_at__date__gte=since)
+    if exclude is not None:
+        logs = logs.exclude(item=exclude)
+    latest = {}
+    for log in logs.select_related("item").order_by("consumed_at"):
+        latest[log.item] = log.rating
+    return latest
+
+
+def about_logs(user, item, today, zone):
+    """Say how many times they've logged a title, and when they last did."""
+    logs = DiaryEntry.objects.filter(user=user, item=item)
+    count = logs.count()
+    if not count:
+        return []
+    last = logs.aggregate(last=Max("consumed_at"))["last"]
+    times = "once" if count == 1 else "twice" if count == 2 else f"{count} times"
+    return [f"they've logged it {times} before, most recently {when(last, today, zone)}."]
+
+
+def about_series(user, item):
+    """Say what they gave the other titles of its series, before and after it."""
+    found = []
+    mine = MediaSeriesItem.objects.filter(item=item).first()
+    if mine is None:
+        return found
+    others = MediaSeriesItem.objects.filter(series_id=mine.series_id).exclude(item=item).select_related("item")
+    for other in others:
+        rating = DiaryEntry.objects.filter(user=user, item=other.item, rating__isnull=False).order_by("-consumed_at").first()
+        if rating is None:
+            continue
+        before = (other.position or 0) < (mine.position or 0)
+        found.append(f"they gave {name_of(other.item)} ({'the one before it' if before else 'the one after it'}) {stars_of(rating.rating)} stars.")
+    return found[:2]
+
+
+def about_ranking(user, item, rating, today):
+    """Say who a new rating puts a title above among what they logged this year."""
+    year = latest_ratings(user, item.media_type, exclude=item, since=today.replace(month=1, day=1))
+    pool, scope = (year, " this year") if len(year) >= 8 else (latest_ratings(user, item.media_type, exclude=item), "")
+    if len(pool) < 8:
+        return []
+    kind = PLURALS.get(item.media_type, "titles")
+    if all(value < rating for value in pool.values()):
+        return [f"that rating makes it their top rated of the {kind}{scope}."]
+    below = sorted((value, other.pk, other) for other, value in pool.items() if value < rating)
+    if not below:
+        return []
+    value, _, other = below[-1]
+    return [f"that puts it above {name_of(other)} ({stars_of(value)} stars) on their top rated {kind}{scope}."]
+
+
+def for_log(user, item, rating, today, zone):
+    """Return the facts for a log about to be saved: first time or not, and more."""
+    if item is None:
+        return []
+    facts = about_logs(user, item, today, zone) or ["it's the first time they've logged it."]
+    facts += about_series(user, item)
+    if rating is not None:
+        facts += about_ranking(user, item, Decimal(str(rating)) * 2, today)
+    return facts[:MOST]
+
+
+def for_title(user, item, today, zone):
+    """Return the facts for a title they asked about: how often they logged it, more."""
+    if item is None:
+        return []
+    facts = about_logs(user, item, today, zone)
+    facts += about_series(user, item)
+    makers = list(ItemCredit.objects.filter(item=item, role__in=MAKER_ROLES).order_by("order")[:1])
+    if makers:
+        facts.append(f"it's by {makers[0].name.lower()}.")
+    return facts[:MOST]
+
+
+def about_shelf(user, items, zone, today):
+    """Say which of these has waited longest on their planning, and since when."""
+    oldest = None
+    for kind in {item.media_type for item in items}:
+        model = apps.get_model("app", kind)
+        for media in model.objects.filter(user=user, status="Planning", item__in=items).select_related("item"):
+            if oldest is None or media.created_at < oldest.created_at:
+                oldest = media
+    if oldest is None:
+        return []
+    day = oldest.created_at.astimezone(zone).date()
+    since = "last week" if (today - day).days < 32 else month_of(day, today)
+    return [f"{name_of(oldest.item)} has waited longest on their planning, since {since}."]
+
+
+def about_makers(items):
+    """Say who made the most of these titles, when it is three or more of them."""
+    top = (
+        ItemCredit.objects.filter(item__in=items, role__in=MAKER_ROLES)
+        .values("name")
+        .annotate(total=Count("item", distinct=True))
+        .order_by("-total")
+        .first()
+    )
+    if top is None or top["total"] < MANY_BY_ONE or top["total"] * 5 < len(items):
+        return []
+    return [f"{top['total']} of them are by {top['name'].lower()}."]
+
+
+def about_recent(user, items, today, total):
+    """Say how many of these they logged since the month before last began."""
+    if total < 10:
+        return []
+    year, month = today.year, today.month - 2
+    if month < 1:
+        year, month = year - 1, month + 12
+    start = today.replace(year=year, month=month, day=1)
+    since = DiaryEntry.objects.filter(user=user, item__in=items, consumed_at__date__gte=start).values("item").distinct().count()
+    if not since or since == total:
+        return []
+    return [f"{since} of them since {start:%B}.".lower()]
+
+
+def for_titles(user, ids, total, today, zone):
+    """Return the facts for a grid or wall: its oldest, its maker, how recent."""
+    items = list(Item.objects.filter(pk__in=ids))
+    if not items:
+        return []
+    facts = about_shelf(user, items, zone, today) + about_makers(items) + about_recent(user, items, today, total)
+    return facts[:MOST]

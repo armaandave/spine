@@ -37,8 +37,6 @@ KIND_NAMES = {
     "comic": "Comic",
     "music": "Album",
 }
-# What a title's status says on its own when there's no progress to show.
-STATUS_BADGES = {"Planning": "Planning", "Paused": "Paused", "Dropped": "Dropped"}
 # The bar's unit, from what a tracking state calls it.
 METER_UNITS = {
     "episode": "episodes",
@@ -261,12 +259,11 @@ def progress_of(kind, state):
     """Return a title's standing and badge from the state the person has on it.
 
     Only a title they're in the middle of has them: the bar's unit and numbers, and how
-    far along it reads ("S2 E8", "p. 250", "38%"). Planning, Paused and Dropped say
-    themselves.
+    far along it reads ("S2 E8", "p. 250", "38%"). A badge is only for how far they are:
+    a status ("Planning" on a Planning grid) repeats the heading, so it is left out.
     """
-    status = state.get("status")
-    if status != "In progress":
-        return None, STATUS_BADGES.get(status)
+    if state.get("status") != "In progress":
+        return None, None
     standing = badge = None
     if kind in ("tv", "anime"):
         show = state.get(kind) or {}

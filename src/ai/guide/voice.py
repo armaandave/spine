@@ -129,20 +129,52 @@ EFFORT = {"effort": "low"}
 LINE_TOKENS = 400
 # How many earlier exchanges he sees, so a line can pick up from the one before.
 RECENT_TURNS = 3
-# Characters his lines never use: no dashes, no markdown.
+# Characters his lines never use: no dashes, no markdown, no tags from the examples.
 MARKUP = re.compile(r"[*#`]")
 DASHES = re.compile(r"\s*[\u2014\u2013]\s*")
+TAGS = re.compile(r"<.*", re.DOTALL)
+# The odd character the model host sometimes puts in front of the first word.
+GLITCH = re.compile(r"^[\u0153\u00e6\u200b-\u200f\ufeff\ufffd]+")
+NUMBER = re.compile(r"\d+(?:\.\d+)?")
+# Number words he may use for a count, and what each stands for.
+NUMBER_WORDS = {
+    word: number
+    for number, word in enumerate(
+        ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"],
+    )
+}
+NUMBER_WORDS |= {"thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
 
 
 def clean(text):
-    """Return a line the way he texts it: lowercase, with no markdown or dashes."""
-    text = DASHES.sub(", ", MARKUP.sub("", text or ""))
-    return " ".join(text.split()).strip().strip('"').lower()
+    """Return a line as he texts it: lowercase, no markdown, dashes or stray tags."""
+    text = DASHES.sub(", ", MARKUP.sub("", TAGS.sub("", text or "")))
+    return GLITCH.sub("", " ".join(text.split()).strip().strip('"').lower())
 
 
 def clean_piece(piece):
     """Return a piece of a line as it streams: lowercase, with no markdown."""
     return MARKUP.sub("", piece).lower()
+
+
+def numbers_in(text):
+    """Return the numbers a line says, as digits or as number words, as strings."""
+    found = {match.group() for match in NUMBER.finditer(text)}
+    found |= {str(NUMBER_WORDS[word]) for word in re.findall(r"[a-z]+", text.lower()) if word in NUMBER_WORDS}
+    return found
+
+
+def invented_numbers(line, *given):
+    """Return the numbers in the line that none of the given texts holds.
+
+    His lines may say a number only when the notes (or what was said) already did: the
+    rest come from memory, and he gets those wrong.
+    """
+    allowed = set()
+    for text in given:
+        allowed |= numbers_in(text or "")
+    # "one" and "two" are ordinary words as often as they are counts.
+    return sorted(number for number in numbers_in(line) - allowed if number not in ("1", "2"))
 
 
 def messages_for(recent, said, note):

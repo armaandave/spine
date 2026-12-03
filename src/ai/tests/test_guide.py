@@ -288,10 +288,52 @@ class AnswerTests(GuideTestCase):
         events = self.say(
             "have i seen arrival",
             calls(tool_call("answer", hold="title", title=ARRIVAL, facts="x")),
-            lines=(ModelError("down"),),
+            lines=(ModelError("down"), ModelError("down")),
         )
 
         self.assertEqual(turn_of(events)["line"], engine.STAND_INS["answer"])
+
+    def test_an_empty_line_is_written_once_more(self):
+        self.movie("329865", "Arrival", year=2016, status=Status.COMPLETED.value)
+        events = self.say(
+            "have i seen arrival",
+            calls(tool_call("answer", hold="title", title=ARRIVAL, facts="they saw it once")),
+            lines=("", "yes, once"),
+        )
+
+        self.assertEqual(turn_of(events)["line"], "yes, once")
+        self.assertEqual(len(self.script.notes), 2)
+
+    def test_a_number_the_notes_never_gave_is_written_out(self):
+        self.movie("329865", "Arrival", year=2016, status=Status.COMPLETED.value)
+        events = self.say(
+            "have i seen arrival",
+            calls(tool_call("answer", hold="title", title=ARRIVAL, facts="they saw it once")),
+            lines=("you saw it 14 times", "once, and you liked it"),
+        )
+
+        self.assertEqual(turn_of(events)["line"], "once, and you liked it")
+        self.assertIn("leave out these numbers", self.script.notes[1])
+        self.assertIn("14", self.script.notes[1])
+
+    def test_a_wall_line_says_its_count_or_the_data_does(self):
+        for number in range(3):
+            item = self.movie(str(number), f"Film {number}", year=2026, status=Status.COMPLETED.value)
+            DiaryEntry.objects.create(user=self.user, item=item, consumed_at=timezone.now())
+        events = self.say(
+            "how many films this year",
+            calls(tool_call("count", type="movie", **{"from": f"{timezone.now().year}-01-01"})),
+            lambda messages: Reply(
+                model="fake",
+                tool_calls=[tool_call("answer", hold="wall", result=last_result(messages)["result"], heading="Films this year", facts="3 films")],
+            ),
+            lines=("a lot of films", "still no number"),
+        )
+
+        self.assertEqual(turn_of(events)["line"], "3 films this year")
+        shown = [event["text"] for event in events if event["type"] == "line"]
+        self.assertEqual(shown, ["3 films this year"], "a wall's line shows whole, once it is right")
+        self.assertIn("say the number 3", self.script.notes[1])
 
     def test_the_tool_model_failing_ends_the_turn_and_leaves_nothing_behind(self):
         events = self.say("hi", fails("The AI didn't answer."))
@@ -354,6 +396,66 @@ class SuggestTests(GuideTestCase):
         events = self.say("log arrival 4.5", calls(tool_call("log", title=ARRIVAL, stars=4.5)))
 
         self.assertEqual([event for event in events if event.get("steer") is True], [])
+
+
+class DominantMatchTests(GuideTestCase):
+    """The code, not the model, decides when a name has a winner to propose."""
+
+    def search_finds(self, *found):
+        """Make the search find these (title, id, year, ratings) as movies."""
+        rows = [
+            {"title": title, "year": year, "ref": {"source": "tmdb", "media_type": "movie", "media_id": media_id}, "user_state": {}}
+            for title, media_id, year, _ in found
+        ]
+        votes = {("tmdb", "movie", media_id): count for _, media_id, _, count in found}
+        return patch("ai.guide.toolset.search_titles", return_value=(rows, [], votes))
+
+    @staticmethod
+    def log_the_clear_one(messages):
+        """Log the title the search marked clear, as the model is told to."""
+        clear = [row["id"] for row in last_result(messages)["results"] if row.get("clear")]
+        return Reply(model="fake", tool_calls=[tool_call("log", title=clear[0])])
+
+    def test_a_title_far_better_known_than_its_namesakes_is_proposed_with_a_way_out(self):
+        with self.search_finds(("Whiplash", "244786", 2014, 15000), ("Whiplash", "11", 1974, 7)):
+            events = self.say("log whiplash", calls(tool_call("search", query="whiplash")), self.log_the_clear_one)
+        turn = turn_of(events)
+
+        self.assertEqual(turn["state"], Turn.WAITING)
+        self.assertEqual(turn["replies"][0], presets.DIFFERENT_ONE)
+        self.assertEqual(turn["view"]["posts"][0]["item"]["media"]["ref"]["media_id"], "244786")
+
+    def test_the_only_title_of_a_name_is_proposed_with_no_different_one_to_offer(self):
+        with self.search_finds(("Arrival", "329865", 2016, 18000), ("Arrival 2", "9", 2030, 50)):
+            events = self.say("log arrival", calls(tool_call("search", query="arrival")), self.log_the_clear_one)
+
+        self.assertNotIn(presets.DIFFERENT_ONE, turn_of(events)["replies"])
+
+    def test_a_name_with_two_famous_owners_is_never_marked_clear(self):
+        with self.search_finds(("Dune", "438631", 2021, 12000), ("Dune", "841", 1984, 2900)):
+            events = self.say("log dune", calls(tool_call("search", query="dune")), words("which one?"))
+
+        results = last_result(self.script.rounds[1])["results"]
+        self.assertEqual([row.get("clear") for row in results], [None, None])
+        self.assertEqual(turn_of(events)["state"], Turn.ANSWERED)
+
+    def test_a_question_leaves_out_the_namesake_nobody_has_heard_of(self):
+        found = (("Dune", "438631", 2021, 12000), ("Dune", "841", 1984, 2900), ("Dune", "5", 1989, 9))
+        options = [{"title": f"tmdb/movie/{media_id}"} for _, media_id, _, _ in found]
+        with self.search_finds(*found):
+            events = self.say("log dune", calls(tool_call("search", query="dune")), calls(tool_call("ask", question="Which Dune?", options=options)))
+
+        labels = [choice["label"] for choice in turn_of(events)["view"]["choices"]]
+        self.assertEqual(labels, ["2021 · Movie", "1984 · Movie"])
+
+    def test_their_own_words_bring_the_obscure_one_back(self):
+        found = (("Dune", "438631", 2021, 12000), ("Dune", "841", 1984, 2900), ("Dune", "5", 1989, 9))
+        options = [{"title": f"tmdb/movie/{media_id}"} for _, media_id, _, _ in found]
+        with self.search_finds(*found):
+            events = self.say("log the 1989 dune", calls(tool_call("search", query="dune")), calls(tool_call("ask", question="Which Dune?", options=options)))
+
+        labels = [choice["label"] for choice in turn_of(events)["view"]["choices"]]
+        self.assertEqual(labels, ["2021 · Movie", "1984 · Movie", "1989 · Movie"])
 
 
 def asked_call_id(turn):

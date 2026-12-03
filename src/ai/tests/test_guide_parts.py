@@ -326,19 +326,43 @@ class NotesTests(TestCase):
         self.assertEqual(notes.named(list("abcdefg")), "a, b, c, d, e and 2 more")
 
     def test_an_answer_says_what_is_on_screen_next_to_its_facts(self):
-        card = {"kind": "title", "title": {"media": {"title": "Arrival"}}}
+        card = {"kind": "title", "title": {"media": {"title": "Arrival", "year": 2016, "overview": "A linguist meets aliens."}}}
         wall = {"kind": "titles", "dense": True, "total": 44, "titles": [{"media": {"title": "Heat"}}]}
 
-        self.assertEqual(notes.answer_note(toolset.Finish(kind="title", view=card, facts="they saw it.")), "they saw it. showing the card for Arrival.")
+        note = notes.answer_note(toolset.Finish(kind="title", view=card, facts="they saw it."))
+
+        self.assertTrue(note.startswith("they saw it. showing the card for Arrival."))
+        self.assertIn("Arrival (2016). overview: A linguist meets aliens.", note)
         self.assertIn("the wall of every title: Heat (44 in all)", notes.answer_note(toolset.Finish(kind="wall", view=wall, facts="44.")))
-        self.assertEqual(notes.answer_note(toolset.Finish(kind="nothing", facts="they are welcome.")), "they are welcome.")
+        self.assertIn("say the count, 44, in your line", notes.answer_note(toolset.Finish(kind="wall", view=wall, facts="44.")))
+        self.assertTrue(notes.answer_note(toolset.Finish(kind="nothing", facts="they are welcome.")).startswith("they are welcome."))
+
+    def test_every_note_holds_the_guard_and_the_facts_to_pick_from(self):
+        note = notes.answer_note(toolset.Finish(kind="nothing", facts="hi."), ["cure has waited longest."])
+
+        self.assertIn("pick one at most and only if it fits: cure has waited longest.", note)
+        self.assertTrue(note.endswith(notes.GUARD))
+        self.assertNotIn("pick one", notes.answer_note(toolset.Finish(kind="nothing", facts="hi.")))
+
+    def test_a_long_overview_is_cut_at_a_sentence(self):
+        first = "A linguist is hired to talk to visitors who have landed across the world, and she has to learn their language in one day. "
+        text = first + "word " * 60
+
+        self.assertEqual(notes.overview_of({"overview": text}), first.strip())
+        self.assertTrue(notes.overview_of({"overview": "word " * 80}).endswith("..."))
+        self.assertEqual(notes.overview_of({"overview": "Short."}), "Short.")
+
+    def test_a_count_line_comes_from_the_data(self):
+        self.assertEqual(notes.count_line(150, "Films in 2026"), "150 films in 2026")
+        self.assertEqual(notes.count_line(3, ""), "3")
 
     def test_suggestions_come_with_their_reasons(self):
-        view = {"suggestions": [{"media": {"title": "Heat"}, "why": "big this week"}, {"media": {"title": "Tenet"}, "why": "on your planning for a while"}]}
+        view = {"suggestions": [{"media": {"title": "Heat", "year": 1995}, "why": "big this week"}, {"media": {"title": "Tenet"}, "why": "on your planning for a while"}]}
 
         note = notes.suggest_note(toolset.Finish(kind="suggest", view=view, facts="a thriller."))
 
-        self.assertEqual(note, "a thriller. showing these as posters to tap: Heat (big this week); Tenet (on your planning for a while).")
+        self.assertIn("a thriller. showing these as posters to tap, best first: Heat (1995). why: big this week | Tenet. why: on your planning for a while.", note)
+        self.assertIn("pick one and say why it is special", note)
 
     def test_a_question_says_nothing_is_saved_yet(self):
         planned = {"title": "Dune", "user_state": {"status": "Planning"}}
@@ -356,15 +380,19 @@ class NotesTests(TestCase):
         card = {"kind": "title", "title": {"media": {"title": "Severance"}}}
         finish = toolset.Finish(kind="ask", view=card, facts="Which episode?", replies=[{"text": "S2 E8", "pick": 0}, {"text": "S2 E7", "pick": 1}])
 
-        self.assertEqual(
-            notes.choice_note(finish),
-            "not saved yet. Which episode? the choices, as words they can tap: S2 E8, S2 E7. showing the card for Severance.",
+        self.assertTrue(
+            notes.choice_note(finish).startswith(
+                "not saved yet. Which episode? the choices, as words they can tap: S2 E8, S2 E7. showing the card for Severance.",
+            ),
         )
 
     def test_a_save_says_what_was_saved(self):
         done = proposals.Outcome({"tool": "log", "args": {}}, {}, failed=False, summary="Logged Arrival.")
 
-        self.assertEqual(notes.saved_note([done], ["it's a rewatch."]), "saved. Logged Arrival. it's a rewatch.")
+        note = notes.saved_note([done], ["it's a rewatch."])
+
+        self.assertTrue(note.startswith("saved. Logged Arrival."))
+        self.assertIn("it's a rewatch.", note)
 
 
 class ProgressStandingTests(TestCase):
@@ -390,8 +418,9 @@ class ProgressStandingTests(TestCase):
         self.assertEqual(progress_of("book", book), ({"unit": "pages", "from": 250, "to": 250, "total": 600, "where": None}, "p. 250"))
         self.assertEqual(progress_of("game", game), ({"unit": "percent", "from": 38, "to": 38, "total": 100, "where": None}, "38%"))
 
-    def test_a_title_not_in_the_middle_says_only_its_status(self):
-        self.assertEqual(progress_of("movie", {"status": "Planning"}), (None, "Planning"))
+    def test_a_title_not_in_the_middle_has_no_badge_for_its_status(self):
+        self.assertEqual(progress_of("movie", {"status": "Planning"}), (None, None))
+        self.assertEqual(progress_of("movie", {"status": "Paused"}), (None, None))
         self.assertEqual(progress_of("movie", {"status": "Completed"}), (None, None))
         self.assertEqual(progress_of("movie", {}), (None, None))
 

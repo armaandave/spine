@@ -9,7 +9,7 @@ works, replies that steer a suggestion are shown at once (steer.py).
 """
 
 from concurrent.futures import FIRST_COMPLETED, wait
-from time import monotonic
+from time import monotonic, time
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
@@ -17,6 +17,7 @@ from django.utils import timezone
 from ai import chat as chat_loop
 from ai import model_api, tools
 from ai.guide import (
+    facts,
     history,
     notes,
     presets,
@@ -30,7 +31,9 @@ from ai.guide import (
 )
 from ai.guide.scene import Scene, plain
 from ai.models import Chat, ChatMessage, Turn
+from api.serializers.common import find_item
 from app import user_calendar
+from app.models import Item
 
 # Most rounds of tool calls in one turn; a model stuck in a loop stops here.
 MAX_ROUNDS = 6
@@ -42,6 +45,8 @@ CHANGE_ENDS = "Not run: a change you proposed ends the turn by itself."
 ONE_ENDING = "Not run: a turn ends with one tool."
 NOT_PROPOSED = "Nothing was proposed, because {tool} failed. Fix that and call every change again."
 PROPOSED = '{"proposed": true, "note": "Shown. It waits for their green check: your turn is over."}'
+# The fields of a turn the engine fills in, saved together when the turn ends.
+TURN_FIELDS = ("said", "line", "after", "view", "held_ids", "held_stars", "replies", "state", "media_type", "calls", "done", "trace")
 # What he says when his own words can't be written.
 STAND_INS = {"answer": "here", "suggest": "try these", "ask": "which one?", "nothing": "hm"}
 
@@ -105,7 +110,7 @@ class Exchange:
         self.greeting = greeting
         self.media_type = turn.media_type or None
         self.scene = Scene(user, request)
-        self.memory = toolset.Memory(self.scene, offered=history.offered(chat))
+        self.memory = toolset.Memory(self.scene, offered=history.offered(chat), said=text or "")
         self.recent = history.recent_lines(chat, exclude=turn)
         self.started = monotonic()
         self.calls = []
@@ -312,7 +317,10 @@ class Exchange:
     # How a turn ends.
 
     def end_with_proposal(self, dry):
-        """End the turn with a change that waits: its card, a line, the green check."""
+        """End the turn with a change that waits: its card, a line, the green check.
+
+        His real reaction is written beside this, while the card waits for their tap.
+        """
         if self.superseded():
             return
         today = user_calendar.today(self.user)
@@ -320,13 +328,40 @@ class Exchange:
         dry.view = plain(dry.view)
         turn.calls, turn.view, turn.held_ids = self.calls, dry.view, dry.held_ids
         turn.state, turn.line = Turn.WAITING, presets.waiting_line(dry.outcomes, today, seed=turn.pk)
-        turn.replies = presets.waiting_replies(dry.outcomes, self.text or "", today)
+        turn.replies = presets.waiting_replies(dry.outcomes, self.text or "", today, others=self.memory.alternatives(self.calls))
+        voice.after_in_background(turn.pk, self.recent, turn.said, notes.saved_note(dry.outcomes, self.log_facts()))
         yield {"type": "view", "view": dry.view}
         yield {"type": "replies", "replies": turn.replies, "steer": False}
         yield {"type": "line", "text": turn.line}
+        self.trace["card_at"] = time()
         self.finish_turn()
-        voice.after_in_background(turn.pk, self.recent, turn.said, notes.saved_note(dry.outcomes, []))
         yield {"type": "turn_done", "turn": thread.turn_json(turn)}
+
+    def log_facts(self):
+        """Return what the person's own diary says about the logs this turn proposes."""
+        today, zone = user_calendar.today(self.user), user_calendar.calendar_tz(self.user)
+        found = []
+        for call in self.calls:
+            title = call["args"].get("title")
+            if call["tool"] not in ("log", "rate") or not isinstance(title, str):
+                continue
+            source, kind, media_id = tools.parse_title(title)
+            item = find_item({"source": source, "media_type": kind, "media_id": media_id, "season_number": None, "episode_number": None})
+            found += facts.for_log(self.user, item, call["args"].get("stars"), today, zone)
+        return found[: facts.MOST]
+
+    def finish_facts(self, finish):
+        """Return what the person's own data says about the thing he holds."""
+        view = finish.view
+        if view is None:
+            return []
+        today, zone = user_calendar.today(self.user), user_calendar.calendar_tz(self.user)
+        if view["kind"] == "title":
+            item = Item.objects.filter(pk=view["title"]["media"]["ref"]["item_id"]).first()
+            return facts.for_title(self.user, item, today, zone)
+        if view["kind"] == "titles":
+            return facts.for_titles(self.user, finish.held_ids, view["total"], today, zone)
+        return []
 
     def end_with_finish(self, finish):
         """End the turn with an answer, suggestions or a question: show it, say it."""
@@ -334,12 +369,14 @@ class Exchange:
         chips = finish.replies
         if not chips and finish.kind != "ask":
             chips = replies.fallback(view)
+        about = self.finish_facts(finish)
         if finish.kind == "suggest":
-            note = notes.suggest_note(finish)
+            note = notes.suggest_note(finish, about)
         elif finish.kind == "ask":
             note = notes.choice_note(finish)
         else:
-            note = notes.answer_note(finish)
+            note = notes.answer_note(finish, about)
+        wall = view is not None and view["kind"] == "titles" and view.get("dense")
         turn = self.turn
         turn.view, turn.held_ids, turn.replies = view, finish.held_ids, chips
         turn.held_stars = {str(pk): str(rating) for pk, rating in finish.stars.items()}
@@ -347,7 +384,7 @@ class Exchange:
             yield {"type": "view", "view": view}
         if chips:
             yield {"type": "replies", "replies": chips, "steer": False}
-        turn.line = yield from self.say(note, finish.kind)
+        turn.line = yield from self.say(note, finish.kind, count=view["total"] if wall else None, heading=view["heading"] if wall else "")
         self.finish_turn()
         yield {"type": "turn_done", "turn": thread.turn_json(turn)}
 
@@ -355,24 +392,63 @@ class Exchange:
         """End the turn when the model answered in words: they are his line's facts."""
         yield from self.end_with_finish(toolset.Finish(kind="nothing", facts=text.strip()))
 
-    def say(self, note, kind):
-        """Write his line with the voice model, yielding it as it comes."""
-        stream = voice.stream_line(self.recent, self.turn.said, note)
-        started = monotonic()
-        try:
-            while True:
-                event = next(stream)
-                yield {"type": "line", "text": voice.clean_piece(event["text"])}
-        except StopIteration as done:
-            reply = done.value
-        self.trace["voice_ms"] = round((monotonic() - started) * 1000)
-        self.trace["voice_usage"] = reply.usage if reply else None
-        line = voice.clean(reply.text) if reply else ""
-        if not line:
-            # A title, a grid or a list are all answers; words alone have their own.
-            line = STAND_INS.get(kind, STAND_INS["answer"])
+    def say(self, note, kind, *, count=None, heading=""):
+        """Write his line with the voice model, yielding it as it comes.
+
+        A line that is empty, or says a number the notes didn't give him, is written
+        once more with a reminder. ``count`` is a number the line has to say (the wall
+        of a "how many"): such a line isn't shown piece by piece, so a wrong one never
+        reaches the screen, and when the second try is wrong too, the line comes from
+        the data. A line that was shown and then rewritten is only right in the turn
+        that ends: the app trusts that over the pieces.
+        """
+        required = None if count is None else {str(count)}
+        given = (note, self.turn.said, *(text for pair in self.recent for text in pair))
+        line, shown = yield from self.speak(note, stream=required is None)
+        problem = self.problem_with(line, required, given)
+        if problem:
+            line, more = yield from self.speak(f"{note} ({problem})", stream=False)
+            shown = shown or more
+            problem = self.problem_with(line, required, given)
+            if problem:
+                self.trace["voice_problem"] = problem
+                line = notes.count_line(count, heading) if required else ""
+        line = line or STAND_INS.get(kind, STAND_INS["answer"])
+        if not shown:
             yield {"type": "line", "text": line}
         return line
+
+    def speak(self, note, *, stream):
+        """Run the voice once; show its pieces if ``stream``. Returns (line, shown)."""
+        pieces = voice.stream_line(self.recent, self.turn.said, note)
+        started = monotonic()
+        showing, glitch, shown = stream, True, False
+        try:
+            while True:
+                text = voice.clean_piece(next(pieces)["text"])
+                if glitch:
+                    text, glitch = voice.GLITCH.sub("", text), not text.strip()
+                if "<" in text:
+                    text, showing = text.split("<")[0], False
+                if showing and text:
+                    shown = True
+                    yield {"type": "line", "text": text}
+        except StopIteration as done:
+            reply = done.value
+        self.trace["voice_ms"] = round((monotonic() - started) * 1000) + self.trace.get("voice_ms", 0)
+        self.trace["voice_usage"] = reply.usage if reply else None
+        return (voice.clean(reply.text) if reply else ""), shown
+
+    @staticmethod
+    def problem_with(line, required, given):
+        """Say what is wrong with a line in a few words, or "" when nothing is."""
+        if not line:
+            return "write a line"
+        invented = voice.invented_numbers(line, *given)
+        if invented:
+            return f"leave out these numbers, they are not in the notes: {', '.join(invented)}"
+        missing = sorted(required - voice.numbers_in(line)) if required else []
+        return f"say the number {', '.join(missing)} in the line" if missing else ""
 
     def finish_turn(self):
         """Save the turn as it ended."""
@@ -380,7 +456,8 @@ class Exchange:
         turn = self.turn
         turn.trace = self.trace
         turn.done = True
-        turn.save()
+        # Not "after": his reaction is written beside the turn, kept by its own update.
+        turn.save(update_fields=[field for field in TURN_FIELDS if field != "after"])
 
     def superseded(self):
         """Return whether a newer turn has begun, which ends this one unseen."""

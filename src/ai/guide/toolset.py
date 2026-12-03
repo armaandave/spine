@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from django.apps import apps
 
 from ai import tools
-from ai.guide import replies
+from ai.guide import fame, replies
 from ai.tools import (
     TITLE,
     TYPES,
@@ -70,14 +70,30 @@ class Finish:
 class Memory:
     """What one turn's reads found, so views come from the database, not retyping."""
 
-    def __init__(self, scene, *, offered=()):
+    def __init__(self, scene, *, offered=(), said=""):
         """Start empty for one turn; ``offered`` are the titles already suggested."""
         self.scene = scene
         self.sources = {}
         # Search results as the app's search sends them, by the id the tools use.
         self.rows = {}
+        # How well known each found title is, and which is plainly the one (fame.py).
+        self.signals = {}
+        self.said = said
         self.offered = set(offered)
         self.finish = None
+
+    def alternatives(self, calls):
+        """Return how many titles share the name of the one a change picks for them.
+
+        Only a title called ``clear`` counts: it was chosen for them, so the card offers
+        "a different one". A title they named by year or maker, or the only one of its
+        name, has none.
+        """
+        for call in calls:
+            signal = self.signals.get(call["args"].get("title"))
+            if signal is not None and signal.clear and signal.same > 1:
+                return signal.same - 1
+        return 0
 
     def remember(self, ids, total, *, stars=None):
         """Keep the titles a read found; return the handle ``answer`` names them by."""
@@ -116,32 +132,43 @@ def whole(item):
 
 
 def search(context, args):
-    """Search one kind of title, or every kind, and keep each row for the views."""
+    """Search one kind of title, or every kind, and keep each row for the views.
+
+    The title that is plainly the one they named is marked ``clear``: the code decides
+    it from how well known each title of that name is (fame.py), not the model.
+    """
     query = tools.read_text(args, "query", required=True)
     media_type = tools.read_type(args)
-    not_searched = None
-    if media_type:
-        body = context.get("media/search/", media_type=media_type, q=query)
-        results = body.get("results", [])
-    else:
-        results, not_searched = search_everything(context, query)
+    results, not_searched, votes = search_titles(context, query, media_type)
     results = results[: tools.SEARCH_LIMIT]
+    memory = context.memory
     for row in results:
-        context.memory.rows[title_id(row.get("ref") or {})] = row
-    found = {"results": [brief(row) for row in results]}
+        memory.rows[title_id(row.get("ref") or {})] = row
+    complete = not [kind for kind in not_searched or () if kind in fame.MUST_ANSWER]
+    memory.signals.update(fame.assess(query, results, votes, complete=complete))
+    rows = []
+    for row in results:
+        found = brief(row)
+        if memory.signals[found["id"]].clear:
+            found["clear"] = True
+        rows.append(found)
+    found = {"results": rows}
     if not_searched:
         found["not_searched"] = not_searched
     return found
 
 
-def search_everything(context, query):
-    """Search every kind the person has on, answering with what is in after a moment.
+def search_titles(context, query, media_type):
+    """Search one kind, or every kind they have on, answering with what is in by then.
 
     A slow provider doesn't hold the answer: a kind that hasn't answered in time is left
-    out, and says so.
+    out, and says so. Returns the rows, the kinds not searched, and the providers'
+    rating counts for what was found.
     """
     enabled = set(context.user.get_enabled_media_types())
-    media_types = [kind for kind in exposure.primary_media_types() if kind in enabled]
+    if media_type and media_type not in enabled:
+        raise ToolError(f"{media_type} is turned off in their settings.")
+    media_types = [media_type] if media_type else [kind for kind in exposure.primary_media_types() if kind in enabled]
     steps = media_service.search_all_media_steps(
         media_types=media_types,
         query=query,
@@ -152,11 +179,12 @@ def search_everything(context, query):
     try:
         first = next(steps)
     except provider_services.SearchSuperseded:
-        return [], None
+        return [], None, {}
     finally:
         steps.close()
     results = media_service.with_made_by(first["results"], wait_for_names=False)
-    return results, first["pending_media_types"] + first["unavailable_media_types"]
+    votes = media_service.candidate_votes(media_types=first["completed_media_types"], query=query)
+    return results, first["pending_media_types"] + first["unavailable_media_types"], votes
 
 
 def count(context, args):
@@ -256,11 +284,11 @@ def ask(context, args):
         raise ToolError(f"Give between 2 and {tools.ASK_LIMIT} options.")
     memory = context.memory
     scene = memory.scene
-    rows = []
-    for option in options:
-        if not isinstance(option, dict):
-            raise ToolError("Each option is a title or a list_id.")
-        rows.append(option_summary(context, option))
+    if any(not isinstance(option, dict) for option in options):
+        raise ToolError("Each option is a title or a list_id.")
+    if all(option.get("title") and not {"list_id", "season", "episode"} & option.keys() for option in options):
+        options = fame.arrange(options, memory.rows, memory.signals, memory.said)
+    rows = [option_summary(context, option) for option in options]
     finish = Finish(kind="ask", facts=question, options=options)
     if all(row["kind"] == "title" for row in rows):
         finish.view = scene.choice_view([row["media"] for row in rows])
@@ -511,7 +539,8 @@ GUIDE_ONLY = [
         "search",
         "Search titles",
         "Find movies, shows, anime, manga, games, books, comics or albums by name. Returns up to 10 matches, "
-        "each with the id the other tools take, plus your status and stars when you've tracked one.",
+        "each with the id the other tools take, plus your status and stars when you've tracked one. A match "
+        "marked clear is plainly the title they named: use it without asking.",
         {
             "query": string("What to look for: a title, maybe with its year or who made it."),
             "type": choice(TYPES, "Only this kind of title. Leave out to search every kind."),
@@ -574,8 +603,8 @@ GUIDE_ONLY = [
         "ask",
         "Ask which one",
         "End the turn by asking which one they meant when more than one title, episode or list could be it. Titles "
-        "show as posters to tap; episodes and lists as words they tap. Best guess first, two to six options, and "
-        "call it on its own.",
+        "show as posters to tap; episodes and lists as words they tap. Two to six options, and call it on its "
+        "own. The app orders titles by how likely each is and leaves out ones nobody has heard of.",
         {
             "question": string('A short question, like "Which Dune?"'),
             "options": {

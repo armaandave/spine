@@ -703,6 +703,36 @@ def search_all_media(*, media_types, query, request=None, user=None):
     return payload
 
 
+# The counts of ratings a provider reports for a title, whichever it calls its own.
+VOTE_KEYS = (
+    "vote_count",
+    "total_rating_count",
+    "ratings_count",
+    "num_scoring_users",
+    "total_listen_count",
+    "total_user_count",
+)
+
+
+def candidate_votes(*, media_types, query):
+    """Return how many people rated each title a search found: {(source, kind, id): n}.
+
+    The providers' candidates keep these counts and the summaries leave them out. The
+    cached candidates are what a search just ranked, so this makes no request. A kind
+    that has not answered is missing, and a title its provider doesn't count is None.
+    """
+    votes = {}
+    for media_type in media_types:
+        source = default_source_for(media_type)
+        key = _search_cache_key(media_type=media_type, source=source, query=query, page=1, preserve_ranking_fields=True)
+        data = cache.get(key) or {}
+        for item in data.get("results") or data.get("items") or []:
+            counts = [item[name] for name in VOTE_KEYS if isinstance(item.get(name), int | float)]
+            media_id = str(item.get("media_id") or item.get("id") or "")
+            votes[(item.get("source") or source, item.get("media_type") or media_type, media_id)] = int(max(counts)) if counts else None
+    return votes
+
+
 def search_all_media_steps(*, media_types, query, first_wait, request=None, user=None):
     """Search enabled providers concurrently and yield one ranked list as it fills.
 
