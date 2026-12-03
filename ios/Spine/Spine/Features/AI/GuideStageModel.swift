@@ -1368,6 +1368,12 @@ final class GuideStageModel {
         isLanding || handoff != nil
     }
 
+    /// The poster he picked has reached the card's place and the card's own poster is fading in over it: he lets go of it now,
+    /// his strand drawn back up into him, while the poster itself stays until the fade is done.
+    var hasLanded: Bool {
+        handoff != nil && !isLanding
+    }
+
     private func endLanding() {
         landingTask?.cancel()
         landingTask = nil
