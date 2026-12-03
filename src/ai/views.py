@@ -177,8 +177,10 @@ class GuideView(APIView):
 class GuideCheckView(APIView):
     """POST {"yes": true | false}: the green check saves his waiting change or drops it.
 
-    Answers {"turn"} as it stands. When nothing waits (a second tap, or another phone
-    got there first) it answers 409 with the turn, and saves nothing again.
+    Answers {"turn"} as it stands. One still waiting wasn't saved: a provider was down,
+    or the title changed since and its card is fresh, and another tap saves it. When
+    nothing waits (a second tap, or another phone got there first) it answers 409 with
+    the turn, and saves nothing again.
     """
 
     permission_classes = [IsAuthenticated]

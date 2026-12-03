@@ -54,6 +54,8 @@ class Outcome:
     undoable: bool = True
     # What the call found there before it ran (was.Was), for his line while it waits.
     was: object = None
+    # It failed because a provider or the network did: it may work in a moment.
+    may_pass: bool = False
 
     @property
     def tool(self):
@@ -83,7 +85,17 @@ class Dry:
     @property
     def failed(self):
         """The outcome that failed, or None when every call worked."""
-        return next((outcome for outcome in self.outcomes if outcome.failed), None)
+        return first_failed(self.outcomes)
+
+    @property
+    def for_later(self):
+        """The calls left for later, as a turn keeps them until they ask."""
+        return [{"tool": call["tool"], "args": call["args"]} for call in self.later]
+
+
+def first_failed(outcomes):
+    """Return the outcome that failed, or None when every call worked."""
+    return next((outcome for outcome in outcomes if outcome.failed), None)
 
 
 def read_args(tool, args, user, named):
@@ -248,7 +260,7 @@ def run_calls(calls, *, scene, chat, turn=None, note_was=False):
             turn=turn,
             context=context,
         )
-        outcome = Outcome(call, result, failed, context.summary, context.states, not context.cant_undo, found)
+        outcome = Outcome(call, result, failed, context.summary, context.states, not context.cant_undo, found, context.may_pass)
         outcomes.append(outcome)
         if not failed and (message := not_out_yet(outcome, user_calendar.today(scene.user))):
             outcome.result, outcome.failed = message, True
@@ -293,6 +305,12 @@ def one_transaction(user):
 NO_PAGE = "That title's page didn't load. Try again in a moment."
 
 
+def late_page(calls):
+    """Read the pages these calls need; return a failed Outcome if one is late."""
+    call = pages.read_ahead(calls)
+    return None if call is None else Outcome(call, NO_PAGE, failed=True, may_pass=True)
+
+
 def dry_run(calls, *, scene, chat):
     """Return what the calls would do, and the card that shows all of it.
 
@@ -300,9 +318,9 @@ def dry_run(calls, *, scene, chat):
     every call, the ones it leaves out wait for their next word (Dry.later), and the
     card is drawn again as if they had never been asked for.
     """
-    late = pages.read_ahead(calls)
+    late = late_page(calls)
     if late is not None:
-        return Dry(calls, [Outcome(late, NO_PAGE, failed=True)])
+        return Dry(calls, [late])
     kept = calls
     while len((dry := rehearse(kept, scene=scene, chat=chat)).calls) < len(kept):
         kept = dry.calls
@@ -349,40 +367,104 @@ def await_reaction(turn):
             return
 
 
+def put_up(turn, dry, said, today, *, later, others=0):
+    """Put a card up on the turn: what it shows, what its check saves, and his line.
+
+    ``later`` is whether more comes after it, and ``others`` how many more titles have
+    the name they gave. Each call keeps what it found there, so the check can tell
+    whether that still stands.
+    """
+    turn.state, turn.view = Turn.WAITING, plain(dry.view)
+    turn.calls = [{**call, "was": was.kept(outcome.was)} for call, outcome in zip(dry.calls, dry.outcomes, strict=True)]
+    turn.line = presets.waiting_line(dry.outcomes, today, seed=turn.pk, said=said, later=later, instead_of=dry.instead_of)
+    turn.replies = presets.waiting_replies(dry.outcomes, said, today, others=others)
+
+
+# What the check may change on a turn.
+CHECK_FIELDS = ("calls", "view", "state", "line", "after", "replies", "trace")
+
+
 def confirm(turn, *, scene):
-    """Run the turn's waiting calls for real in one transaction; return it as saved.
+    """Run the turn's waiting calls for real in one transaction; return it as it stands.
 
     The turn is locked, so a double tap or a second phone can't save twice: the second
-    finds nothing waiting. A call that now fails (the world changed since it was shown)
-    saves nothing, and the turn is dropped: his line says so plainly, and the reason is
-    kept on the turn for the model to read. His line is his reaction when it was ready
-    by now, and a short one when it wasn't. Each call is kept as it ran, with the change
-    it made, so an undo finds it.
+    finds nothing waiting. The calls save all together or not at all, and when nothing
+    is saved, the turn says why (not_saved).
     """
     await_reaction(turn)
-    pages.read_ahead(turn.calls)
+    late = late_page(turn.calls)
     with one_transaction(scene.user):
         locked = Turn.objects.select_for_update().select_related("chat").get(pk=turn.pk)
         if locked.state != Turn.WAITING:
             raise NothingWaitingError(locked)
-        outcomes = run_calls(locked.calls, scene=scene, chat=locked.chat, turn=locked)
-        failed = next((outcome for outcome in outcomes if outcome.failed), None)
-        if failed is not None:
-            transaction.set_rollback(True)
-            reason = failed.result if isinstance(failed.result, str) else "something changed in between."
-        else:
-            view = cards.fit(outcomes, scene).draw(scene, draft=False)
-            locked.view = plain(view)
-            locked.calls = [saved_call(outcome) for outcome in outcomes]
-            locked.state = Turn.SAVED
-            locked.line = locked.after or presets.pick(presets.SAVED, locked.pk)
-            locked.replies = presets.saved_replies(outcomes, saved_media(view), later=bool(locked.trace.get("later")))
-            locked.save(update_fields=["calls", "view", "state", "line", "replies"])
-    if failed is not None:
-        locked.state, locked.replies, locked.line = Turn.DROPPED, [], presets.CANT_SAVE
-        locked.trace = {**locked.trace, "failed": reason}
-        locked.save(update_fields=["state", "replies", "line", "trace"])
+        failed = late or save_calls(locked, scene)
+        if locked.state == Turn.WAITING:
+            not_saved(locked, failed, scene)
+        locked.save(update_fields=CHECK_FIELDS)
     return locked
+
+
+def save_calls(turn, scene):
+    """Run the turn's calls for real and make it saved; return what failed, if any.
+
+    Nothing is kept when a call fails, or when one finds something else there than its
+    card was made from: the turn is then still waiting. Once saved, his line is his
+    reaction when it was ready by now, and a short one when it wasn't. Each call is kept
+    as it ran, with the change it made, so an undo finds it.
+    """
+    with transaction.atomic():
+        outcomes = run_calls(turn.calls, scene=scene, chat=turn.chat, turn=turn, note_was=True)
+        failed = first_failed(outcomes)
+        if failed is not None or any(moved_on(outcome) for outcome in outcomes):
+            transaction.set_rollback(True)
+            return failed
+        view = cards.fit(outcomes, scene).draw(scene, draft=False)
+    turn.state, turn.view = Turn.SAVED, plain(view)
+    turn.calls = [saved_call(outcome) for outcome in outcomes]
+    turn.line = turn.after or presets.pick(presets.SAVED, turn.pk)
+    turn.replies = presets.saved_replies(outcomes, saved_media(view), later=bool(turn.trace.get("later")))
+    return None
+
+
+def moved_on(outcome):
+    """Return whether a call found something else there than its card was made from."""
+    return "was" in outcome.call and outcome.call["was"] != was.kept(outcome.was)
+
+
+def not_saved(turn, failed, scene):
+    """Say what came of a check that saved nothing, with what ``failed`` if a call did.
+
+    A provider or the network that failed leaves the same card up, to tap again. With
+    nothing failed, they have logged or moved a title since the card was made: it is
+    shown as it is now, for another tap. Anything else can't be saved any more: the
+    change is dropped, and the reason is kept for the model to read.
+    """
+    if failed is None:
+        dry = dry_run(turn.calls, scene=scene, chat=turn.chat)
+        failed = dry.failed
+    if failed is None:
+        show_again(turn, dry, scene)
+    elif failed.may_pass:
+        turn.line = failures.TAP_AGAIN
+    else:
+        turn.state, turn.replies, turn.line = Turn.DROPPED, [], failures.CANT_SAVE
+        turn.trace = {**turn.trace, "failed": failed.result if isinstance(failed.result, str) else "something changed in between."}
+
+
+def show_again(turn, dry, scene):
+    """Put the card up as it is now, and say that something changed."""
+    if dry.later:
+        turn.trace = {**turn.trace, "later": [*turn.trace.get("later", []), *dry.for_later]}
+    put_up(
+        turn,
+        dry,
+        turn.said,
+        user_calendar.today(scene.user),
+        later=bool(turn.trace.get("later")),
+        others=presets.DIFFERENT_ONE in turn.replies,
+    )
+    # His reaction was to how it was before.
+    turn.line, turn.after = presets.changed_line(turn.line), ""
 
 
 def saved_call(outcome):

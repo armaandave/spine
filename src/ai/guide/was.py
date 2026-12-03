@@ -3,7 +3,9 @@
 "gave past lives a 4.5" on a film they logged on Tuesday with a 4 is not a new thing
 for them: it changes what is there, and his line says so ("you logged it tuesday with a
 4. make it a 4.5?"). It is read just before each call of a dry run, so it is what that
-call really starts from, including what an earlier call of the same round did.
+call really starts from, including what an earlier call of the same round did. It is
+read again at the check: a title they have logged or moved since is shown to them again
+before anything is saved.
 """
 
 from dataclasses import dataclass, field, replace
@@ -37,6 +39,17 @@ class Was:
     card: dict | None = None
     # What an undo takes back, by name: the title it was about, or the list it made.
     name: str = ""
+
+
+# What a waiting change keeps of it, to see at the check whether it still stands.
+KEPT = ("stars", "hearted", "logs", "status", "progress", "place")
+
+
+def kept(found):
+    """Return what a call found as the turn keeps it until the check, or None."""
+    if found is None:
+        return None
+    return {"day": found.day.isoformat() if found.day else None, **{name: getattr(found, name) for name in KEPT}}
 
 
 def read(call, user, request, chat):

@@ -27,7 +27,6 @@ from ai.guide import (
     history,
     notes,
     prefetch,
-    presets,
     prompt,
     proposals,
     replies,
@@ -646,7 +645,7 @@ class Exchange:
             else:
                 results[number] = (NOT_PROPOSED.format(tool=failed.tool), True)
         if failed is None and dry.later:
-            self.trace["later"] = [{"tool": call["tool"], "args": call["args"]} for call in dry.later]
+            self.trace["later"] = dry.for_later
         return dry
 
     def save_results(self, calls, results, messages, *, deferred=None):
@@ -671,22 +670,18 @@ class Exchange:
         """
         if self.superseded():
             return
-        today = user_calendar.today(self.user)
         turn = self.turn
-        dry.view = plain(dry.view)
-        turn.calls, turn.view, turn.state = self.calls, dry.view, Turn.WAITING
-        turn.line = presets.waiting_line(
-            dry.outcomes,
-            today,
-            seed=turn.pk,
-            said=self.text or "",
+        proposals.put_up(
+            turn,
+            dry,
+            self.text or "",
+            user_calendar.today(self.user),
             later=bool(dry.later),
-            instead_of=dry.instead_of,
+            others=self.memory.alternatives(self.calls),
         )
-        turn.replies = presets.waiting_replies(dry.outcomes, self.text or "", today, others=self.memory.alternatives(self.calls))
         self.trace["reaction_at"] = time()
         voice.after_in_background(turn.pk, self.recent, turn.said, notes.saved_note(dry.outcomes, self.log_facts()))
-        yield {"type": "view", "view": dry.view}
+        yield {"type": "view", "view": turn.view}
         yield {"type": "replies", "replies": turn.replies, "steer": False}
         yield {"type": "line", "text": turn.line}
         self.finish_turn()

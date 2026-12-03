@@ -8,7 +8,7 @@ real reaction is written at the same time by the voice model and said once it's 
 import zlib
 from datetime import date, timedelta
 
-from ai.guide import days, failures, replies, voice
+from ai.guide import days, replies, voice
 from ai.guide.replies import MAX_REPLIES, as_replies, fit
 from lists.models import CustomList
 
@@ -18,7 +18,6 @@ UNDO = {"text": "undo that"}
 REST = {"text": "and the rest"}
 SAVED = ("done", "saved", "got it", "all yours")
 DROPPED = ("ok, forgot it", "no worries", "never mind then")
-CANT_SAVE = failures.CANT_SAVE
 # The longest a list's name gets in one of his lines.
 NAME_LIMIT = 28
 
@@ -181,6 +180,16 @@ def waiting_line(outcomes, today, seed, said="", *, later=False, instead_of=""):
     if voice.lines_in(line + rest) > voice.SHORT_LINES:
         line = told(outcomes, today, seed, said, was=False)
     return line + rest
+
+
+# Before his line for a card that is up again: what it was made from is no longer so.
+CHANGED = "wait, that changed."
+
+
+def changed_line(line):
+    """Return his line for a card up again: that something changed, when it fits."""
+    whole = f"{CHANGED} {line}"
+    return whole if voice.lines_in(whole) <= voice.SHORT_LINES else line
 
 
 def told(outcomes, today, seed, said, *, was):

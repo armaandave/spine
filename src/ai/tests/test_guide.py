@@ -212,7 +212,7 @@ class ChangeTests(GuideTestCase):
         self.say("why not", words("the log is gone"))
 
         self.assertEqual(response.json()["turn"]["state"], Turn.DROPPED)
-        self.assertEqual(response.json()["turn"]["line"], presets.CANT_SAVE)
+        self.assertEqual(response.json()["turn"]["line"], failures.CANT_SAVE)
         self.assertFalse(DiaryEntry.objects.exists())
         read_back = [message["content"] for message in self.script.rounds[0] if message.get("role") == "tool"]
         self.assertIn("The check failed and nothing was saved", read_back[0])

@@ -242,7 +242,6 @@ class FailureWordsTests(SimpleTestCase):
         self.assertEqual(failures.for_model(model_api.ModelError(model_api.NOT_SET_UP)), failures.NOT_SET_UP)
 
     def test_notes_about_what_went_wrong_are_in_his_voice_too(self):
-        self.assertIn(presets.CANT_SAVE, failures.ALL)
         self.assertIn(proposals.NOTHING_WAITING, failures.ALL)
 
 

@@ -16,9 +16,10 @@ from decimal import Decimal, InvalidOperation
 from itertools import zip_longest
 from time import monotonic
 
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
+from requests import RequestException
 
 from ai import api_calls
 from ai.models import Change
@@ -132,6 +133,8 @@ class Context:
     summary: str = ""
     undo: list = field(default_factory=list)
     cant_undo: str = ""
+    # A failure that was a provider's or the network's: the same call may work soon.
+    may_pass: bool = False
 
     def undo_with(self, summary, *calls):
         """Keep what this write did, and the API calls that put it back, in order."""
@@ -259,11 +262,14 @@ def run(name, arguments, *, user, request, chat=None, turn=None, context=None, r
         result = str(error)
     except api_calls.ApiError as error:
         result = error.message
+        context.may_pass = error.may_pass
     except ProviderAPIError as error:
         result = f"{error.provider} didn't answer. Try again in a moment."
-    except Exception:  # A broken tool must not break the conversation.
+        context.may_pass = True
+    except Exception as error:  # A broken tool must not break the conversation.
         logger.exception("AI tool %s failed", name)
         result = "Something went wrong in Spine. Try again, or try another way."
+        context.may_pass = isinstance(error, (RequestException, OperationalError))
     finally:
         logger.info(
             "AI tool %s user=%s ok=%s ms=%d",
