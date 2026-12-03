@@ -25,7 +25,10 @@ struct GuideField: View {
                     axis: .vertical
                 )
                 .lineLimit(1 ... 5)
+                // Its scroll bars are not worth a stop for VoiceOver ("horizontal scroll bar, 1 page").
+                .scrollIndicators(.hidden)
                 .focused(focused)
+                .accessibilityLabel("Message")
                 .padding(.horizontal, 16)
                 .padding(.vertical, 11)
                 .frame(minHeight: 44)
@@ -33,7 +36,10 @@ struct GuideField: View {
                 .glassEffectID("field", in: glass)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: space) } action: { model.fieldFrame = $0 }
 
-                GuideSendButton(showsCheck: model.showsCheck, isEnabled: model.canSend || model.showsCheck && !model.isChecking) {
+                GuideSendButton(
+                    showsCheck: model.showsCheck, saveLabel: model.saveLabel,
+                    isEnabled: model.canSend || model.showsCheck && !model.isChecking
+                ) {
                     if model.showsCheck { model.confirm() } else { model.send() }
                 }
                 .glassEffectID("send", in: glass)
@@ -49,6 +55,8 @@ struct GuideField: View {
 /// The round button: an arrow while there is something to send, a bright green check while a change waits for you.
 struct GuideSendButton: View {
     let showsCheck: Bool
+    /// What the check saves, in words: "Save Dune".
+    let saveLabel: String
     let isEnabled: Bool
     let action: () -> Void
 
@@ -73,7 +81,9 @@ struct GuideSendButton: View {
                     .opacity(showsCheck ? 1 : 0)
                 Image(systemName: showsCheck ? "checkmark" : "arrow.up")
                     .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(showsCheck ? Color.black : Color.primary)
+                    // Its own dimness, not the system's: the primary colour of a disabled button was drawn full bright for
+                    // the first half second the screen was up, and only then dimmed.
+                    .foregroundStyle(showsCheck ? Color.black : Color.white.opacity(isEnabled ? 1 : 0.55))
                     .contentTransition(.symbolEffect(.replace))
             }
             .frame(width: 44, height: 44)
@@ -83,8 +93,9 @@ struct GuideSendButton: View {
         .glassEffect(showsCheck ? .clear : .regular.interactive(), in: .circle)
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.42, bounce: 0.38), value: showsCheck)
         .disabled(!isEnabled)
-        .opacity(isEnabled ? 1 : 0.5)
-        .accessibilityLabel(showsCheck ? "Save" : "Send")
-        .accessibilityHint(showsCheck ? "Saves the change he is holding" : "")
+        // The check dims while the change is being saved.
+        .opacity(showsCheck && !isEnabled ? 0.5 : 1)
+        .accessibilityLabel(showsCheck ? saveLabel : "Send")
+        .accessibilityHint(showsCheck ? "Saves what he is holding" : "")
     }
 }

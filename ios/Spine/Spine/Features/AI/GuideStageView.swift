@@ -2,35 +2,9 @@ import SketchedSpine
 import SwiftUI
 import UIKit
 
-/// How the screen is put together where the design has a choice to look at. Debug builds take it from launch arguments
-/// so the options can be compared side by side; the chosen one is the default.
-struct GuideStageVariant {
-    /// The type bar sits at the top, under the island, instead of above the field.
-    var typeBarAtTop = false
-    /// His line sits in a glass panel instead of straight on the dark.
-    var dialoguePanel = false
-    /// A faint light of the art's colors behind what he holds.
-    var glow = true
-    /// Words already in the field when the tab opens, to look at the keyboard and typing without typing.
-    var draft = ""
-
-    static let current: GuideStageVariant = {
-        var variant = GuideStageVariant()
-        #if DEBUG
-        let arguments = ProcessInfo.processInfo.arguments
-        variant.typeBarAtTop = arguments.contains("--guide-typebar-top")
-        variant.dialoguePanel = arguments.contains("--guide-panel")
-        variant.glow = !arguments.contains("--guide-no-glow")
-        if let index = arguments.firstIndex(of: "--guide-draft"), arguments.indices.contains(index + 1) {
-            variant.draft = arguments[index + 1]
-        }
-        #endif
-        return variant
-    }()
-}
-
-/// The AI tab's one screen: the creature at the top, what he holds in the middle, his words and your replies low over
-/// the field. Everything it shows comes from `GuideStageModel`; this only lays it out and reports where things are.
+/// The AI tab's one screen: the creature at the top, what he holds just above his words, and the box his words and your
+/// replies are in, low over the field. Everything it shows comes from `GuideStageModel`; this only lays it out and
+/// reports where things are.
 struct GuideStageView: View {
     @Bindable var model: GuideStageModel
     let mediaTypes: [String]
@@ -39,13 +13,15 @@ struct GuideStageView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.titlePageBuilder) private var titlePage
     @FocusState private var fieldFocused: Bool
     @State private var hasPlaced = false
+    @GestureState private var isDragging = false
     /// The art the light behind what he holds is made of, kept while it fades out so it never cuts away.
     @State private var glow: MediaSummary?
     @State private var glowVisible = false
-
-    private let variant = GuideStageVariant.current
+    /// The title his line named, opened from its gold word.
+    @State private var openedTitle: MediaRef?
 
     private var isActive: Bool {
         isOnScreen && scenePhase == .active
@@ -62,12 +38,13 @@ struct GuideStageView: View {
         scene(safeTop: safeTop)
             .safeAreaInset(edge: .bottom, spacing: 0) { bottomBlock }
             .background { background }
-            .ignoresSafeArea(.container, edges: .top)
+            // The stage's space starts at the top of the screen, where his spine does: it is set before the top safe area
+            // is given up, or everything measured in it is that far too high.
             .coordinateSpace(name: GuideStageSpace.name)
             .overlay { flight }
+            .ignoresSafeArea(.container, edges: .top)
             .dynamicTypeSize(...HomeDesign.Text.maxCategory)
             .task {
-                if !variant.draft.isEmpty, model.draft.isEmpty { model.draft = variant.draft }
                 await model.start()
             }
             .onChange(of: isActive, initial: true) { _, active in
@@ -80,6 +57,11 @@ struct GuideStageView: View {
                 }
             }
             .onChange(of: reduceMotion, initial: true) { _, reduce in model.guide.reduceMotion = reduce }
+            .onChange(of: isDragging) { _, dragging in
+                // A finger the system took away never says it lifted: what is pulled comes back. The yield lets a finger
+                // that did lift say so first.
+                if !dragging { Task { await Task.yield(); model.cancelPull() } }
+            }
             .onChange(of: model.glowMedia?.id, initial: true) { updateGlow() }
             .onChange(of: fieldFocused) { _, focused in
                 model.isKeyboardUp = focused
@@ -91,25 +73,25 @@ struct GuideStageView: View {
             .onChange(of: model.sends) { fieldFocused = false }
             .accessibilityAction(named: "Earlier exchange") { model.goBack() }
             .accessibilityAction(named: "Later exchange") { model.goForward() }
+            .pushDestination(item: $openedTitle) { ref in
+                if let titlePage { titlePage.build(ref, nil) }
+            }
     }
 
     // MARK: The scene
 
     private func scene(safeTop: CGFloat) -> some View {
         GeometryReader { proxy in
-            // With the type bar up at the top, he hangs from under it.
             let layout = GuideSceneLayout(
-                size: proxy.size, safeTop: safeTop + (variant.typeBarAtTop ? 40 : 0), isCompact: model.isKeyboardUp
+                size: proxy.size, safeTop: safeTop, isCompact: model.isKeyboardUp, heldTop: heldTop(in: proxy.size)
             )
             ZStack(alignment: .topLeading) {
                 GuideBack(guide: model.guide)
                 heldThings(layout)
+                    // Read after his words and before what they can answer.
+                    .accessibilityElement(children: .contain)
+                    .accessibilitySortPriority(2)
                 GuideFront(guide: model.guide)
-                if variant.typeBarAtTop {
-                    typeBar
-                        .padding(.top, safeTop + 4)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                }
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
             .contentShape(Rectangle())
@@ -122,45 +104,63 @@ struct GuideStageView: View {
         }
     }
 
+    /// Where he reaches to: the top of what he holds once it has said, else about where a row of posters would be while a
+    /// page that holds something waits to draw it, else nothing.
+    private func heldTop(in size: CGSize) -> CGFloat? {
+        if let top = model.heldTop { return top }
+        return model.current?.offer == nil ? nil : GuideSceneLayout.typicalHeldTop(for: size)
+    }
+
     private func place(_ layout: GuideSceneLayout) {
         model.headCenter = layout.head
+        model.headHeight = layout.headHeight
         model.guide.place(head: layout.head, height: layout.headHeight, animated: hasPlaced && !reduceMotion)
         hasPlaced = true
     }
 
-    @ViewBuilder
-    private func heldThings(_ layout: GuideSceneLayout) -> some View {
-        if let leaving = model.leaving, leaving.key != model.currentKey, let offer = leaving.offer {
-            offerView(offer, page: leaving, layout: layout)
-                // Its holds are let go: they are not listed any more, and the things go back under his wings.
-                .transformPreference(GuideHoldsKey.self) { $0 = [] }
-                .allowsHitTesting(false)
-        }
-        // On the first visit he has to come down before he holds anything.
-        if model.hasArrived, let page = model.current, let offer = page.offer {
-            offerView(offer, page: page, layout: layout)
-                .id(page.key)
-        }
+    /// The things drawn in his hands: the page on screen's, once he has come down and the page before has let go, and
+    /// that page's while it goes. A page keeps its place in this list from one to the other, so nothing is made again.
+    private var drawnPages: [GuidePage] {
+        var drawn: [GuidePage] = []
+        if let leaving = model.leaving, leaving.key != model.currentKey, leaving.offer != nil { drawn.append(leaving) }
+        if model.hasArrived, model.leaving == nil, let page = model.current, page.offer != nil { drawn.append(page) }
+        return drawn
     }
 
-    private func offerView(_ offer: GuideOffer, page: GuidePage, layout: GuideSceneLayout) -> some View {
-        GuideOfferView(
-            offer: offer,
-            context: GuideOfferContext(
-                guide: model.guide, turnID: page.key, state: page.state, isCurrent: page.key == model.pages.last?.key,
-                area: layout.held.size, onPick: { model.pick($0) },
-                loadTitles: { try await model.titles(turn: page.turnID ?? 0, page: $0) }
-            )
-        )
-        .frame(width: layout.held.width, height: layout.held.height)
-        .position(x: layout.held.midX, y: layout.held.midY)
+    @ViewBuilder
+    private func heldThings(_ layout: GuideSceneLayout) -> some View {
+        ForEach(drawnPages) { page in
+            if let offer = page.offer {
+                let isLeaving = page.key != model.currentKey
+                GuideOfferView(
+                    offer: offer,
+                    context: GuideOfferContext(
+                        guide: model.guide, turnID: page.key, state: page.state,
+                        isCurrent: page.key == model.pages.last?.key, area: layout.held.size,
+                        onPick: { model.pick($0) },
+                        loadTitles: { try await model.titles(turn: page.turnID ?? 0, page: $0) }
+                    )
+                )
+                // Its holds are let go when it leaves: they are not listed any more, and the things go back under his
+                // wings.
+                .transformPreference(GuideHoldsKey.self) { if isLeaving { $0 = [] } }
+                .frame(width: layout.held.width, height: layout.held.height)
+                .position(x: layout.held.midX, y: layout.held.midY)
+                // Pulled with the finger; what he lets go of is taken back by him from where it is.
+                .offset(y: isLeaving ? 0 : model.pull)
+                .modifier(GuideLeaving(isLeaving: isLeaving))
+                .allowsHitTesting(!isLeaving)
+                // A pull that began on a poster is not a tap on it.
+                .disabled(model.isPulling)
+            }
+        }
     }
 
     @ViewBuilder
     private var background: some View {
         ZStack {
             HomeDesign.Palette.pageBackground
-            if variant.glow, let media = glow {
+            if let media = glow {
                 BlurredArtBackground(
                     url: media.displayPosterURL.flatMap(URL.init(string:)), accentHex: media.posterAccentColor,
                     style: .glow, artOpacity: 0.45, baseOpacity: 0
@@ -174,6 +174,8 @@ struct GuideStageView: View {
             }
         }
         .ignoresSafeArea()
+        // Only light and colour: nothing for VoiceOver to stop on.
+        .accessibilityHidden(true)
     }
 
     /// The light follows the page on screen: new art fades in over the old, and a page with none lets it fade out.
@@ -191,20 +193,16 @@ struct GuideStageView: View {
 
     // MARK: Going through the exchanges
 
-    /// A swipe down goes back to the exchange before, a swipe up forward to the one after.
+    /// Pulling down goes back to the exchange before, pulling up forward to the one after: what he holds and his words follow
+    /// the finger, and letting go far enough, or throwing, turns one page.
     private var paging: some Gesture {
-        DragGesture(minimumDistance: 24, coordinateSpace: .global)
+        DragGesture(minimumDistance: GuidePull.slop, coordinateSpace: .global)
+            .updating($isDragging) { _, dragging, _ in dragging = true }
+            .onChanged { model.pull(by: $0.translation) }
             .onEnded { value in
-                let rise = value.translation.height
-                guard abs(rise) > abs(value.translation.width) * 1.4 else { return }
-                let thrown = value.predictedEndTranslation.height
-                if rise > 56 || thrown > 160 {
-                    fieldFocused = false
-                    model.goBack()
-                } else if rise < -56 || thrown < -160 {
-                    fieldFocused = false
-                    model.goForward()
-                }
+                let before = model.currentKey
+                model.endPull(translation: value.translation, predicted: value.predictedEndTranslation)
+                if model.currentKey != before { fieldFocused = false }
             }
     }
 
@@ -212,22 +210,16 @@ struct GuideStageView: View {
 
     private var bottomBlock: some View {
         VStack(spacing: 0) {
-            dialogue
+            dialogueBox
+                .padding(.horizontal, 16)
             if !model.isKeyboardUp {
-                // What he says and what you can answer sit together; the type and the field are a group of their own.
-                GuideRepliesRow(
-                    replies: model.replies, showsLatest: model.current != nil && !model.isNewest,
-                    onReply: { model.tap($0) }, onLatest: { model.goToNewest() }
-                )
-                .padding(.top, 8)
-                if !variant.typeBarAtTop {
-                    typeBar
-                        .padding(.top, 12)
-                }
+                // The box holds what he says and what you can answer; the type and the field are a group of their own.
+                typeBar
+                    .padding(.top, 10)
             }
             GuideField(model: model, focused: $fieldFocused)
                 .padding(.horizontal, 16)
-                .padding(.top, model.isKeyboardUp ? 6 : 8)
+                .padding(.top, model.isKeyboardUp ? 8 : 10)
                 .padding(.bottom, 8)
         }
     }
@@ -237,21 +229,17 @@ struct GuideStageView: View {
             .padding(.horizontal, 16)
     }
 
-    private var dialogue: some View {
-        ZStack {
-            if let page = model.current {
-                GuideDialogueView(
-                    page: page, canSpeak: model.hasArrived, showsWords: model.flight == nil,
-                    inPanel: variant.dialoguePanel,
-                    onTalking: { if page.key == model.currentKey { model.isTalking = $0 } },
-                    onOpen: { if page.key == model.currentKey { model.isSpeaking = $0 } },
-                    onSpoke: { model.spoke(page.key) }
-                )
-                .id(page.key)
-                .transition(.opacity)
-            }
-        }
-        .animation(.easeOut(duration: 0.2), value: model.currentKey)
+    private var dialogueBox: some View {
+        GuideDialogueBox(
+            page: model.current, canSpeak: model.hasArrived, isActive: isActive, showsWords: model.flight == nil,
+            replies: model.replies, showsReplies: !model.isKeyboardUp,
+            showsLatest: model.current != nil && !model.isNewest, titles: model.heldTitles,
+            pull: model.boxPull, direction: reduceMotion ? 0 : model.pullDirection, isPulling: model.isPulling,
+            onTalking: { key, talking in if key == model.currentKey { model.isTalking = talking } },
+            onOpen: { key, open in if key == model.currentKey { model.isSpeaking = open } },
+            onSpoke: { model.spoke($0) },
+            onReply: { model.tap($0) }, onLatest: { model.goToNewest() }, onOpenTitle: { openedTitle = $0 }
+        )
         .simultaneousGesture(paging)
     }
 
@@ -260,7 +248,8 @@ struct GuideStageView: View {
     @ViewBuilder
     private var flight: some View {
         if let flight = model.flight {
-            GuideWordsFlightView(flight: flight) { model.wordsArrived() }
+            // Where he is going to be, not where he was: he moves to meet what he holds next as they fly.
+            GuideWordsFlightView(flight: flight, to: model.headCenter) { model.wordsArrived() }
                 .id(model.sends)
         }
     }
@@ -270,6 +259,8 @@ struct GuideStageView: View {
 /// and are taken in. One animation carries `travel` from 0 to 1; each part follows its own curve of it.
 private struct GuideWordsFlightView: View {
     let flight: GuideWordsFlight
+    /// His head, in the stage's space.
+    let to: CGPoint
     let onArrive: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -298,7 +289,7 @@ private struct GuideWordsFlightView: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(width: width, alignment: .leading)
-                .modifier(WordsInFlight(travel: travel, from: start, to: flight.to))
+                .modifier(WordsInFlight(travel: travel, from: start, to: to))
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
                 .onAppear {
@@ -334,6 +325,34 @@ private struct WordsInFlight: ViewModifier, Animatable {
             .blur(radius: 4 * travel * travel * travel)
             .opacity(1 - Double(taken * taken))
             .position(x: x, y: y)
+    }
+}
+
+/// What he holds goes when he lets go of it: it dims at once, so words flying over it can be read, then is gone, all within
+/// `GuideStageModel.leaveDuration`. A thing that is not leaving is left alone.
+private struct GuideLeaving: ViewModifier {
+    let isLeaving: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var opacity = 1.0
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(opacity)
+            .task(id: isLeaving) {
+                guard isLeaving else {
+                    opacity = 1
+                    return
+                }
+                if reduceMotion {
+                    withAnimation(.easeOut(duration: GuideStageModel.leaveDuration)) { opacity = 0 }
+                    return
+                }
+                withAnimation(.easeOut(duration: 0.1)) { opacity = 0.35 }
+                try? await Task.sleep(for: .seconds(0.1))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeIn(duration: GuideStageModel.leaveDuration - 0.1)) { opacity = 0 }
+            }
     }
 }
 
