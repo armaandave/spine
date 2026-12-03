@@ -6,7 +6,6 @@ calculation's words. The calls are kept on the turn; the green check runs them a
 all in one transaction, so a change either saves whole or not at all.
 """
 
-import logging
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -23,8 +22,6 @@ from api.serializers.common import find_item
 from app import mixins, user_calendar
 from app.models import DiaryEntry
 from app.providers import services as provider_services
-
-logger = logging.getLogger(__name__)
 
 # The tools that change something; the rest only read.
 WRITES = frozenset(name for name, tool in tools.TOOLS.items() if not tool.read_only)
