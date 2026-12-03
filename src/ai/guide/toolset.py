@@ -9,10 +9,8 @@ that sees to that: it runs the writes as a dry run and waits for the green check
 
 from dataclasses import dataclass, field
 
-from django.apps import apps
-
 from ai import tools
-from ai.guide import fame, replies
+from ai.guide import fame, picks, replies
 from ai.tools import (
     TITLE,
     TYPES,
@@ -27,20 +25,12 @@ from api.serializers.common import find_item
 from api.services import media as media_service
 from api.services import stats_scope, stats_v2
 from app import exposure, user_calendar
-from app.models import DiaryEntry, Item, ItemFilterFacet, MediaTypes
+from app.models import DiaryEntry, Item, MediaTypes
 from app.providers import services as provider_services
-from lists import trending
 from lists.models import CustomList
 
 # How long an all-kinds search waits for the first answers before showing what it has.
 SEARCH_FIRST_WAIT = 0.9
-# The titles a suggestion offers, and how many candidates it weighs.
-SUGGEST_MIN = 3
-SUGGEST_MAX = 6
-# The newest releases come first: older ones only when they ask for classics.
-RECENT_YEARS = 4
-# Statuses that say a title isn't news to them any more.
-KNOWN_STATUSES = ("Completed", "Dropped", "In progress", "Paused")
 HOLDS = ("nothing", "title", "titles", "wall", "list")
 
 
@@ -362,33 +352,35 @@ GENRES = {
 
 
 def suggest(context, args):
-    """Offer three to six titles to start: their planning first, then what's big."""
+    """Offer three to six titles worth starting, picked as a friend would tonight."""
     memory = context.memory
     scene = memory.scene
     media_type = tools.read_type(args)
     to = tools.read_choice(args, "to", TO_KINDS)
     genre = (tools.read_text(args, "genre") or "").lower()
-    max_minutes = tools.read_whole(args, "max_minutes", low=1)
-    classic = bool(tools.read_flag(args, "classic"))
     if genre and genre not in GENRES:
         raise ToolError(f"genre must be one of: {', '.join(GENRES)}.")
-    exclude = {pk for pk in args.get("exclude") or [] if isinstance(pk, int)}
-    picks = candidates(
+    only = tools.read_choice(args, "only", picks.SOURCES)
+    like = liked_title(context, args)
+    kinds = [media_type] if media_type else list(TO_KINDS.get(to) or picks.SUGGESTED_TYPES)
+    chosen = picks.choose(
         context.user,
-        media_type=media_type,
-        kinds=TO_KINDS.get(to),
+        context.request,
+        kinds=kinds,
         genres=GENRES.get(genre),
-        max_minutes=max_minutes,
-        classic=classic,
-        skip=memory.offered | exclude,
+        max_minutes=tools.read_whole(args, "max_minutes", low=1),
+        classic=bool(tools.read_flag(args, "classic")),
+        skip=memory.offered | {pk for pk in args.get("exclude") or [] if isinstance(pk, int)},
+        only=only,
+        like=like,
     )
-    if len(picks) < SUGGEST_MIN:
+    if len(chosen) < picks.SUGGEST_MIN:
         raise ToolError("Nothing new fits that. Tell them so in a few words, and offer to loosen it.")
-    items = [item for item, _ in picks]
+    items = [pick.item for pick in chosen]
     summaries = scene.summaries(items)
     memory.finish = Finish(
         kind="suggest",
-        view=scene.suggest_view([(summaries[item.pk], why) for item, why in picks]),
+        view=scene.suggest_view([(summaries[pick.item.pk], pick.reasons[0]) for pick in chosen]),
         held_ids=[item.pk for item in items],
         facts=args.get("facts") or "",
         replies=read_replies(args),
@@ -396,43 +388,19 @@ def suggest(context, args):
     return {"done": "Shown. Your turn is over."}
 
 
-def candidates(user, *, media_type, kinds, genres, max_minutes, classic, skip):
-    """Return up to SUGGEST_MAX (Item, why): new to them, newest first, theirs first.
-
-    ``media_type`` is the one kind asked for, ``kinds`` the kinds a verb stands for
-    ("watch"); with neither, every kind they have on.
-    """
-    today = user_calendar.today(user)
-    zone = user_calendar.calendar_tz(user)
-    floor = today.year - RECENT_YEARS
-    enabled = user.get_enabled_media_types()
-    kinds = [media_type] if media_type else [kind for kind in kinds or SUGGESTED_TYPES if kind in enabled]
-    known = known_keys(user)
-    own = planned(user, kinds)
-    lists, _ = trending.newest_lists()
-    world = [item for kind in (["all"] if not media_type else []) + kinds for item in lists.get(kind, ()) if item.media_type in kinds]
-    fits = in_genres([item for item, _ in own] + world, genres) if genres else None
-    picks, taken = [], set(skip)
-
-    def consider(item, why):
-        key = (item.source, item.media_type, item.media_id)
-        if item.pk in taken or key in known or (fits is not None and item.pk not in fits):
-            return
-        if not classic and (item.release_year or 0) < floor:
-            return
-        if max_minutes and item.runtime_minutes and item.runtime_minutes > max_minutes:
-            return
-        picks.append((item, why))
-        taken.add(item.pk)
-
-    for item, added in own:
-        consider(item, planning_why(added, today, zone))
-    for item in world:
-        consider(item, "big this week")
-    return picks[:SUGGEST_MAX]
+def liked_title(context, args):
+    """Return (Item, their stars) for the title they want more like, or None."""
+    title = tools.read_text(args, "like")
+    if not title:
+        return None
+    item = held_item(context, title)
+    if item is None:
+        raise ToolError("Search for that title first, then use its id.")
+    log = DiaryEntry.objects.filter(user=context.user, item=item, rating__isnull=False).order_by("-consumed_at").first()
+    return item, log.rating if log else None
 
 
-SUGGESTED_TYPES = ("movie", "tv", "anime", "game", "book", "manga", "comic", "music")
+SUGGESTED_TYPES = picks.SUGGESTED_TYPES
 # The kinds each thing a person does with a title stands for.
 TO_KINDS = {
     "watch": ("movie", "tv", "anime"),
@@ -440,50 +408,6 @@ TO_KINDS = {
     "play": ("game",),
     "listen": ("music",),
 }
-
-
-def planned(user, kinds):
-    """Return (Item, when added) for what's on their planning, newest release first."""
-    rows = []
-    for kind in kinds:
-        model = apps.get_model("app", kind)
-        rows += [(media.item, media.created_at) for media in model.objects.filter(user=user, status="Planning").select_related("item")]
-    return sorted(rows, key=lambda row: (-(row[0].release_year or 0), row[1]))
-
-
-def known_keys(user):
-    """Return the (source, kind, id) of every title they've logged or started."""
-    keys = set()
-    for source, kind, media_id in DiaryEntry.objects.filter(user=user).values_list("item__source", "item__media_type", "item__media_id"):
-        keys.add((source, MediaTypes.TV.value if kind in (MediaTypes.SEASON.value, MediaTypes.EPISODE.value) else kind, media_id))
-    for kind in SUGGESTED_TYPES:
-        model = apps.get_model("app", kind)
-        rows = model.objects.filter(user=user, status__in=KNOWN_STATUSES).values_list("item__source", "item__media_type", "item__media_id")
-        keys.update(rows)
-    return keys
-
-
-def in_genres(items, genres):
-    """Return the ids of these titles that are filed under one of the genres."""
-    return set(
-        ItemFilterFacet.objects.filter(
-            item__in=items,
-            facet_type=ItemFilterFacet.FacetType.GENRE,
-            value__in=genres,
-        ).values_list("item_id", flat=True),
-    )
-
-
-def planning_why(added, today, zone):
-    """Say how long a title has waited on their planning, in a few lowercase words."""
-    days = (today - added.astimezone(zone).date()).days
-    if days <= 3:
-        return "you just added this one"
-    if days <= 10:
-        return "on your planning since last week"
-    if days <= 60:
-        return "on your planning for a while"
-    return f"on your planning since {added.astimezone(zone):%B}".lower()
 
 
 # The registry: the app's tools the guide keeps, with its own for the rest.
@@ -585,15 +509,22 @@ GUIDE_ONLY = [
     make(
         "suggest",
         "Suggest",
-        "End the turn with three to six titles worth starting, each with why, made from their planning and what's big "
-        "now: never anything they've seen, dropped or started, nothing already offered, newest first. Use it for "
-        "any what should I watch, read, play or listen to.",
+        "End the turn with three to six titles worth starting, each with a reason of its own, picked for tonight: "
+        "one from their planning, one like something they loved lately, one everyone is on, only what is out and "
+        "can be watched now, never anything they've seen, dropped or started, nothing already offered. Use it for "
+        'any what should I watch, read, play or listen to. For "like heat" pass like with its id from search.',
         {
             "type": choice(TYPES, "Only this kind. Leave out for every kind."),
             "to": choice(tuple(TO_KINDS), "What they want to do: watch, read, play or listen. Leave out if they don't say."),
             "genre": choice(tuple(GENRES), "Only this genre, when they ask for a mood that is one."),
             "max_minutes": integer("Only titles at most this long, when they say short.", minimum=1),
             "classic": {"type": "boolean", "description": "true only when they ask for classics or older things."},
+            "only": choice(
+                picks.SOURCES,
+                "Leave out for the usual mix: one from their planning (shelf), one like something they loved lately "
+                "(loved), one everyone is on (world). Name one only when they ask for just that.",
+            ),
+            "like": TITLE,
             "exclude": {"type": "array", "items": {"type": "integer"}, "description": "Skip these."},
             "facts": string("What they asked for, in your words, for his line."),
             "replies": REPLIES,

@@ -49,6 +49,9 @@ class GuideTestCase(TestCase):
         # His reaction to a save is written beside the turn: these tests say it by hand.
         self.reaction = self.enterContext(patch("ai.guide.voice.after_in_background"))
         self.enterContext(patch("ai.guide.proposals.REACTION_WAIT", 0))
+        # No provider page is fetched: a suggestion works from the rows a test makes.
+        self.enterContext(patch("ai.guide.picks.detail", return_value=None))
+        self.enterContext(patch("ai.guide.picks.warm"))
         self.script = None
 
     def movie(self, media_id, title, *, year=None, status=None):
@@ -403,6 +406,7 @@ class SuggestTests(GuideTestCase):
                 title=f"Game {number}",
                 image="https://example.com/game.jpg",
                 release_year=year,
+                release_date=date(year, 1, 5),
             )
             Game.objects.create(user=self.user, item=game, status=Status.PLANNING.value)
 
