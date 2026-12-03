@@ -42,6 +42,8 @@ class PicksTestCase(TestCase):
         self.enterContext(patch("app.providers.services.get_media_metadata", return_value={"max_progress": 1}))
         # No provider is asked: a title's page is only there when a test puts it there.
         self.enterContext(patch("ai.guide.picks.detail", side_effect=lambda item, _wait=0.0: self.pages.get(item.media_id)))
+        self.enterContext(patch("ai.guide.bulk.prime"))
+        self.by_name = self.enterContext(patch("ai.guide.bulk.find", return_value=[]))
         # Nor is one asked to fill in: these are about what their own rows give.
         self.asked = self.enterContext(patch("ai.guide.discover.rows", return_value=[]))
         self.enterContext(patch("ai.guide.discover.similar", return_value=[]))
