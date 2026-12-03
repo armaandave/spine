@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -86,6 +86,67 @@ class MixedKindsTests(PicksTestCase):
             self.chart("anime", name, rank)
 
         self.assertEqual(self.kinds_of(leading=()), {"movie": 3, "anime": 3})
+
+
+class YoungFirstTests(PicksTestCase):
+    """Unless older things are asked for, a set is new: the first three are young."""
+
+    def young(self, count, *, rank=1):
+        """Make films from the last year or so, big this week."""
+        items = [self.movie(f"Young {LETTERS[number]}", days_ago=200) for number in range(count)]
+        for place, item in enumerate(items, rank):
+            self.trend(item, place)
+        return items
+
+    def old_finds(self, count):
+        """Have the providers' own finds be old films, as when little else is left."""
+        self.asked.return_value = [row(f"Old {LETTERS[number]}", 900 + number, day=date(2001, 5, 1)) for number in range(count)]
+
+    def test_asked_again_after_everything_new_was_shown_the_new_ones_come_back_before_any_old_one(self):
+        shown = self.young(3)
+        self.old_finds(5)
+
+        found = self.titles(offered=[shown[2].pk, shown[0].pk, shown[1].pk])
+
+        # The one shown longest ago first, and not one old title.
+        self.assertEqual(found, ["Young B", "Young A", "Young C"])
+
+    def test_at_most_one_old_title_in_a_row_and_it_is_last(self):
+        self.young(2)
+        self.old_finds(5)
+
+        found = self.titles()
+
+        self.assertEqual(found[:2], ["Young A", "Young B"])
+        self.assertEqual(len(found), 3)
+        self.assertTrue(found[2].startswith("Old"))
+
+    def test_a_title_from_the_middle_years_never_comes_before_a_young_one(self):
+        self.young(3, rank=2)
+        middle = self.movie("Middle", year=2018, status=Status.PLANNING.value, added=200)
+        self.trend(middle, 1)
+
+        found = self.titles()
+
+        self.assertEqual(found[-1], "Middle")
+        self.assertEqual(sorted(found[:3]), ["Young A", "Young B", "Young C"])
+
+    def test_with_little_that_is_new_the_row_still_has_three(self):
+        self.young(1)
+        self.old_finds(5)
+
+        found = self.titles()
+
+        self.assertEqual(found[0], "Young A")
+        self.assertEqual(len(found), 3)
+
+    def test_older_things_asked_for_are_not_held_back(self):
+        self.young(1)
+        self.old_finds(5)
+
+        found = self.titles(classic=True)
+
+        self.assertGreater(len([title for title in found if title.startswith("Old")]), 1)
 
 
 class LaterPartTests(PicksTestCase):

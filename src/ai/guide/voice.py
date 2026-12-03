@@ -12,6 +12,7 @@ import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from itertools import dropwhile
+from threading import Event
 from time import monotonic
 
 from django.conf import settings
@@ -752,7 +753,7 @@ class Writer:
     def __init__(self, events, messages, model, effort, deadline):
         """Start writing; each event is put in ``events`` as (writer, kind, value)."""
         self.events, self.model = events, model
-        self.stop = threading.Event()
+        self.stop = Event()
         self.dead = False
         WRITERS.submit(self.run, messages, effort, deadline)
 

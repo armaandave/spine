@@ -16,6 +16,7 @@ title he names is named as written, and no turn ends in an error.
 """
 
 import re
+import threading
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
@@ -40,6 +41,7 @@ from ai.guide import (
     replies,
     thread,
     voice,
+    why,
 )
 from ai.models import Change, Chat, ChatMessage, Turn
 from api.views.lists import LIST_PREVIEW_ITEM_LIMIT
@@ -147,18 +149,49 @@ class SyncThread:
         self.target()
 
 
-def paced(original, gap):
-    """Return the voice's stream, started no sooner than ``gap`` after the last one."""
-    last = {"at": 0.0}
+class Pace:
+    """One clock for every call of the voice model, whoever makes it.
+
+    A call starts no sooner than ``gap`` after the last: his line and the lines under
+    a suggestion's posters are the same model under the same limit.
+    """
+
+    def __init__(self, gap):
+        """Keep the gap, and when the last call started."""
+        self.gap = gap
+        self.last = 0.0
+        self.lock = threading.Lock()
+
+    def wait(self):
+        """Wait for this call's turn."""
+        with self.lock:
+            wait = self.last + self.gap - monotonic()
+            if wait > 0:
+                sleep(wait)
+            self.last = monotonic()
+
+
+PACE = Pace(VOICE_GAP)
+
+
+def paced(original, pace):
+    """Return the voice's stream, started when ``pace`` says it is its turn."""
 
     def stream(*args, **kwargs):
-        wait = last["at"] + gap - monotonic()
-        if wait > 0:
-            sleep(wait)
-        last["at"] = monotonic()
+        pace.wait()
         return (yield from original(*args, **kwargs))
 
     return stream
+
+
+def paced_lines(original, pace):
+    """Return the writer of the lines under a suggestion, started on ``pace``'s turn."""
+
+    def ask(messages):
+        pace.wait()
+        return original(messages)
+
+    return ask
 
 
 def stand_in_voice(recent, said, note, *, model=None):
@@ -921,12 +954,14 @@ def collect(events, name):
 def run_case(case, *, user, model=None, fast_voice=False):
     """Run a case through the guide, check it, and undo everything it changed."""
     request = RequestFactory().post("/api/v1/ai/guide/", HTTP_HOST="localhost")
-    voice_stream = stand_in_voice if fast_voice else paced(voice.stream_line, VOICE_GAP)
+    voice_stream = stand_in_voice if fast_voice else paced(voice.stream_line, PACE)
+    lines_ask = (lambda _messages: "") if fast_voice else paced_lines(why.ask, PACE)
     with transaction.atomic(), ExitStack() as stack:
         stack.enter_context(patch("celery.app.task.Task.apply_async"))
         stack.enter_context(patch("ai.guide.voice.threading", SimpleNamespace(Thread=SyncThread)))
         stack.enter_context(patch("ai.guide.voice.connection", MagicMock()))
         stack.enter_context(patch("ai.guide.voice.stream_line", voice_stream))
+        stack.enter_context(patch("ai.guide.why.ask", lines_ask))
         stack.enter_context(override_settings(AI_GUIDE_TRACE=True))
         if model:
             stack.enter_context(override_settings(AI_MODEL=model))

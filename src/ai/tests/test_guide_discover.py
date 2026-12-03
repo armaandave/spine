@@ -337,9 +337,10 @@ class NeverEmptyTests(PicksTestCase):
 
         found = self.titles()
 
-        self.assertIn("Planned", found)
-        self.assertEqual(len(found), 6)
-        self.assertTrue(all(title.startswith(("Planned", "Loved")) for title in found))
+        # Little is new, so the row is the three it never falls short of; old ones last.
+        self.assertEqual(found[0], "Planned")
+        self.assertEqual(len(found), 3)
+        self.assertTrue(all(title.startswith("Loved") for title in found[1:]))
 
     def test_when_all_that_is_new_to_them_was_shown_it_comes_back_the_one_shown_longest_ago_first(self):
         shown = [self.movie(f"Big {LETTERS[rank - 1]}", days_ago=200) for rank in range(1, 5)]
