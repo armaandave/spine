@@ -105,12 +105,13 @@ class GuideTestCase(TestCase):
         with patch("ai.model_api.stream", script):
             return events_of(self.client.post(URL, body, format="json"))
 
-    def say(self, text, *steps, lines=("hm",), fallback=None, **body):
+    def say(self, text, *steps, lines=("hm",), whys=(), fallback=None, **body):
         """Send a message; ``steps`` are the tool model's moves, ``lines`` his words.
 
-        ``fallback`` is the line the tool model writes when the voice is down.
+        ``whys`` is what the voice answers for the lines under suggestions (it is down
+        with none), and ``fallback`` the line the tool model writes when it is down.
         """
-        return self.send({"message": text, **body}, Scripted(*steps, lines=lines, fallback=fallback))
+        return self.send({"message": text, **body}, Scripted(*steps, lines=lines, whys=whys, fallback=fallback))
 
     def tap(self, turn, *, yes=True):
         """Tap the green check (or its never mind) on a turn; return the response."""
@@ -562,8 +563,8 @@ class SuggestTests(GuideTestCase):
         self.assertEqual(turn["view"]["kind"], "suggest")
         shown = {row["media"]["title"] for row in turn["view"]["suggestions"]}
         self.assertEqual(shown, {f"Planned {number}" for number in range(4)})
-        # With nothing true to say, a title has no reason: never its genre and year.
-        self.assertEqual({row["why"] for row in turn["view"]["suggestions"]}, {""})
+        # With nothing true to say, a title has no line: never its genre and year.
+        self.assertEqual({row["why"] for row in turn["view"]["suggestions"]}, {None})
         # What steered while he thought stays under the suggestions: nothing swaps.
         self.assertEqual(turn["replies"], events[1]["replies"])
         # All that is new to them was shown, so those come round again, and he is told.

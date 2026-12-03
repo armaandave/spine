@@ -35,6 +35,7 @@ from ai.guide import (
     thread,
     toolset,
     voice,
+    why,
 )
 from ai.guide.scene import Scene, is_empty, plain
 from ai.models import Chat, ChatMessage, Turn
@@ -809,8 +810,10 @@ class Exchange:
         turn = self.turn
         turn.view, turn.held_ids, turn.replies = view, finish.held_ids, chips
         turn.held_stars = {str(pk): str(rating) for pk, rating in finish.stars.items() if rating is not None}
+        # A suggestion's posters go out bare: his line for each comes after.
+        later = why.begin(view, turn.said) if finish.kind == "suggest" and view is not None else None
         if view is not None:
-            yield {"type": "view", "view": view}
+            yield {"type": "view", "view": why.bare(view) if later else view}
         if chips:
             yield {"type": "replies", "replies": chips, "steer": False}
         turn.line = yield from self.say(
@@ -821,6 +824,10 @@ class Exchange:
             names=notes.names_on(view),
             stand_in=finish.stand_in or (voice.TROUBLE_STAND_IN if trouble else ""),
         )
+        if later is not None:
+            turn.view = why.end(later, view)
+            if why.written(turn.view):
+                yield {"type": "view", "view": turn.view}
         self.finish_turn()
         yield {"type": "turn_done", "turn": thread.turn_json(turn)}
 
