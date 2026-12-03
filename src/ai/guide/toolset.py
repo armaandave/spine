@@ -36,6 +36,10 @@ from lists.models import CustomList
 # The longest an all-kinds search waits for the kinds that decide which title is meant
 # (fame.MUST_ANSWER), then shows what it has. Most answer within a second and a half.
 SEARCH_FIRST_WAIT = 1.7
+# Films and shows get this much longer when they are the ones still out: a list without
+# them is wrong for most titles, where another kind being late is not.
+SEARCH_THEN_WAIT = 1.5
+SEARCH_THEN_WAIT_FOR = ("movie", "tv")
 # A kind that failed outright is asked once more after this long, when it was the one
 # searched: nothing else is waiting on it. A failure that took longer than SEARCH_RETRY_
 # WITHIN seconds was a timeout, and asking again would only wait again.
@@ -80,6 +84,8 @@ class Finish:
     stand_in: str = ""
     # A suggestion for a feeling: what they want, as he would say it ("a good cry").
     feeling: str = ""
+    # They asked what he thinks of the title he holds: his take is the answer.
+    opinion: bool = False
     # How many titles of a suggestion were shown before, when all that is new was shown.
     repeats: int = 0
 
@@ -269,6 +275,8 @@ def first_list(context, query, media_types):
         query=query,
         first_wait=SEARCH_FIRST_WAIT,
         first_wait_for=fame.MUST_ANSWER,
+        then_wait_for=SEARCH_THEN_WAIT_FOR,
+        then_wait=SEARCH_THEN_WAIT,
         request=context.request,
         user=context.user,
     )
@@ -335,9 +343,10 @@ def answer(context, args):
     scene = memory.scene
     hold = tools.read_choice(args, "hold", HOLDS, required=True)
     talk = args.get("talk") is True and hold == "nothing"
-    facts = tools.read_text(args, "facts", required=not talk) or ""
+    opinion = args.get("opinion") is True and hold == "title"
+    facts = tools.read_text(args, "facts", required=not (talk or opinion)) or ""
     heading = tools.read_text(args, "heading")
-    finish = Finish(kind=hold, facts=facts, replies=read_replies(args), talk=talk)
+    finish = Finish(kind=hold, facts=facts, replies=read_replies(args), talk=talk, opinion=opinion)
     if hold == "title":
         item = held_item(context, tools.read_text(args, "title", required=True))
         finish.view = scene.title_view(item) if item is not None else scene.row_view(memory.rows[title_id_of(args)])
@@ -734,7 +743,8 @@ GUIDE_ONLY = [
         "Search titles",
         "Find movies, shows, anime, manga, games, books, comics or albums by name. Returns up to 10 matches, "
         "each with the id the other tools take, plus your status and stars when you've tracked one. A match "
-        "marked clear is plainly the title they named: use it without asking.",
+        "marked clear is plainly the title they named: use it without asking. A kind listed in not_searched "
+        "didn't answer in time: when the title could be of it, search again with that type.",
         {
             "query": string(
                 "The title's name as they said it, and nothing else: a year or a maker in it finds nothing. "
@@ -765,8 +775,8 @@ GUIDE_ONLY = [
         "End the turn by saying what he holds in his hands, and the plain facts for his line. hold: title (one title, "
         "from search or get_title: pass title), titles (a grid of what an earlier read found: pass result, its "
         "handle, and a heading that names it: their library, planning or diary is always titles), wall (the same, for a "
-        "how-many answer), list (only a list they made: pass its list_id from my_lists), nothing (words only: small talk, "
-        "an opinion, or what can't be done here). "
+        "how-many answer), list (only a list they made: pass its list_id from my_lists), nothing (words only: small talk "
+        "or what can't be done here). "
         "Never type posters, stars or numbers: he fills them in.",
         {
             "hold": choice(HOLDS, "What he holds."),
@@ -776,12 +786,19 @@ GUIDE_ONLY = [
             "heading": string('What the full page is called, like "Planning" or "Films in 2026".'),
             "facts": string(
                 "The plain facts his line is made from: what they asked and what the data says, in your words. "
-                "Leave out only when talk is true.",
+                "Leave out only when talk or opinion is true.",
             ),
             "talk": {
                 "type": "boolean",
                 "description": "true when they're just talking to him: hi, thanks, goodnight, a joke, an insult, a question "
                 "about him, a feeling. Hold nothing and leave facts out: his voice answers, as him.",
+            },
+            "opinion": {
+                "type": "boolean",
+                "description": "true only when they ask what HE thinks of the title he holds, or whether it's good or worth "
+                "it (what did you think, do you like it, is it worth it): his own take is the answer, from him and not "
+                "from their data. Never for what they gave it or whether they liked it (did I like it, what did I "
+                "give it): that is about them. Hold the title, leave facts out, and read nothing but the search.",
             },
             "replies": REPLIES,
         },

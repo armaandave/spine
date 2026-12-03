@@ -551,6 +551,53 @@ class NotesTests(TestCase):
 
         self.assertIn("a thriller. showing these as posters to tap, best first: Heat (1995). why: big this week | Tenet. why: on your planning for a while.", note)
         self.assertIn("name Heat, the first one, as the one for tonight and say why it is special. name no other.", note)
+        self.assertIn("you know Heat well", note)
+
+    def test_a_suggestion_with_no_reason_has_none_in_the_notes(self):
+        view = {"suggestions": [{"media": {"title": "Heat", "year": 1995}, "why": ""}, {"media": {"title": "Tenet"}, "why": "big this week"}]}
+
+        note = notes.suggest_note(toolset.Finish(kind="suggest", view=view, facts="a thriller."))
+
+        self.assertIn("best first: Heat (1995). | Tenet. why: big this week.", note)
+
+    def test_he_knows_what_came_out_before_this_year_and_is_told_which_it_is(self):
+        today = date(2026, 12, 3)
+        old, new = {"title": "Sinners", "year": 2025}, {"title": "Hexed", "release_date": "2026-03-01"}
+
+        self.assertTrue(notes.knows(old, today))
+        self.assertFalse(notes.knows(new, today))
+        self.assertFalse(notes.knows({"title": "No year"}, today))
+        self.assertIn("you know Sinners well", notes.guard_for(old, today))
+        self.assertIn("Hexed is too new for you to know well", notes.guard_for(new, today))
+        self.assertNotIn("last year", notes.guard_for(old, today))
+
+    def test_a_suggestion_is_guarded_by_how_well_he_knows_the_first_pick(self):
+        view = {"suggestions": [{"media": {"title": "Heat", "year": 1995}, "why": "big this week"}, {"media": {"title": "Hexed", "year": 2026}, "why": ""}]}
+
+        note = notes.suggest_note(toolset.Finish(kind="suggest", view=view))
+
+        self.assertTrue(note.endswith(notes.guard_for({"title": "Heat", "year": 1995})))
+
+    def test_an_opinion_asks_for_his_own_take_and_never_their_numbers(self):
+        card = {"kind": "title", "title": {"media": {"title": "Sinners", "year": 2025, "overview": "Twin brothers open a juke joint.", "user_state": {"status": "Completed"}}}}
+
+        note = notes.answer_note(toolset.Finish(kind="title", view=card, opinion=True), ["they gave it 4.5 stars.", "they logged it twice."])
+
+        self.assertIn("they asked what he thinks of Sinners (2025)", note)
+        self.assertIn("your own take on the title itself", note)
+        self.assertIn("never about their numbers", note)
+        self.assertNotIn("4.5", note)
+        self.assertNotIn("pick one at most", note)
+        self.assertIn("showing the card for Sinners", note)
+        self.assertIn("don't give away anything past what they've finished", note)
+
+    def test_a_title_answer_about_them_is_not_an_opinion(self):
+        card = {"kind": "title", "title": {"media": {"title": "Sinners", "year": 2025}}}
+
+        note = notes.answer_note(toolset.Finish(kind="title", view=card, facts="they gave it 4.5."), ["they logged it twice."])
+
+        self.assertNotIn("your own take", note)
+        self.assertIn("they logged it twice.", note)
 
     def test_a_question_says_nothing_is_saved_yet(self):
         planned = {"title": "Dune", "user_state": {"status": "Planning"}}
