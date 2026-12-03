@@ -4,7 +4,7 @@
       "command": "/bin/sh",
       "args": [
         "-c",
-        "root=$(git rev-parse --show-toplevel) && cd \"$root\" && exec xcodebuildmcp mcp"
+        "root=$(git rev-parse --show-toplevel) && cd \"$root\" && xcodebuildmcp mcp"
       ],
       "env": {
         "XCODEBUILDMCP_PROJECT_PATH": "ios/Spine/Spine.xcodeproj",
