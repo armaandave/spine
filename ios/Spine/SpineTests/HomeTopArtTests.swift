@@ -261,9 +261,9 @@ final class HomeTopArtTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(250))
         let half = try brightnessDownThePage(host.view)
 
-        XCTAssertGreaterThan(whole[700], 100, "the picture is there")
-        // From under the sharp strip, which loads on its own, through the first two overlaps.
-        let off = (320 ..< 800).map { abs(half[$0] - whole[$0] / 2) }
+        XCTAssertGreaterThan(whole[600], 100, "the picture is there")
+        // From under the sharp strip, which loads on its own, through the first two overlaps (the first, on a short screen).
+        let off = (320 ..< min(800, whole.count)).map { abs(half[$0] - whole[$0] / 2) }
         let worst = try XCTUnwrap(off.max())
         XCTAssertLessThan(worst, 4, "at y \(320 + (off.firstIndex(of: worst) ?? 0))")
     }
