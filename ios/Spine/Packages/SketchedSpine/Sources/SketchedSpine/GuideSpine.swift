@@ -111,6 +111,47 @@ struct GuideSpineLayout {
     /// lose them at Home's own weight, and they are the life of it.
     static let fibreWidth = 2.4
     static let fibreGain = 1.3
+    /// How far apart along the spine the points of a fibre's line are. Home's fibres turn sharply where a bone's numbers
+    /// change (a wing's reach, the drop they part round, the widest point of its opening): at Home's size those turns are a
+    /// pixel across, at this one they are corners. So the widest point is rounded off over this share of a bone's length
+    /// (`HomeSpine.spread`), the wing's bump is wider, and a few passes of a three-point average round what is left (the two
+    /// ends of a line stay where they are).
+    static let fibreStep = 2.0
+    static let fibreRounding = 0.3
+    static let fibreSoftening = 3
+
+    /// How much wider, than Home's, the bump the outer fibres make toward a wing is on this spine, and how much of a bone's
+    /// length from either end of it takes to bring the bump in (Home's is cut off at the bone's end, so the outer fibres
+    /// step there).
+    static let wingBumpWidening = 2.5
+    static let wingBumpEase = 0.3
+
+    /// The bump the outer fibres make toward `bone`'s wing at `s` (Home's, wider, and eased in from the bone's two ends).
+    static func wingBump(at s: CGFloat, bone b: HomeSpine.Bone) -> CGFloat {
+        let wingAt = 0.5 * (b.uL + b.uR)
+        let x = (s - (b.c + wingAt * b.h)) / (0.17 * b.h * CGFloat(wingBumpWidening))
+        let inside = min(s - (b.c - b.h / 2), (b.c + b.h / 2) - s)
+        guard inside > 0 else { return 0 }
+        return 0.3 * b.W * exp(-x * x) * HomeSpine.smoothstep(inside / (CGFloat(wingBumpEase) * b.h))
+    }
+
+    /// `line` with its corners rounded: `passes` of one quarter of the point before, half of this one and a quarter of the
+    /// one after, the two ends fixed.
+    static func soften(_ line: inout [CGPoint], passes: Int) {
+        guard line.count > 2, passes > 0 else { return }
+        var from = line
+        var to = line
+        for _ in 0 ..< passes {
+            for i in 1 ..< from.count - 1 {
+                to[i] = CGPoint(
+                    x: 0.25 * from[i - 1].x + 0.5 * from[i].x + 0.25 * from[i + 1].x,
+                    y: 0.25 * from[i - 1].y + 0.5 * from[i].y + 0.25 * from[i + 1].y
+                )
+            }
+            swap(&from, &to)
+        }
+        line = from
+    }
 
     /// How strong the spine is at the screen's top edge, as a share of its strength at the head's crown: it dims toward the
     /// top (so the clock stays readable) and runs on off the screen.
@@ -274,7 +315,8 @@ struct GuideSpineLayout {
         var widthAt: [CGFloat] = []
         while d >= lowest {
             let s = origin - d
-            let g = HomeSpine.spread(at: s, bones: forFibres, cursor: &cursor)
+            var g = HomeSpine.spread(at: s, bones: forFibres, cursor: &cursor, rounding: fibreRounding)
+            g.wb = wingBump(at: s, bone: forFibres[cursor])
             let p = curve.point(d)
             let t = curve.tangent(d)
             // The normal to the right, going down the spine (toward the head).
@@ -284,8 +326,9 @@ struct GuideSpineLayout {
                 lines[j].append((p + n * v).cg)
             }
             widthAt.append(CGFloat(0.8 + 0.5 * (law.half(at: d) / u / neckHalf - 1)))
-            d -= 2
+            d -= fibreStep
         }
+        for j in lines.indices { soften(&lines[j], passes: fibreSoftening) }
         for (j, fibre) in HomeSpine.fibres.enumerated() {
             let pts = lines[j]
             var path = Path()
@@ -297,6 +340,7 @@ struct GuideSpineLayout {
         }
         draw.fibreLines = lines
         draw.fibreTop = topArc
+        draw.fibreStep = fibreStep
 
         // The bones, each placed along the line, turned to it.
         for (at, entry) in boundaries.enumerated() {
