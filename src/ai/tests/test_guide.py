@@ -446,7 +446,7 @@ class AnswerTests(GuideTestCase):
         )
 
         self.assertEqual(turn_of(events)["line"], "once, and you liked it")
-        self.assertIn("leave out these numbers", self.script.notes[1])
+        self.assertIn("which you don't know", self.script.notes[1])
         self.assertIn("14", self.script.notes[1])
 
     def test_a_wall_line_says_its_count_or_the_data_does(self):

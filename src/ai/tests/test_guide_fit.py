@@ -299,10 +299,43 @@ class LineBoxTests(SimpleTestCase):
         self.assertEqual(voice.trim_to_fit(line, "log heat"), "i loved the first half. the second half drags a lot.")
         self.assertEqual(voice.trim_to_fit(line, "is it worth it"), line)
 
-    def test_with_no_sentence_that_fits_it_is_cut_at_a_clause_and_never_mid_word(self):
+    def test_a_sentence_too_long_for_the_box_is_never_cut_down_to_fit(self):
         line = "watch heat yo, its such a classic and its been in your watchlist forever and ever"
 
-        self.assertEqual(voice.trim_to_fit(line, "log heat"), "watch heat yo")
+        self.assertEqual(voice.trim_to_fit(line, "log heat"), "")
+
+    def test_the_first_whole_sentence_is_the_line_when_the_next_does_not_fit(self):
+        line = "i made it to the end. 100 films finished this year, and november was the biggest month of all of them."
+
+        self.assertEqual(voice.trim_to_fit(line, "everything i finished this year"), "i made it to the end.")
+
+    def test_a_line_that_talks_about_his_own_slip_is_dropped_whole_and_nothing_is_cut(self):
+        said = "everything i finished this year"
+        raw = "i made up parasite's 2 stars, my bad. 100 films finished this year, and november was the biggest month."
+
+        given = ("they finished 100 films this year. november was the biggest month, with 31.",)
+
+        # The sentence about his own slip goes and the whole one after it is the line,
+        # never "i made up parasite's 2 stars, my bad. 100".
+        self.assertEqual(voice.settle(raw, said, given), "100 films finished this year, and november was the biggest month.")
+        # With nothing whole that fits, nothing is left and the stand-in line is said.
+        too_long = "i made up parasite's 2 stars, my bad. 100 films finished this year and november was the biggest month of them all."
+        self.assertEqual(voice.settle(too_long, said, given), "")
+        self.assertEqual(voice.settle("i made up parasite's 2 stars, my bad. november was the biggest, 31.", said, given), "november was the biggest, 31.")
+        for slip in ("i made that up, sorry", "i misspoke there", "my earlier line was wrong", "scratch that, it was a 4"):
+            with self.subTest(slip=slip):
+                self.assertTrue(voice.about_the_task(slip))
+        self.assertEqual(voice.about_the_task("oh shoot my bad, its fixed now", "bro thats the wrong movie"), "")
+
+    def test_a_voice_cut_off_leaves_its_unfinished_sentence_unsaid(self):
+        gate = voice.Gate(lambda _line: "")
+        shown = gate.feed("heat is a classic. the second half dr")
+
+        self.assertEqual(shown + gate.finish(cut=True), "heat is a classic.")
+        whole = voice.Gate(lambda _line: "")
+        shown = whole.feed("heat is a classic. the second half drags")
+
+        self.assertEqual(shown + whole.finish(), "heat is a classic. the second half drags")
 
     def test_a_title_half_named_is_found_and_a_whole_one_is_not(self):
         names = ["Dune: Part Two", "The Bear", "Heat"]

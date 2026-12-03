@@ -96,13 +96,18 @@ class StreamedLineTests(GuideTestCase):
 
         self.assertEqual(turn_of(events)["line"], "am\u00e9lie is a film. i like it.")
 
-    def test_a_first_try_with_a_wrong_number_shows_nothing_and_its_cut_is_the_line_if_the_second_fails(self):
+    def test_a_sentence_with_a_wrong_number_ends_the_line_and_what_came_before_it_is_the_line(self):
+        events = self.talk("who are you", "i live in here. 4711 films deep, and i never left.")
+
+        self.assertEqual(self.streamed(events), "i live in here.")
+        self.assertEqual(turn_of(events)["line"], "i live in here.")
+        self.assertEqual(kinds_of(events).count("turn_done"), 1)
+
+    def test_a_line_that_is_one_sentence_with_a_wrong_number_is_never_cut_down_to_the_rest_of_it(self):
         first = "i live in here, 4711 films deep, and i never left."
         events = self.talk("who are you", first, ModelError("down"))
 
-        self.assertEqual(self.streamed(events), "i live in here, and i never left.")
-        self.assertEqual(turn_of(events)["line"], "i live in here, and i never left.")
-        self.assertNotIn(engine.STAND_INS["nothing"], turn_of(events)["line"])
+        self.assertEqual(turn_of(events)["line"], engine.STAND_INS["nothing"])
         self.assertEqual(kinds_of(events).count("turn_done"), 1)
 
     def test_a_line_with_nothing_right_in_it_is_the_stand_in(self):

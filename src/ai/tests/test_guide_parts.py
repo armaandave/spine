@@ -407,9 +407,9 @@ class ReactionTests(TestCase):
         self.enterContext(patch("ai.guide.voice.threading.Thread", SyncThread))
         self.enterContext(patch("ai.guide.voice.connection"))
 
-    def write(self, turn, text, note="saved. logged heat."):
+    def write(self, turn, text, note="saved. logged heat.", finish="stop"):
         """Write the reaction to a turn, the model saying ``text``."""
-        with patch("ai.guide.voice.write_line", return_value=Reply(model="fake", text=text)):
+        with patch("ai.guide.voice.write_line", return_value=Reply(model="fake", text=text, finish=finish)):
             voice.after_in_background(turn.pk, [], "log heat", note)
         turn.refresh_from_db()
         return turn
@@ -432,6 +432,34 @@ class ReactionTests(TestCase):
         written = self.write(turn, "oh that one hurts")
 
         self.assertEqual((written.after, written.line), ("oh that one hurts", "fair"))
+
+    def test_one_that_talks_about_his_own_slip_leaves_the_stand_in(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line="done")
+
+        written = self.write(turn, "i made up parasite's 2 stars, my bad.")
+
+        self.assertEqual((written.after, written.line), ("", "done"))
+
+    def test_the_sentence_about_his_slip_goes_and_the_whole_one_after_it_stays(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line="done")
+
+        written = self.write(turn, "i made up parasite's 2 stars, my bad. heat holds up")
+
+        self.assertEqual((written.after, written.line), ("heat holds up", "heat holds up"))
+
+    def test_one_the_voice_was_cut_off_in_is_never_kept(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line="done")
+
+        written = self.write(turn, "oh that one hurts. the second ha", finish="length")
+
+        self.assertEqual((written.after, written.line), ("", "done"))
+
+    def test_one_too_long_for_the_box_is_its_first_whole_sentences_never_a_cut(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line="done")
+
+        written = self.write(turn, "oh that one hurts. the second half drags a lot but the ending makes up for every slow minute before it")
+
+        self.assertEqual(written.after, "oh that one hurts.")
 
     def test_it_is_thrown_away_for_a_turn_that_was_dropped(self):
         turn = Turn.objects.create(chat=self.chat, state=Turn.DROPPED)

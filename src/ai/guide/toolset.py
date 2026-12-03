@@ -729,7 +729,10 @@ GUIDE_ONLY = [
         "each with the id the other tools take, plus your status and stars when you've tracked one. A match "
         "marked clear is plainly the title they named: use it without asking.",
         {
-            "query": string("The title's name as they said it, and nothing else: a year or a maker in it finds nothing."),
+            "query": string(
+                "The title's name as they said it, and nothing else: a year or a maker in it finds nothing. "
+                'For "the new avatar" or "the latest dune", the name alone: avatar, dune.',
+            ),
             "type": choice(TYPES, "Only this kind of title. Leave out to search every kind."),
         },
         ["query"],

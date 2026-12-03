@@ -2,7 +2,7 @@ from django.test import SimpleTestCase
 
 from ai.guide import voice
 from ai.guide.engine import Exchange
-from ai.tests.guide_support import calls, tool_call, turn_of
+from ai.tests.guide_support import Cut, calls, tool_call, turn_of
 from ai.tests.test_guide import GuideTestCase
 
 
@@ -120,6 +120,20 @@ class StreamedWordsTests(GuideTestCase):
         """Say small talk with the voice's lines; return the events."""
         return self.say("never mind", calls(tool_call("answer", hold="nothing", talk=True)), lines=lines)
 
+    def test_a_voice_cut_off_mid_sentence_never_shows_the_half_sentence(self):
+        events = self.talk(Cut("nothing moved. walt stays put. i made up parasi"))
+
+        turn = turn_of(events)
+        self.assertEqual(turn["line"], "nothing moved. walt stays put.")
+        self.assertEqual(self.streamed(events), turn["line"])
+
+    def test_a_line_about_his_own_slip_is_never_streamed(self):
+        events = self.talk("i made up parasite's 2 stars, my bad. nothing moved.", "nothing moved. walt stays put")
+
+        turn = turn_of(events)
+        self.assertEqual(turn["line"], "nothing moved. walt stays put")
+        self.assertEqual(self.streamed(events), turn["line"])
+
     def test_thinking_out_loud_is_never_streamed_and_the_second_try_is_the_line(self):
         events = self.talk("no\n\nwait, send just the text.\n\nnothing moved. walt stays right where he is", "nothing moved. walt stays put")
 
@@ -132,7 +146,7 @@ class StreamedWordsTests(GuideTestCase):
         events = self.talk("wait, send just the text. nothing moved. walt stays put", "nothing moved. walt stays put")
 
         self.assertEqual(self.streamed(events), "nothing moved. walt stays put")
-        self.assertIn("is about this note", self.script.notes[1])
+        self.assertIn("write only what you would text them", self.script.notes[1])
 
     def test_a_sentence_gone_wrong_in_the_middle_leaves_what_stood_alone(self):
         events = self.talk("nothing moved yet. you have 4711 films, which is a lot.")
