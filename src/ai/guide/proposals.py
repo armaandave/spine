@@ -9,6 +9,7 @@ all in one transaction, so a change either saves whole or not at all.
 import logging
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import timedelta
 from time import sleep, time
 
 from django.db import transaction
@@ -286,6 +287,8 @@ NOT_OUT = (
     "and say in your facts that it isn't out yet."
 )
 NOT_OUT_TOOLS = {"log": "logged", "rate": "rated"}
+# How long before its day a title can be, as after an early showing.
+EARLY = timedelta(days=2)
 
 
 def not_out_yet(outcome, today):
@@ -293,7 +296,7 @@ def not_out_yet(outcome, today):
     if outcome.tool not in NOT_OUT_TOOLS:
         return ""
     item = was.title_of(outcome.call)
-    if item is None or item.release_date is None or item.release_date <= today:
+    if item is None or item.release_date is None or item.release_date <= today + EARLY:
         return ""
     day = item.release_date
     return NOT_OUT.format(title=item.title, day=f"{day:%B} {day.day}", done=NOT_OUT_TOOLS[outcome.tool])

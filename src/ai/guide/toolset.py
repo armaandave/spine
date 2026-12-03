@@ -247,11 +247,13 @@ def search(context, args):
     memory.signals.update(fame.assess(query, results, votes, complete=complete, whole_set=all_of_them))
     rows = []
     today = user_calendar.today(context.user)
+    # A set is what is out; one title of its own can be logged a little early.
+    out_by = today if all_of_them else today + proposals.EARLY
     for row in results:
         found = brief(row)
         if memory.signals[found["id"]].clear:
             found["clear"] = True
-        if not_out_yet(row, today):
+        if not_out_yet(row, out_by):
             found["unreleased"] = True
         rows.append(found)
     found = {"results": rows}
@@ -260,13 +262,13 @@ def search(context, args):
     return found
 
 
-def not_out_yet(row, today):
-    """Return the day a title comes out when that is still ahead of today, else None."""
+def not_out_yet(row, by):
+    """Return the day a title comes out when that is after the day ``by``, else None."""
     try:
         day = date.fromisoformat(str(row.get("release_date") or "")[:10])
     except ValueError:
         return None
-    return day if day > today else None
+    return day if day > by else None
 
 
 def search_titles(context, query, media_type, *, names=True):
