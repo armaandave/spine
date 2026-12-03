@@ -170,6 +170,7 @@ class Exchange:
             offered=history.offered(chat),
             said=text or "",
             weeks=days.weeks(user_calendar.today(user)),
+            picked=self.media_type,
         )
         self.recent = history.recent_lines(chat, exclude=turn)
         self.started = monotonic()
@@ -227,6 +228,7 @@ class Exchange:
             return False
         if first.tool == "suggest":
             return (yield from self.suggest_at_once(first, messages, quick))
+        self.memory.plain = first.args["query"]
         self.search_at_once(first, messages)
         return (yield from self.call_at_once(first, messages))
 
@@ -533,7 +535,7 @@ class Exchange:
         for review in filter(None, (args.get("review") for args in logs)):
             # Words they want kept don't say when they watched it.
             said = re.sub(re.escape(str(review)), " ", said, flags=re.IGNORECASE)
-        vague = days.vague(days.about(said, [self.name_of_title(args["title"]) for args in logs]), user_calendar.today(self.user))
+        vague = days.vague(days.about(said, [self.memory.name_of(args["title"]) for args in logs]), user_calendar.today(self.user))
         return vague if vague is not None and any(self.day_is_open(args, vague) for args in logs) else None
 
     def day_is_open(self, args, vague):
@@ -559,7 +561,7 @@ class Exchange:
         today = user_calendar.today(self.user)
         self.trace["day"] = {"asked": today.isoformat(), "days": [day.isoformat() for day in vague.days], "calls": held}
         keys = list(dict.fromkeys(change["args"]["title"] for change in asked))
-        names = [self.name_of_title(key) for key in keys]
+        names = [self.memory.name_of(key) for key in keys]
         options = " or ".join(f"{label} ({day:%B} {day.day})" for label, day in zip(vague.labels, vague.days, strict=True))
         facts_ = (
             f"they said they watched {' and '.join(names)} {vague.phrase}, without saying which day. "
@@ -575,21 +577,13 @@ class Exchange:
         yield from self.end_with_finish(finish)
         return True
 
-    def name_of_title(self, key):
-        """Return a searched or stored title's name, as the app writes it."""
-        row = self.memory.rows.get(key)
-        if row is not None:
-            return notes.title_of(row)
-        source, kind, media_id = tools.parse_title(key)
-        item = find_item({"source": source, "media_type": kind, "media_id": media_id, "season_number": None, "episode_number": None})
-        return item.shown_title if item is not None else "it"
-
     def guessing(self, changes, results):
         """Refuse the changes of a round that guess; return whether any did.
 
         A change to a title of a name more than one well known title shares, which the
         search didn't mark clear and their words don't point at, is a question first.
-        A place on a list they named is never taken for stars.
+        One of a kind their verb can't be about is never the one they mean, and a place
+        on a list they named is never taken for stars.
         """
         refused = False
         for change in changes:
@@ -598,6 +592,7 @@ class Exchange:
                 message = toolset.refuse_guess(self.memory, title) or toolset.refuse_episode_guess(self.memory.said, change["args"])
             if message and self.just_shown(title):
                 message = None
+            message = message or (self.memory.refuse_kind(title) if title else None)
             message = message or their_lists.refuse_place_as_stars(self.lists_said, self.text, change["args"])
             if message:
                 results[change["id"]] = (message, True)

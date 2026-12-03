@@ -17,10 +17,12 @@ from ai.guide import (
     counts,
     discover,
     fame,
+    notes,
     picks,
     proposals,
     replies,
     their_lists,
+    verbs,
     voice,
 )
 from ai.guide.scene import shows_of
@@ -103,11 +105,12 @@ class Finish:
 class Memory:
     """What one turn's reads found, so views come from the database, not retyping."""
 
-    def __init__(self, scene, *, offered=(), said="", weeks=()):
+    def __init__(self, scene, *, offered=(), said="", weeks=(), picked=None):
         """Start empty for one turn; ``offered`` are the titles already suggested.
 
         ``weeks`` are the days of this week and the last: a read of exactly one of them
-        that finds nothing gives the last seven days instead.
+        that finds nothing gives the last seven days instead. ``picked`` is the kind
+        they chose for this message, which says more than its verb.
         """
         self.scene = scene
         self.weeks = weeks
@@ -117,6 +120,9 @@ class Memory:
         # How well known each found title is, and which is plainly the one (fame.py).
         self.signals = {}
         self.said = said
+        self.picked = picked
+        # The name in a message that is one plain title and nothing more.
+        self.plain = ""
         # The titles suggested, the latest first, and the same as a set.
         self.shown = list(dict.fromkeys(offered))
         self.offered = set(self.shown)
@@ -160,6 +166,31 @@ class Memory:
         handle = f"r{len(self.sources) + 1}"
         self.sources[handle] = Source(ordered, len(ordered), own, counted, cut)
         return handle
+
+    def name_of(self, key):
+        """Return a searched or stored title's name, as the app writes it."""
+        row = self.rows.get(key)
+        if row is not None:
+            return notes.title_of(row)
+        source, kind, media_id = tools.parse_title(key)
+        item = find_item({"source": source, "media_type": kind, "media_id": media_id, "season_number": None, "episode_number": None})
+        return item.shown_title if item is not None else "it"
+
+    def limit(self, name):
+        """Return the kinds their verb leaves for a title by this name, None for any.
+
+        In a message that is one plain title the verb is about it, whatever they call it
+        ("watched lotr").
+        """
+        if self.picked:
+            return None
+        return verbs.limit(self.said, name) or verbs.limit(self.said, self.plain)
+
+    def refuse_kind(self, key):
+        """Return why a title can't be the one their verb is about, or None."""
+        name, kind = self.name_of(key), tools.parse_title(key)[1]
+        limit = self.limit(name)
+        return limit.refuses(name, kind) if limit is not None and kind not in limit.kinds else None
 
     def id_named(self, name):
         """Return the id of the one title a search found by this name, or None."""
@@ -233,10 +264,13 @@ def search(context, args):
     query = tools.read_text(args, "query", required=True)
     media_type = tools.read_type(args)
     whole_set = args.get("whole_set") is True
-    # A set's makers are not looked up: the lookups would queue ahead of its pages.
-    results, not_searched, votes = search_titles(context, query, media_type, names=not whole_set)
-    results = results[: tools.SEARCH_LIMIT]
     memory = context.memory
+    limit = memory.limit(query)
+    if limit is not None and media_type not in limit.kinds:
+        media_type = limit.kinds[0] if len(limit.kinds) == 1 else None
+    # A set's makers are not looked up: the lookups would queue ahead of its pages.
+    results, not_searched, votes = search_titles(context, query, media_type, kinds=limit and limit.kinds, names=not whole_set)
+    results = results[: tools.SEARCH_LIMIT]
     if whole_set:
         # The model is about to write a change for each: their pages come in meanwhile.
         memory.pages += picks.warm_rows(results, votes)
@@ -259,6 +293,8 @@ def search(context, args):
     found = {"results": rows}
     if not_searched:
         found["not_searched"] = not_searched
+    if limit is not None:
+        found["only"] = limit.searched()
     return found
 
 
@@ -271,18 +307,21 @@ def not_out_yet(row, by):
     return day if day > by else None
 
 
-def search_titles(context, query, media_type, *, names=True):
+def search_titles(context, query, media_type, *, kinds=None, names=True):
     """Search one kind, or every kind they have on, answering with what is in by then.
 
     A slow provider doesn't hold the answer: a kind that hasn't answered in time is left
-    out, and says so. Returns the rows, the kinds not searched, and the providers'
-    rating counts for what was found. With ``names`` each row also gets who made it,
-    when that is known or can be looked up.
+    out, and says so. ``kinds`` are the ones to search when not every kind will do.
+    Returns the rows, the kinds not searched, and the providers' rating counts for what
+    was found. With ``names`` each row also gets who made it, when that is known or can
+    be looked up.
     """
     enabled = set(context.user.get_enabled_media_types())
     if media_type and media_type not in enabled:
         raise ToolError(f"{media_type} is turned off in their settings.")
-    media_types = [media_type] if media_type else [kind for kind in exposure.primary_media_types() if kind in enabled]
+    media_types = [media_type] if media_type else [kind for kind in exposure.primary_media_types() if kind in enabled and kind in (kinds or enabled)]
+    if not media_types:
+        raise ToolError(f"{', '.join(kinds)}: all of them are turned off in their settings.")
     started = monotonic()
     first = first_list(context, query, media_types)
     failed = first is not None and media_type in first["unavailable_media_types"]
@@ -379,6 +418,8 @@ def answer(context, args):
     finish.gentle = talk and args.get("gentle") is True
     if hold == "title":
         item = held_item(context, tools.read_text(args, "title", required=True))
+        if why := memory.refuse_kind(title_id_of(args)):
+            raise ToolError(why)
         finish.view = scene.title_view(item) if item is not None else scene.row_view(memory.rows[title_id_of(args)])
     elif hold in ("titles", "wall"):
         source = memory.source(tools.read_text(args, "result"))
@@ -457,6 +498,7 @@ def ask(context, args):
         raise ToolError("Each option is a title or a list_id.")
     if any("list_id" in option for option in options) and not all("list_id" in option for option in options):
         raise ToolError("To ask which list, every option is a list_id: the title goes in the change, not here.")
+    options = that_fit(memory, options)
     if all(option.get("title") and not {"list_id", "season", "episode"} & option.keys() for option in options):
         refuse_needless(memory, options)
         refuse_a_set(memory, options)
@@ -478,6 +520,14 @@ def ask(context, args):
         finish.view = shared_card(context, options) or held_title(memory)
     memory.finish = finish
     return {"done": "Shown. Your turn is over: wait for their pick."}
+
+
+def that_fit(memory, options):
+    """Return the options of a kind their verb can be about: a game is never watched."""
+    refused = {number: why for number, option in enumerate(options) if option.get("title") and (why := memory.refuse_kind(option["title"]))}
+    if refused and len(options) - len(refused) < 2:
+        raise ToolError(next(iter(refused.values())))
+    return [option for number, option in enumerate(options) if number not in refused]
 
 
 # Words that name a list: "to my comfort movies list", "on the horror list".
