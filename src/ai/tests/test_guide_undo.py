@@ -7,7 +7,7 @@ from ai.models import Turn
 from ai.tests.guide_support import calls, tool_call, turn_of, words
 from ai.tests.test_guide import GuideTestCase
 from app.models import DiaryEntry
-from lists.models import CustomList
+from lists.models import CustomList, CustomListItem
 
 HEAT, ZODIAC, ARRIVAL = "tmdb/movie/949", "tmdb/movie/1949", "tmdb/movie/329865"
 
@@ -64,3 +64,17 @@ class UndoneChangeTests(UndoTestCase):
         self.assertEqual((turn["view"]["list"]["name"], turn["view"]["removed"]), ("Crime", [self.heat.pk]))
         self.tap(turn)
         self.assertFalse(CustomList.objects.get(name="Crime").items.exists())
+
+    def test_undoing_a_new_list_shows_it_whole_until_the_check_and_nothing_after(self):
+        self.save("make a crime list", tool_call("create_list", name="Crime"))
+        crime = CustomList.objects.get(name="Crime")
+        # Added in the app since: the undo takes these with the list, so they are shown.
+        for item in (self.heat, self.zodiac):
+            CustomListItem.objects.create(custom_list=crime, item=item)
+
+        turn = self.propose("undo that", tool_call("undo"))
+
+        self.assertEqual((turn["view"]["list"]["name"], turn["view"]["removed"]), ("Crime", [self.heat.pk, self.zodiac.pk]))
+        saved = self.tap(turn).json()["turn"]
+        self.assertEqual((saved["state"], saved["view"]), (Turn.SAVED, None))
+        self.assertFalse(CustomList.objects.exists())

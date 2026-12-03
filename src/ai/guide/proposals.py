@@ -279,7 +279,7 @@ def confirm(turn, *, scene):
         else:
             view, locked.held_ids = build_view(outcomes, scene, draft=False)
             locked.view = plain(view)
-            locked.calls = [{**outcome.call, "change_id": outcome.result.get("change_id")} for outcome in outcomes]
+            locked.calls = [saved_call(outcome) for outcome in outcomes]
             locked.state = Turn.SAVED
             locked.line = locked.after or presets.pick(presets.SAVED, locked.pk)
             locked.replies = presets.saved_replies(outcomes, saved_media(view))
@@ -289,6 +289,12 @@ def confirm(turn, *, scene):
         locked.trace = {**locked.trace, "failed": reason}
         locked.save(update_fields=["state", "replies", "line", "trace"])
     return locked
+
+
+def saved_call(outcome):
+    """Return a call as it is kept once saved: with its change and any list it made."""
+    made = {"list_id": outcome.result["list_id"]} if outcome.tool == "create_list" else {}
+    return {**outcome.call, "args": {**outcome.args, **made}, "change_id": outcome.result.get("change_id")}
 
 
 def saved_media(view):
@@ -338,30 +344,38 @@ def build_view(outcomes, scene, *, draft):
         ]
         return scene.posts_view(posts), []
     if kind == "list":
-        custom_list = same[0][1][0]
-        mine = [subject for _, subject in same if subject[0].pk == custom_list.pk]
-        ringed = [pk for _, rings, _ in mine for pk in rings]
-        # What a change takes off is drawn where it stands until the check, never after.
-        gone = [pair for _, _, leaving in mine for pair in leaving] if draft else []
-        return scene.list_view(custom_list, ringed, gone), []
+        return list_card([pair for pair in same if pair[1][0] == same[0][1][0]], scene, draft=draft), []
     if kind == "title":
         return scene.title_view(same[0][1]), []
     return None, []
+
+
+def list_card(changes, scene, *, draft):
+    """Return a list with what these changes do to it marked, or None once it is gone.
+
+    What a change takes off is drawn where it stands until the check, never after. So
+    is a whole list that an undo takes away again.
+    """
+    list_id = changes[0][1][0]
+    before = changes[0][0].was if draft else None
+    custom_list = CustomList.objects.filter(pk=list_id).first()
+    if custom_list is not None:
+        changed = [item_id for _, (_, item_id) in changes if item_id is not None]
+        return scene.list_view(custom_list, changed, before.titles if before is not None else ())
+    if before is None:
+        return None
+    return {"kind": "list", "list": before.card, "ringed": [], "removed": [row["ref"]["item_id"] for row in before.card["preview_items"]]}
 
 
 def subject_of(outcome, scene):
     """Return what a call is about, as (kind, subject): posts, a list or a title."""
     tool, args = outcome.tool, outcome.args
     if tool == "undo":
-        return undone_subject(outcome, scene)
+        return undone_subject(outcome, scene.user)
+    if tool == "create_list":
+        return "list", (outcome.result["list_id"], None)
     if tool in LIST_TOOLS:
-        list_id = outcome.result.get("list_id") if tool == "create_list" else args.get("list_id")
-        ringed, gone = [], []
-        if tool in ("add_to_list", "move_in_list"):
-            ringed = [item_of(outcome).pk]
-        elif tool == "remove_from_list":
-            gone = [(item_of(outcome).pk, outcome.was)]
-        return "list", (CustomList.objects.get(pk=list_id), ringed, gone)
+        return "list", (args["list_id"], item_of(outcome).pk)
     item = whole_title(item_of(outcome))
     if tool in ("log", "edit_log"):
         return "posts", ("log", item, outcome.result["log_id"])
@@ -372,18 +386,15 @@ def subject_of(outcome, scene):
     return "title", item
 
 
-def undone_subject(outcome, scene):
+def undone_subject(outcome, user):
     """Return what an undo is about, as it stands once it's undone."""
-    original = undone(outcome)
+    call = was.undone_call(outcome.args["change_id"], user)
+    original = Outcome(call, None, failed=False)
     if original.tool == "create_list":
-        return "none", None
-    if original.tool not in LIST_TOOLS:
-        return "title", whole_title(item_of(original))
-    # Undoing an add takes the title off again, and undoing a removal brings it back.
-    kind, (custom_list, ringed, gone) = subject_of(original, scene)
-    if original.tool == "add_to_list":
-        return kind, (custom_list, [], [(pk, outcome.was) for pk in ringed])
-    return kind, (custom_list, [*ringed, *(pk for pk, _ in gone)], [])
+        return "list", (call["args"]["list_id"], None)
+    if original.tool in LIST_TOOLS:
+        return "list", (call["args"]["list_id"], item_of(original).pk)
+    return "title", whole_title(item_of(original))
 
 
 def item_of(outcome):
@@ -401,13 +412,6 @@ def whole_title(item):
         return item
     show = Item.objects.filter(source=item.source, media_id=item.media_id, media_type=MediaTypes.TV.value).first()
     return show or item
-
-
-def undone(outcome):
-    """Return the call that made the change an undo takes back, as an outcome."""
-    change = Change.objects.select_related("turn").get(pk=outcome.args["change_id"])
-    original = next(call for call in change.turn.calls if call.get("change_id") == change.pk)
-    return Outcome(original, outcome.result, failed=False)
 
 
 def day_row(scene, item, day, *, moved):
