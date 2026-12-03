@@ -25,8 +25,6 @@ struct GuideField: View {
                     axis: .vertical
                 )
                 .lineLimit(1 ... 5)
-                // Its scroll bars are not worth a stop for VoiceOver ("horizontal scroll bar, 1 page").
-                .scrollIndicators(.hidden)
                 .focused(focused)
                 .accessibilityLabel("Message")
                 .padding(.horizontal, 16)
