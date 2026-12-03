@@ -45,6 +45,10 @@ struct GuideDialogueBox: View {
     let showsLatest: Bool
     /// The titles he holds, for the gold words in his line.
     let titles: [GuideNamedTitle]
+    /// What he says in place of the page's own line, while the carousel is on a poster he has a reason for.
+    var aside: String?
+    /// His line is fading out, to be replaced.
+    var isFading = false
     /// How far a finger has pulled the words of the page with this key, down being positive; nil once it is not the page on
     /// screen. They are asked for where they are drawn (`GuideBoxPulled`), not here: a finger is a new place every few
     /// milliseconds, and asked for here each one would measure and lay out the whole box again.
@@ -84,7 +88,7 @@ struct GuideDialogueBox: View {
     /// Lines the box has room for: two, and a third when his line needs it.
     private var lines: Int {
         guard let page, textWidth > 0 else { return 2 }
-        let needed = GuideLinePager.lineCount(of: page.line, font: uiFont, width: textWidth)
+        let needed = GuideLinePager.lineCount(of: aside ?? page.line, font: uiFont, width: textWidth)
         return min(max(needed, 2), Self.maxLines)
     }
 
@@ -113,10 +117,10 @@ struct GuideDialogueBox: View {
             if let page {
                 GuideDialogueContent(
                     page: page, canSpeak: canSpeak && isActive, showsWords: showsWords, replies: replies,
-                    showsReplies: showsReplies, showsLatest: showsLatest, titles: titles, size: size, uiFont: uiFont,
-                    textWidth: textWidth, lineRoom: lineRoom, wordsLines: wordsLines, wordsRoom: wordsRoom,
-                    onTalking: onTalking, onOpen: onOpen, onSpoke: onSpoke, onReply: onReply, onLatest: onLatest,
-                    onOpenTitle: onOpenTitle
+                    showsReplies: showsReplies, showsLatest: showsLatest, titles: titles, aside: aside, isFading: isFading,
+                    size: size, uiFont: uiFont, textWidth: textWidth, lineRoom: lineRoom, wordsLines: wordsLines,
+                    wordsRoom: wordsRoom, onTalking: onTalking, onOpen: onOpen, onSpoke: onSpoke, onReply: onReply,
+                    onLatest: onLatest, onOpenTitle: onOpenTitle
                 )
                 .id(page.key)
                 .modifier(GuideBoxPulled(key: page.key, pull: pull, isPulling: isPulling))
@@ -210,6 +214,8 @@ private struct GuideDialogueContent: View {
     let showsReplies: Bool
     let showsLatest: Bool
     let titles: [GuideNamedTitle]
+    let aside: String?
+    let isFading: Bool
     let size: CGFloat
     let uiFont: UIFont
     let textWidth: CGFloat
@@ -236,10 +242,16 @@ private struct GuideDialogueContent: View {
         let size: CGFloat
     }
 
+    /// What he says now: the carousel's poster in front, or the page's own line.
+    private var shownLine: String {
+        aside ?? page.line
+    }
+
     private var feed: Feed {
+        // An aside is said out loud each time, even on a page whose own line was said before.
         Feed(
-            line: page.line, isComplete: !page.isPending, silent: page.spoken || reduceMotion, canSpeak: canSpeak,
-            width: textWidth, size: size
+            line: shownLine, isComplete: !page.isPending, silent: (aside == nil && page.spoken) || reduceMotion,
+            canSpeak: canSpeak, width: textWidth, size: size
         )
     }
 
@@ -254,12 +266,14 @@ private struct GuideDialogueContent: View {
             }
             GuideSpokenLine(
                 typist: typist, size: size, titles: titles,
-                matches: GuideTitleNames.matches(in: page.line, titles: titles), onOpenTitle: onOpenTitle
+                matches: GuideTitleNames.matches(in: shownLine, titles: titles), onOpenTitle: onOpenTitle
             )
+            .opacity(isFading ? 0 : 1)
+            .animation(.easeOut(duration: GuideStageModel.lineFade), value: isFading)
             .frame(height: lineRoom + (hasWords ? 0 : wordsRoom + GuideDialogueBox.wordsToLine))
             .padding(.horizontal, GuideDialogueBox.sideInset)
             .padding(.top, hasWords ? GuideDialogueBox.wordsToLine : GuideDialogueBox.topInset)
-            .accessibilityLabel(page.line)
+            .accessibilityLabel(shownLine)
             .accessibilitySortPriority(3)
             if showsReplies {
                 GuideBoxReplies(replies: replies, showsLatest: showsLatest, onReply: onReply, onLatest: onLatest)
@@ -283,7 +297,8 @@ private struct GuideDialogueContent: View {
             typist.update(line: feed.line, isComplete: feed.isComplete, silent: feed.silent, canSpeak: feed.canSpeak)
         }
         .onChange(of: typist.isTalking, initial: true) { _, talking in onTalking(page.key, talking) }
-        .onChange(of: typist.isOpen, initial: true) { _, open in onOpen(page.key, open) }
+        // What he says about a poster is no unfinished line: his answers stay where they are while it comes out.
+        .onChange(of: typist.isOpen && aside == nil, initial: true) { _, open in onOpen(page.key, open) }
         .onAppear {
             typist.onWord = { GuideHaptics.word() }
             typist.onFinish = { [key = page.key] in onSpoke(key) }

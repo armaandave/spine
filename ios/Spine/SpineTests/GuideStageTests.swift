@@ -924,7 +924,7 @@ final class GuideStageModelTests: XCTestCase {
 
         await model.start()
 
-        XCTAssertEqual(model.current?.phase, .failed(GuideCopy.offline))
+        XCTAssertEqual(model.current?.phase, .failed(GuideCopy.openingOffline), "nothing was said, so nothing to say again")
         XCTAssertEqual(model.mood, .puzzled)
         model.spoke(model.currentKey ?? -1)
         XCTAssertEqual(model.replies.map(\.text), [GuideCopy.retry])
@@ -1242,6 +1242,205 @@ final class GuideStageModelTests: XCTestCase {
 
         XCTAssertEqual(heard.refs.map(\.mediaId), ["244786"])
     }
+
+    // MARK: The check's pacing
+
+    func testAQuickSaveShowsNothingBeforeHisLightHasArrivedAndThenShowsAtOnce() async {
+        let repository = FakeGuide()
+        let model = await modelWithAWaitingChange(repository)
+        let light = HeldPause()
+        model.pause = { await light.wait($0) }
+        repository.checkAnswer = GuideTurn(id: 41, said: "log whiplash", line: "that last drum solo", state: .saved)
+
+        model.confirm()
+        await waitUntil { light.asked == [Guide.acceptDuration] }
+        XCTAssertEqual(repository.checks.count, 1, "the save started at once")
+        XCTAssertEqual(model.current?.state, .waiting, "what it answered waits for his light")
+        XCTAssertTrue(model.isChecking)
+
+        light.release()
+        await waitUntil { model.current?.state == .saved }
+        XCTAssertFalse(model.isChecking)
+        XCTAssertFalse(model.isAccepting)
+    }
+
+    func testASlowSaveKeepsHisLightInHisHandsAndIsNotWaitedForTwice() async {
+        let repository = FakeGuide()
+        let model = await modelWithAWaitingChange(repository)
+        let light = HeldPause()
+        model.pause = { await light.wait($0) }
+        repository.holdsCheck = true
+        repository.checkAnswer = GuideTurn(id: 41, said: "log whiplash", line: "that last drum solo", state: .saved)
+
+        model.confirm()
+        await waitUntil { !light.asked.isEmpty }
+        light.release()
+        XCTAssertTrue(model.isAccepting, "his light stays in his hands while the save is out")
+        XCTAssertEqual(model.current?.state, .waiting)
+
+        repository.releaseCheck()
+        await waitUntil { model.current?.state == .saved }
+        XCTAssertEqual(light.asked.count, 1)
+    }
+
+    func testASaveThatFailsSaysSoOnlyOnceHisLightHasArrivedAndTheChangeWaitsOn() async {
+        let repository = FakeGuide()
+        let model = await modelWithAWaitingChange(repository)
+        let light = HeldPause()
+        model.pause = { await light.wait($0) }
+        repository.checkAnswer = nil
+
+        model.confirm()
+        await waitUntil { !light.asked.isEmpty }
+        XCTAssertNotEqual(model.current?.line, GuideCopy.notSaved, "not before his light has arrived")
+        XCTAssertTrue(model.isChecking)
+
+        light.release()
+        await waitUntil { model.current?.line == GuideCopy.notSaved }
+        XCTAssertEqual(model.current?.state, .waiting)
+        XCTAssertFalse(model.isChecking)
+        XCTAssertFalse(model.isAccepting)
+    }
+
+    // MARK: The carousel's line
+
+    /// A turn that offers a suggestion for each of `why`, with that for its reason.
+    private func suggestionsTurn(why: [String?]) -> GuideTurn {
+        let suggestions = why.enumerated().map { index, why in
+            let reason = why.map { #""\#($0)""# } ?? "null"
+            return #"{"media": {"ref": {"source": "tmdb", "media_type": "movie", "media_id": "\#(index + 1)"}, "title": "Title \#(index)"}, "why": \#(reason)}"#
+        }.joined(separator: ",")
+        let json = #"{"id": 0, "line": "clear the evening", "view": {"kind": "suggest", "suggestions": [\#(suggestions)]}}"#
+        return try! JSONDecoder.api.decode(GuideTurn.self, from: Data(json.utf8))
+    }
+
+    /// The ids the carousel names the posters of a suggestions turn by.
+    private func ids(of turn: GuideTurn) -> [String] {
+        guard case let .suggest(suggestions)? = turn.view else { return [] }
+        return suggestions.map(\.id)
+    }
+
+    private func modelOpeningOn(_ turn: GuideTurn) async -> GuideStageModel {
+        let repository = FakeGuide()
+        repository.thread = GuideThread(turns: [], hasMore: false, opening: turn)
+        let model = makeModel(repository)
+        await model.start()
+        return model
+    }
+
+    func testHeSaysNothingOfAPosterThatIsOnlyPassedAndHisReasonForOneThatStays() async {
+        let turn = suggestionsTurn(why: ["on your planning since march", "same director", nil])
+        let ids = ids(of: turn)
+        let model = await modelOpeningOn(turn)
+        let wait = HeldPause()
+        model.pause = { await wait.wait($0) }
+
+        model.carousel(front: ids[0], isMoving: true)
+        model.carousel(front: ids[1], isMoving: false)
+        await waitUntil { !wait.asked.isEmpty }
+        model.carousel(front: ids[2], isMoving: true)
+        wait.release()
+        for _ in 0 ..< 20 { await Task.yield() }
+        XCTAssertNil(model.carouselLine, "a poster that is only passed gets no word")
+
+        model.carousel(front: ids[1], isMoving: false)
+        await waitUntil { model.carouselLine == "same director" }
+        XCTAssertFalse(model.isLineFading)
+
+        model.carousel(front: ids[2], isMoving: false)
+        await waitUntil { model.carouselLine == nil }
+        XCTAssertFalse(model.isLineFading, "a poster with no reason of its own brings his first line back")
+    }
+
+    func testClosingTheCarouselBringsHisFirstLineBack() async {
+        let turn = suggestionsTurn(why: ["same director", nil])
+        let model = await modelOpeningOn(turn)
+        model.pause = { _ in }
+
+        model.carousel(front: ids(of: turn)[0], isMoving: false)
+        await waitUntil { model.carouselLine == "same director" }
+        model.carousel(front: nil, isMoving: false)
+        await waitUntil { model.carouselLine == nil }
+
+        XCTAssertFalse(model.isLineFading)
+    }
+
+    func testReasonsThatComeAfterTheCarouselIsOpenAreSaidWithoutMovingIt() async {
+        let bare = suggestionsTurn(why: [nil, nil])
+        let said = suggestionsTurn(why: ["gon and killua's friendship is the heart of it", nil])
+        let repository = FakeGuide()
+        repository.answers = [.open]
+        let model = makeModel(repository)
+        await model.start()
+        model.pause = { _ in }
+        model.draft = "something to watch"
+        model.send()
+        await waitUntil { !repository.open.isEmpty }
+        let stream = repository.open[0]
+
+        stream.yield(.turn(id: 9))
+        stream.yield(.view(bare.view))
+        await waitUntil { model.current?.held != nil }
+        model.carousel(front: ids(of: bare)[0], isMoving: false)
+        for _ in 0 ..< 20 { await Task.yield() }
+        XCTAssertNil(model.carouselLine, "he has no reason yet")
+
+        stream.yield(.view(said.view))
+        await waitUntil { model.carouselLine == "gon and killua's friendship is the heart of it" }
+    }
+
+    // MARK: The type's opening
+
+    func testChoosingATypeOnTheOpeningPageSwapsInItsOpeningAndClearingItBringsTheFirstBackWithoutAsking() async {
+        let repository = FakeGuide()
+        repository.thread = GuideThread(turns: [], hasMore: false, opening: GuideTurn(id: 0, line: "back already?"))
+        repository.typeThreads["game"] = GuideThread(turns: [], hasMore: false, opening: GuideTurn(id: 0, line: "any games lately?"))
+        let model = makeModel(repository)
+        await model.start()
+
+        model.mediaType = "game"
+        model.choseType("game")
+        await waitUntil { model.current?.line == "any games lately?" }
+        XCTAssertEqual(model.pages.filter(\.isOpening).count, 1, "the opening is swapped, not stacked")
+
+        model.mediaType = ""
+        model.choseType("")
+        await waitUntil { model.current?.line == "back already?" }
+        XCTAssertEqual(repository.threadTypes, [nil, "game"], "the first opening was kept: it is not asked for again")
+    }
+
+    func testChoosingATypeAfterHeHasSaidSomethingSwapsNothing() async {
+        let repository = FakeGuide()
+        repository.answers = [answer(GuideTurn(id: 9, said: "heat", line: "two men."))]
+        let model = makeModel(repository)
+        await model.start()
+        model.draft = "heat"
+        model.send()
+        await waitUntil { isAnswered(model, 9) }
+        let page = model.current?.key
+
+        model.mediaType = "game"
+        model.choseType("game")
+        for _ in 0 ..< 20 { await Task.yield() }
+
+        XCTAssertEqual(model.current?.key, page)
+        XCTAssertEqual(repository.threadTypes, [nil], "nothing was asked for")
+    }
+
+    func testAnOpeningThatCannotBeHadLeavesWhatHeHolds() async {
+        let repository = FakeGuide()
+        let model = makeModel(repository)
+        await model.start()
+        let page = model.current?.key
+        repository.threadFailure = URLError(.notConnectedToInternet)
+
+        model.mediaType = "game"
+        model.choseType("game")
+        await waitUntil { repository.threadTypes.count == 2 }
+        for _ in 0 ..< 20 { await Task.yield() }
+
+        XCTAssertEqual(model.current?.key, page)
+    }
 }
 
 // MARK: - What he holds, and where
@@ -1291,6 +1490,77 @@ final class GuideStageHoldingTests: XCTestCase {
         XCTAssertEqual(model.heldTop, 380)
     }
 
+    // MARK: The keyboard's ride
+
+    /// The stage's layout with the keyboard down or up, its things as high as they are in the phone's two states.
+    private func layout(compact: Bool) -> GuideSceneLayout {
+        GuideSceneLayout(
+            size: CGSize(width: 402, height: compact ? 380 : 550), safeTop: 59, isCompact: compact, heldTop: compact ? 210 : 380
+        )
+    }
+
+    /// A model that holds one poster, settled, with the keyboard down.
+    private func modelHoldingOnePoster() async -> GuideStageModel {
+        let model = await modelHolding(["Whiplash"])
+        model.guide.isManual = true
+        model.place(layout(compact: false))
+        model.held([place(380)], for: model.currentKey!, isCompact: false)
+        model.guide.advance(by: 3)
+        return model
+    }
+
+    func testTheKeyboardMovesWhatHeHoldsWithItAndNothingIsSprungBackIntoPlace() async {
+        let model = await modelHoldingOnePoster()
+        let key = model.currentKey!
+
+        // The layout the keyboard makes arrives in one pass: his place, and the places of what he holds.
+        model.place(layout(compact: true))
+        model.held([place(210)], for: key, isCompact: true)
+        let ride = try! XCTUnwrap(model.ride, "the keyboard's ride begins")
+
+        ride.advance(to: ride.duration * 0.2)
+        model.guide.advance(by: 0.02)
+        XCTAssertEqual(model.guide.pose("a").offset.height, 0, accuracy: 0.5, "his hands go where it is drawn, not sprung into place")
+
+        ride.advance(to: ride.duration)
+        XCTAssertNil(model.ride)
+        XCTAssertEqual(model.guide.heldIDs, ["a"])
+    }
+
+    func testARideTakesTheTimeTheKeyboardSaysItTakes() async {
+        let model = await modelHoldingOnePoster()
+        model.place(layout(compact: true))
+        XCTAssertEqual(model.ride?.duration, 0.3833, "until it says otherwise")
+
+        model.keyboardWillMove(up: true, duration: 0.25)
+        XCTAssertEqual(model.ride?.duration, 0.25)
+        model.ride?.stop()
+    }
+
+    func testAKeyboardThatTakesNoTimeIsNoRide() async {
+        let model = await modelHoldingOnePoster()
+        model.keyboardWillMove(up: true, duration: 0)
+        model.place(layout(compact: true))
+        XCTAssertNil(model.ride)
+    }
+
+    func testTheRideWaitsForTheKeyboardsWordWhicheverComesFirst() async {
+        // The layout, then the keyboard's word a moment after.
+        let model = await modelHoldingOnePoster()
+        model.place(layout(compact: true))
+        XCTAssertEqual(model.ride?.isPending, true, "he stays where he is until the system's animation starts")
+        model.keyboardWillMove(up: true, duration: 0.3833)
+        XCTAssertEqual(model.ride?.isPending, false)
+        model.ride?.stop()
+
+        // The keyboard's word, then the layout.
+        let other = await modelHoldingOnePoster()
+        other.keyboardWillMove(up: true, duration: 0.3833)
+        other.place(layout(compact: true))
+        XCTAssertEqual(other.ride?.isPending, false)
+        other.ride?.stop()
+    }
+
     func testHisReachGoesWithAPageThatHoldsNothingAndStaysForOneThatHoldsSomethingUntilItIsDrawn() async {
         let repository = FakeGuide()
         repository.thread = GuideThread(
@@ -1337,6 +1607,38 @@ final class GuideStageHoldingTests: XCTestCase {
         XCTAssertNotEqual(model.currentKey, held)
         await waitUntil { model.leaving == nil }
         XCTAssertNil(model.leaving)
+    }
+}
+
+final class GuideRideTests: XCTestCase {
+    func testTheRideIsAllTheWayThereAtItsEndAndNearlyThereByHalfTheTime() {
+        XCTAssertEqual(GuideRide.progress(elapsed: 0, duration: 0.4), 0)
+        XCTAssertEqual(GuideRide.progress(elapsed: 0.4, duration: 0.4), 1)
+        XCTAssertEqual(GuideRide.progress(elapsed: 3, duration: 0.4), 1)
+        XCTAssertGreaterThan(GuideRide.progress(elapsed: 0.2, duration: 0.4), 0.95, "the system's box is nearly there by then")
+        XCTAssertEqual(GuideRide.progress(elapsed: 0.1, duration: 0), 1, "no time is no ride")
+
+        var before = 0.0
+        for step in 0 ... 40 {
+            let along = GuideRide.progress(elapsed: Double(step) * 0.01, duration: 0.4)
+            XCTAssertGreaterThanOrEqual(along, before, "it only goes on")
+            before = along
+        }
+    }
+
+    func testHoldsGoAlongTheirWayByNameAndTheOnesNotHeldBeforeAreAsTheyAre() {
+        let was = [Guide.Hold(id: "a", rest: CGRect(x: 0, y: 400, width: 60, height: 90))]
+        let now = [
+            Guide.Hold(id: "a", rest: CGRect(x: 20, y: 200, width: 40, height: 70)),
+            Guide.Hold(id: "b", rest: CGRect(x: 100, y: 200, width: 40, height: 70)),
+        ]
+
+        XCTAssertEqual(GuideRide.holds(from: was, to: now, by: 0)[0].rest, was[0].rest)
+        XCTAssertEqual(GuideRide.holds(from: was, to: now, by: 1)[0].rest, now[0].rest)
+        let half = GuideRide.holds(from: was, to: now, by: 0.5)
+        XCTAssertEqual(half[0].rest, CGRect(x: 10, y: 300, width: 50, height: 80))
+        XCTAssertTrue(half[0].follows, "his hands take hold where it is drawn")
+        XCTAssertEqual(half[1], now[1], "a thing that was not held comes as it is")
     }
 }
 
@@ -1565,6 +1867,27 @@ final class GuidePagingTests: XCTestCase {
     }
 }
 
+/// A pause the test holds: every wait parks until `release()`, and the ones asked for are kept.
+@MainActor
+private final class HeldPause {
+    private(set) var asked: [TimeInterval] = []
+    private var parked: [CheckedContinuation<Void, Never>] = []
+    private var isReleased = false
+
+    func wait(_ seconds: TimeInterval) async {
+        asked.append(seconds)
+        guard !isReleased else { return }
+        await withCheckedContinuation { parked.append($0) }
+    }
+
+    /// Lets every wait that is parked go on, and the ones that come after.
+    func release() {
+        isReleased = true
+        parked.forEach { $0.resume() }
+        parked = []
+    }
+}
+
 private final class ChangeBox: @unchecked Sendable {
     private(set) var refs: [MediaRef] = []
 
@@ -1591,6 +1914,9 @@ final class FakeGuide: AIRepository {
     /// While set, the thread does not come until `releaseThread()`: the test decides when, not a clock.
     var holdsThread = false
     private var parkedThreads: [CheckedContinuation<Void, Never>] = []
+    /// While set, the check does not answer until `releaseCheck()`: a slow save.
+    var holdsCheck = false
+    private var parkedChecks: [CheckedContinuation<Void, Never>] = []
     var answers: [Answer] = []
     var checkAnswer: GuideTurn?
     private(set) var requests: [GuideRequest] = []
@@ -1599,11 +1925,16 @@ final class FakeGuide: AIRepository {
 
     /// What each ask for the thread was "before": nil is the first.
     private(set) var threadRequests: [Int?] = []
+    /// The type each ask for the thread was for: nil is every type.
+    private(set) var threadTypes: [String?] = []
+    /// The thread a type's opening comes in, where it is not `thread`.
+    var typeThreads: [String: GuideThread] = [:]
     /// The pages served, in order, to asks for the exchanges before one.
     var older: [GuideThread] = []
 
-    func guideThread(before: Int?) async throws -> GuideThread {
+    func guideThread(before: Int?, mediaType: String?) async throws -> GuideThread {
         threadRequests.append(before)
+        threadTypes.append(mediaType)
         if holdsThread { await withCheckedContinuation { parkedThreads.append($0) } }
         if let threadDelay { try await Task.sleep(for: threadDelay) }
         if let failure = threadFailure {
@@ -1611,7 +1942,7 @@ final class FakeGuide: AIRepository {
             throw failure
         }
         if before != nil, !older.isEmpty { return older.removeFirst() }
-        return thread
+        return mediaType.flatMap { typeThreads[$0] } ?? thread
     }
 
     func releaseThread() {
@@ -1636,8 +1967,15 @@ final class FakeGuide: AIRepository {
         }
     }
 
+    func releaseCheck() {
+        holdsCheck = false
+        parkedChecks.forEach { $0.resume() }
+        parkedChecks = []
+    }
+
     func checkGuideTurn(id: Int, yes: Bool) async throws -> GuideTurn {
         checks.append((id, yes))
+        if holdsCheck { await withCheckedContinuation { parkedChecks.append($0) } }
         guard let checkAnswer else { throw URLError(.badServerResponse) }
         return checkAnswer
     }
