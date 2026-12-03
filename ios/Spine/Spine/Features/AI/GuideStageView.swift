@@ -148,7 +148,8 @@ struct GuideStageView: View {
             offer: offer,
             context: GuideOfferContext(
                 guide: model.guide, turnID: page.key, state: page.state, isCurrent: page.key == model.pages.last?.key,
-                area: layout.held.size, onPick: { model.pick($0) }
+                area: layout.held.size, onPick: { model.pick($0) },
+                loadTitles: { try await model.titles(turn: page.turnID ?? 0, page: $0) }
             )
         )
         .frame(width: layout.held.width, height: layout.held.height)
