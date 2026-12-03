@@ -209,14 +209,16 @@ private struct SpineArmShape: Shape {
         path.closeSubpath()
         let end = Self.point(start, leaving, arriving, arm.target, reach)
         let fingertip = min(max(Self.fingertipRadius, endRadius), startRadius)
-        var circle = Path()
-        circle.addEllipse(in: CGRect(
-            x: rect.midX + end.x - fingertip,
-            y: rect.midY + end.y - fingertip,
-            width: fingertip * 2,
-            height: fingertip * 2
-        ))
-        return path.union(circle)
+        // Wound the same way as the ribbon, so where they overlap stays filled.
+        path.addLines((0 ..< 14).map { corner in
+            let angle = -CGFloat(corner) / 14 * 2 * .pi
+            return CGPoint(
+                x: rect.midX + end.x + cos(angle) * fingertip,
+                y: rect.midY + end.y + sin(angle) * fingertip
+            )
+        })
+        path.closeSubpath()
+        return path
     }
 
     private static func point(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint, _ d: CGPoint, _ t: CGFloat) -> CGPoint {

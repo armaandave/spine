@@ -29,16 +29,19 @@ struct SpineDock<Rail: View>: View {
                 .frame(maxWidth: .infinity)
 
             Button(action: onOpen) {
-                Color.clear
+                // Spine is drawn over the glass, not in here. The fill is too faint to see: it gives the button something
+                // to take a tap on.
+                Circle()
+                    .fill(.white.opacity(0.002))
                     .frame(width: RailPull.circleSize, height: RailPull.circleSize)
-                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .contentShape(Circle())
             .glassEffect(.clear.interactive(), in: .circle)
-            .padding(.leading, SpineDockLayout.margin)
             .accessibilityLabel("Ask Spine")
             .accessibilityHint("Opens a chat about this title")
             .accessibilityIdentifier("media-detail.ask-spine")
+            .padding(.leading, SpineDockLayout.margin)
 
             // Over both glasses, so nothing comes between Spine and its arms.
             SpineCreature(
@@ -55,7 +58,8 @@ struct SpineDock<Rail: View>: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onPreferenceChange(RailButtonCountKey.self) { buttonCount = $0 }
-        .onAppear {
+        .onChange(of: width > 0 && buttonCount > 0, initial: true) { _, canReach in
+            guard canReach else { return }
             withAnimation(reduceMotion ? nil : .spring(duration: 0.8, bounce: 0.12).delay(0.3)) {
                 hasReachedOut = true
             }

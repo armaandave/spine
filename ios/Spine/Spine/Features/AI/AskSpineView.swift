@@ -201,6 +201,9 @@ private struct AskSpineChat: View {
                 .frame(minHeight: circle)
                 .frame(width: isOpen ? fieldWidth : circle, height: isOpen ? nil : circle, alignment: .leading)
                 .clipShape(.rect(cornerRadius: RailPull.circleSize / 2))
+                // A tap anywhere on the glass starts typing, not only one on the words.
+                .contentShape(.rect(cornerRadius: RailPull.circleSize / 2))
+                .onTapGesture { isComposing = true }
                 .glassEffect(.regular.interactive(), in: .rect(cornerRadius: RailPull.circleSize / 2))
 
             Spacer(minLength: 0)
@@ -281,6 +284,7 @@ private struct AskSpineHero: View {
                     orientation: subject.posterOrientation,
                     sizeOverride: poster
                 )
+                .onTapGesture(perform: onTap)
                 .shadow(color: .black.opacity(0.4), radius: 18, y: 10)
 
                 VStack(spacing: 2) {
@@ -297,6 +301,7 @@ private struct AskSpineHero: View {
                 }
                 .padding(.horizontal, 32)
                 .opacity(isSmall ? 0 : 1)
+                .allowsHitTesting(false)
             }
             .padding(.top, markHeight + SpinePosterHold.gap)
             .scaleEffect(isOpen || reduceMotion ? 1 : 0.82)
@@ -306,8 +311,6 @@ private struct AskSpineHero: View {
                 isOpen ? .spring(duration: 0.5, bounce: 0.16).delay(reduceMotion ? 0 : 0.14) : .easeOut(duration: 0.16),
                 value: isOpen
             )
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onTap)
 
             spine(poster: poster)
         }
@@ -355,6 +358,8 @@ private struct AskSpineHero: View {
         .offset(y: isHome ? home.height : 0)
         .animation(flight(.spring(duration: 0.52, bounce: 0.18)), value: isOpen)
         .opacity(isSpineHere ? SpineRailHold.opacity : 0)
+        // The hand-off from the page's Spine is at once, whatever else moves with it.
+        .animation(nil, value: isSpineHere)
         .allowsHitTesting(false)
     }
 
