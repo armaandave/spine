@@ -418,8 +418,10 @@ nonisolated struct GuideSuggestPlan: Equatable {
         return CGRect(x: row.minX, y: middle.minY, width: row.width, height: middle.height)
     }
 
-    /// A poster this faint is not held: it is still folded away in the closed row.
-    static let heldOpacity = 0.05
+    /// A poster is held once it is this much there. One still fading in or out passes through the room on its way (the next
+    /// poster, folded away behind the row, or one leaving for the far end of the carousel) and his strands would reach for it
+    /// for a few frames and let go.
+    static let heldOpacity = 0.75
 
     /// The top centre of each poster his strands hold, in the tile's coordinates (the tile as it is drawn, before it is scaled),
     /// left to right, at open progress `p` with the carousel `position` places along the list (`HomeTilesState.scrollPosition`).

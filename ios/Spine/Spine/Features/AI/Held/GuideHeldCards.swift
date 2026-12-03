@@ -98,20 +98,24 @@ enum GuideHeldCards {
 
     /// The one short line under each poster he offers to choose between: its year, and its kind only when the choices are not
     /// all of one kind (two versions of a movie need no "Movie" under each). Choices that would say the same (two comics
-    /// called "Batman" from one year, or with no year) are told apart by who made each. A choice with nothing to say falls
-    /// back to the label the server gave it.
+    /// called "Batman" from one year, or with no year) are told apart by who made each, and when even that is the same (or
+    /// unknown) by what the server called them, which it makes different when anything tells them apart ("2016 · Iss. 5").
+    /// A choice with nothing to say falls back to that label too.
     static func choiceLines(for choices: [GuideChoice]) -> [String] {
         let sameKind = Set(choices.map(\.media.ref.mediaType)).count <= 1
         let said = choices.map { choice -> String in
             let kind = sameKind ? nil : TrendingTileModel.kind(of: choice.media.ref.mediaType)
             return [kind, SearchRowText.year(of: choice.media)].compactMap { $0 }.joined(separator: " · ")
         }
-        return choices.indices.map { index in
-            let twins = said.filter { $0 == said[index] }.count > 1
+        let told = choices.indices.map { index -> String in
+            guard said.filter({ $0 == said[index] }).count > 1 else { return said[index] }
             // The shortest way a search row names who made it: the first of them.
-            let maker = twins ? SearchRowText.credits(choices[index].media.madeBy).last?.name : nil
-            let line = [said[index], maker].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-            return line.isEmpty ? choices[index].label : line
+            let maker = SearchRowText.credits(choices[index].media.madeBy).last?.name
+            return [said[index], maker].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+        return choices.indices.map { index in
+            let alike = told.filter { $0 == told[index] }.count > 1
+            return told[index].isEmpty || alike ? choices[index].label : told[index]
         }
     }
 
