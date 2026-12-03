@@ -17,11 +17,12 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from functools import cache
 from time import monotonic
 
 from django.apps import apps
 from django.db import connection
-from django.db.models import Q
+from django.db.models import Count, Q
 
 from ai.guide import facts
 from app import user_calendar
@@ -35,6 +36,8 @@ from app.models import (
 )
 from app.providers import services as provider_services
 from lists import trending
+from lists.featured import registry
+from lists.models import CustomListItem
 from streaming import services as streaming_services
 
 SHELF, LOVED, WORLD = "shelf", "loved", "world"
@@ -61,6 +64,11 @@ HOME_DAYS = 180
 # How many of what everyone is on, and of one title's recommendations, are looked at.
 WORLD_LOOK = 10
 RECOMMENDED_LOOK = 6
+# Older things they ask for come from the featured lists: a title on this many of them
+# is one of the greats, this many are looked at, and they go ahead of this week's.
+GREATS_LISTS = 2
+GREATS_LOOK = 12
+GREATS_BONUS = 2.0
 # How long a pick waits for a title's provider page, in seconds, all pages together.
 DETAIL_WAIT = 1.2
 # Providers' recommendations come most relevant first: unrated ones only count this far.
@@ -175,6 +183,15 @@ def warm(user, *, kinds=None):
             connection.close()
 
     threading.Thread(target=work, daemon=True).start()
+
+
+@cache
+def great_lists():
+    """Return the keys of the featured lists that say what is great: all but charts.
+
+    A chart says what is big this week, and a title on it is no great for that.
+    """
+    return frozenset(definition.key for definition in registry.all_definitions() if definition.kind != "chart")
 
 
 # Their own data.
@@ -455,6 +472,51 @@ class Chooser:
             picks.append(Pick(item, WORLD, self.world_reasons(place, where), tonight - place * 0.12 + (0.4 if where else 0), where, tonight))
         return picks
 
+    def greats(self):
+        """Return the greats of the period they asked for, or of all time, as picks.
+
+        Only when they ask for older things. A title is one of the greats when several
+        of the featured lists have it (AFI's 100, the 1001 lists, the awards); each is
+        new to them, can be watched, and says which of those lists it is on.
+        """
+        if not (self.classic or self.years):
+            return []
+        first, last = self.years or (None, None)
+        rows = Item.objects.filter(media_type__in=self.kinds, release_year__isnull=False)
+        rows = rows.filter(**({"release_year__gte": first} if first else {}), **({"release_year__lte": last} if last else {}))
+        great = Q(customlistitem__custom_list__featured_sync__key__in=great_lists())
+        on_lists = Count("customlistitem__custom_list", filter=great, distinct=True)
+        best = rows.annotate(lists=on_lists).filter(lists__gte=GREATS_LISTS).order_by("-lists", "-imdb_rating", "pk")
+        candidates = [item for item in best[: GREATS_LOOK * 4] if self.allowed(item)]
+        fits = self.fits_genre(candidates)
+        candidates = [item for item in candidates if item.pk in fits][: GREATS_LOOK * 2]
+        self.fetch_together(candidates)
+        names = self.list_names(candidates)
+        picks = []
+        for item in candidates:
+            page = self.page(item)
+            how = self.watchable(item, page)
+            if not how or self.sequel_of_unseen(item, page) or not self.good(item, 0):
+                continue
+            where = f"on {self.service(page)}" if how == "home" and self.service(page) else ""
+            tonight = self.fit(item, page)
+            lists = names[item.pk]
+            reasons = [f"on {lists[0]}", f"on {len(lists)} lists of the greats", "one of the greats"]
+            picks.append(Pick(item, WORLD, reasons, GREATS_BONUS + len(lists) * 0.2 + tonight + (0.4 if where else 0), where, tonight))
+        return picks[:GREATS_LOOK]
+
+    @staticmethod
+    def list_names(items):
+        """Return {item id: the featured lists it is on by name}, the smallest first."""
+        rows = CustomListItem.objects.filter(item__in=items, custom_list__featured_sync__key__in=great_lists())
+        rows = rows.annotate(size=Count("custom_list__customlistitem")).order_by("size", "custom_list__name")
+        names = {item.pk: [] for item in items}
+        for item_id, name in rows.values_list("item_id", "custom_list__name"):
+            short = re.sub(r"\s*\([^)]*\)\s*$", "", name).strip()
+            if short not in names[item_id]:
+                names[item_id].append(short)
+        return names
+
     @staticmethod
     def world_reasons(place, where):
         """Return the true things to say of a title big this week, best first."""
@@ -535,9 +597,10 @@ class Chooser:
         kept = []
         for place, row in enumerate(rows):
             other = found.get(str(row.get("media_id")))
-            if other is None or not self.allowed(other) or same_work(loved, other) or not self.fresh_enough(other) or not self.good(other, place):
+            came = day_of(row.get("release_date"))
+            if other is None or not self.allowed(other) or same_work(loved, other) or not self.fresh_enough(other, day=came) or not self.good(other, place):
                 continue
-            if self.watchable(other, None, day_of(row.get("release_date"))):
+            if self.watchable(other, None, came):
                 kept.append(other)
         fits = self.fits_genre(kept)
         kept = [other for other in kept if other.pk in fits][:RECOMMENDED_LOOK]
@@ -547,15 +610,20 @@ class Chooser:
         pages = {other.pk: self.page(other) for other in kept}
         return [other for other in kept if pages[other.pk] is not None and not self.sequel_of_unseen(other, pages[other.pk])]
 
-    def fresh_enough(self, item):
-        """Return whether a title's age suits what they asked: new, a period, or any."""
-        year = item.release_year
+    def fresh_enough(self, item, *, day=None):
+        """Return whether a title's age suits what they asked: new, a period, or any.
+
+        A title whose record has no year is dated by ``day``, the provider's date for
+        it; with none it isn't known to be new, so only older things asked for offer it.
+        """
+        found = item.release_date or day
+        year = item.release_year or (found.year if found else None)
         if self.years is not None:
             first, last = self.years
             return year is not None and (first is None or year >= first) and (last is None or year <= last)
         if self.classic:
             return True
-        return (year or self.today.year) >= self.today.year - NEWER_YEARS.get(item.media_type, NEWER_YEARS_DEFAULT)
+        return year is not None and year >= self.today.year - NEWER_YEARS.get(item.media_type, NEWER_YEARS_DEFAULT)
 
     @staticmethod
     def good(item, place):
@@ -576,7 +644,7 @@ def choose(user, request, *, kinds, only=None, like=None, **asked):
     pools = {
         SHELF: chooser.shelf() if only in (None, SHELF) else [],
         LOVED: chooser.loved(like) if only in (None, LOVED) else [],
-        WORLD: chooser.world() if only in (None, WORLD) else [],
+        WORLD: [*chooser.greats(), *chooser.world()] if only in (None, WORLD) else [],
     }
     taken = set()
     queues = {}

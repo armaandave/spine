@@ -18,7 +18,8 @@ from app.models import (
     Sources,
     Status,
 )
-from lists.models import TrendingPick
+from lists.featured import registry
+from lists.models import CustomList, CustomListItem, FeaturedListSync, TrendingPick
 
 NETFLIX = {"provider_id": 8, "provider_name": "Netflix", "display_priority": 3}
 
@@ -400,6 +401,21 @@ class NewerTests(PicksTestCase):
         self.assertEqual(self.titles(only=picks.LOVED), ["Seven years old"])
         self.assertEqual(set(self.titles(only=picks.LOVED, classic=True)), {"Seven years old", "Nine years old", "The Matrix Reloaded"})
 
+    def test_a_recommendation_with_no_year_on_its_record_is_dated_by_the_provider(self):
+        matrix = self.movie("The Matrix", year=1999, days_ago=9000)
+        self.love(matrix)
+        old = self.movie("Undated old", days_ago=365 * 20, rating=8.0)
+        new = self.movie("Undated new", days_ago=300, rating=8.0)
+        undated = self.movie("Undated unknown", days_ago=300, rating=8.0)
+        Item.objects.filter(pk__in=[old.pk, new.pk, undated.pk]).update(release_year=None, release_date=None)
+        dated = {old.media_id: self.today - timedelta(days=365 * 20), new.media_id: self.today - timedelta(days=300)}
+        rows = [{"media_id": media_id, "release_date": day.isoformat()} for media_id, day in dated.items()]
+        self.pages[matrix.media_id] = {"related": {"recommendations": [*rows, {"media_id": undated.media_id}]}}
+        for item in (old, new, undated):
+            self.pages[item.media_id] = {"details": {}}
+
+        self.assertEqual(self.titles(only=picks.LOVED), ["Undated new"])
+
     def test_a_named_period_offers_only_that_period(self):
         matrix = self.movie("The Matrix", year=1999, days_ago=9000)
         ninety_five = self.movie("Ninety five", year=1995, days_ago=11000, status=Status.PLANNING.value)
@@ -483,3 +499,76 @@ class EarlierFilmTests(PicksTestCase):
         self.love(third, stars=3, days_ago=900)
 
         self.assertEqual(self.titles(only=picks.WORLD), ["Saga 4"])
+
+
+class GreatsTests(PicksTestCase):
+    """Asked for older things, they get the greats: titles on several featured lists."""
+
+    def setUp(self):
+        super().setUp()
+        self.used = set()
+
+    def featured(self, name, *items, kind="canon"):
+        """Make a featured list of a kind (a real definition's key) of these titles."""
+        key = next(definition.key for definition in registry.all_definitions() if definition.kind == kind and definition.key not in self.used)
+        self.used.add(key)
+        custom_list = CustomList.objects.create(owner=self.user, name=name)
+        FeaturedListSync.objects.create(key=key, custom_list=custom_list)
+        for number, item in enumerate(items, 1):
+            CustomListItem.objects.create(custom_list=custom_list, item=item, position=number)
+        return custom_list
+
+    def set_up_the_greats(self):
+        old = {
+            "Nineties A": self.movie("Nineties A", year=1995, days_ago=11000),
+            "Nineties B": self.movie("Nineties B", year=1997, days_ago=10000),
+            "Nineties Once": self.movie("Nineties Once", year=1996, days_ago=10500),
+            "Aughts": self.movie("Aughts", year=2005, days_ago=7000),
+            "Seen": self.movie("Seen", year=1994, days_ago=11500, status=Status.COMPLETED.value),
+        }
+        self.featured("AFI's 100 Years...100 Movies (2007)", old["Nineties A"], old["Aughts"], old["Seen"])
+        self.featured("1001 Movies You Must See Before You Die (2021 Edition)", old["Nineties A"], old["Nineties B"], old["Nineties Once"], old["Aughts"], old["Seen"])
+        self.featured("BAFTA: Best Film", old["Nineties A"], old["Nineties B"], old["Aughts"], old["Seen"])
+        return old
+
+    def test_a_period_gets_its_greats_the_best_known_first(self):
+        self.set_up_the_greats()
+
+        found = self.choose(years=(1990, 1999))
+
+        self.assertEqual([title for title, _, _ in found], ["Nineties A", "Nineties B"])
+
+    def test_a_weekly_chart_does_not_make_a_title_great(self):
+        found = self.movie("Charted", year=1996, days_ago=10500)
+        self.featured("Streaming Charts", found, kind="chart")
+        self.featured("Streaming Charts again", found, kind="chart")
+        self.featured("The one canon list", found)
+
+        self.assertEqual(self.titles(years=(1990, 1999)), [])
+
+    def test_a_title_on_one_list_only_is_not_one_of_the_greats(self):
+        self.set_up_the_greats()
+
+        self.assertNotIn("Nineties Once", self.titles(years=(1990, 1999)))
+
+    def test_a_title_they_have_seen_is_left_out(self):
+        self.set_up_the_greats()
+
+        self.assertNotIn("Seen", self.titles(classic=True))
+
+    def test_asking_for_a_classic_has_no_period(self):
+        self.set_up_the_greats()
+
+        self.assertEqual(self.titles(classic=True), ["Nineties A", "Aughts", "Nineties B"])
+
+    def test_the_reason_names_the_smallest_list_the_title_is_on(self):
+        self.set_up_the_greats()
+
+        first = self.choose(years=(1990, 1999))[0]
+
+        self.assertEqual(first[2], "on AFI's 100 Years...100 Movies")
+
+    def test_nothing_old_is_offered_unless_they_asked_for_it(self):
+        self.set_up_the_greats()
+
+        self.assertEqual(self.titles(), [])

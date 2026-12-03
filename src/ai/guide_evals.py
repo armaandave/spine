@@ -15,6 +15,7 @@ line fits the dialogue box, a waiting change saved nothing and has "never mind",
 title he names is named as written, and no turn ends in an error.
 """
 
+import re
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
@@ -29,8 +30,9 @@ from django.test import RequestFactory, override_settings
 from ai import chat as chat_loop
 from ai import evals, model_api, tools
 from ai.evals import ANY, Pick, Run, checked, tool_calls
-from ai.guide import engine, history, notes, proposals, replies, thread, voice
+from ai.guide import engine, history, notes, picks, proposals, replies, thread, voice
 from ai.models import Change, Chat, ChatMessage, Turn
+from api.views.lists import LIST_PREVIEW_ITEM_LIMIT
 from app.models import DiaryEntry
 from lists.models import CustomList
 
@@ -450,6 +452,114 @@ def weekend_log(title):
     return check
 
 
+def newer_suggestions(run):
+    """Check each suggestion is new, with one older one from their planning at most."""
+    view = run.last()["view"] or {}
+    if view.get("kind") != "suggest":
+        return f"held {view.get('kind')}, not suggestions"
+    floor = run.today().year - picks.NEWER_YEARS_DEFAULT
+    rows = view["suggestions"]
+    old = [(index, row["media"]) for index, row in enumerate(rows) if (row["media"].get("year") or 0) < floor]
+    problems = [f"{row['media']['title']} has no year" for row in rows if not row["media"].get("year")]
+    if len(old) > 1:
+        problems.append(f"{len(old)} older titles: {', '.join(media['title'] for _, media in old)}")
+    if old and old[0][0] == 0:
+        problems.append(f"{old[0][1]['title']} is old and first")
+    problems += [f"{media['title']} ({media.get('year')}) is old and not on their planning" for _, media in old if (media.get("user_state") or {}).get("status") != "Planning"]
+    return "; ".join(problems) or None
+
+
+def years_between(first, last):
+    """Check every suggestion came out in these years."""
+
+    def check(run):
+        view = run.last()["view"] or {}
+        if view.get("kind") != "suggest":
+            return f"held {view.get('kind')}, not suggestions"
+        wrong = [f"{row['media']['title']} ({row['media'].get('year')})" for row in view["suggestions"] if not first <= (row["media"].get("year") or 0) <= last]
+        return f"not from {first} to {last}: {', '.join(wrong)}" if wrong else None
+
+    return check
+
+
+# The words of a true fact that say nothing alone: they are in every count's notes.
+PLAIN = frozenset(
+    {
+        "their", "they", "with", "this", "that", "them", "than", "more", "date", "last", "year", "years",
+        "films", "film", "titles", "anything", "else", "earlier", "week", "times", "time", "ahead", "behind",
+        "got", "the", "was", "and", "for",
+    },
+)
+
+
+def says_a_true_thing(run):
+    """Check his line next to a count says something from the facts he was given."""
+    notes_given = " ".join(run.played[-1].trace.get("voice_notes") or [])
+    marker = "in your own words:"
+    if marker not in notes_given:
+        return "the voice was given no true things"
+    words = lambda text: set(re.findall(r"[a-z0-9']+", text.lower())) - PLAIN  # noqa: E731
+    shared = words(run.last()["line"]) & words(notes_given.split(marker, 1)[1])
+    return None if shared else f"line {run.last()['line']!r} says none of the facts"
+
+
+def replies_lead_on(run):
+    """Check the replies after an answer lead on from it: two or three, none stock."""
+    texts = [reply["text"] for reply in run.last()["replies"]]
+    stock = [text for text in texts if re.search(r"more like|my stats|show my", text, re.IGNORECASE)]
+    if not 2 <= len(texts) <= 3:
+        return f"{len(texts)} replies: {texts}"
+    return f"stock replies {stock}" if stock else None
+
+
+def line_names_a_month(run):
+    """Check his line names a month of the year."""
+    months = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")
+    line = run.last()["line"].lower()
+    return None if any(month in line for month in months) else f"line names no month: {line!r}"
+
+
+def first_reply(*options):
+    """Check his first reply is one of these: the other way their words may be read."""
+
+    def check(run):
+        texts = [reply["text"] for reply in run.last()["replies"]]
+        return None if texts and texts[0] in options else f"first reply is {texts[:1]}, not {' / '.join(options)}"
+
+    return check
+
+
+def log_has_stars(title, stars):
+    """Check one of the logs they already had of the title now has these stars."""
+
+    def check(run):
+        logs = DiaryEntry.objects.filter(user=run.user, item__title__iexact=title, id__lt=run.first_new_log)
+        found = [float(log.rating) / 2 for log in logs if log.rating is not None]
+        return None if stars in found else f"{title} logs have {found}"
+
+    return check
+
+
+def marked_removed(*titles):
+    """Check his list card keeps these titles, marked removed, in its first rows."""
+
+    def check(run):
+        view = run.last()["view"] or {}
+        if view.get("kind") != "list":
+            return f"held {view.get('kind')}, not a list"
+        rows = view["list"].get("preview_items", [])
+        marked = {row["title"].lower() for row in rows if row["ref"]["item_id"] in view["removed"]}
+        problems = [f"removed lacks {', '.join(missing)}"] if (missing := [title for title in titles if title.lower() not in marked]) else []
+        if len(rows) > LIST_PREVIEW_ITEM_LIMIT:
+            problems.append(f"{len(rows)} rows")
+        numbers = [row["position"] for row in rows if row["position"] is not None]
+        if numbers != sorted(set(numbers)):
+            problems.append(f"numbers {numbers}")
+        return "; ".join(problems) or None
+
+    return check
+
+
 # What every turn must be, whatever the case: reported with the step that broke it.
 
 
@@ -467,6 +577,8 @@ def house_rules(step, run):
             problems.append(f"line is too long: {turn['line']!r}")
         if half := voice.misnamed(turn["line"], notes.names_on(turn["view"])):
             problems.append(f"{half} is not named as written: {turn['line']!r}")
+    if stock := voice.generic(turn["line"]):
+        problems.append(f"stock praise {stock!r}: {turn['line']!r}")
     if turn["state"] == Turn.WAITING:
         if not any(reply.get("drop") for reply in turn["replies"]):
             problems.append("a waiting change has no never mind")
@@ -663,7 +775,7 @@ def describe(view):
         "posts": lambda: "posts: " + "; ".join(f"{post['item']['media']['title']} [{post['item']['type']}]" for post in view["posts"]),
         "title": lambda: f"title: {view['title']['media']['title']} stars={view['title'].get('stars')} times={view['title'].get('times')}",
         "titles": lambda: f"{'wall' if view.get('dense') else 'grid'}: {view['total']} {view.get('heading')!r} {[row['media']['title'] for row in view['titles'][:5]]}",
-        "list": lambda: f"list: {view['list']['name']!r} ringed={view['ringed']}",
+        "list": lambda: f"list: {view['list']['name']!r} ringed={view['ringed']} removed={view.get('removed')}",
         "choice": lambda: "choice: " + ", ".join(f"{row['media']['title']} {row['label']}" for row in view["choices"]),
         "suggest": lambda: "suggest: " + "; ".join(f"{row['media']['title']} ({row['why']})" for row in view["suggestions"]),
     }
@@ -935,4 +1047,59 @@ MATCHES = (
     GuideCase("match-suspiria", ("log suspiria",), (offered_titles,)),
 )
 
-CASES = OLD_WRITES + OLD_READS + SPEC_ROWS + FLOW + MATCHES
+# What the review of the real app asked for: new suggestions, counts that say something
+# true, changes that say what was there, and a title taken off a list kept on its card.
+REVIEW = (
+    GuideCase("suggest-newer", ("what should i watch tonight",), (steered, suggestions_are_fresh, newer_suggestions, saved_nothing)),
+    GuideCase("suggest-nineties", ("something from the 90s to watch",), (years_between(1990, 1999), saved_nothing)),
+    GuideCase(
+        "count-true-thing",
+        ("how many films this year",),
+        (wall_says_count("movie", "2026-01-01", "2026-12-31"), says_a_true_thing, replies_lead_on, saved_nothing),
+    ),
+    GuideCase("count-which-month", ("how many films this year", "which month"), (at(1, line_names_a_month), at(1, saved_nothing))),
+    GuideCase("count-best-ones", ("how many films this year", "the best ones"), (at(1, view_is("titles")), at(1, saved_nothing))),
+    GuideCase(
+        "count-and-shows",
+        ("how many films this year", "and shows?"),
+        (at(1, wall_says_count("tv", "2026-01-01", "2026-12-31")), saved_nothing),
+    ),
+    GuideCase(
+        "edit-tuesday",
+        ("gave past lives a 4.5 on tuesday", Tap()),
+        (
+            at(0, line_says("you logged it tuesday with a 4")),
+            at(0, first_reply("new log, tuesday")),
+            at(0, saved_nothing),
+            evals.no_new_logs,
+            log_has_stars("Past Lives", 4.5),
+        ),
+    ),
+    GuideCase(
+        "new-last-night",
+        ("gave past lives a 4.5 last night", Tap()),
+        (
+            at(0, line_says("you logged it tuesday with a 4")),
+            at(0, first_reply("edit the old one")),
+            at(0, saved_nothing),
+            evals.logged("Past Lives", stars=4.5, day=-1, rewatch=True),
+        ),
+    ),
+    GuideCase(
+        "log-again-says-so",
+        ("log heat",),
+        (at(0, line_says("you logged it")), at(0, first_reply("edit the old one")), saved_nothing),
+    ),
+    GuideCase(
+        "row4-remove",
+        ("take marty supreme off my best of 2025 list", Tap()),
+        (at(0, view_is("list")), at(0, marked_removed("Marty Supreme")), at(0, saved_nothing), evals.list_lacks(185, "Marty Supreme")),
+    ),
+    GuideCase(
+        "row4-remove-far",
+        ("take kpop demon hunters off my best of 2025 list", Tap()),
+        (at(0, marked_removed("KPop Demon Hunters")), at(0, saved_nothing), evals.list_lacks(185, "KPop Demon Hunters")),
+    ),
+)
+
+CASES = OLD_WRITES + OLD_READS + SPEC_ROWS + FLOW + MATCHES + REVIEW
