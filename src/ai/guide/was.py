@@ -115,12 +115,18 @@ def undoing(args, context):
 
 def title_of(call):
     """Return the title a call is about, as it is stored now, or None."""
-    tool, args = call["tool"], call["args"]
-    if tool == "edit_log":
-        entry = DiaryEntry.objects.filter(pk=args["log_id"]).select_related("item").first()
+    if call["tool"] == "edit_log":
+        entry = DiaryEntry.objects.filter(pk=call["args"]["log_id"]).select_related("item").first()
         return entry.item if entry is not None else None
-    # Progress and status take a show whole: an anime's episode isn't a TV episode.
-    return find_item(tools.show_ref(args) if tool in ("update_progress", "set_status") else tools.title_ref(args))
+    return find_item(ref_of(call))
+
+
+def ref_of(call):
+    """Return the API's ref of the title, season or episode a call names.
+
+    Progress and status take a show whole: an anime's episode isn't a TV episode.
+    """
+    return (tools.show_ref if call["tool"] in ("update_progress", "set_status") else tools.title_ref)(call["args"])
 
 
 def undone_call(change_id, user):

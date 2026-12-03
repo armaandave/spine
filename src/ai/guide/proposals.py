@@ -7,6 +7,7 @@ all in one transaction, so a change either saves whole or not at all.
 """
 
 import logging
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from time import sleep, time
 
@@ -14,12 +15,13 @@ from django.db import transaction
 from django.utils import timezone
 
 from ai import tools
-from ai.guide import cards, days, failures, presets, was
+from ai.guide import cards, days, failures, pages, presets, was
 from ai.guide.scene import plain
 from ai.models import Change, Turn
 from api.serializers.common import find_item
 from app import mixins, user_calendar
 from app.models import DiaryEntry
+from app.providers import services as provider_services
 from lists.models import CustomListItem
 
 logger = logging.getLogger(__name__)
@@ -276,6 +278,21 @@ def not_out_yet(outcome, today):
     return NOT_OUT.format(title=item.title, day=f"{day:%B} {day.day}", done=NOT_OUT_TOOLS[outcome.tool])
 
 
+# Seconds that anything still asked of a provider has once a transaction is open.
+OPEN_PATIENCE = 5.0
+
+
+@contextmanager
+def one_transaction(user):
+    """Run what is inside whole or not at all, on the person's own calendar."""
+    with timezone.override(user_calendar.calendar_tz(user)), provider_services.patience(OPEN_PATIENCE), transaction.atomic():
+        yield
+
+
+# A title's page that its provider didn't send in time.
+NO_PAGE = "That title's page didn't load. Try again in a moment."
+
+
 def dry_run(calls, *, scene, chat):
     """Return what the calls would do, and the card that shows all of it.
 
@@ -283,6 +300,9 @@ def dry_run(calls, *, scene, chat):
     every call, the ones it leaves out wait for their next word (Dry.later), and the
     card is drawn again as if they had never been asked for.
     """
+    late = pages.read_ahead(calls)
+    if late is not None:
+        return Dry(calls, [Outcome(late, NO_PAGE, failed=True)])
     kept = calls
     while len((dry := rehearse(kept, scene=scene, chat=chat)).calls) < len(kept):
         kept = dry.calls
@@ -296,7 +316,7 @@ def rehearse(calls, *, scene, chat):
     Nothing leaves the transaction: the flag stops calendar reloads and pushes, which
     would otherwise fire for a change that never happens.
     """
-    with timezone.override(user_calendar.calendar_tz(scene.user)), transaction.atomic(), mixins.dry_run():
+    with one_transaction(scene.user), mixins.dry_run():
         dry = Dry(calls, run_calls(calls, scene=scene, chat=chat, note_was=True))
         if dry.failed is None:
             card = cards.fit(dry.outcomes, scene)
@@ -340,7 +360,8 @@ def confirm(turn, *, scene):
     it made, so an undo finds it.
     """
     await_reaction(turn)
-    with timezone.override(user_calendar.calendar_tz(scene.user)), transaction.atomic():
+    pages.read_ahead(turn.calls)
+    with one_transaction(scene.user):
         locked = Turn.objects.select_for_update().select_related("chat").get(pk=turn.pk)
         if locked.state != Turn.WAITING:
             raise NothingWaitingError(locked)
