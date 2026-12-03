@@ -32,6 +32,8 @@ protocol MediaRepository {
     func meta() async throws -> MetaResponse
     func search(query: String, mediaType: String) async throws -> [MediaSummary]
     func searchAll(query: String) async throws -> MediaSearchResponse
+    /// The same search as it fills: the whole list again each time more types are in, until none are pending.
+    func searchAllInSteps(query: String) -> AsyncThrowingStream<MediaSearchResponse, Error>
     func discover(_ request: MediaDiscoverRequest) async throws -> PagedResponse<MediaSummary>
     func detail(ref: MediaRef) async throws -> MediaDetail
     func enrichedMusicDetail(ref: MediaRef) async throws -> MediaDetail
@@ -104,6 +106,20 @@ extension PeopleRepository {
 extension MediaRepository {
     func searchAll(query: String) async throws -> MediaSearchResponse {
         MediaSearchResponse(results: try await search(query: query, mediaType: APIConstants.allMedia))
+    }
+
+    func searchAllInSteps(query: String) -> AsyncThrowingStream<MediaSearchResponse, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    continuation.yield(try await searchAll(query: query))
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 
     func share(ref _: MediaRef, card _: Data?) async throws -> ShareLinkResponse {
@@ -973,6 +989,34 @@ struct APIMediaRepository: MediaRepository {
             authenticated: true,
             requestTimeout: 12
         )
+    }
+
+    func searchAllInSteps(query: String) -> AsyncThrowingStream<MediaSearchResponse, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let bytes = try await client.stream(
+                        "/media/search/",
+                        query: [
+                            URLQueryItem(name: "q", value: query),
+                            URLQueryItem(name: "scope", value: APIConstants.allMedia),
+                            URLQueryItem(name: "stream", value: "1"),
+                        ],
+                        requestTimeout: 12
+                    )
+                    // Server-sent events: each list is one "data: {...}" line. A server that doesn't stream yet
+                    // answers with one whole list, also on a line of its own.
+                    for try await line in bytes.lines {
+                        let list = line.hasPrefix("data:") ? line.dropFirst("data:".count) : line[...]
+                        continuation.yield(try JSONDecoder.api.decode(MediaSearchResponse.self, from: Data(list.utf8)))
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 
     func discover(_ request: MediaDiscoverRequest) async throws -> PagedResponse<MediaSummary> {

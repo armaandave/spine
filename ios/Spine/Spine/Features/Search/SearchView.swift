@@ -33,12 +33,17 @@ final class SearchViewModel {
     var isLoading = false
     var errorMessage: String?
     var unavailableMediaTypes: [String] = []
+    /// The types whose titles are in, as All's list fills.
+    var arrivedMediaTypes: Set<String> = []
     var resultRevision = 0
 
     private let mediaRepository: MediaRepository
     private let socialRepository: SocialRepository?
     private let onUnauthorized: () -> Void
     private var searchID = 0
+    /// The search the rows on screen answer, and whether they're all of its answer.
+    private var shownSearch: String?
+    private var isAnswered = false
 
     /// `rememberedMediaTypes`: the kinds you have on, as last remembered, so the picker and the lists open on them
     /// instead of on every kind until the server answers.
@@ -86,6 +91,7 @@ final class SearchViewModel {
         users = []
         errorMessage = nil
         unavailableMediaTypes = []
+        shownSearch = nil
         isLoading = false
     }
 
@@ -99,12 +105,19 @@ final class SearchViewModel {
             results = []
             users = []
             unavailableMediaTypes = []
+            shownSearch = nil
             return
         }
 
-        isLoading = true
+        // Searching again for what's on screen, as coming back from a title's page does, only updates its rows.
+        let search = "\(mediaType) \(trimmed)"
+        if search != shownSearch {
+            isAnswered = false
+            arrivedMediaTypes = []
+            unavailableMediaTypes = []
+        }
+        isLoading = !isAnswered
         errorMessage = nil
-        unavailableMediaTypes = []
         defer {
             if currentSearchID == searchID {
                 isLoading = false
@@ -112,35 +125,68 @@ final class SearchViewModel {
         }
 
         do {
-            if mediaType == Self.usersScope, let socialRepository {
-                let found = try await socialRepository.searchUsers(query: trimmed)
-                guard currentSearchID == searchID else { return }
-                users = found
-                results = []
-                resultRevision += 1
+            if mediaType == APIConstants.allMedia {
+                try await searchAllMedia(trimmed, as: search, searchID: currentSearchID)
                 return
             }
-            let response: MediaSearchResponse
-            if mediaType == APIConstants.allMedia {
-                response = try await mediaRepository.searchAll(query: trimmed)
+            var found: [MediaSummary] = []
+            var foundUsers: [SocialUser] = []
+            if mediaType == Self.usersScope, let socialRepository {
+                foundUsers = try await socialRepository.searchUsers(query: trimmed)
             } else {
-                response = MediaSearchResponse(
-                    results: try await mediaRepository.search(query: trimmed, mediaType: mediaType)
-                )
+                found = try await mediaRepository.search(query: trimmed, mediaType: mediaType)
             }
             guard currentSearchID == searchID else { return }
-            results = response.results
-            users = []
-            unavailableMediaTypes = response.unavailableMediaTypes
-            resultRevision += 1
+            show(found, users: foundUsers, for: search)
+            isAnswered = true
         } catch is CancellationError {
             return
         } catch {
             guard currentSearchID == searchID else { return }
-            errorMessage = error.localizedDescription
+            if search == shownSearch {
+                // What's on screen stays. For All, the types that never came in couldn't be searched.
+                unavailableMediaTypes = mediaType == APIConstants.allMedia
+                    ? mediaTypes.filter { !arrivedMediaTypes.contains($0) } : []
+            } else {
+                errorMessage = error.localizedDescription
+            }
             if case APIError.unauthorized = error {
                 onUnauthorized()
             }
+        }
+    }
+
+    /// Shows All's list as soon as it has titles, and again each time more types are in.
+    private func searchAllMedia(_ text: String, as search: String, searchID currentSearchID: Int) async throws {
+        for try await list in mediaRepository.searchAllInSteps(query: text) {
+            guard currentSearchID == searchID else { return }
+            let isWhole = list.pendingMediaTypes.isEmpty
+            if isWhole || !list.results.isEmpty {
+                show(list.results, for: search)
+            }
+            arrivedMediaTypes = Set(mediaTypes).subtracting(list.pendingMediaTypes + list.unavailableMediaTypes)
+            if isWhole {
+                withAnimation(.smooth(duration: 0.35)) { unavailableMediaTypes = list.unavailableMediaTypes }
+                isAnswered = true
+                // Who made each title can still come after this, in one more list.
+                isLoading = false
+            }
+        }
+        // A stream cut short just ends, and so does one whose search was called off.
+        if !isAnswered, !Task.isCancelled, currentSearchID == searchID {
+            throw APIError.invalidResponse
+        }
+    }
+
+    /// A new search's first rows fade in. Its later lists change those rows in place.
+    private func show(_ found: [MediaSummary], users foundUsers: [SocialUser] = [], for search: String) {
+        users = foundUsers
+        if search == shownSearch {
+            withAnimation(.smooth(duration: 0.35)) { results = found }
+        } else {
+            shownSearch = search
+            results = found
+            resultRevision += 1
         }
     }
 }
@@ -577,6 +623,8 @@ struct SearchViewContent: View {
                             viewModel.clear()
                         },
                         isActive: isSearchActive,
+                        isLoading: isSearchPending,
+                        loadedTypes: loadedTypes,
                         // Out of searching: Recently opened gives way to the lists again.
                         onDismiss: {
                             isSearchActive = false
@@ -724,6 +772,24 @@ struct SearchViewContent: View {
     private var showsLargeTitle: Bool {
         isSearchTab && !isSearchActive && selectedSearchType == APIConstants.allMedia
             && draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var typedText: String {
+        draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// From the first letter typed until everything is in.
+    private var isSearchPending: Bool {
+        !typedText.isEmpty && (viewModel.isLoading || typedText != viewModel.query)
+    }
+
+    /// With something typed under All: the types whose titles are in, and People once they all are. Nil otherwise.
+    private var loadedTypes: Set<String>? {
+        guard selectedSearchType == APIConstants.allMedia, !typedText.isEmpty, viewModel.errorMessage == nil else {
+            return nil
+        }
+        guard isSearchPending else { return viewModel.arrivedMediaTypes.union([SearchViewModel.usersScope]) }
+        return typedText == viewModel.query ? viewModel.arrivedMediaTypes : []
     }
 
     private var allowsAllMediaSearch: Bool {

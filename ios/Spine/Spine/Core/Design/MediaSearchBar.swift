@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// The search field, with the media type picker under it when `showsMediaLens` is on. The field is a Liquid Glass
-/// capsule with only the magnifier and the words in it; while searching a round glass ✕ slides out of the field to
-/// leave the search (it also clears what was typed).
+/// capsule with only the magnifier and the words in it; a clear button shows once something is typed, and while
+/// searching a round glass ✕ slides out of the field to leave the search.
 struct MediaSearchBar: View {
     @FocusState private var isFocused: Bool
     @Namespace private var glass
@@ -18,6 +18,10 @@ struct MediaSearchBar: View {
     /// The page is still searching (showing Recently opened or results), so the ✕ stays out with the keyboard down
     /// and nothing typed.
     var isActive = false
+    /// A search is out: a glint runs round the field's edge.
+    var isLoading = false
+    /// The types whose titles are in, while a search of all of them fills (`MediaTypeBar`).
+    var loadedTypes: Set<String>?
     /// The ✕ beside the field: the keyboard goes away, what was typed is cleared, and the page may leave searching.
     var onDismiss: () -> Void = {}
     var onFocusChange: (Bool) -> Void = { _ in }
@@ -34,6 +38,7 @@ struct MediaSearchBar: View {
                 MediaTypeBar(
                     selectedType: $selectedMediaType,
                     availableTypes: availableTypes,
+                    loadedTypes: loadedTypes,
                     onSelect: onLensSelect
                 )
                 .padding(.horizontal, horizontalPadding)
@@ -92,11 +97,34 @@ struct MediaSearchBar: View {
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .onSubmit(performSearch)
+
+            if !text.isEmpty {
+                Button(action: clear) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 17))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, 14)
+        .padding(.trailing, text.isEmpty ? 14 : 8)
         .frame(minHeight: 44)
         .glassEffect(.regular, in: .capsule)
         .glassEffectID("field", in: glass)
+        // After the glass, which would wash it out.
+        .overlay {
+            ZStack {
+                if isLoading {
+                    SearchGlint()
+                        .transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.3), value: isLoading)
+        }
     }
 
     private var searchPlaceholder: String {
@@ -120,5 +148,50 @@ struct MediaSearchBar: View {
             clear()
         }
         onDismiss()
+    }
+}
+
+/// A glint running round the search field's edge while a search is out: one thin white line with a long, fading tail.
+private struct SearchGlint: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// When it set off, so it always leaves from the same place.
+    @State private var start = Date.now
+
+    private static let lap: TimeInterval = 2.4
+    /// How far it reaches behind its brightest point and ahead of it, as parts of the edge.
+    private static let tail = 0.34
+    private static let nose = 0.04
+    private static let strokes = 18
+
+    var body: some View {
+        TimelineView(.animation(paused: reduceMotion)) { timeline in
+            Canvas { context, size in
+                let edge = Capsule().path(in: CGRect(origin: .zero, size: size).insetBy(dx: 0.5, dy: 0.5))
+                guard !reduceMotion else {
+                    context.stroke(edge, with: .color(.white.opacity(0.3)), lineWidth: 1)
+                    return
+                }
+                // A capsule's edge starts at its right end and runs clockwise: half way round is the left end.
+                let head = (0.5 + timeline.date.timeIntervalSince(start) / Self.lap).truncatingRemainder(dividingBy: 1)
+                // Faint strokes, each a little longer than the last, add up to the brightest point.
+                for stroke in 1 ... Self.strokes {
+                    let reach = pow(Double(stroke) / Double(Self.strokes), 1.6)
+                    let piece = edge.stretch(from: head - Self.tail * reach, to: head + Self.nose * reach)
+                    context.stroke(piece, with: .color(.white.opacity(0.08)), lineWidth: 1)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private extension Path {
+    /// The part of a closed path between two places on it, as fractions of its length. It may cross the path's start.
+    func stretch(from: Double, to: Double) -> Path {
+        var part = trimmedPath(from: max(from, 0), to: min(to, 1))
+        if from < 0 { part.addPath(trimmedPath(from: from + 1, to: 1)) }
+        if to > 1 { part.addPath(trimmedPath(from: 0, to: to - 1)) }
+        return part
     }
 }

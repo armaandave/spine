@@ -12,6 +12,9 @@ struct MediaTypeBar: View {
     var allowsEmptySelection = false
     /// Off where the page already ticks for its own switches.
     var playsHaptic = true
+    /// While a search of every type fills in, the types whose titles are in: they're lit, and the rest are faint.
+    /// Nil is the bar's usual look.
+    var loadedTypes: Set<String>?
     var onSelect: (String) -> Void = { _ in }
 
     /// The type the lens sits under; it follows `selectedType`.
@@ -24,12 +27,14 @@ struct MediaTypeBar: View {
         availableTypes: [String],
         allowsEmptySelection: Bool = false,
         playsHaptic: Bool = true,
+        loadedTypes: Set<String>? = nil,
         onSelect: @escaping (String) -> Void = { _ in }
     ) {
         _selectedType = selectedType
         self.availableTypes = availableTypes
         self.allowsEmptySelection = allowsEmptySelection
         self.playsHaptic = playsHaptic
+        self.loadedTypes = loadedTypes
         self.onSelect = onSelect
         _shown = State(initialValue: selectedType.wrappedValue)
         _lensIndex = State(initialValue: availableTypes.firstIndex(of: selectedType.wrappedValue) ?? 0)
@@ -95,20 +100,23 @@ struct MediaTypeBar: View {
 
     private func segment(_ type: String) -> some View {
         let isShown = type == shown
+        let isWaiting = !isShown && loadedTypes?.contains(type) == false
+        let opacity = isWaiting ? 0.2 : isShown || loadedTypes != nil ? 1 : 0.55
         let theme = MediaTypeTheme.theme(for: type)
 
         return Button {
             select(type)
         } label: {
             MediaTypeGlyph(theme: theme, size: MediaTypeBarStyle.glyphSize)
-                .opacity(isShown ? 1 : 0.55)
-                .animation(.easeInOut(duration: 0.2), value: isShown)
+                .opacity(opacity)
+                .animation(.easeInOut(duration: 0.2), value: opacity)
                 .frame(maxWidth: .infinity)
                 .frame(height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(MediaTypeBarPressStyle(reduceMotion: reduceMotion))
         .accessibilityLabel(theme.displayName)
+        .accessibilityValue(isWaiting ? "Not in yet" : "")
         .accessibilityAddTraits(isShown ? .isSelected : [])
         .accessibilityHint(isShown && allowsEmptySelection ? "Double-tap to show all media" : "")
     }
