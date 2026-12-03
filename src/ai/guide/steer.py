@@ -10,7 +10,6 @@ spine-notes/ai-chat/round-2/fast/RESULTS.md.
 """
 
 import json
-import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from time import monotonic
@@ -19,8 +18,6 @@ from django.conf import settings
 
 from ai import model_api
 from ai.guide import replies
-
-logger = logging.getLogger(__name__)
 
 # How long the fast model has before the bucket is shown instead.
 DEADLINE = 0.65

@@ -114,7 +114,6 @@ TAKES = {"game": "to beat", "book": "to read", "music": "long"}
 KNOWN_STATUSES = ("Completed", "Dropped", "In progress", "Paused")
 SUGGESTED_TYPES = ("movie", "tv", "anime", "game", "book", "manga", "comic", "music")
 # Roles whose other work is "like" what they loved: what the maker is called.
-MAKERS = {"director": "director", "creator": "creator", "author": "author", "artist": "artist"}
 # The width of the line under a poster, and how long a title's name may be in it.
 REASON_WIDTH = 34
 # The kinds of reason a title can have: who made it, what comes next, what they gave a
@@ -306,25 +305,6 @@ def not_out(page):
     """Return whether a provider's page says the title isn't out yet."""
     status = str(((page or {}).get("details") or {}).get("status") or "").lower()
     return status in NOT_OUT
-
-
-def warm(user, *, kinds=None):
-    """Start fetching the pages the next suggestion will want, beside whatever runs now.
-
-    The tool model takes a second or two to decide to suggest: pages fetched in that
-    time are cached when it does. Called when a message looks like a request, and when
-    the thread opens; it makes no request of its own on the turn's path.
-    """
-
-    def work():
-        try:
-            chooser = Chooser(user, None, kinds=kinds or SUGGESTED_TYPES)
-            for item in chooser.warm_items():
-                detail(item)
-        finally:
-            connection.close()
-
-    threading.Thread(target=work, daemon=True).start()
 
 
 @cache
@@ -746,17 +726,6 @@ class Chooser:
 
     # The three kinds of pick.
 
-    def warm_items(self):
-        """Yield the titles whose provider pages the next suggestion would read."""
-        lists, _ = trending.newest_lists()
-        for kind in ("all", *self.kinds):
-            for item in list(lists.get(kind, ()))[:WORLD_LOOK]:
-                if item.media_type in self.kinds:
-                    yield item
-        for loved, _ in self.loved_logs():
-            yield loved
-            yield from self.recommended(loved, check=False)
-
     def shelf(self):
         """Return their planning as picks: out, new to them, fitting tonight."""
         picks = []
@@ -898,7 +867,7 @@ class Chooser:
             then = [(NEXT, said(name, "the next one after {}", "next after {}", "after {}", fallback="the next one in the series"))]
             picks.append(Pick(other, LOVED, [*then, *gave], base + 0.3 + self.fit(other), tonight=self.fit(other)))
         for other, role in self.same_maker(loved):
-            maker = [(MAKER, said(name, "{}, same " + MAKERS[role], "same " + MAKERS[role] + " as {}", fallback=f"same {MAKERS[role]} as one you loved"))]
+            maker = [(MAKER, said(name, "{}, same " + role, "same " + role + " as {}", fallback=f"same {role} as one you loved"))]
             picks.append(Pick(other, LOVED, [*maker, *gave], base + 0.1 + self.fit(other), tonight=self.fit(other)))
         for place, other in enumerate(self.recommended(loved)):
             picks.append(Pick(other, LOVED, [*gave, (LIKE, said(name, "close to {}", "like {}", fallback="close to one you loved"))], base - place * 0.05 + self.fit(other), tonight=self.fit(other)))
@@ -916,7 +885,7 @@ class Chooser:
 
     def same_maker(self, loved):
         """Return (Item, role) of others by whoever made a title, out and new."""
-        credit = ItemCredit.objects.filter(item=loved, role__in=MAKERS).order_by("order").first()
+        credit = ItemCredit.objects.filter(item=loved, role__in=facts.MAKER_ROLES).order_by("order").first()
         if credit is None:
             return []
         same = Q(credits__person_source=credit.person_source, credits__person_id=credit.person_id, credits__role=credit.role)
@@ -930,11 +899,11 @@ class Chooser:
         found = [other for other in found if other.pk in fits and not self.sequel_of_unseen(other, None)]
         return [(other, credit.role) for other in found][:2]
 
-    def recommended(self, loved, *, check=True):
+    def recommended(self, loved):
         """Return the provider's recommendations for a title that are good and new.
 
-        With ``check``, each is also read on its own page: one that follows something
-        they haven't seen, or has no page in time to show it doesn't, is left out.
+        Each is also read on its own page: one that follows something they haven't seen,
+        or has no page in time to show it doesn't, is left out.
         """
         page = self.page(loved)
         rows = ((page or {}).get("related") or {}).get("recommendations") or []
@@ -949,8 +918,6 @@ class Chooser:
                 kept.append(other)
         fits = self.fits_genre(kept)
         kept = [other for other in kept if other.pk in fits][:RECOMMENDED_LOOK]
-        if not check:
-            return kept
         self.fetch_together(kept)
         pages = {other.pk: self.page(other) for other in kept}
         return [other for other in kept if pages[other.pk] is not None and not self.sequel_of_unseen(other, pages[other.pk])]

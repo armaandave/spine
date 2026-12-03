@@ -472,12 +472,3 @@ def after_save(first, media):
     if tool == "set_status" and status in ("paused", "dropped"):
         return [replies.WHAT_NEXT.get(kind, "pick me something")]
     return follow.get(tool, [])
-
-
-def weekday_back(today, name):
-    """Return the most recent day with this weekday name before today, or None."""
-    for gap in range(1, 8):
-        day = today - timedelta(days=gap)
-        if f"{day:%A}".lower() == name.lower():
-            return day
-    return None
