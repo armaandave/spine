@@ -49,6 +49,11 @@ SOURCES = (SHELF, LOVED, WORLD)
 # The titles a suggestion offers: how few, and how many.
 SUGGEST_MIN = 3
 SUGGEST_MAX = 6
+# How old a title is, for a set that was not asked for older things: the first three are
+# from about the last YOUNG_YEARS years, and no more than one is older than OLD_YEARS.
+YOUNG, MIDDLE, OLD = 0, 1, 2
+YOUNG_YEARS = 5
+OLD_YEARS = 10
 # With no kind picked, a set is mixed: "watch" leads with films and shows, "read" with
 # books. A kind that doesn't lead is one of the six at most, and no kind holds more than
 # four (three when nothing leads), so a set is never all of one kind.
@@ -435,6 +440,30 @@ class Chooser:
         # The model's names of short titles: the call, when it must be answered by, and
         # what the providers confirmed of them once it was.
         self._names, self.named_by, self._named = None, 0.0, None
+
+    def age(self, pick):
+        """Return how old a pick is: YOUNG, MIDDLE or OLD; with no year, MIDDLE."""
+        item = pick.item
+        year = item.release_year or (item.release_date.year if item.release_date else None)
+        if year is None:
+            return MIDDLE
+        return YOUNG if year >= self.today.year - YOUNG_YEARS else OLD if year < self.today.year - OLD_YEARS else MIDDLE
+
+    def tiered(self, only, like):
+        """Return whether a set is held to young titles: no older ones were asked for.
+
+        Older things asked for are classics, a period, a title to be like or only their
+        own planning or the ones they loved.
+        """
+        return not (self.classic or self.years or like) and only in (None, WORLD)
+
+    def enough(self, chosen, only, like):
+        """Return whether a set has the titles it needs: three, no older ones counted.
+
+        An older title is only ever the last of a set that has enough without it.
+        """
+        counted = chosen if not self.tiered(only, like) else [pick for pick in chosen if self.age(pick) != OLD]
+        return len(counted) >= SUGGEST_MIN
 
     @property
     def blocked(self):
@@ -1044,12 +1073,12 @@ def choose(user, request, *, kinds, only=None, like=None, leading=(), **asked):
         if not like and only in (None, WORLD):
             chooser.ask_names()
         chosen = offer(chooser, only, like)
-        if len(chosen) < SUGGEST_MIN and chooser.offered:
+        if not chooser.enough(chosen, only, like) and chooser.offered:
             chooser.again = True
             chosen = offer(chooser, only, like)
-        if len(chosen) < SUGGEST_MIN:
+        if not chooser.enough(chosen, only, like):
             chosen = offer(chooser, only, like, wide=True)
-        if len(chosen) < SUGGEST_MIN and chooser.most():
+        if not chooser.enough(chosen, only, like) and chooser.most():
             chooser.mixed = False
             chosen = offer(chooser, only, like, wide=True)
         return chosen
@@ -1080,19 +1109,15 @@ def offer(chooser, only, like, *, wide=False):
                 pools[source] = [pick for pick in pools[source] if key_of(pick.item) in chooser.seen]
     pools = chooser.held(pools, only, wide=wide)
     taken = set()
-    queues, back = {}, []
+    ranked_by = {}
     for source in SOURCES:
         ranked = sorted((pick for pick in pools[source] if pick.item.pk not in taken), key=chooser.rank)
         ranked = [pick for pick in ranked if not (pick.item.pk in taken or taken.add(pick.item.pk))]
-        if source == SHELF:
-            ranked = one_older(ranked)
-        queues[source] = deque(pick for pick in ranked if pick.item.pk not in chooser.ago)
-        back += [pick for pick in ranked if pick.item.pk in chooser.ago]
-    back.sort(key=chooser.rank)
+        ranked_by[source] = one_older(ranked) if source == SHELF else ranked
     most = chooser.most()
-    chosen = blend(queues, most)
-    chosen = fill(chosen, back, most)
-    if len(chosen) < SUGGEST_MIN and only in (None, WORLD) and not feeling:
+    tiered = chooser.tiered(only, like)
+    chosen = assemble(chooser, ranked_by, most, tiered=tiered)
+    if not chooser.enough(chosen, only, like) and only in (None, WORLD) and not feeling:
         # Too little fits what they asked: the providers' own good titles fill in, and
         # for "like this" the greats of what the title is.
         want = SUGGEST_MAX - len(chosen)
@@ -1102,7 +1127,43 @@ def offer(chooser, only, like, *, wide=False):
             more = chooser.discovered(want, wide=wide)
         more = chooser.within({WORLD: more})[WORLD]
         chosen = fill(chosen, sorted((pick for pick in more if pick.item.pk not in taken), key=chooser.rank), most)
-    return assign(describe(not_older_first(dated(chooser, chosen))))
+    return assign(describe(not_older_first(dated(chooser, shaped(chooser, chosen, tiered)))))
+
+
+def assemble(chooser, ranked_by, most, *, tiered):
+    """Return the set from each source's ranked picks: new to them before shown ones.
+
+    Held to young titles (``tiered``) it takes those from about the last five years
+    first, the unshown ones and then those shown before, the longest ago first: only
+    when they run out come the middle years, and an older title is the very last. The
+    first three are one of each kind, the best fit for tonight first (see ``blend``).
+    """
+    ages = (YOUNG, MIDDLE, OLD) if tiered else (None,)
+    chosen = []
+    for age in ages:
+        tier = {source: [pick for pick in picks if age is None or chooser.age(pick) == age] for source, picks in ranked_by.items()}
+        queues = {source: deque(pick for pick in picks if pick.item.pk not in chooser.ago) for source, picks in tier.items()}
+        back = sorted((pick for picks in tier.values() for pick in picks if pick.item.pk in chooser.ago), key=chooser.rank)
+        if not chosen:
+            chosen = blend(queues, most)
+        else:
+            chosen = fill(chosen, sorted((pick for queue in queues.values() for pick in queue), key=chooser.rank), most)
+        chosen = fill(chosen, back, most)
+    return chosen
+
+
+def shaped(chooser, chosen, tiered):
+    """Order a set young first and older last, with no more than one older title.
+
+    A set held to young titles puts those from about the last five years first, then the
+    middle years, and then at most one title older than ten: more only when the set
+    would not have three without them.
+    """
+    if not tiered:
+        return chosen
+    by_age = {age: [pick for pick in chosen if chooser.age(pick) == age] for age in (YOUNG, MIDDLE, OLD)}
+    older = max(1, SUGGEST_MIN - len(by_age[YOUNG]) - len(by_age[MIDDLE]))
+    return [*by_age[YOUNG], *by_age[MIDDLE], *by_age[OLD][:older]]
 
 
 def dated(chooser, picks):

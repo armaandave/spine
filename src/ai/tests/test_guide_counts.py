@@ -4,7 +4,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase
 
-from ai.guide import counts, facts, voice
+from ai.guide import counts, engine, facts, voice
 from ai.model_api import Reply
 from ai.models import Turn
 from ai.tests.guide_support import calls, last_result, tool_call, turn_of, words
@@ -356,6 +356,34 @@ class CountTurnTests(GuideTestCase):
         self.say("how many films in november", calls(tool_call("count", type="movie", **backwards)), note)
 
         self.assertEqual([found.get("titles") for found in counted], [4, 3])
+
+    def test_asking_the_same_thing_again_shows_it_again(self):
+        first = turn_of(self.answer("6 films. november alone was 3"))
+
+        def show_the_wall(messages):
+            wall = tool_call("answer", hold="wall", result=last_result(messages)["result"], heading="films this year", facts="6 films")
+            return Reply(model="fake", tool_calls=[wall])
+
+        events = self.say(
+            "how many films this year",
+            words("still 6. you asked me that already"),
+            calls(tool_call("count", type="movie", **{"from": "2026-01-01"})),
+            show_the_wall,
+            lines=("6 films. same as before",),
+        )
+        turn = turn_of(events)
+
+        # The model answered from the thread; it was told once to call the tool.
+        self.assertEqual(len(self.script.rounds), 3)
+        self.assertEqual(self.script.rounds[1][-1], {"role": "user", "content": engine.CALL_AGAIN})
+        self.assertEqual(turn["view"], first["view"])
+        self.assertEqual(turn["line"], "6 films. same as before")
+
+    def test_a_message_never_asked_before_is_answered_in_words_when_the_model_does(self):
+        turn = turn_of(self.say("hello there", words("hey"), lines=("hey",)))
+
+        self.assertEqual(len(self.script.rounds), 1)
+        self.assertIsNone(turn["view"])
 
     def test_which_month_is_told_from_the_months_without_asking_the_model(self):
         self.answer("6 films. november alone was 3")

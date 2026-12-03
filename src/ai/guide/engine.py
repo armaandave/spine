@@ -61,6 +61,11 @@ MOST_CHANGES = 40
 # Seconds before the tool model is asked again after it turned an ask down.
 RETRY_AFTER = 0.3
 TOO_MANY_STEPS = failures.TANGLED
+# What the tool model is told when it answers from the thread what was asked and shown
+# before: its words show nothing, and a question with a screen has it every time.
+CALL_AGAIN = "They asked this again, and your words show nothing of it. Call the tool as the first time did: the screen is there every time, even when the answer is the same."
+# How many of their latest turns are looked through for the same ask.
+ASKED_BACK = 60
 CHANGE_ENDS = "Not run: a change you proposed ends the turn by itself."
 READ_FIRST = (
     "Not run: you read in this same round, so you hadn't seen what it found. "
@@ -91,6 +96,11 @@ ASKED_TO = {
 STAND_INS = {"answer": "here", "suggest": "try these", "ask": "which one?", "nothing": "i'm here."}
 # What he says when he asks which day and his own words can't be written.
 WHICH_DAY_STAND_IN = "which day?"
+
+
+def alike(text):
+    """Return a message as its words alone, so one asked twice reads the same."""
+    return re.sub(r"\W+", " ", (text or "").lower()).strip()
 
 
 def guide_chat(user):
@@ -187,6 +197,7 @@ class Exchange:
         quick = self.steering()
         if (yield from self.moves_in_code(messages, quick)):
             return
+        ran = reminded = False
         for _ in range(MAX_ROUNDS):
             if self.superseded():
                 yield {"type": "error", "message": failures.LOST}
@@ -205,12 +216,24 @@ class Exchange:
             ChatMessage.objects.create(chat=self.chat, turn=self.turn, data=message, model=reply.model, usage=reply.usage)
             messages.append(message)
             if not reply.tool_calls:
+                if not (ran or reminded) and self.asked_before():
+                    # The same ask as one shown before, answered from the thread.
+                    reminded = True
+                    messages.append({"role": "user", "content": CALL_AGAIN})
+                    continue
                 yield from self.end_with_words(reply.text)
                 return
+            ran = True
             ended = yield from self.run_round(reply.tool_calls, messages)
             if ended:
                 return
         yield {"type": "error", "message": TOO_MANY_STEPS}
+
+    def asked_before(self):
+        """Return whether they said these same words before and were shown something."""
+        said = alike(self.text)
+        shown = Turn.objects.filter(chat=self.chat, view__isnull=False).exclude(pk=self.turn.pk)
+        return bool(said) and any(alike(text) == said for text in shown.order_by("-pk").values_list("said", flat=True)[:ASKED_BACK])
 
     def moves_in_code(self, messages, quick):
         """Make in code the moves a plain message settles; return if the turn ended."""
