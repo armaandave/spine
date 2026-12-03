@@ -7,22 +7,21 @@ title would wait for it too (TV-705). What is read here stays cached for a day, 
 run that follows asks nobody.
 """
 
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import wait
 from contextlib import suppress
-
-from django.db import connection
 
 from ai import tools
 from ai.guide import was
 from ai.guide.cards import LIST_TOOLS
 from api.serializers.common import find_item
 from app import anime_listing, tv_listing
+from app.db_threads import DatabaseThreadPoolExecutor, give_back_connections
 from app.models import MediaTypes
 from app.providers import services as provider_services
 
 # The longest a change waits for its titles' pages, all read at once.
 PAGES_WAIT = 8.0
-POOL = ThreadPoolExecutor(max_workers=6, thread_name_prefix="guide-page")
+POOL = DatabaseThreadPoolExecutor(max_workers=6, thread_name_prefix="guide-page")
 # The kinds whose saves read the page of a title that is stored too.
 READ_EACH_TIME = tools.SINGLE_TYPES | {MediaTypes.BOOK.value}
 EPISODIC = (MediaTypes.TV.value, MediaTypes.ANIME.value)
@@ -46,6 +45,8 @@ def read_ahead(calls):
             reads[POOL.submit(read_page, ref)] = call
         if show["media_type"] in EPISODIC and call["tool"] not in LIST_TOOLS:
             shows[show["media_type"], show["media_id"]] = show
+    if reads:
+        give_back_connections()
     late = wait(reads, timeout=PAGES_WAIT).not_done
     if late:
         return next(call for read, call in reads.items() if read in late)
@@ -65,17 +66,14 @@ def needs_page(call, ref):
 def read_page(ref):
     """Read a title's page, a season's or an episode's, which keeps it cached."""
     season = ref.get("season_number")
-    try:
-        with provider_services.patience(PAGES_WAIT):
-            provider_services.get_media_metadata(
-                ref["media_type"],
-                ref["media_id"],
-                ref["source"],
-                None if season is None else [season],
-                ref.get("episode_number"),
-            )
-    finally:
-        connection.close()
+    with provider_services.patience(PAGES_WAIT):
+        provider_services.get_media_metadata(
+            ref["media_type"],
+            ref["media_id"],
+            ref["source"],
+            None if season is None else [season],
+            ref.get("episode_number"),
+        )
 
 
 def read_episodes(show):

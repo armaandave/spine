@@ -39,15 +39,22 @@ from ai.guide.scene import Scene, is_empty, plain
 from ai.models import Chat, ChatMessage, Turn
 from api.serializers.common import find_item
 from app import user_calendar
+from app.db_threads import give_back_connections
 from app.models import Item
+from app.providers import services as provider_services
 from lists.models import CustomList
 
 logger = logging.getLogger(__name__)
 
-# What stands between the words of a name and of a message when they are compared.
-
+# Seconds a turn has for the tool model and what it runs; then he has lost his thought.
+TURN_LIMIT = 25.0
+# The fewest seconds his line gets when the rest of the turn took that long.
+LINE_LEAST = 3.0
 # Most rounds of tool calls in one turn; a model stuck in a loop stops here.
 MAX_ROUNDS = 6
+# Most reads one round runs, and most changes it proposes together.
+MOST_READS = 10
+MOST_CHANGES = 40
 # Seconds before the tool model is asked again after it turned an ask down.
 RETRY_AFTER = 0.3
 TOO_MANY_STEPS = failures.TANGLED
@@ -59,6 +66,8 @@ READ_FIRST = (
     "Not run: you read in this same round, so you hadn't seen what it found. "
     "Now call every change their message needs, all together, with these: {again}."
 )
+TOO_MANY_READS = f"Not run: {MOST_READS} reads are the most in one round. Ask again for what you still need."
+TOO_MANY_CHANGES = f"Not run: {MOST_CHANGES} changes are the most in one round. Propose that many, and say the rest comes after."
 GUESS_FIRST = "Not run: another change in this round has to be asked about first."
 ONE_ENDING = "Not run: a turn ends with one tool."
 WHICH_DAY = "Not run: they only pointed toward a day, so he asks which one first. Nothing more to do this turn."
@@ -158,6 +167,7 @@ class Exchange:
         )
         self.recent = history.recent_lines(chat, exclude=turn)
         self.started = monotonic()
+        self.deadline = self.started + TURN_LIMIT
         self.calls = []
         # The lists the model's calls named, for a turn that ends in words about one.
         self.lists_named = []
@@ -170,6 +180,9 @@ class Exchange:
         if (yield from self.moves_in_code(messages, quick)):
             return
         for _ in range(MAX_ROUNDS):
+            if self.superseded():
+                yield {"type": "error", "message": failures.LOST}
+                return
             future = steer.POOL.submit(self.model_round, messages)
             try:
                 reply = yield from self.wait_for(future, quick)
@@ -356,7 +369,7 @@ class Exchange:
         try:
             reply = self.ask_tool_model(messages)
         except model_api.ModelError as error:
-            if str(error) == model_api.NOT_SET_UP:
+            if str(error) == model_api.NOT_SET_UP or self.time_left() <= RETRY_AFTER:
                 raise
             sleep(RETRY_AFTER)
             reply = self.ask_tool_model(messages)
@@ -370,21 +383,35 @@ class Exchange:
             messages,
             toolset.definitions(),
             client=model_api.warm_client(),
+            deadline=self.deadline,
             usage={"include": True},
             reasoning=TOOL_REASONING,
         )
         return model_api.collect(stream)
 
+    def time_left(self):
+        """Return the seconds this turn still has for the model and what it runs."""
+        return self.deadline - monotonic()
+
     def wait_for(self, future, quick):
-        """Wait for the model's reply, showing the steering replies when due."""
+        """Wait for the model's reply, showing the steering replies when due.
+
+        The wait is most of a turn, so no database connection is held for it, and it
+        ends with the turn's time even when the model's host never lets go.
+        """
+        give_back_connections()
         while True:
             due = quick.due() if quick is not None else None
             if due is not None:
                 yield {"type": "replies", "replies": due, "steer": True}
             if future.done():
                 break
+            left = self.time_left()
+            if left <= 0:
+                future.cancel()
+                raise model_api.ModelError(model_api.NO_ANSWER)
             waiting = quick is not None and quick.waiting
-            timeout = quick.time_left() if waiting else None
+            timeout = min(left, quick.time_left()) if waiting else left
             wait([future, *(quick.futures if waiting else [])], timeout=timeout, return_when=FIRST_COMPLETED)
         if quick is not None:
             quick.cancel()
@@ -400,8 +427,8 @@ class Exchange:
         question = next((call for call in endings if call["function"]["name"] == toolset.ASK), None)
         if question is not None:
             return (yield from self.run_question(question, calls, results, messages))
-        for call in reads:
-            results[call["id"]] = self.run_tool(call)
+        for number, call in enumerate(reads):
+            results[call["id"]] = self.run_tool(call) if number < MOST_READS and self.time_left() > 0 else (TOO_MANY_READS, True)
         if reads and (writes or endings):
             # What a change needs is what the reads found, which the model hasn't seen.
             again = ", ".join(f"{call['function']['name']}({call['function']['arguments']})" for call in writes)
@@ -444,6 +471,9 @@ class Exchange:
         One that can't be read, or that guesses between titles, goes back to the model
         with the reason, as any call that fails does, and the others wait for it.
         """
+        if len(writes) > MOST_CHANGES:
+            results.update({call["id"]: (TOO_MANY_CHANGES, True) for call in writes})
+            return None
         changes, why = [], ""
         for call in writes:
             name = call["function"]["name"]
@@ -614,7 +644,7 @@ class Exchange:
             return "The arguments weren't valid JSON.", True
         context = tools.Context(user=self.user, request=self.scene.request, chat=self.chat, memory=self.memory)
         started = monotonic()
-        with tools.type_locked(self.media_type):
+        with tools.type_locked(self.media_type), provider_services.patience(max(self.time_left(), proposals.OPEN_PATIENCE)):
             output, failed = tools.run(
                 name,
                 arguments,
@@ -669,6 +699,7 @@ class Exchange:
         His real reaction is written beside this, while the card waits for their tap.
         """
         if self.superseded():
+            yield {"type": "error", "message": failures.LOST}
             return
         turn = self.turn
         proposals.put_up(
@@ -783,8 +814,12 @@ class Exchange:
 
         ``count`` is a number the line has to say (the wall of a "how many"): such a
         line isn't shown piece by piece, and when the second try is wrong too, the line
-        comes from the data.
+        comes from the data. Both tries together have a line's time, and the stand-in is
+        there for a voice that doesn't answer in it.
         """
+        now = monotonic()
+        by = max(min(now + voice.LINE_TIME, self.deadline), now + LINE_LEAST)
+        give_back_connections()
         required = None if count is None else {str(count)}
         said = self.turn.said
         given = (note, said, *(text for pair in self.recent for text in pair))
@@ -793,11 +828,11 @@ class Exchange:
         def vet(line):
             return self.problem_with(line, None, given, said, names)
 
-        line, problem, written = yield from self.speak(note, stream=required is None, vet=vet, required=required, given=given)
+        line, problem, written = yield from self.speak(note, by=by, stream=required is None, vet=vet, required=required, given=given)
         shown = bool(line) and required is None
         if not line:
             line, again, rewritten = yield from self.speak(
-                f"{note} ({problem or 'write a line'})", stream=False, vet=vet, required=required, given=given
+                f"{note} ({problem or 'write a line'})", by=by, stream=False, vet=vet, required=required, given=given
             )
             if not line:
                 self.trace["voice_problem"] = again or problem
@@ -820,7 +855,7 @@ class Exchange:
             return notes.count_line(*counted)
         return voice.settle(line, said, given)
 
-    def speak(self, note, *, stream, vet, required=None, given=()):
+    def speak(self, note, *, by, stream, vet, required=None, given=()):
         """Run the voice once; show its sentences if ``stream``, each once it is right.
 
         Returns (line, problem, written): the words that were right, and when the line
@@ -828,7 +863,7 @@ class Exchange:
         a last cut. What goes to the screen is the line, word for word. With a number
         the line must say (``required``), a line without it is no line.
         """
-        pieces = voice.stream_line(self.recent, self.turn.said, note)
+        pieces = voice.stream_line(self.recent, self.turn.said, note, deadline=by)
         started = monotonic()
         self.trace.setdefault("voice_notes", []).append(note[:700])
         marks = voice.marks_in(note, self.turn.said, *(text for pair in self.recent for text in pair))
