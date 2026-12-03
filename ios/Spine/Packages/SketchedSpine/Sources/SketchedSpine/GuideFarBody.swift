@@ -34,7 +34,7 @@ final class GuideFarBody {
         var shy = 0.4
     }
 
-    /// His largest visible bone's drawing scale on the usual stage (head 78 pt, crown 105 pt): `lab sizes` measures it.
+    /// His largest visible bone's drawing scale on the usual stage (head 78 pt, crown 105 pt).
     nonisolated static let reference = 1.236
     /// How many different bones the body is made of (so the pattern repeats only every `count` bones), and which of the
     /// bones' numbers they are (any that the spine over his head does not use up close).
@@ -82,8 +82,8 @@ final class GuideFarBody {
         var pieces: [Piece]
     }
 
-    /// The bones' images, once they have been made. The first call starts making them (at once in the lab and the tests,
-    /// which need the same picture every time; on a background thread when he is live).
+    /// The bones' images, once they have been made. The first call starts making them (at once for the tests, which
+    /// need the same picture every time; on a background thread when he is live).
     func prepare(now: Bool) -> [Piece] {
         if started { return pieces }
         started = true

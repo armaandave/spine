@@ -322,13 +322,7 @@ public enum HomeSpine {
             let p2 = points[(i + 1) % n]
             let p3 = points[(i + 2) % n]
             for j in 0 ..< k {
-                let t = CGFloat(j) / CGFloat(k)
-                let t2 = t * t
-                let t3 = t2 * t
-                func f(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat) -> CGFloat {
-                    0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3)
-                }
-                out.append(CGPoint(x: f(p0.x, p1.x, p2.x, p3.x), y: f(p0.y, p1.y, p2.y, p3.y)))
+                out.append(catmullRom(V2(p0), V2(p1), V2(p2), V2(p3), Double(j) / Double(k)).cg)
             }
         }
         return out
@@ -549,26 +543,26 @@ public enum HomeSpine {
 
     /// The two faint construction lines (`guideK`): one down the middle, one 6.5 pt to its right, each wandering on two
     /// slow sines.
-    struct Guide {
+    struct ConstructionLine {
         var offset: CGFloat
         var phase: CGFloat
         var phase2: CGFloat
         var opacity: CGFloat
     }
 
-    static let guides: [Guide] = [guide(offset: 0, seed: 901, opacity: 0.16), guide(offset: 6.5, seed: 907, opacity: 0.11)]
+    static let guides: [ConstructionLine] = [guide(offset: 0, seed: 901, opacity: 0.16), guide(offset: 6.5, seed: 907, opacity: 0.11)]
     static let guideWidth: CGFloat = 0.4
     /// The construction lines' samples are this far apart.
     static let guideStep: CGFloat = 3
 
-    private static func guide(offset: CGFloat, seed: UInt32, opacity: CGFloat) -> Guide {
+    private static func guide(offset: CGFloat, seed: UInt32, opacity: CGFloat) -> ConstructionLine {
         var random = Stream(seed: seed)
         let phase = random.next() * tau
         let phase2 = random.next() * tau
-        return Guide(offset: offset, phase: phase, phase2: phase2, opacity: opacity)
+        return ConstructionLine(offset: offset, phase: phase, phase2: phase2, opacity: opacity)
     }
 
-    static func offset(guide: Guide, phase: CGFloat) -> CGFloat {
+    static func offset(guide: ConstructionLine, phase: CGFloat) -> CGFloat {
         guide.offset + 0.5 * sin(phase / 230 * tau + guide.phase) + 0.3 * sin(phase / 71 * tau + guide.phase2)
     }
 
@@ -753,11 +747,7 @@ public enum HomeSpine {
     }
 
     private static func cubic(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint, _ d: CGPoint, _ t: CGFloat) -> CGPoint {
-        let u = 1 - t
-        return CGPoint(
-            x: u * u * u * a.x + 3 * u * u * t * b.x + 3 * u * t * t * c.x + t * t * t * d.x,
-            y: u * u * u * a.y + 3 * u * u * t * b.y + 3 * u * t * t * c.y + t * t * t * d.y
-        )
+        bezier(V2(a), V2(b), V2(c), V2(d), Double(t)).cg
     }
 
     // MARK: The page top's bones

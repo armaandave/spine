@@ -77,7 +77,6 @@ extension GuideEngine {
 
     func buildFrame(_ k: Kin) -> GuideFrame {
         var f = GuideFrame()
-        f.time = k.time
         // Nothing shows before the first step, which is when the entrance begins.
         guard placed, hasAppeared, k.nodes.count > 1 else {
             f.head.alpha = 0
@@ -101,11 +100,10 @@ extension GuideEngine {
             let local = V2(0, (0.5 - HeadFrame.inset) * H) + m * H
             return k.pivot + V2(c * local.x - s * local.y, s * local.x + c * local.y)
         }
-        let eye = toStage(V2(mark.openingCenter))
         let thinkAmp = 0.9 * k.coil
         f.spine = GuideSpineLayout.layout(
             curve: curve, u: u, slide: k.slide, dipShift: k.dipShift, cache: boneCache, top: 0, crown: toStage(V2(0, -0.5)).y,
-            twist: { d in thinkAmp * sin(tau * d / lambda - k.coilPhase + .pi / 2) }, eye: eye, fibreSlide: k.flow,
+            twist: { d in thinkAmp * sin(tau * d / lambda - k.coilPhase + .pi / 2) }, fibreSlide: k.flow,
             widen: 1 + 0.35 * k.think, width: stage.width
         )
         f.spine.alpha = k.spineAlpha
@@ -138,11 +136,7 @@ extension GuideEngine {
     }
 
     private func hash(_ seed: UInt64, _ i: Int) -> Double {
-        var z = seed &* 0x9E37_79B9_7F4A_7C15 &+ UInt64(truncatingIfNeeded: i) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        z ^= z >> 31
-        return Double(z >> 11) / Double(UInt64(1) << 53)
+        unitHash(seed &* 0x9E37_79B9_7F4A_7C15 &+ UInt64(truncatingIfNeeded: i) &* 0xBF58_476D_1CE4_E5B9)
     }
 
     /// An arm as its strands: a cord near the head that braids and loosens, and splays at the end, where, if it holds
@@ -242,21 +236,7 @@ private let tau = 2 * Double.pi
 
 /// A polygon around `points` whose width runs from `w0` at the first to `w1` at the last.
 private func taper(_ points: [V2], from w0: Double, to w1: Double) -> Path {
-    let n = points.count
-    var left: [CGPoint] = [], right: [CGPoint] = []
-    for i in 0 ..< n {
-        let a = points[max(i - 1, 0)], b = points[min(i + 1, n - 1)]
-        let d = b - a
-        let l = max(d.length, 1e-9)
-        let normal = V2(-d.y, d.x) / l
-        let half = 0.5 * lerp(w0, w1, Double(i) / Double(n - 1))
-        left.append((points[i] + normal * half).cg)
-        right.append((points[i] - normal * half).cg)
-    }
     var path = Path()
-    path.move(to: left[0])
-    for p in left.dropFirst() { path.addLine(to: p) }
-    for p in right.reversed() { path.addLine(to: p) }
-    path.closeSubpath()
+    GuideBoneArt.ribbon(into: &path, points.map(\.cg)) { CGFloat(0.5 * lerp(w0, w1, Double($0) / Double(points.count - 1))) }
     return path
 }

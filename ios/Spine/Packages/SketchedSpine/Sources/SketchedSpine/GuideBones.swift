@@ -11,21 +11,11 @@ import SwiftUI
 /// fibres run behind it. Every stroke is a thin ribbon that swells in the middle and tails off at both ends, the way a
 /// pencil line does, so a bone scales up with no stroke turning to a vector rule.
 final class GuideBoneArt: @unchecked Sendable {
-    enum Ink: Int {
-        /// The outline passes and the drop.
-        case line
-        /// The searching passes, the facets and the wing ridges.
-        case detail
-        /// Hatching and cross hatching.
-        case hatch
-        /// The bright edge on the light side.
-        case edge
-    }
-
     struct Layer {
         var path: Path
-        var ink: Ink
         var opacity: Double
+        /// The bright edge on the light side, which is warmer than the rest of the pencil.
+        var isEdge = false
     }
 
     let index: Int
@@ -93,9 +83,9 @@ final class GuideBoneArt: @unchecked Sendable {
             }
         }
         var out: [Layer] = [
-            Layer(path: lineBase, ink: .line, opacity: 0.74),
-            Layer(path: lineCore, ink: .line, opacity: 0.6),
-            Layer(path: lineShade, ink: .line, opacity: 0.92),
+            Layer(path: lineBase, opacity: 0.74),
+            Layer(path: lineCore, opacity: 0.6),
+            Layer(path: lineShade, opacity: 0.92),
         ]
 
         // 2. A second, searching pass: looser, further off the line, half of it left out.
@@ -104,7 +94,7 @@ final class GuideBoneArt: @unchecked Sendable {
         for line in HomeSpine.pencil(dense, &random, searching, k) {
             Self.ribbon(into: &search, line, width: 0.34 * wk * r(0.8, 1.1))
         }
-        out.append(Layer(path: search, ink: .detail, opacity: 0.44))
+        out.append(Layer(path: search, opacity: 0.44))
 
         // 3. Inside the bone: each wing's ridge, the laminae that rise to the drop, the facets on its shoulders and its
         //    lower endplate.
@@ -133,7 +123,7 @@ final class GuideBoneArt: @unchecked Sendable {
         // The endplate: the lower edge's inner line.
         let ey = 0.41 * h
         curve([tilt(-0.62 * W, ey - 0.02 * h), tilt(-0.2 * W, ey + 0.03 * h), tilt(0.25 * W, ey + 0.032 * h), tilt(0.64 * W, ey - 0.015 * h)], 0.5)
-        out.append(Layer(path: detail, ink: .detail, opacity: 0.6))
+        out.append(Layer(path: detail, opacity: 0.6))
 
         // 4. Hatching down the side away from the light (light from the upper left), crossed where it is darkest.
         let light = CGPoint(x: 0.5, y: 0.86)
@@ -194,8 +184,8 @@ final class GuideBoneArt: @unchecked Sendable {
         let hs = 1.1 + 0.055 * R
         let hatch = hatchPass(angle: 1.02, spacing: hs, from: r(-0.02, 0.16), width: 0.32 * wk, skip: 0.07)
         let cross = hatchPass(angle: -0.66, spacing: 2.0 * hs, from: 0.5, width: 0.28 * wk, skip: 0.2)
-        out.append(Layer(path: hatch, ink: .hatch, opacity: 0.6))
-        out.append(Layer(path: cross, ink: .hatch, opacity: 0.46))
+        out.append(Layer(path: hatch, opacity: 0.6))
+        out.append(Layer(path: cross, opacity: 0.46))
 
         // 5. A bright edge on the light side: two short strokes close inside the left edge and along the top of the left wing.
         var edge = Path()
@@ -206,7 +196,7 @@ final class GuideBoneArt: @unchecked Sendable {
             tilt(-1.1 * W, b.uL * h - 0.08 * h), tilt(-(1 + (b.rL - 1) * 0.55) * W, b.uL * h - b.tL * 0.4 * h),
             tilt(-(b.rL - 0.12) * W, b.uL * h - 0.02 * h),
         ], 5), width: 0.42 * wk, ends: 0.1)
-        out.append(Layer(path: edge, ink: .edge, opacity: 0.9))
+        out.append(Layer(path: edge, opacity: 0.9, isEdge: true))
         layers = out
         var painted = bodyPath.boundingRect
         for layer in out { painted = painted.union(layer.path.boundingRect) }
@@ -215,13 +205,11 @@ final class GuideBoneArt: @unchecked Sendable {
 
     // MARK: Drawing helpers
 
-    /// A thin ribbon along `points` that swells in the middle and tails off to `ends` of its width at both ends.
-    static func ribbon(into path: inout Path, _ points: [CGPoint], width: CGFloat, ends: CGFloat = 0.3) {
+    /// The one ribbon every stroke is made with: a polygon along `points` that goes out down their left and back up their
+    /// right, `half(i)` from them at point `i`.
+    static func ribbon(into path: inout Path, _ points: [CGPoint], half: (Int) -> CGFloat) {
         let n = points.count
         guard n >= 2 else { return }
-        var along = [CGFloat](repeating: 0, count: n)
-        for i in 1 ..< n { along[i] = along[i - 1] + hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y) }
-        let total = max(along[n - 1], 1e-6)
         var left: [CGPoint] = []
         var right: [CGPoint] = []
         left.reserveCapacity(n)
@@ -232,10 +220,9 @@ final class GuideBoneArt: @unchecked Sendable {
             let l = max(hypot(dx, dy), 1e-6)
             dx /= l
             dy /= l
-            let t = along[i] / total
-            let half = 0.5 * width * (ends + (1 - ends) * pow(CGFloat(sin(Double.pi * Double(t))), 0.55))
-            left.append(CGPoint(x: points[i].x - dy * half, y: points[i].y + dx * half))
-            right.append(CGPoint(x: points[i].x + dy * half, y: points[i].y - dx * half))
+            let h = half(i)
+            left.append(CGPoint(x: points[i].x - dy * h, y: points[i].y + dx * h))
+            right.append(CGPoint(x: points[i].x + dy * h, y: points[i].y - dx * h))
         }
         path.move(to: left[0])
         for p in left.dropFirst() { path.addLine(to: p) }
@@ -243,19 +230,30 @@ final class GuideBoneArt: @unchecked Sendable {
         path.closeSubpath()
     }
 
+    /// Half of a stroke's `width`, a fraction `t` of the way along it: it swells in the middle and tails off to `ends` of it
+    /// at both ends, the way a pencil line does.
+    static func swell(_ width: CGFloat, at t: CGFloat, ends: CGFloat, power: CGFloat) -> CGFloat {
+        0.5 * width * (ends + (1 - ends) * pow(CGFloat(sin(Double.pi * Double(t))), power))
+    }
+
+    /// A thin ribbon along `points` that swells in the middle (by the length along it) and tails off to `ends` of `width`.
+    static func ribbon(into path: inout Path, _ points: [CGPoint], width: CGFloat, ends: CGFloat = 0.3) {
+        var along: [CGFloat] = [0]
+        for i in points.indices.dropFirst() {
+            along.append(along[i - 1] + hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y))
+        }
+        let total = max(along[along.count - 1], 1e-6)
+        ribbon(into: &path, points) { swell(width, at: along[$0] / total, ends: ends, power: 0.55) }
+    }
+
     /// An open Catmull-Rom curve through `points`, `k` samples per segment.
     static func smoothed(_ points: [CGPoint], _ k: Int) -> [CGPoint] {
         guard points.count > 2 else { return points }
         var out: [CGPoint] = []
         for i in 0 ..< points.count - 1 {
-            let p0 = points[max(i - 1, 0)], p1 = points[i], p2 = points[i + 1], p3 = points[min(i + 2, points.count - 1)]
-            for j in 0 ..< k {
-                let t = CGFloat(j) / CGFloat(k), t2 = t * t, t3 = t2 * t
-                func f(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat) -> CGFloat {
-                    0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3)
-                }
-                out.append(CGPoint(x: f(p0.x, p1.x, p2.x, p3.x), y: f(p0.y, p1.y, p2.y, p3.y)))
-            }
+            let p0 = V2(points[max(i - 1, 0)]), p1 = V2(points[i]), p2 = V2(points[i + 1])
+            let p3 = V2(points[min(i + 2, points.count - 1)])
+            for j in 0 ..< k { out.append(catmullRom(p0, p1, p2, p3, Double(j) / Double(k)).cg) }
         }
         out.append(points[points.count - 1])
         return out

@@ -11,8 +11,6 @@ extension V2 {
     @inline(__always) init(_ p: CGPoint) { self.init(Double(p.x), Double(p.y)) }
     @inline(__always) var cg: CGPoint { CGPoint(x: x, y: y) }
     @inline(__always) var length: Double { (x * x + y * y).squareRoot() }
-    /// A quarter turn: (x, y) -> (-y, x).
-    @inline(__always) var turned: V2 { V2(-y, x) }
     var isFinite: Bool { x.isFinite && y.isFinite }
 }
 
@@ -24,10 +22,13 @@ extension V2 {
 @inline(__always) func smoother(_ t: Double) -> Double { let c = clamp01(t); return c * c * c * (c * (c * 6 - 15) + 10) }
 /// 0 below `a`, 1 above `b`, smooth between.
 @inline(__always) func ramp(_ v: Double, _ a: Double, _ b: Double) -> Double { smooth((v - a) / (b - a)) }
-@inline(__always) func easeOut(_ t: Double) -> Double { let c = 1 - clamp01(t); return 1 - c * c * c }
-@inline(__always) func easeIn(_ t: Double) -> Double { let c = clamp01(t); return c * c * c }
-/// A bump: 0 at both ends of 0...1, 1 in the middle.
-@inline(__always) func bump(_ t: Double) -> Double { let c = clamp01(t); return sin(c * .pi) }
+
+/// The point at `t` (0...1) on the cubic Bezier from `p0` to `p3` with control points `c1` and `c2`.
+@inline(__always)
+func bezier(_ p0: V2, _ c1: V2, _ c2: V2, _ p3: V2, _ t: Double) -> V2 {
+    let u = 1 - t
+    return p0 * (u * u * u) + c1 * (3 * u * u * t) + c2 * (3 * u * t * t) + p3 * (t * t * t)
+}
 
 /// The point at `t` (0...1) between `p1` and `p2` on the Catmull-Rom spline through four neighbours.
 @inline(__always)
@@ -52,6 +53,16 @@ func catmullRom(_ p0: V2, _ p1: V2, _ p2: V2, _ p3: V2, _ t: Double) -> V2 {
     return r * 0.5
 }
 
+/// A number in 0..<1 made from any 64 bits (the end of splitmix64): the same bits always give the same number.
+@inline(__always)
+func unitHash(_ bits: UInt64) -> Double {
+    var z = bits
+    z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+    z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+    z ^= z >> 31
+    return Double(z >> 11) / Double(UInt64(1) << 53)
+}
+
 /// Numbers from a seed that always come out the same (splitmix64), for everything that happens "at random" so a run is
 /// the same on every machine and every frame rate.
 struct GuideRandom {
@@ -61,16 +72,10 @@ struct GuideRandom {
 
     mutating func next() -> Double {
         state = state &+ 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        z ^= z >> 31
-        return Double(z >> 11) / Double(UInt64(1) << 53)
+        return unitHash(state)
     }
 
     mutating func range(_ lo: Double, _ hi: Double) -> Double { lo + (hi - lo) * next() }
-    /// Roughly bell-shaped, -1...1.
-    mutating func bell() -> Double { (next() + next() + next()) / 1.5 - 1 }
     mutating func chance(_ p: Double) -> Bool { next() < p }
 }
 
@@ -82,11 +87,7 @@ struct GuideNoise {
     init(seed: UInt64) { self.seed = seed }
 
     private func lattice(_ i: Int) -> Double {
-        var z = UInt64(bitPattern: Int64(i)) &+ seed &* 0x9E37_79B9_7F4A_7C15
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        z ^= z >> 31
-        return Double(z >> 11) / Double(UInt64(1) << 53) * 2 - 1
+        unitHash(UInt64(bitPattern: Int64(i)) &+ seed &* 0x9E37_79B9_7F4A_7C15) * 2 - 1
     }
 
     func at(_ x: Double) -> Double {
@@ -116,9 +117,7 @@ struct Spring {
         x += v * dt
     }
 
-    mutating func kick(_ velocity: Double) { v += velocity }
     mutating func set(_ value: Double) { x = value; v = 0 }
-    var energy: Double { abs(v) + 0 }
 }
 
 /// A damped spring on a point.

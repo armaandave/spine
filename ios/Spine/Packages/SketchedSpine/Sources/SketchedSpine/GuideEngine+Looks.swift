@@ -11,7 +11,7 @@ extension GuideEngine {
     // MARK: Glances
 
     /// A glance between orders. While he holds something, every third or so goes to it (the one he has looked at least
-    /// lately), and now and then he looks straight at the person; the rest wander about his opening, as they always did.
+    /// lately), and now and then he looks straight at the person; the rest wander about his opening.
     func glance(_ rate: Double) {
         let holding = holds.contains { !$0.leaving }
         let heldChance = holding ? [0.0, 0.4, 0.75, 1.0][min(glancesSinceHeld, 3)] : 0

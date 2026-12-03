@@ -10,40 +10,27 @@ struct GuideMark: @unchecked Sendable {
     /// The logo's box is 710 x 803 in its own units.
     static let aspect: CGFloat = 710.0 / 803.0
 
-    /// The whole drawing (body and opening, filled even-odd), the body alone and the opening alone.
+    /// The whole drawing (body and opening, filled even-odd) and the opening alone.
     let whole: Path
-    let body: Path
     let opening: Path
-    let bodyPolygon: [CGPoint]
-    let openingPolygon: [CGPoint]
 
-    /// The top of the crown (its highest point), the opening's middle and its half extents.
-    let crown: CGPoint
+    /// The opening's middle and its half extents.
     let openingCenter: CGPoint
     let openingHalf: CGSize
-    /// The wings' tips and where an arm starts inside each wing, and the tail's tip and where its strands start.
-    let leftTip: CGPoint
-    let rightTip: CGPoint
+    /// Where an arm starts inside each wing, and where the tail's strands start.
     let leftPort: CGPoint
     let rightPort: CGPoint
-    let tailTip: CGPoint
     let tailPort: CGPoint
-    /// The width of the dome at 12 % of the mark's height under the crown: how wide a neck can sit on it.
-    let domeWidth: CGFloat
 
-    init(shape: @Sendable (CGRect) -> Path, aspect: CGFloat = GuideMark.aspect) {
+    init(shape: @Sendable (CGRect) -> Path) {
         let reference: CGFloat = 1000
-        let rect = CGRect(x: -reference * aspect / 2, y: -reference / 2, width: reference * aspect, height: reference)
+        let rect = CGRect(x: -reference * Self.aspect / 2, y: -reference / 2, width: reference * Self.aspect, height: reference)
         let raw = shape(rect).applying(CGAffineTransform(scaleX: 1 / reference, y: 1 / reference))
         var subpaths: [[CGPoint]] = []
         var current: [CGPoint] = []
         var last = CGPoint.zero
         func cubic(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint, _ d: CGPoint, _ t: CGFloat) -> CGPoint {
-            let u = 1 - t
-            return CGPoint(
-                x: u * u * u * a.x + 3 * u * u * t * b.x + 3 * u * t * t * c.x + t * t * t * d.x,
-                y: u * u * u * a.y + 3 * u * u * t * b.y + 3 * u * t * t * c.y + t * t * t * d.y
-            )
+            bezier(V2(a), V2(b), V2(c), V2(d), Double(t)).cg
         }
         raw.forEach { element in
             switch element {
@@ -89,23 +76,15 @@ struct GuideMark: @unchecked Sendable {
             return p
         }
         whole = raw
-        body = path(outer)
         opening = path(inner)
-        bodyPolygon = outer
-        openingPolygon = inner
 
-        var minX = CGFloat.infinity, maxX = -CGFloat.infinity, minY = CGFloat.infinity, maxY = -CGFloat.infinity
-        var left = CGPoint.zero, right = CGPoint.zero, top = CGPoint.zero, bottom = CGPoint.zero
+        var minX = CGFloat.infinity, maxX = -CGFloat.infinity, maxY = -CGFloat.infinity
+        var left = CGPoint.zero, right = CGPoint.zero, bottom = CGPoint.zero
         for p in outer {
             if p.x < minX { minX = p.x; left = p }
             if p.x > maxX { maxX = p.x; right = p }
-            if p.y < minY { minY = p.y; top = p }
             if p.y > maxY { maxY = p.y; bottom = p }
         }
-        crown = top
-        leftTip = left
-        rightTip = right
-        tailTip = bottom
         var oMinX = CGFloat.infinity, oMaxX = -CGFloat.infinity, oMinY = CGFloat.infinity, oMaxY = -CGFloat.infinity
         for p in inner {
             oMinX = min(oMinX, p.x); oMaxX = max(oMaxX, p.x); oMinY = min(oMinY, p.y); oMaxY = max(oMaxY, p.y)
@@ -140,7 +119,5 @@ struct GuideMark: @unchecked Sendable {
         leftPort = port(near: left, toward: -1)
         rightPort = port(near: right, toward: 1)
         tailPort = CGPoint(x: bottom.x, y: bottom.y - 0.03)
-        let band = outer.filter { $0.y < minY + 0.12 }
-        domeWidth = (band.map(\.x).max() ?? 0.1) - (band.map(\.x).min() ?? -0.1)
     }
 }

@@ -8,7 +8,7 @@ import SwiftUI
 /// hold whatever he offers.
 ///
 /// The stage owns him through this object: it sets his `mood`, says where his head is (`place`), which things he holds
-/// (`hold`), where to look (`look`), and what just happened (`take`, `nod`, `shake`, `spark`, `poke`). He does the rest:
+/// (`hold`), where to look (`look`), and what just happened (`take`, `shake`, `spark`, `poke`). He does the rest:
 /// how he moves, what he does between orders, how the strands trail. Draw him with `GuideBack` behind the things he holds
 /// and `GuideFront` over them, and put each thing in a `GuideHeld`; all three read the same simulation, so a strand and
 /// the thing it holds never part.
@@ -47,7 +47,6 @@ public final class Guide {
         /// He has let go of it: it is on its way back under him and takes no taps.
         public var isLeaving: Bool
 
-        public static let rest = Pose(offset: .zero, angle: .zero, scale: 1, opacity: 1, anchor: .top, isLeaving: false)
         /// A thing he does not hold (any more): nowhere, invisible.
         public static let gone = Pose(offset: .zero, angle: .zero, scale: 1, opacity: 0, anchor: .top, isLeaving: true)
     }
@@ -137,24 +136,20 @@ public final class Guide {
         engine.poke()
     }
 
-    /// A small nod: yes.
-    public func nod() { engine.nod() }
     /// A quick shake of the head: no.
     public func shake() { engine.shake() }
     /// A burst of `color` in the eye (something was saved).
     public func spark(_ color: Color) { engine.spark(color) }
-    /// A light pulse for one word, for the stage to call as words appear; with none, speaking paces itself.
-    public func pulse() { engine.pulse() }
 
     // MARK: The clock
 
-    /// Lab and tests: step the simulation by hand instead of from the views' timelines.
+    /// Tests: step the simulation by hand instead of from the views' timelines.
     public var isManual: Bool {
         get { engine.manual }
         set { engine.manual = newValue }
     }
 
-    /// Lab and tests: advance the simulation by `seconds` of fixed steps.
+    /// Tests: advance the simulation by `seconds` of fixed steps.
     public func advance(by seconds: Double) {
         sync()
         engine.advance(by: seconds)
@@ -176,12 +171,6 @@ public final class Guide {
         engine.advance(to: date)
         publish()
         return engine.pose(id)
-    }
-
-    /// What was drawn last (for a view that only draws).
-    func lastFrame() -> GuideFrame {
-        sync()
-        return engine.currentFrame()
     }
 
     private func sync() {

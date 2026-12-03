@@ -314,7 +314,6 @@ final class GuideEngine {
     var sparkAmount = 0.0
     var pulseLevel = 0.0
     var nextPulse = 0.5
-    var externalPulseUntil = -1.0
     /// Thinking's gaze: the light darts to a spot in the opening, dwells, darts to another.
     var scanAngle = 0.0
     var scanRadius = 0.7
@@ -415,20 +414,6 @@ final class GuideEngine {
         nextGlance = time + 1.6
     }
 
-    /// Yes: a dip, and a smaller one just after.
-    func nod() {
-        if reduceMotion {
-            // No dip with Reduce Motion: he answers with the light.
-            flare = max(flare, 0.6)
-            rippleT = 0
-        } else {
-            dip.v += 2.4
-            kicks.append((time + 0.3, 1.3))
-        }
-        gazeTarget = V2(gaze.x.x * 0.4, 0.5)
-        nextGlance = max(nextGlance, time + 0.9)
-    }
-
     func shake() {
         shakeT = 0
     }
@@ -439,11 +424,6 @@ final class GuideEngine {
         sparkAmount = 1
         flare = max(flare, 0.8)
         rippleT = 0
-    }
-
-    func pulse() {
-        externalPulseUntil = time + 0.9
-        fire(strength: rng.range(0.6, 1))
     }
 
     func fire(strength: Double) {
@@ -662,7 +642,7 @@ final class GuideEngine {
         stepSignals(dt)
 
         // Speech: little pulses at word-like intervals, a longer breath now and then.
-        if mood == .speaking, time > externalPulseUntil, time >= nextPulse {
+        if mood == .speaking, time >= nextPulse {
             fire(strength: rng.range(0.45, 1))
             var gap = rng.range(0.1, 0.27)
             if rng.chance(0.2) { gap += rng.range(0.35, 0.8) }

@@ -33,12 +33,6 @@ struct Rope {
         targets = [V2](repeating: .zero, count: count)
     }
 
-    @inline(__always)
-    static func bezier(_ p0: V2, _ c1: V2, _ c2: V2, _ p3: V2, _ t: Double) -> V2 {
-        let u = 1 - t
-        return p0 * (u * u * u) + c1 * (3 * u * u * t) + c2 * (3 * u * t * t) + p3 * (t * t * t)
-    }
-
     /// Lay the arm along its curve at once, nothing moving.
     mutating func lay(from p0: V2, exit: V2, to tip: V2, land: V2) {
         let n = nodes.count
@@ -46,7 +40,7 @@ struct Rope {
         let c1 = p0 + exit * (0.42 * chord)
         let c2 = tip - land * (0.42 * chord)
         for i in 0 ..< n {
-            nodes[i] = Self.bezier(p0, c1, c2, tip, Double(i) / Double(n - 1))
+            nodes[i] = bezier(p0, c1, c2, tip, Double(i) / Double(n - 1))
             velocities[i] = .zero
         }
     }
@@ -65,7 +59,7 @@ struct Rope {
         var previous = p0
         targets[0] = p0
         for i in 1 ..< n {
-            let q = Self.bezier(p0, c1, c2, tip, Double(i) / Double(n - 1))
+            let q = bezier(p0, c1, c2, tip, Double(i) / Double(n - 1))
             targets[i] = q
             length += (q - previous).length
             previous = q

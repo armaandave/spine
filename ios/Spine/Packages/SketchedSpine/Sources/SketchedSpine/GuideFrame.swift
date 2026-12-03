@@ -5,9 +5,6 @@ import SwiftUI
 /// Everything one frame draws, worked out ahead of drawing: the views only issue draw calls from this. It holds plain
 /// values (and paths, which are values), so a `Canvas` can draw it from any thread.
 struct GuideFrame: @unchecked Sendable {
-    var size = CGSize(width: 402, height: 874)
-    /// Seconds of simulated time, for the few things that shimmer.
-    var time = 0.0
     var head = HeadFrame()
     var eye = EyeFrame()
     var light: LightFrame?
@@ -41,7 +38,7 @@ struct LightFrame: Sendable {
     var strength: Double
 }
 
-/// The light in the opening (see `GuideDraw.eye`).
+/// The light in the opening.
 struct EyeFrame: Sendable {
     /// Where the light sits in the opening, -1...1 each way.
     var gaze = V2.zero
@@ -73,8 +70,6 @@ struct BoneDraw: Sendable {
     /// How foreshortened it is by turning about the spine's axis, 1 square on.
     var widthScale: Double
     var alpha: Double
-    /// How much of the eye's warm light falls on it, 0...1.
-    var warm: Double
 }
 
 struct RibbonDraw: Sendable {

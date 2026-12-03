@@ -87,38 +87,18 @@ struct GuideSpineLayout {
     static let pitchPerHalf = 1.0
     /// Bones counted from the neck up: this many would fit in all if they grew without end.
     static var bonesInAll: Double { growth / (pitchPerHalf * neckHalf) }
-    /// They stop growing at this many times the neck's half-width (far above the top of the screen at the usual place),
-    /// and carry on at that size, so a spine rising from a low head never runs out of law.
+    /// They stop growing at this many times the neck's half-width (far above the top of the screen at the usual place).
     static let cap = 3.2
-    /// The arc above the neck (for a head of 90 points) and the bone coordinate where the cap is reached.
-    static var capArc: Double { growth * log(cap) }
-    static var capBone: Double { bonesInAll * (1 - 1 / cap) }
     /// The line coordinate the fibres' phase is counted from.
     static let origin = 4000.0
 
-    /// The half-width of a bone at arc `d` above the neck joint, for a head scale `u` (height / 90).
-    static func half(at d: Double, u: Double) -> Double {
-        neckHalf * u * min(exp(max(d, -40 * u) / (growth * u)), cap)
-    }
-
-    /// The half-width bone `k` has when the spine is at rest, for a head of 90 points.
-    static func restHalf(_ k: Int) -> Double {
-        half(at: arc(ofBone: max(Double(k) + 0.5, 0), u: 1), u: 1)
-    }
-
-    /// The size a bone's pencil is drawn for. The first few are drawn for the place they rest at; the bones that come up
-    /// as the spine slides (the person climbing back) take the sizes of the middle ones in turn, because the law of size
-    /// grows without end past the top of the screen and a bone drawn for a size it never has would be all hair.
+    /// The size a bone's pencil is drawn for, as a half-width. The first few are drawn for the size they rest at, a head of
+    /// 90 points: bone `k` there is half a bone up from where `k` whole bones fit (`k + 0.5` of `bonesInAll`). The bones
+    /// that come up as the spine slides (the person climbing back) take the sizes of the middle ones in turn, because the
+    /// law of size grows without end past the top of the screen and a bone drawn for a size it never has would be all hair.
     static func artHalf(_ index: Int) -> Double {
-        restHalf(index <= 3 ? max(index, 0) : 1 + (index - 1) % 3)
-    }
-
-    /// Arc above the neck at which bone coordinate `b` falls (bones counted from the neck, `b` 0 at the joint).
-
-    static func arc(ofBone b: Double, u: Double) -> Double {
-        if b <= 0 { return b * pitchPerHalf * neckHalf * u }
-        if b <= capBone { return -growth * u * log(1 - b / bonesInAll) }
-        return capArc * u + (b - capBone) * pitchPerHalf * neckHalf * cap * u
+        let k = index <= 3 ? max(index, 0) : 1 + (index - 1) % 3
+        return neckHalf / (1 - (Double(k) + 0.5) / bonesInAll)
     }
 
     /// How strong the spine is at the screen's top edge, as a share of its strength at the head's crown: it dims toward the
@@ -169,10 +149,10 @@ struct GuideSpineLayout {
         return (knee + (1 - knee) * tanh((x - knee) / (1 - knee))) / x
     }
 
-    /// How the bones grow up the spine for a head of scale `u` on a stage whose bones stop at half-width `plateau`: exactly
-    /// the original law (`half(at:u:)`: a size grows by e every `growth * u` points of arc) until it has done 70% of the way
-    /// to the plateau, then a parabola that is tangent to it there and to the plateau at its far end, so the taper eases
-    /// onto the plateau with no corner, and then the plateau.
+    /// How the bones grow up the spine for a head of scale `u` on a stage whose bones stop at half-width `plateau`: a size
+    /// grows by e every `growth * u` points of arc until it has done 70% of the way to the plateau, then a parabola that is
+    /// tangent to it there and to the plateau at its far end, so the taper eases onto the plateau with no corner, and then
+    /// the plateau.
     struct Law {
         let u: Double
         /// The neck's half-width, the growth length, the plateau and where the easing starts.
@@ -184,7 +164,7 @@ struct GuideSpineLayout {
             self.u = u
             h0 = neckHalf * u
             G = growth * u
-            // Never above the original's own cap, never so close to the neck that there is nothing to ease.
+            // Never above the cap, never so close to the neck that there is nothing to ease.
             P = min(max(plateau, 1.05 * h0), cap * h0)
             h1 = h0 + 0.7 * (P - h0)
             b1 = bonesInAll * (1 - h0 / h1)
@@ -226,7 +206,7 @@ struct GuideSpineLayout {
     @MainActor
     static func layout(
         curve: GuideCurve, u: Double, slide: Double, dipShift: Double = 0, cache: GuideBoneCache, top: Double, crown: Double,
-        twist: (Double) -> Double, eye: V2, fibreSlide: Double, widen: Double, width: Double = 402
+        twist: (Double) -> Double, fibreSlide: Double, widen: Double, width: Double = 402
     ) -> SpineDraw {
         var draw = SpineDraw()
         // How the bones grow on a stage this wide, and how far from its own middle any of them may reach.
@@ -297,7 +277,9 @@ struct GuideSpineLayout {
             let pts = lines[j]
             var path = Path()
             let w = Double(fibre.width) * 1.25
-            GuideBoneArt.ribbon(into: &path, pts, widths: widthAt.map { CGFloat(w) * $0 }, ends: 0.3)
+            GuideBoneArt.ribbon(into: &path, pts) {
+                GuideBoneArt.swell(CGFloat(w) * widthAt[$0], at: CGFloat($0) / CGFloat(pts.count - 1), ends: 0.3, power: 0.5)
+            }
             draw.fibres.append(RibbonDraw(path: path, opacity: min(1, Double(fibre.opacity) * 1.12)))
         }
 
@@ -314,41 +296,13 @@ struct GuideSpineLayout {
             let scale = drawn[at]
             // A bone wholly above the screen is not drawn; every other one is drawn whole.
             guard c.y + 0.6 * Double(art.extent.height) * scale + 0.5 * p > top else { continue }
-            let toEye = (c - eye).length
             draw.bones.append(BoneDraw(
                 art: art, center: c.cg, rotation: rotation, scale: scale, widthScale: cos(twist(mid)),
-                alpha: strength(at: c.y, top: top, crown: crown), warm: exp(-toEye / (110 * u))
+                alpha: strength(at: c.y, top: top, crown: crown)
             ))
         }
         draw.crown = crown
         draw.topStrength = topStrength
         return draw
-    }
-}
-
-extension GuideBoneArt {
-    /// A ribbon along `points` whose width at each point is `widths[i]`, tailing off to `ends` of it at both ends.
-    static func ribbon(into path: inout Path, _ points: [CGPoint], widths: [CGFloat], ends: CGFloat = 0.3) {
-        let n = points.count
-        guard n >= 2, widths.count == n else { return }
-        var left: [CGPoint] = []
-        var right: [CGPoint] = []
-        left.reserveCapacity(n)
-        right.reserveCapacity(n)
-        for i in 0 ..< n {
-            let a = points[max(i - 1, 0)], b = points[min(i + 1, n - 1)]
-            var dx = b.x - a.x, dy = b.y - a.y
-            let l = max(hypot(dx, dy), 1e-6)
-            dx /= l
-            dy /= l
-            let t = CGFloat(i) / CGFloat(n - 1)
-            let half = 0.5 * widths[i] * (ends + (1 - ends) * pow(CGFloat(sin(Double.pi * Double(t))), 0.5))
-            left.append(CGPoint(x: points[i].x - dy * half, y: points[i].y + dx * half))
-            right.append(CGPoint(x: points[i].x + dy * half, y: points[i].y - dx * half))
-        }
-        path.move(to: left[0])
-        for p in left.dropFirst() { path.addLine(to: p) }
-        for p in right.reversed() { path.addLine(to: p) }
-        path.closeSubpath()
     }
 }

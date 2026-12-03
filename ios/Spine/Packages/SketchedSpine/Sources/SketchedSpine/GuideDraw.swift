@@ -3,10 +3,15 @@ import Foundation
 import SwiftUI
 
 /// Draws a `GuideFrame`. Only draw calls live here: every number was worked out before, so a frame's cost is in the
-/// simulation and the geometry, which the lab measures separately from this.
+/// simulation and the geometry.
 enum GuideDraw {
     /// `HomePlastinate.Ink.ivory`: every line that grows out of the mark.
     static let ivory = Color(red: 0xED / 255, green: 0xE3 / 255, blue: 0xD1 / 255)
+
+    /// A light's colour: `tint` scaled by `k` (never past white) at `alpha`.
+    static func colours(_ tint: V3) -> (_ k: Double, _ alpha: Double) -> Color {
+        { k, alpha in Color(red: min(1, tint.x * k), green: min(1, tint.y * k), blue: min(1, tint.z * k), opacity: max(0, min(1, alpha))) }
+    }
 
     // MARK: Back
 
@@ -62,10 +67,7 @@ enum GuideDraw {
     /// Thinking's lights: a short bright thread with a soft body, brightest at the end that leads, with a glint on it.
     static func pulses(_ s: SpineDraw, _ ctx: inout GraphicsContext) {
         guard !s.pulses.isEmpty else { return }
-        let t = s.pulseTint
-        func colour(_ k: Double, _ alpha: Double) -> Color {
-            Color(red: min(1, t.x * k), green: min(1, t.y * k), blue: min(1, t.z * k), opacity: max(0, min(1, alpha)))
-        }
+        let colour = colours(s.pulseTint)
         for p in s.pulses {
             let a = p.strength * s.alpha
             let soft = Gradient(colors: [colour(1, 0), colour(1, 0.34 * a)])
@@ -105,7 +107,7 @@ enum GuideDraw {
             with: .linearGradient(mass, startPoint: CGPoint(x: -0.45 * e.width, y: -0.5 * e.height), endPoint: CGPoint(x: 0.4 * e.width, y: 0.5 * e.height))
         )
         for layer in b.art.layers {
-            let colour = layer.ink == .edge ? warm : ivory
+            let colour = layer.isEdge ? warm : ivory
             c.fill(layer.path, with: .color(colour.opacity(layer.opacity * a)))
         }
     }
@@ -188,10 +190,7 @@ enum GuideDraw {
         guard e.intensity > 0.004 || e.flare > 0.004 else { return }
 
         // The light on the bone around the opening: warm, never brighter than the bone.
-        let t = e.tint
-        func colour(_ k: Double, _ alpha: Double) -> Color {
-            Color(red: min(1, t.x * k), green: min(1, t.y * k), blue: min(1, t.z * k), opacity: max(0, min(1, alpha)))
-        }
+        let colour = colours(e.tint)
         let power = e.intensity * (0.65 + 0.35 * e.open) + 0.9 * e.flare
         let glowR = 0.23 * H * e.size * (0.75 + 0.45 * min(power, 1.6))
         var spill = c
@@ -276,9 +275,7 @@ enum GuideDraw {
         _ ctx: inout GraphicsContext, at eye: CGPoint, H: Double, e: EyeFrame, power: Double, alpha: Double, sweep: V2 = .zero
     ) {
         let t = e.tint
-        func colour(_ k: Double, _ alpha: Double) -> Color {
-            Color(red: min(1, t.x * k), green: min(1, t.y * k), blue: min(1, t.z * k), opacity: max(0, min(1, alpha)))
-        }
+        let colour = colours(t)
         let glowR = 0.23 * H * e.size * (0.75 + 0.45 * min(power, 1.6))
         let glow = Gradient(stops: [
             .init(color: colour(1.15, 0.85 * min(power, 1.2) * alpha), location: 0),
