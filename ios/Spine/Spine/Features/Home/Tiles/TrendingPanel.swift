@@ -270,8 +270,7 @@ private struct TrendingFacesRow: View {
 
 // MARK: - Faces
 
-/// A person's picture, decoded at its size, with a dark ring so overlapping faces read apart. Without a picture, their
-/// initial on a pastel that stays the same for the same letter.
+/// A person's picture, or the app's grey person icon (`UserAvatar`), with a dark ring so overlapping faces read apart.
 struct TileAvatar: View {
     /// The faces' decode size, which the panel's prefetch uses too so a prefetched face is the one cached.
     static let thumbnailSize = CGSize(width: HomeDesign.Metric.trendingFaceSize, height: HomeDesign.Metric.trendingFaceSize)
@@ -280,36 +279,14 @@ struct TileAvatar: View {
     let size: CGFloat
 
     var body: some View {
-        SpineAsyncImage(
-            url: avatar.url.flatMap { URL(string: $0) },
-            thumbnailSize: CGSize(width: size, height: size)
-        ) { phase in
-            if case let .success(image) = phase {
-                image
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                ZStack {
-                    Color(hue: Self.hue(for: avatar.initial), saturation: 0.36, brightness: 0.97)
-                    Text(avatar.initial)
-                        .font(.system(size: 11, weight: .heavy))
-                        .foregroundStyle(HomeDesign.Palette.avatarInk)
-                }
+        UserAvatar(urlString: avatar.url, size: size)
+            // The icon's disc is see-through, so without this the face it overlaps would show through it.
+            .background(Circle().fill(TrendingFaceStyle.chipFill))
+            .background {
+                Circle()
+                    .fill(TrendingFaceStyle.ring)
+                    .padding(-2)
             }
-        }
-        .frame(width: size, height: size)
-        .clipShape(Circle())
-        .background {
-            Circle()
-                .fill(TrendingFaceStyle.ring)
-                .padding(-2)
-        }
-        .accessibilityHidden(true)
-    }
-
-    nonisolated static func hue(for initial: String) -> Double {
-        let value = initial.unicodeScalars.first.map { Int($0.value) } ?? 0
-        return Double((value &* 37) % 360) / 360
     }
 }
 

@@ -352,7 +352,6 @@ final class TrendingTitlesTests: XCTestCase {
         let detail = TrendingTileModel.detail(for: title(friends: friends, average: 4.4))
         XCTAssertEqual(detail.title, "Severance")
         XCTAssertEqual(detail.avatars.map(\.name), ["Maya", "Theo", "Noor", "Sam"], "Four faces at most, newest first")
-        XCTAssertEqual(detail.avatars.first?.initial, "M")
         XCTAssertEqual(detail.moreCount, 2)
         XCTAssertEqual(detail.accessibilityLabel, "Severance, 6 friends logged or finished it", "The average is never shown or spoken")
         XCTAssertEqual(detail.facesLabel, "Maya, Theo and 4 more logged or finished it")
@@ -428,6 +427,5 @@ final class TrendingTitlesTests: XCTestCase {
     func testAPersonWithNoNameIsSpokenByUsername() throws {
         let detail = TrendingTileModel.detail(for: title(friends: [UserSummary(id: 9, username: "zed", displayName: "", avatarUrl: nil)]))
         XCTAssertEqual(detail.avatars.first?.name, "zed")
-        XCTAssertEqual(detail.avatars.first?.initial, "Z")
     }
 }

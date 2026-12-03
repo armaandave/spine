@@ -575,8 +575,12 @@ struct LibraryView: View {
                 } action: { _, offset in
                     scroll.offset = offset
                 }
+                .modifier(LibraryTopEdge(isPushed: isPushed))
 
-                DiaryTopSoftScrim()
+                // Behind the clock only: pushed, the top safe area also holds the back button's bar.
+                if !isPushed {
+                    DiaryTopSoftScrim()
+                }
 
                 plate
                     .padding(.horizontal, 14)
@@ -1032,6 +1036,19 @@ private struct LibraryNavigation<Content: View>: View {
             NavigationStack {
                 content()
             }
+        }
+    }
+}
+
+/// Pushed, the plate sits under the back button, so posters end at the plate. As a tab they go on up to the clock.
+private struct LibraryTopEdge: ViewModifier {
+    let isPushed: Bool
+
+    func body(content: Content) -> some View {
+        if isPushed {
+            content.modifier(LibraryPlateCleanTop())
+        } else {
+            content
         }
     }
 }

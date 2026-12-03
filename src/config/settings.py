@@ -427,7 +427,7 @@ PER_PAGE = 24
 
 # The AI chat's model, through any OpenAI-style chat API: OpenRouter unless set otherwise.
 AI_BASE_URL = config("AI_BASE_URL", default="https://openrouter.ai/api/v1")
-AI_MODEL = config("AI_MODEL", default="deepseek/deepseek-v4.1-flash-1017")
+AI_MODEL = config("AI_MODEL", default="anthropic/claude-haiku-5.5")
 AI_API_KEY = config("AI_API_KEY", default=config("OPENROUTER_API_KEY", default=""))
 
 TMDB_API = config(
