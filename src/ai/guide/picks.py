@@ -580,7 +580,7 @@ class Chooser:
     def loved_logs(self):
         """Return (Item, rating) of the kinds asked for that they rated high lately."""
         since = date.fromordinal(self.today.toordinal() - LOVED_DAYS)
-        logs = DiaryEntry.objects.filter(user=self.user, rating__gte=LOVED_RATING, consumed_at__date__gte=since).select_related("item")
+        logs = facts.logged_since(self.user, since).filter(rating__gte=LOVED_RATING).select_related("item")
         best = {}
         for log in logs.order_by("consumed_at"):
             if log.item.media_type not in ("season", "episode"):
