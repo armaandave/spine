@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 TIMEOUT = httpx.Timeout(90, connect=10)
 MAX_TOKENS = 2000
 NO_ANSWER = "The AI didn't answer. Try again in a moment."
+NOT_SET_UP = "AI isn't set up on this server."
 
 
 class ModelError(Exception):
@@ -45,21 +46,37 @@ class Reply:
         return message
 
 
-def stream(messages, tools, *, model=None):
-    """Ask the model; yield its words as text events, and return the whole Reply."""
+_client = None
+
+
+def warm_client():
+    """Return the one client the guide's calls share, so none opens a new connection."""
+    global _client  # noqa: PLW0603
+    if _client is None:
+        _client = httpx.Client(timeout=TIMEOUT)
+    return _client
+
+
+def stream(messages, tools, *, model=None, client=None, **extra):
+    """Ask the model; yield its words as text events, and return the whole Reply.
+
+    ``client`` reuses a connection; ``extra`` adds to the request, such as the reasoning
+    effort or a smaller token limit.
+    """
     model = model or settings.AI_MODEL
     if not settings.AI_API_KEY:
-        raise ModelError("AI isn't set up on this server.")
+        raise ModelError(NOT_SET_UP)
     body = {
         "model": model,
         "messages": messages,
-        "tools": tools,
         "stream": True,
         "stream_options": {"include_usage": True},
         "max_tokens": MAX_TOKENS,
+        **({"tools": tools} if tools else {}),
+        **extra,
     }
     try:
-        with httpx.stream(
+        with (client or httpx).stream(
             "POST",
             f"{settings.AI_BASE_URL.rstrip('/')}/chat/completions",
             headers={"Authorization": f"Bearer {settings.AI_API_KEY}"},
@@ -73,6 +90,15 @@ def stream(messages, tools, *, model=None):
     except httpx.HTTPError as error:
         logger.warning("AI model %s failed: %s", model, error)
         raise ModelError(NO_ANSWER) from error
+
+
+def collect(stream):
+    """Read a stream to its end, with no one to show the words to; return the Reply."""
+    try:
+        while True:
+            next(stream)
+    except StopIteration as done:
+        return done.value
 
 
 def read_stream(lines, model):

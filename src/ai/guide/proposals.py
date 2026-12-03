@@ -1,0 +1,361 @@
+"""A change he proposes: run in a transaction that is rolled back, saved by the check.
+
+The dry run is the real tool running as the person, so what the card shows is what the
+write will do: the TV cascades, stars that also finish a title, the Activity
+calculation's words. The calls are kept on the turn; the green check runs them again,
+all in one transaction, so a change either saves whole or not at all.
+"""
+
+import logging
+from dataclasses import dataclass, field
+from time import sleep, time
+
+from django.db import transaction
+from django.utils import timezone
+
+from ai import tools
+from ai.guide import failures, presets
+from ai.guide.scene import bar_number, plain
+from ai.models import Change, Turn
+from api.serializers.common import find_item
+from app import mixins, user_calendar
+from app.models import DiaryEntry, Item, MediaTypes
+from lists.models import CustomList
+
+logger = logging.getLogger(__name__)
+
+# The tools that change something; the rest only read.
+WRITES = frozenset(name for name, tool in tools.TOOLS.items() if not tool.read_only)
+LIST_TOOLS = ("create_list", "add_to_list", "remove_from_list", "move_in_list")
+# What a call says for the list a create_list in the same run makes: it has no id yet.
+NEW_LIST = "new"
+MAX_POSTS = 3
+NOTHING_WAITING = failures.SETTLED
+
+
+class NothingWaitingError(Exception):
+    """The green check came for a turn with no change waiting; ``turn`` stands as is."""
+
+    def __init__(self, turn):
+        """Keep the turn the check came for."""
+        self.turn = turn
+        super().__init__(NOTHING_WAITING)
+
+
+@dataclass
+class Outcome:
+    """What one call did: its result, why it failed if it did, and what it kept."""
+
+    call: dict
+    result: object
+    failed: bool
+    summary: str = ""
+    states: tuple = ()
+    undoable: bool = True
+
+    @property
+    def tool(self):
+        """The tool that ran."""
+        return self.call["tool"]
+
+    @property
+    def args(self):
+        """The arguments it ran with."""
+        return self.call["args"]
+
+
+@dataclass
+class Dry:
+    """A dry run's answer: each call's outcome, and the view if none failed."""
+
+    outcomes: list = field(default_factory=list)
+    view: dict | None = None
+    held_ids: list = field(default_factory=list)
+
+    @property
+    def failed(self):
+        """The outcome that failed, or None when every call worked."""
+        return next((outcome for outcome in self.outcomes if outcome.failed), None)
+
+
+def normalize(calls, user):
+    """Return the calls as the check will run them, with nothing left to read later.
+
+    A log with no day is today's, whatever day the check comes on, and says so in
+    ``assumed``; an undo with no change names the latest one it would undo; a list
+    named in quotes, as a model sometimes types it, is the list.
+    """
+    normal = []
+    for call in calls:
+        tool, args = call["tool"], dict(call.get("args") or {})
+        assumed = []
+        if isinstance(args.get("list_id"), str):
+            args["list_id"] = args["list_id"].strip(" \"'")
+        if tool == "log" and not tools.read_text(args, "date"):
+            args["date"] = user_calendar.today(user).isoformat()
+            assumed.append("date")
+        if tool == "undo" and not args.get("change_id"):
+            latest = Change.objects.filter(user=user, undone_at__isnull=True).order_by("-pk").first()
+            if latest is not None:
+                args["change_id"] = latest.pk
+        normal.append({**call, "tool": tool, "args": args, **({"assumed": assumed} if assumed else {})})
+    return normal
+
+
+def made_list(call, made):
+    """Return the call with the id of the list made earlier in the run for "new"."""
+    if made is not None and call["args"].get("list_id") == NEW_LIST:
+        return {**call, "args": {**call["args"], "list_id": made}}
+    return call
+
+
+def run_calls(calls, *, scene, chat, turn=None):
+    """Run the calls in order as the person and stop at the first that fails.
+
+    A title added to "new" goes on the list a create_list before it made, which is how
+    "make a list with heat and zodiac" is one proposal and one tap.
+    """
+    outcomes, made = [], None
+    for planned in calls:
+        call = made_list(planned, made)
+        context = tools.Context(user=scene.user, request=scene.request, chat=chat, turn=turn)
+        result, failed = tools.run(
+            call["tool"],
+            call["args"],
+            user=scene.user,
+            request=scene.request,
+            chat=chat,
+            turn=turn,
+            context=context,
+        )
+        outcomes.append(Outcome(call, result, failed, context.summary, context.states, not context.cant_undo))
+        if failed:
+            break
+        if call["tool"] == "create_list" and isinstance(result, dict):
+            made = result.get("list_id")
+    return outcomes
+
+
+def dry_run(calls, *, scene, chat):
+    """Run the calls for real, build what they would look like, then roll back.
+
+    Nothing leaves the transaction: the flag stops calendar reloads and pushes, which
+    would otherwise fire for a change that never happens.
+    """
+    dry = Dry()
+    with timezone.override(user_calendar.calendar_tz(scene.user)), transaction.atomic(), mixins.dry_run():
+        dry.outcomes = run_calls(calls, scene=scene, chat=chat)
+        if dry.failed is None:
+            dry.view, dry.held_ids = build_view(dry.outcomes, scene, draft=True)
+        transaction.set_rollback(True)
+    return dry
+
+
+# How long a tap on the check waits for his reaction, still being written, and how
+# long after it started a reaction is still worth waiting for.
+REACTION_WAIT = 1.5
+REACTION_BUDGET = 4.0
+
+
+def await_reaction(turn):
+    """Give his reaction a moment to land when the check is tapped before it has.
+
+    It is written beside the card, so by a normal tap it is on the turn. The wait is
+    bounded: a reaction that isn't there by then leaves the short stand-in.
+    """
+    started = (turn.trace or {}).get("reaction_at")
+    if turn.after or not started or not REACTION_WAIT:
+        return
+    deadline = min(time() + REACTION_WAIT, started + REACTION_BUDGET)
+    while time() < deadline:
+        sleep(0.05)
+        if Turn.objects.filter(pk=turn.pk).exclude(after="").exists():
+            return
+
+
+def confirm(turn, *, scene):
+    """Run the turn's waiting calls for real in one transaction; return it as saved.
+
+    The turn is locked, so a double tap or a second phone can't save twice: the second
+    finds nothing waiting. A call that now fails (the world changed since it was shown)
+    saves nothing, and the turn is dropped: his line says so plainly, and the reason is
+    kept on the turn for the model to read. His line is his reaction when it was ready
+    by now, and a short one when it wasn't.
+    """
+    await_reaction(turn)
+    with timezone.override(user_calendar.calendar_tz(scene.user)), transaction.atomic():
+        locked = Turn.objects.select_for_update().select_related("chat").get(pk=turn.pk)
+        if locked.state != Turn.WAITING:
+            raise NothingWaitingError(locked)
+        outcomes = run_calls(locked.calls, scene=scene, chat=locked.chat, turn=locked)
+        failed = next((outcome for outcome in outcomes if outcome.failed), None)
+        if failed is not None:
+            transaction.set_rollback(True)
+            reason = failed.result if isinstance(failed.result, str) else "something changed in between."
+        else:
+            view, locked.held_ids = build_view(outcomes, scene, draft=False)
+            locked.view = plain(view)
+            locked.state = Turn.SAVED
+            locked.line = locked.after or presets.pick(presets.SAVED, locked.pk)
+            locked.replies = presets.saved_replies(outcomes, saved_media(view))
+            locked.save(update_fields=["view", "held_ids", "state", "line", "replies"])
+    if failed is not None:
+        locked.state, locked.replies, locked.line = Turn.DROPPED, [], presets.CANT_SAVE
+        locked.trace = {**locked.trace, "failed": reason}
+        locked.save(update_fields=["state", "replies", "line", "trace"])
+    return locked
+
+
+def saved_media(view):
+    """Return the summary of the title a saved view is about, or None."""
+    if view is None:
+        return None
+    if view["kind"] == "title":
+        return view["title"]["media"]
+    if view["kind"] == "posts" and view["posts"]:
+        return view["posts"][0]["item"]["media"]
+    return None
+
+
+def drop(turn):
+    """Drop the turn's waiting change, saving nothing; raise if none waits."""
+    with transaction.atomic():
+        locked = Turn.objects.select_for_update().get(pk=turn.pk)
+        if locked.state != Turn.WAITING:
+            raise NothingWaitingError(locked)
+        locked.state, locked.replies = Turn.DROPPED, []
+        locked.line = presets.pick(presets.DROPPED, locked.pk)
+        locked.save(update_fields=["state", "replies", "line"])
+    return locked
+
+
+def drop_waiting(chat):
+    """Drop every change of the chat that still waits, as a new message does."""
+    Turn.objects.filter(chat=chat, state=Turn.WAITING).update(state=Turn.DROPPED, replies=[])
+
+
+# What the calls look like.
+
+
+def build_view(outcomes, scene, *, draft):
+    """Return the view the calls make, and the ids behind it, as the database is now.
+
+    The first call decides what he holds: posts for logs and progress, a title for stars
+    and statuses, a list for list changes. Others of the same kind join it.
+    """
+    subjects = [subject_of(outcome, scene) for outcome in outcomes]
+    kind = subjects[0][0]
+    same = [(outcome, subject) for outcome, (name, subject) in zip(outcomes, subjects, strict=True) if name == kind]
+    if kind == "posts":
+        posts = [
+            post_of(outcome, subject, scene, number, draft=draft)
+            for number, (outcome, subject) in enumerate(same[:MAX_POSTS], 1)
+        ]
+        return scene.posts_view(posts), []
+    if kind == "list":
+        custom_list = same[0][1][0]
+        ringed = [pk for _, (other, rings) in same if other.pk == custom_list.pk for pk in rings]
+        return scene.list_view(custom_list, ringed), []
+    if kind == "title":
+        return scene.title_view(same[0][1]), []
+    return None, []
+
+
+def subject_of(outcome, scene):
+    """Return what a call is about, as (kind, subject): posts, a list or a title."""
+    tool, args = outcome.tool, outcome.args
+    if tool == "undo":
+        # What comes back is shown as it stands once it's undone.
+        original = undone(outcome)
+        if original.tool in LIST_TOOLS:
+            return subject_of(original, scene) if original.tool != "create_list" else ("none", None)
+        return "title", whole_title(item_of(original))
+    if tool in LIST_TOOLS:
+        list_id = outcome.result.get("list_id") if tool == "create_list" else args.get("list_id")
+        ringed = []
+        if tool in ("add_to_list", "move_in_list"):
+            ringed = [item_of(outcome).pk]
+        return "list", (CustomList.objects.get(pk=list_id), ringed)
+    item = whole_title(item_of(outcome))
+    if tool in ("log", "edit_log"):
+        return "posts", ("log", item, outcome.result["log_id"])
+    if tool in ("update_progress", "set_status"):
+        row = day_row(scene, item, user_calendar.today(scene.user), moved=tool == "set_status")
+        if row is not None:
+            return "posts", ("day", item, row)
+    return "title", item
+
+
+def item_of(outcome):
+    """Return the title a call is about, as it is stored now."""
+    if outcome.tool == "edit_log":
+        return DiaryEntry.objects.select_related("item").get(pk=outcome.args["log_id"]).item
+    # Progress and status take a show whole: an anime's episode isn't a TV episode.
+    ref = tools.show_ref(outcome.args) if outcome.tool in ("update_progress", "set_status") else tools.title_ref(outcome.args)
+    return find_item(ref)
+
+
+def whole_title(item):
+    """Return the show a season or episode belongs to; any other title as it is."""
+    if item.media_type not in (MediaTypes.SEASON.value, MediaTypes.EPISODE.value):
+        return item
+    show = Item.objects.filter(source=item.source, media_id=item.media_id, media_type=MediaTypes.TV.value).first()
+    return show or item
+
+
+def undone(outcome):
+    """Return the call that made the change an undo takes back, as an outcome."""
+    change = Change.objects.select_related("turn").get(pk=outcome.args["change_id"])
+    calls = (change.turn.calls if change.turn else []) or [{"tool": change.tool, "args": {}}]
+    original = next((call for call in reversed(calls) if call["tool"] == change.tool), calls[-1])
+    return Outcome(original, outcome.result, failed=False)
+
+
+def day_row(scene, item, day, *, moved):
+    """Return the Activity row of the person's day on a title, or None when it has none.
+
+    A status move only has one when it's a move the feed shows (paused, dropped, picked
+    back up) or a start.
+    """
+    rows = [
+        row
+        for row in scene.calculation_rows([item.pk])
+        if row.log_id is None and row.day == day and (row.moves or row.started or not moved)
+    ]
+    return max(rows, key=lambda row: row.sort_key, default=None)
+
+
+def post_of(outcome, subject, scene, number, *, draft):
+    """Return one post: the feed's item for the log or day, and where its bar goes."""
+    kind, item, target = subject
+    if kind == "log":
+        row = next(row for row in scene.calculation_rows([item.pk]) if row.log_id == target)
+    else:
+        row = target
+    standing = standing_of(outcome) if kind == "day" else None
+    return scene.post(scene.feed_items([row])[0], draft=number if draft else None, standing=standing)
+
+
+def standing_of(outcome):
+    """Return where a progress save moved the bar: unit, before, after and length."""
+    if len(outcome.states) != 2 or outcome.tool != "update_progress":
+        return None
+    before, after = (state or {} for state in outcome.states)
+    now, was = after.get("progress") or {}, before.get("progress") or {}
+    unit = {"episode": "episodes", "page": "pages", "percent": "percent", "chapter": "chapters", "issue": "issues"}.get(
+        now.get("unit"),
+    )
+    if unit is None or now.get("value") is None:
+        return None
+    total = now.get("max")
+    # A game first saved in percent had hours before: there's no earlier place on that
+    # bar.
+    start = was.get("value") or 0 if was.get("unit") == now.get("unit") else 0
+    return {
+        "unit": unit,
+        "from": bar_number(start),
+        "to": bar_number(now["value"]),
+        "total": bar_number(total) if total else None,
+        "where": None,
+    }
+

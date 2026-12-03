@@ -1,0 +1,712 @@
+import json
+import time
+from datetime import date, timedelta
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.db import IntegrityError, transaction
+from django.test import RequestFactory, TestCase, override_settings
+
+from ai.guide import (
+    engine,
+    history,
+    notes,
+    opening,
+    presets,
+    proposals,
+    replies,
+    steer,
+    toolset,
+    voice,
+)
+from ai.guide.scene import Scene, choice_label, progress_of, stars_text
+from ai.model_api import ModelError, Reply
+from ai.models import Change, Chat, Turn
+from app import mixins
+from app.models import Item, MediaTypes, Sources
+from social import push
+
+TODAY = date(2026, 12, 3)
+
+
+def outcome(tool, *, assumed=False, **args):
+    """Return what a call did, as the dry run keeps it."""
+    call = {"tool": tool, "args": args, **({"assumed": ["date"]} if assumed else {})}
+    return proposals.Outcome(call, {}, failed=False)
+
+
+class RepliesTests(TestCase):
+    """A reply is one to four lowercase words the app can really do."""
+
+    def test_each_option_is_checked(self):
+        options = [
+            "Thanks!",
+            "Log It.",
+            "log it again",
+            "ok",
+            "where to stream",
+            "one two three four five",
+            "supercalifragilistic",
+            "Something like it",
+        ]
+
+        self.assertEqual(replies.clean(options), ["log it", "something like it"])
+
+    def test_at_most_three_are_kept(self):
+        self.assertEqual(replies.clean(["one", "two", "three", "four"]), ["one", "two", "three"])
+
+    def test_nothing_fit_to_show_is_an_empty_list(self):
+        self.assertEqual([replies.clean(None), replies.clean("log it"), replies.clean([7, ""])], [[], [], []])
+
+    def test_another_kind_of_title_is_never_offered_under_a_chosen_kind(self):
+        self.assertEqual(replies.clean(["watch it", "play it", "read it"], media_type="game"), ["play it"])
+        self.assertEqual(replies.clean(["watch it", "play it"], media_type=None), ["watch it", "play it"])
+
+    def test_the_bucket_for_a_suggestion_follows_the_hour_and_the_kind(self):
+        night = replies.bucket("movie", 22)
+        morning = replies.bucket(None, 9)
+
+        self.assertEqual([reply["text"] for reply in night], ["scare me", "something short", "new stuff"])
+        self.assertEqual([reply["text"] for reply in morning], ["something light", "a movie", "a show"])
+
+    def test_the_hour_belongs_to_one_part_of_the_day(self):
+        parts = {hour: replies.part_of_day(hour) for hour in (0, 4, 5, 10, 11, 16, 17, 20, 21, 23)}
+
+        self.assertEqual(
+            parts,
+            {0: "night", 4: "night", 5: "morning", 10: "morning", 11: "day", 16: "day", 17: "evening", 20: "evening", 21: "night", 23: "night"},
+        )
+
+    def test_a_title_card_is_followed_by_what_they_would_say_about_that_title(self):
+        def texts(view):
+            return [reply["text"] for reply in replies.fallback(view)]
+
+        def card(kind, status, title="Heat"):
+            media = {"title": title, "ref": {"media_type": kind}, "user_state": {"status": status}}
+            return {"kind": "title", "title": {"media": media}}
+
+        new = {"kind": "title", "title": {"media": {"title": "Dune: Part Two", "user_state": None}}}
+
+        self.assertEqual(texts(card("movie", "Completed")), ["log it again", "more like heat"])
+        self.assertEqual(texts(new), ["plan it", "log it", "more like dune"])
+        self.assertEqual(texts(card("movie", "Planning")), ["log it", "more like heat"])
+        self.assertEqual(texts(card("game", "Planning", "Elden Ring")), ["start it", "like elden ring"])
+        self.assertEqual(texts(card("tv", "In progress")), ["watched one more", "pause it"])
+        self.assertEqual(texts(card("book", "In progress")), ["finished it", "pause it"])
+        self.assertEqual(texts(card("tv", "Paused")), ["pick it back up", "drop it"])
+        self.assertEqual(texts(card("movie", "Dropped")), ["pick it back up", "more like heat"])
+        self.assertEqual(texts(card("movie", "Completed", "Everything Everywhere All at Once"))[1], "more like it")
+
+    def test_a_grid_or_wall_is_followed_by_what_fits_what_it_holds(self):
+        def grid(kind, status, *, dense=False):
+            held = {"media": {"ref": {"media_type": kind}, "user_state": {"status": status}}}
+            return {"kind": "titles", "dense": dense, "titles": [held]}
+
+        def texts(view):
+            return [reply["text"] for reply in replies.fallback(view)]
+
+        self.assertEqual(texts(grid("movie", "Planning")), ["pick one for me", "the short ones"])
+        self.assertEqual(texts(grid("book", "Planning")), ["pick one for me"])
+        self.assertEqual(texts(grid("tv", "In progress")), ["closest to done"])
+        self.assertEqual(texts(grid("game", "Dropped")), ["pick one back up"])
+        self.assertEqual(texts(grid("movie", "Completed")), ["which did i love", "my favorites"])
+        self.assertEqual(texts(grid("movie", "Completed", dense=True)), ["which did i love", "what about shows"])
+        self.assertEqual(texts(grid("book", "Completed", dense=True)), ["which did i love"])
+        mixed = {"kind": "titles", "dense": True, "titles": [grid("movie", "Completed")["titles"][0], grid("tv", "Completed")["titles"][0]]}
+        self.assertEqual(texts(mixed), ["which did i love", "just the movies"])
+
+    def test_suggestions_and_lists_are_followed_in_their_words_too(self):
+        def suggestions(*kinds):
+            return {"kind": "suggest", "suggestions": [{"media": {"title": "Heat", "ref": {"media_type": kind}}} for kind in kinds]}
+
+        def texts(view):
+            return [reply["text"] for reply in replies.fallback(view)]
+
+        self.assertEqual(texts(suggestions("movie", "tv")), ["shorter ones", "funnier ones", "more like heat"])
+        self.assertEqual(texts(suggestions("book")), ["different ones", "more like heat"])
+        self.assertEqual(texts({"kind": "list"}), ["add something", "take one off"])
+        self.assertEqual([texts({"kind": "posts"}), texts({"kind": "choice"}), texts(None)], [[], [], []])
+
+    def test_nothing_they_would_tap_is_a_menu_item(self):
+        for text in ("my lists", "add to a list", "last year", "add titles", "top rated", "something new"):
+            self.assertEqual(replies.clean([text]), [], text)
+
+    def test_what_follows_a_save_is_about_the_title_that_was_saved(self):
+        heat = {"title": "Heat", "ref": {"media_type": "movie"}}
+        severance = {"title": "Severance", "ref": {"media_type": "tv"}}
+
+        def texts(outcomes, media):
+            return [reply["text"] for reply in presets.saved_replies(outcomes, media)]
+
+        self.assertEqual(texts([outcome("log", stars=4.5)], heat), ["undo that", "more like heat"])
+        self.assertEqual(texts([outcome("log")], heat), ["undo that", "rate it", "more like heat"])
+        self.assertEqual(texts([outcome("update_progress", episode=4)], severance), ["undo that", "and the next one"])
+        self.assertEqual(texts([outcome("update_progress", pages=250)], {"ref": {"media_type": "book"}}), ["undo that", "finished it"])
+        self.assertEqual(texts([outcome("set_status", status="dropped")], severance), ["undo that", "pick me something"])
+        self.assertEqual(texts([outcome("create_list", name="Comfort")], None), ["undo that", "add something"])
+        self.assertEqual(texts([outcome("log"), outcome("log")], heat), ["undo that"])
+
+
+FAST_MODEL = "fake/fast"
+
+
+@override_settings(AI_FAST_MODEL=FAST_MODEL)
+class SteerTests(TestCase):
+    """Steering replies are at hand at once; a small model improves them in time."""
+
+    def test_only_a_message_that_asks_for_a_suggestion_is_steered(self):
+        messages = {
+            "what should i watch": "suggest",
+            "anything like severance": "similar",
+            "something shorter": "tweak",
+            "log dune 4.5": "log",
+            "im on ep 6 of andor": "progress",
+            "put heat on my best of the 90s list": "list",
+            "drop the bachelor": "shelf",
+            "how many films did i see": "count",
+            "what did i watch last week": "my_titles",
+            "i hated the notebook": "words",
+            "more like heat": "suggest",
+            "do you like horror movies": "words",
+            "i like the way it ends": "words",
+        }
+
+        self.assertEqual({message: steer.kind_of(message) for message in messages}, messages)
+        self.assertIsNone(steer.start("log dune 4.5", None, 12))
+        self.assertIsNone(steer.start("i hated the notebook", None, 12))
+
+    def test_a_plain_ask_has_its_bucket_due_at_once_and_asks_no_model(self):
+        with patch("ai.model_api.stream", side_effect=AssertionError("a plain ask called the model")):
+            quick = steer.start("what should i watch tonight", "movie", 22)
+
+        self.assertEqual([reply["text"] for reply in quick.due()], ["scare me", "something short", "new stuff"])
+        self.assertIsNone(quick.due(), "replies are never shown twice")
+
+    @override_settings(AI_FAST_MODEL="")
+    def test_with_no_small_model_the_bucket_is_due_at_once_for_every_ask(self):
+        quick = steer.start("anything like severance", "tv", 22)
+
+        self.assertIsNotNone(quick.due())
+
+    def test_the_small_models_replies_are_used_when_they_come_in_time(self):
+        seen = {}
+
+        def fast(messages, tools, **extra):
+            seen.update(extra, messages=messages)
+            return Reply(model="fake", text=json.dumps({"kind": "suggest", "options": ["Darker", "funnier", "newer"]}))
+            yield
+
+        with patch("ai.model_api.stream", fast):
+            quick = steer.start("anything like severance", "tv", 22, "what should i watch / try this")
+            quick.future.result(timeout=5)
+            due = quick.due()
+
+        self.assertEqual([reply["text"] for reply in due], ["darker", "funnier", "newer"])
+        self.assertEqual(seen["model"], FAST_MODEL)
+        self.assertEqual(seen["response_format"], {"type": "json_object"})
+        self.assertEqual(seen["provider"]["order"], ["groq", "cerebras"])
+        self.assertTrue(seen["provider"]["zdr"])
+        self.assertFalse(seen["provider"]["allow_fallbacks"])
+        self.assertIn("media: tv | time: night | last: what should i watch / try this | message: anything like severance", seen["messages"][1]["content"])
+
+    def test_the_bucket_is_shown_when_the_small_model_is_late(self):
+        def slow(messages, tools, **extra):
+            time.sleep(0.6)
+            return Reply(model="fake", text=json.dumps({"kind": "suggest", "options": ["darker", "funnier"]}))
+            yield
+
+        with patch("ai.model_api.stream", slow), patch.object(steer, "DEADLINE", 0.25):
+            quick = steer.start("anything like severance", "tv", 22)
+            self.assertIsNone(quick.due(), "the bucket is held back while the model has time")
+            time.sleep(0.3)
+            due = quick.due()
+            quick.future.result(timeout=5)
+
+        self.assertEqual([reply["text"] for reply in due], ["scare me", "something short", "new stuff"])
+        self.assertIsNone(quick.due(), "its late replies never swap under a finger")
+
+    def test_unfit_replies_from_the_small_model_fall_back_to_the_bucket(self):
+        for body in ('{"kind": "log", "options": ["5 stars", "4 stars"]}', '{"kind": "suggest", "options": ["thanks", "ok"]}', "not json"):
+
+            def fast(messages, tools, *, body=body, **extra):
+                return Reply(model="fake", text=body)
+                yield
+
+            with patch("ai.model_api.stream", fast):
+                quick = steer.start("anything like severance", "tv", 22)
+                quick.future.result(timeout=5)
+                due = quick.due()
+            self.assertEqual([reply["text"] for reply in due], ["scare me", "something short", "new stuff"], body)
+
+    def test_a_failing_small_model_falls_back_to_the_bucket(self):
+        def down(messages, tools, **extra):
+            raise ModelError("down")
+            yield
+
+        with patch("ai.model_api.stream", down):
+            quick = steer.start("anything like severance", "tv", 22)
+            quick.future.result(timeout=5)
+
+        self.assertEqual(len(quick.due()), 3)
+
+
+class PresetsTests(TestCase):
+    """His line while a change waits is picked from what the app knows."""
+
+    def test_a_day_is_said_like_a_friend_would(self):
+        said = {gap: presets.day_words(TODAY - timedelta(days=gap), TODAY) for gap in (0, 1, 3, 6, 7, 24)}
+
+        self.assertEqual(said, {0: "today", 1: "yesterday", 3: "monday", 6: "friday", 7: "nov 26", 24: "nov 9"})
+
+    def test_a_log_asks_about_its_day_and_never_reads_the_card_back(self):
+        assumed = presets.log_line([outcome("log", assumed=True, date="2026-12-03")], TODAY, seed=1)
+        yesterday = presets.log_line([outcome("log", date="2026-12-02")], TODAY, seed=1)
+        several = presets.log_line([outcome("log", date="2026-12-02"), outcome("log", date="2026-12-02")], TODAY, seed=1)
+
+        self.assertIn("today", assumed)
+        self.assertTrue(yesterday.startswith("yesterday"))
+        self.assertIn("2", several)
+
+    def test_a_line_is_the_same_for_the_same_turn_and_varies_across_turns(self):
+        first = [presets.pick(presets.SAVED, seed) for seed in range(40)]
+
+        self.assertEqual(first, [presets.pick(presets.SAVED, seed) for seed in range(40)])
+        self.assertEqual(set(first), set(presets.SAVED))
+
+    def test_each_change_has_a_short_question_of_its_own(self):
+        lines = {
+            "set_status": presets.waiting_line([outcome("set_status", status="dropped", title="x")], TODAY, 1),
+            "update_progress": presets.waiting_line([outcome("update_progress", episode=4)], TODAY, 1),
+            "page": presets.waiting_line([outcome("update_progress", pages=250)], TODAY, 1),
+            "percent": presets.waiting_line([outcome("update_progress", percent=70.0)], TODAY, 1),
+            "stars": presets.waiting_line([outcome("rate", stars=4.5)], TODAY, 1),
+            "both": presets.waiting_line([outcome("rate", stars=4, heart=True)], TODAY, 1),
+            "heart": presets.waiting_line([outcome("rate", heart=True)], TODAY, 1),
+            "new list": presets.waiting_line([outcome("create_list", name="Comfort")], TODAY, 1),
+            "first": presets.waiting_line([outcome("move_in_list", position=1, list_id=1)], TODAY, 1),
+        }
+
+        self.assertIn(lines["set_status"], ("drop it?", "done with it?"))
+        self.assertIn(lines["update_progress"], ("episode 4?", "episode 4, right?"))
+        self.assertEqual(
+            [lines[key] for key in ("page", "percent", "stars", "both", "heart", "new list")],
+            ["page 250?", "70%?", "4.5 stars?", "4 stars and a heart?", "heart it?", "new list, comfort?"],
+        )
+        self.assertEqual(lines["first"], "put it at 1?")
+
+    def test_a_log_with_an_assumed_day_offers_yesterday_and_every_change_offers_never_mind(self):
+        assumed = presets.waiting_replies([outcome("log", assumed=True, date="2026-12-03")], "log arrival", TODAY)
+        explicit = presets.waiting_replies([outcome("log", date="2026-12-01")], "log arrival on monday", TODAY)
+        status = presets.waiting_replies([outcome("set_status", status="paused", title="x")], "pause it", TODAY)
+
+        self.assertEqual(assumed, [{"text": "yesterday"}, presets.NEVER_MIND])
+        self.assertEqual(explicit, [presets.NEVER_MIND])
+        self.assertEqual(status, [presets.NEVER_MIND])
+
+    def test_a_weekend_log_offers_the_other_day_of_it(self):
+        saturday = presets.waiting_replies([outcome("log", date="2026-11-28")], "watched it this weekend", TODAY)
+        sunday = presets.waiting_replies([outcome("log", date="2026-11-29")], "watched it this weekend", TODAY)
+
+        self.assertEqual(saturday[0], {"text": "sunday"})
+        self.assertEqual(sunday[0], {"text": "saturday"})
+
+    def test_after_a_save_undo_comes_first_only_when_it_can_be_put_back(self):
+        puttable = presets.saved_replies([outcome("log", date="2026-12-03")])
+        stuck = proposals.Outcome({"tool": "rate", "args": {}}, {}, failed=False, undoable=False)
+
+        self.assertEqual(puttable[0], presets.UNDO)
+        self.assertLessEqual(len(puttable), replies.MAX_REPLIES)
+        self.assertNotIn(presets.UNDO, presets.saved_replies([stuck]))
+        self.assertEqual(presets.saved_replies([]), [])
+
+
+class VoiceTests(TestCase):
+    """His words are written lowercase and plain, from the notes the app gives."""
+
+    def test_a_line_loses_markdown_dashes_and_capitals(self):
+        self.assertEqual(voice.clean('"Heat — so *tense*!"\n'), "heat, so tense!")
+        self.assertEqual(voice.clean(None), "")
+        self.assertEqual(voice.clean_piece("**Oh** "), "oh ")
+
+    def test_the_voice_reads_its_rules_once_from_the_cache_then_the_talk_then_the_notes(self):
+        messages = voice.messages_for([("hi", "hey"), ("log dune", "which one?")], "the 2021 one", "saved.")
+
+        system = messages[0]
+        self.assertEqual(system["role"], "system")
+        self.assertEqual(system["content"][0]["cache_control"], {"type": "ephemeral"})
+        self.assertEqual([message["role"] for message in messages[1:]], ["user", "assistant", "user", "assistant", "user"])
+        self.assertEqual(messages[-1]["content"], "the 2021 one\n<app>saved.</app>")
+
+
+class SyncThread:
+    """Runs a thread's work at once, where the test is, so its writes can be read."""
+
+    def __init__(self, target, *, daemon):
+        """Keep what to run."""
+        self.target = target
+        self.daemon = daemon
+
+    def start(self):
+        """Run it."""
+        self.target()
+
+
+class ReactionTests(TestCase):
+    """His reaction to a save is written beside the card and kept on the turn."""
+
+    def setUp(self):
+        user = get_user_model().objects.create_user(username="reaction-user", password="strong-password-123")
+        self.chat = Chat.objects.create(user=user, is_guide=True)
+        self.enterContext(patch("ai.guide.voice.threading.Thread", SyncThread))
+        self.enterContext(patch("ai.guide.voice.connection"))
+
+    def write(self, turn, text, note="saved. logged heat."):
+        """Write the reaction to a turn, the model saying ``text``."""
+        with patch("ai.guide.voice.write_line", return_value=Reply(model="fake", text=text)):
+            voice.after_in_background(turn.pk, [], "log heat", note)
+        turn.refresh_from_db()
+        return turn
+
+    def test_it_is_kept_on_a_turn_that_waits(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.WAITING)
+
+        self.assertEqual(self.write(turn, "Oh that one hurts").after, "oh that one hurts")
+
+    def test_it_replaces_the_stand_in_when_the_tap_came_first(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line="done")
+
+        written = self.write(turn, "oh that one hurts")
+
+        self.assertEqual((written.after, written.line), ("oh that one hurts", "oh that one hurts"))
+
+    def test_it_leaves_a_line_that_was_already_his_reaction_alone(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line="fair")
+
+        written = self.write(turn, "oh that one hurts")
+
+        self.assertEqual((written.after, written.line), ("oh that one hurts", "fair"))
+
+    def test_it_is_thrown_away_for_a_turn_that_was_dropped(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.DROPPED)
+
+        self.assertEqual(self.write(turn, "oh that one hurts").after, "")
+
+    def test_it_is_thrown_away_when_it_says_a_number_the_notes_never_gave(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.WAITING)
+
+        self.assertEqual(self.write(turn, "heat runs 170 minutes").after, "")
+
+    def test_it_is_cut_to_the_sentences_the_dialogue_box_holds(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.WAITING)
+        long = "oh that one hurts. you rewatched it twice. nobody sleeps after that diner scene."
+
+        self.assertEqual(self.write(turn, long).after, "oh that one hurts. you rewatched it twice.")
+
+
+class OpeningTests(TestCase):
+    """The opening line fits the moment: how long they were away, what they just did."""
+
+    def line(self, *, hour=12, away=timedelta(hours=5), finished=None, in_progress=False):
+        return opening.line_for(hour=hour, away=away, finished=finished, in_progress=in_progress, seed="s")
+
+    def test_the_first_visit_and_a_long_absence(self):
+        self.assertIn(self.line(away=None), opening.FIRST_LINES)
+        self.assertIn(self.line(away=timedelta(days=9)), opening.AWAY_LINES)
+
+    def test_what_they_just_finished_is_named(self):
+        self.assertIn("dune", self.line(finished="dune"))
+
+    def test_late_at_night_evening_and_coming_back_to_something(self):
+        self.assertIn(self.line(hour=23), opening.LATE_LINES)
+        self.assertIn(self.line(hour=2), opening.LATE_LINES)
+        self.assertIn(self.line(hour=19), opening.EVENING_LINES)
+        self.assertIn(self.line(hour=9, in_progress=True), opening.RETURN_LINES)
+
+    def test_a_quick_return_says_so(self):
+        self.assertEqual(self.line(away=timedelta(hours=1)), "back already? what'd you get to")
+
+    def test_a_title_is_said_the_short_way(self):
+        self.assertEqual(opening.short_name("Dune: Part Two"), "dune")
+        self.assertEqual(opening.short_name("Heat (1995)"), "heat")
+        self.assertEqual(opening.short_name("A Very Long Title That Goes On And On Forever"), "a very long title that goes")
+
+
+class NotesTests(TestCase):
+    """What the voice is told holds facts it can lean on, no guesses."""
+
+    def test_a_long_list_of_names_says_how_many_more(self):
+        self.assertEqual(notes.named(["a", "b"]), "a, b")
+        self.assertEqual(notes.named(list("abcdefg")), "a, b, c, d, e and 2 more")
+
+    def test_an_answer_says_what_is_on_screen_next_to_its_facts(self):
+        card = {"kind": "title", "title": {"media": {"title": "Arrival", "year": 2016, "overview": "A linguist meets aliens."}}}
+        wall = {"kind": "titles", "dense": True, "total": 44, "titles": [{"media": {"title": "Heat"}}]}
+
+        note = notes.answer_note(toolset.Finish(kind="title", view=card, facts="they saw it."))
+
+        self.assertTrue(note.startswith("they saw it. showing the card for Arrival."))
+        self.assertIn("Arrival (2016). overview: A linguist meets aliens.", note)
+        self.assertIn("the wall of every title: Heat (44 in all)", notes.answer_note(toolset.Finish(kind="wall", view=wall, facts="44.")))
+        self.assertIn("say the count, 44, in your line", notes.answer_note(toolset.Finish(kind="wall", view=wall, facts="44.")))
+        self.assertTrue(notes.answer_note(toolset.Finish(kind="nothing", facts="they are welcome.")).startswith("they are welcome."))
+
+    def test_every_note_holds_the_guard_and_the_facts_to_pick_from(self):
+        note = notes.answer_note(toolset.Finish(kind="nothing", facts="hi."), ["cure has waited longest."])
+
+        self.assertIn("pick one at most and only if it fits: cure has waited longest.", note)
+        self.assertTrue(note.endswith(notes.GUARD))
+        self.assertNotIn("pick one", notes.answer_note(toolset.Finish(kind="nothing", facts="hi.")))
+
+    def test_a_long_overview_is_cut_at_a_sentence(self):
+        first = "A linguist is hired to talk to visitors who have landed across the world, and she has to learn their language in one day. "
+        text = first + "word " * 60
+
+        self.assertEqual(notes.overview_of({"overview": text}), first.strip())
+        self.assertTrue(notes.overview_of({"overview": "word " * 80}).endswith("..."))
+        self.assertEqual(notes.overview_of({"overview": "Short."}), "Short.")
+
+    def test_a_count_line_comes_from_the_data(self):
+        self.assertEqual(notes.count_line(150, "Films in 2026"), "150 films in 2026")
+        self.assertEqual(notes.count_line(3, ""), "3")
+
+    def test_suggestions_come_with_their_reasons(self):
+        view = {"suggestions": [{"media": {"title": "Heat", "year": 1995}, "why": "big this week"}, {"media": {"title": "Tenet"}, "why": "on your planning for a while"}]}
+
+        note = notes.suggest_note(toolset.Finish(kind="suggest", view=view, facts="a thriller."))
+
+        self.assertIn("a thriller. showing these as posters to tap, best first: Heat (1995). why: big this week | Tenet. why: on your planning for a while.", note)
+        self.assertIn("pick one and say why it is special", note)
+
+    def test_a_question_says_nothing_is_saved_yet(self):
+        planned = {"title": "Dune", "user_state": {"status": "Planning"}}
+        view = {
+            "kind": "choice",
+            "choices": [{"media": planned, "label": "2021 \u00b7 Movie"}, {"media": {"title": "Dune"}, "label": "1984 \u00b7 Movie"}],
+        }
+
+        note = notes.choice_note(toolset.Finish(kind="ask", view=view))
+
+        self.assertTrue(note.startswith("not saved yet"))
+        self.assertIn("Dune (2021 \u00b7 Movie, on their planning), Dune (1984 \u00b7 Movie)", note)
+
+    def test_a_question_in_words_says_what_stays_on_screen(self):
+        card = {"kind": "title", "title": {"media": {"title": "Severance"}}}
+        finish = toolset.Finish(kind="ask", view=card, facts="Which episode?", replies=[{"text": "S2 E8", "pick": 0}, {"text": "S2 E7", "pick": 1}])
+
+        self.assertTrue(
+            notes.choice_note(finish).startswith(
+                "not saved yet. Which episode? the choices, as words they can tap: S2 E8, S2 E7. showing the card for Severance.",
+            ),
+        )
+
+    def test_a_save_says_what_was_saved(self):
+        done = proposals.Outcome({"tool": "log", "args": {}}, {}, failed=False, summary="Logged Arrival.")
+
+        note = notes.saved_note([done], ["it's a rewatch."])
+
+        self.assertTrue(note.startswith("saved. Logged Arrival."))
+        self.assertIn("it's a rewatch.", note)
+
+
+class ProgressStandingTests(TestCase):
+    """A title in the middle of says how far along it is, in the unit its bar draws."""
+
+    def test_a_show_reads_its_next_episode(self):
+        state = {"status": "In progress", "tv": {"watched_count": 3, "aired_count": 10, "up_next": {"season_number": 2, "episode_number": 4}}}
+
+        standing, badge = progress_of("tv", state)
+
+        self.assertEqual(standing, {"unit": "episodes", "from": 3, "to": 3, "total": 10, "where": None})
+        self.assertEqual(badge, "S2 E4")
+
+    def test_an_anime_reads_its_episode_alone(self):
+        state = {"status": "In progress", "anime": {"watched_count": 12, "aired_count": 24, "up_next": {"episode_number": 13}}}
+
+        self.assertEqual(progress_of("anime", state)[1], "E13")
+
+    def test_a_book_reads_its_page_and_a_game_its_percent(self):
+        book = {"status": "In progress", "book": {"current_journey": {"progress": {"unit": "page", "value": 250, "max": 600}}}}
+        game = {"status": "In progress", "game": {"current_playthrough": {"percentage": 38}}}
+
+        self.assertEqual(progress_of("book", book), ({"unit": "pages", "from": 250, "to": 250, "total": 600, "where": None}, "p. 250"))
+        self.assertEqual(progress_of("game", game), ({"unit": "percent", "from": 38, "to": 38, "total": 100, "where": None}, "38%"))
+
+    def test_a_title_not_in_the_middle_has_no_badge_for_its_status(self):
+        self.assertEqual(progress_of("movie", {"status": "Planning"}), (None, None))
+        self.assertEqual(progress_of("movie", {"status": "Paused"}), (None, None))
+        self.assertEqual(progress_of("movie", {"status": "Completed"}), (None, None))
+        self.assertEqual(progress_of("movie", {}), (None, None))
+
+    def test_stars_are_sent_as_text_and_none_is_none(self):
+        self.assertEqual([stars_text(4), stars_text("4.5"), stars_text(0), stars_text(None)], ["4.0", "4.5", None, None])
+
+    def test_a_choice_is_told_apart_by_its_year_and_kind(self):
+        self.assertEqual(choice_label({"ref": {"media_type": "movie"}, "year": 2021}), "2021 · Movie")
+        self.assertEqual(choice_label({"ref": {"media_type": "tv"}, "release_date": "1984-12-14"}), "1984 · Show")
+        self.assertEqual(choice_label({"ref": {"media_type": "game"}}), "Game")
+
+
+class SceneTests(TestCase):
+    """A grid shows its first titles; the rest wait behind it, in the same order."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="scene-user", password="strong-password-123")
+        self.scene = Scene(self.user, RequestFactory().get("/"))
+        self.items = [
+            Item.objects.create(
+                source=Sources.TMDB.value,
+                media_type=MediaTypes.MOVIE.value,
+                media_id=str(number),
+                title=f"Movie {number}",
+                image="https://example.com/poster.jpg",
+            )
+            for number in range(30)
+        ]
+
+    def test_a_grid_sends_the_first_24_and_how_many_there_are(self):
+        ids = [item.pk for item in self.items]
+
+        view = self.scene.titles_view(ids, heading="Planning")
+
+        self.assertEqual((view["total"], len(view["titles"]), view["dense"]), (30, 24, False))
+        self.assertEqual([row["media"]["ref"]["item_id"] for row in view["titles"]], ids[:24])
+
+    def test_a_title_a_log_showed_with_its_stars_keeps_them(self):
+        item = self.items[0]
+
+        view = self.scene.titles_view([item.pk], stars={item.pk: "4.5"})
+
+        self.assertEqual(view["titles"][0]["stars"], "4.5")
+
+    def test_a_title_that_is_gone_is_left_out_not_an_error(self):
+        view = self.scene.titles_view([self.items[0].pk, 999_999])
+
+        self.assertEqual(len(view["titles"]), 1)
+
+    def test_a_held_title_has_the_shape_the_app_decodes(self):
+        held = self.scene.title_view(self.items[0])["title"]
+
+        self.assertEqual(set(held), {"media", "stars", "liked", "times", "badge", "standing"})
+
+    def test_two_to_six_choices_are_numbered_from_zero(self):
+        summaries = [self.scene.summaries([item])[item.pk] for item in self.items[:2]]
+
+        view = self.scene.choice_view(summaries)
+
+        self.assertEqual([choice["pick"] for choice in view["choices"]], [0, 1])
+        self.assertEqual(set(view["choices"][0]), {"pick", "media", "label"})
+
+    def test_suggestions_carry_their_reason(self):
+        summary = self.scene.summaries([self.items[0]])[self.items[0].pk]
+
+        view = self.scene.suggest_view([(summary, "big this week")])
+
+        self.assertEqual(view["suggestions"], [{"media": summary, "why": "big this week"}])
+
+
+class ProposalTests(TestCase):
+    """What the check will run is fixed when the card is shown."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="plan-user", password="strong-password-123")
+
+    def test_a_log_with_no_day_is_pinned_to_today_and_says_so(self):
+        with patch("ai.guide.proposals.user_calendar.today", return_value=TODAY):
+            calls = proposals.normalize(
+                [{"tool": "log", "args": {"title": "tmdb/movie/1"}, "id": "c1"}, {"tool": "log", "args": {"title": "tmdb/movie/2", "date": "2026-11-30"}}],
+                self.user,
+            )
+
+        self.assertEqual(calls[0]["args"]["date"], "2026-12-03")
+        self.assertEqual(calls[0]["assumed"], ["date"])
+        self.assertEqual(calls[0]["id"], "c1")
+        self.assertEqual(calls[1]["args"]["date"], "2026-11-30")
+        self.assertNotIn("assumed", calls[1])
+
+    def test_an_undo_with_no_change_names_the_latest_one_not_yet_undone(self):
+        chat = Chat.objects.create(user=self.user, is_guide=True)
+        Change.objects.create(user=self.user, chat=chat, tool="log", summary="old", undone_at=None)
+        latest = Change.objects.create(user=self.user, chat=chat, tool="log", summary="new")
+        undone = Change.objects.create(user=self.user, chat=chat, tool="log", summary="taken back")
+        Change.objects.filter(pk=undone.pk).update(undone_at=undone.created_at)
+
+        calls = proposals.normalize([{"tool": "undo", "args": {}}], self.user)
+
+        self.assertEqual(calls[0]["args"]["change_id"], latest.pk)
+
+    def test_the_writes_are_the_tools_that_change_something(self):
+        self.assertTrue({"log", "rate", "set_status", "update_progress", "create_list", "add_to_list", "undo"} <= proposals.WRITES)
+        self.assertFalse({"my_library", "my_diary", "get_title", "my_lists"} & proposals.WRITES)
+
+
+class DryRunGuardTests(TestCase):
+    """A dry run is rolled back, so nothing that leaves the transaction runs."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="dry-user", password="strong-password-123")
+
+    def test_a_dry_run_queues_no_calendar_reload(self):
+        item = Item.objects.create(
+            source=Sources.TMDB.value,
+            media_type=MediaTypes.MOVIE.value,
+            media_id="1",
+            title="Arrival",
+            image="https://example.com/arrival.jpg",
+        )
+
+        with patch("events.tasks.reload_calendar") as reload, mixins.dry_run():
+            item.fetch_releases(delay=False)
+        reload.assert_not_called()
+        with patch("events.tasks.reload_calendar") as reload:
+            item.fetch_releases(delay=False)
+        reload.assert_called_once()
+
+    def test_a_dry_run_pushes_nobody(self):
+        with (
+            patch("social.push.is_configured", return_value=True),
+            patch("social.tasks.send_push") as send,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            with mixins.dry_run():
+                push.notify(self.user, "a change that never happened", {"kind": "profile"})
+            push.notify(self.user, "a change that happened", {"kind": "profile"})
+
+        send.delay.assert_called_once_with(self.user.id, "a change that happened", {"kind": "profile"})
+
+    def test_the_flag_is_off_again_after_the_dry_run(self):
+        with mixins.dry_run():
+            self.assertTrue(mixins.in_dry_run())
+
+        self.assertFalse(mixins.in_dry_run())
+
+
+class ChatTests(TestCase):
+    """A person has one guide chat, for good."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="chat-user", password="strong-password-123")
+
+    def test_the_same_chat_comes_back_every_time(self):
+        first = engine.guide_chat(self.user)
+
+        self.assertEqual(engine.guide_chat(self.user), first)
+        self.assertEqual(Chat.objects.filter(user=self.user, is_guide=True).count(), 1)
+
+    def test_a_second_guide_chat_is_refused_by_the_database(self):
+        engine.guide_chat(self.user)
+
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Chat.objects.create(user=self.user, is_guide=True)
+
+    def test_the_apps_other_chats_are_not_the_guide(self):
+        Chat.objects.create(user=self.user)
+        Chat.objects.create(user=self.user)
+
+        self.assertEqual(engine.guide_chat(self.user).is_guide, True)
+
+    def test_a_pick_is_labelled_by_the_option_it_took(self):
+        chat = engine.guide_chat(self.user)
+        words = Turn.objects.create(chat=chat, replies=[{"text": "S1 E4", "pick": 0}, {"text": "S2 E1", "pick": 1}], done=True)
+
+        self.assertEqual(history.pick_label(words, 1), "S2 E1")
+        self.assertEqual(history.pick_label(words, 5), "")

@@ -1,0 +1,377 @@
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+
+from ai.guide import picks
+from app import user_calendar
+from app.models import (
+    DiaryEntry,
+    Item,
+    ItemCredit,
+    MediaSeries,
+    MediaSeriesItem,
+    MediaTypes,
+    Movie,
+    Sources,
+    Status,
+)
+from lists.models import TrendingPick
+
+NETFLIX = {"provider_id": 8, "provider_name": "Netflix", "display_priority": 3}
+
+
+class PicksTestCase(TestCase):
+    """Suggestions are worked out from a person's rows, so each test builds a few."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="picks-user", password="strong-password-123")
+        self.today = user_calendar.today(self.user)
+        self.pages = {}
+        self.number = 0
+        self.enterContext(patch("app.providers.services.get_media_metadata", return_value={"max_progress": 1}))
+        # No provider is asked: a title's page is only there when a test puts it there.
+        self.enterContext(patch("ai.guide.picks.detail", side_effect=lambda item, _wait=0.0: self.pages.get(item.media_id)))
+
+    def movie(self, title, *, days_ago=400, minutes=120, rating=7.5, status=None, added=None, year=None):
+        """Make a movie out ``days_ago`` days ago; track it when given a status."""
+        self.number += 1
+        came = self.today - timedelta(days=days_ago)
+        item = Item.objects.create(
+            source=Sources.TMDB.value,
+            media_type=MediaTypes.MOVIE.value,
+            media_id=str(self.number),
+            title=title,
+            image="https://example.com/poster.jpg",
+            release_date=came,
+            release_year=year or came.year,
+            runtime_minutes=minutes,
+            imdb_rating=Decimal(str(rating)) if rating else None,
+        )
+        if status:
+            media = Movie.objects.create(user=self.user, item=item, status=status)
+            if added is not None:
+                Movie.objects.filter(pk=media.pk).update(created_at=datetime.now(UTC) - timedelta(days=added))
+        return item
+
+    def trend(self, item, rank):
+        """Put a title on this week's list of everything."""
+        TrendingPick.objects.create(day=self.today, list_key="all", rank=rank, item=item)
+
+    def love(self, item, stars=4.5, days_ago=10):
+        """Log a title with a high rating, some days back."""
+        when = datetime.now(UTC) - timedelta(days=days_ago)
+        DiaryEntry.objects.create(user=self.user, item=item, consumed_at=when, rating=Decimal(str(stars)) * 2)
+
+    def choose(self, **asked):
+        """Return the titles chosen for tonight, in the order they are offered."""
+        chosen = picks.choose(self.user, None, kinds=asked.pop("kinds", ["movie"]), **asked)
+        return [(pick.item.title, pick.source, pick.reasons[0]) for pick in chosen]
+
+    def titles(self, **asked):
+        """Return just the titles chosen."""
+        return [title for title, _, _ in self.choose(**asked)]
+
+    def sources_of(self, **asked):
+        """Return just where each chosen title came from."""
+        return [source for _, source, _ in self.choose(**asked)]
+
+
+class MixTests(PicksTestCase):
+    """The first three: one from their planning, one like what they loved, one big."""
+
+    def set_up_a_week(self):
+        for number in range(3):
+            self.movie(f"Shelf {number}", status=Status.PLANNING.value, added=40 + number * 90)
+        heat = self.movie("Heat", year=1995, days_ago=11000)
+        self.love(heat)
+        heir = self.movie("Heat 2 Heirs", days_ago=300, rating=7.9)
+        series = MediaSeries.objects.create(source="tmdb", series_id="1", media_type="movie", name="Heat")
+        MediaSeriesItem.objects.create(series=series, item=heat, position=1)
+        MediaSeriesItem.objects.create(series=series, item=heir, position=2)
+        for rank, title in enumerate(("Big A", "Big B", "Big C"), 1):
+            self.trend(self.movie(title, days_ago=200), rank)
+
+    def test_the_first_three_are_one_of_each_kind(self):
+        self.set_up_a_week()
+
+        first_three = self.sources_of()[:3]
+
+        self.assertEqual(sorted(first_three), sorted(picks.SOURCES))
+
+    def test_each_reason_is_its_own_and_names_what_they_loved(self):
+        self.set_up_a_week()
+
+        chosen = self.choose()
+        reasons = [why for _, _, why in chosen]
+
+        self.assertEqual(len(set(reasons)), len(reasons))
+        self.assertTrue(any("heat" in why and "4.5" in why for _, source, why in chosen if source == picks.LOVED))
+        self.assertLessEqual(len(chosen), picks.SUGGEST_MAX)
+
+    def test_the_one_that_fits_tonight_best_leads_the_three(self):
+        late = datetime(2026, 11, 30, 23, 0, tzinfo=UTC)
+        self.movie("Long shelf", minutes=170, status=Status.PLANNING.value, added=90)
+        for rank, (title, minutes) in enumerate((("Short big", 95), ("Long big", 175)), 1):
+            self.trend(self.movie(title, days_ago=200, minutes=minutes), rank)
+        heat = self.movie("Heat", year=1995, days_ago=11000)
+        self.love(heat)
+        series = MediaSeries.objects.create(source="tmdb", series_id="3", media_type="movie", name="Heat")
+        MediaSeriesItem.objects.create(series=series, item=heat, position=1)
+        MediaSeriesItem.objects.create(series=series, item=self.movie("Heat Next", days_ago=300, minutes=120), position=2)
+
+        with patch("app.user_calendar.now", return_value=late):
+            chosen = picks.choose(self.user, None, kinds=["movie"])
+
+        self.assertEqual([pick.source for pick in chosen[:3]], [picks.WORLD, picks.LOVED, picks.SHELF])
+        self.assertEqual(chosen[0].item.title, "Short big")
+
+    def test_their_words_can_ask_for_just_one_kind_of_pick(self):
+        self.set_up_a_week()
+
+        self.assertEqual(set(self.sources_of(only=picks.SHELF)), {picks.SHELF})
+        self.assertEqual(set(self.sources_of(only=picks.WORLD)), {picks.WORLD})
+        self.assertEqual(self.titles(only=picks.LOVED), ["Heat 2 Heirs"])
+
+    def test_a_title_in_two_places_is_offered_once_from_their_own_planning(self):
+        both = self.movie("Both", status=Status.PLANNING.value, added=100)
+        self.trend(both, 1)
+        for number in range(3):
+            self.movie(f"Shelf {number}", status=Status.PLANNING.value, added=30)
+
+        self.assertEqual(self.titles().count("Both"), 1)
+        self.assertEqual({title: source for title, source, _ in self.choose()}["Both"], picks.SHELF)
+
+    def test_titles_they_have_seen_started_or_dropped_are_never_offered(self):
+        for status in (Status.COMPLETED.value, Status.DROPPED.value, Status.IN_PROGRESS.value):
+            self.trend(self.movie(f"Was {status}", status=status), 1 + len(Item.objects.all()))
+        logged = self.movie("Logged")
+        self.love(logged, stars=2)
+        self.trend(logged, 20)
+        for number in range(3):
+            self.movie(f"Shelf {number}", status=Status.PLANNING.value)
+
+        offered = self.titles()
+
+        self.assertFalse({"Was Completed", "Was Dropped", "Was In progress", "Logged"} & set(offered))
+
+    def test_what_was_offered_before_or_excluded_is_left_out(self):
+        shelf = [self.movie(f"Shelf {number}", status=Status.PLANNING.value) for number in range(5)]
+
+        again = self.titles(skip={shelf[0].pk, shelf[1].pk})
+
+        self.assertFalse({"Shelf 0", "Shelf 1"} & set(again))
+        self.assertEqual(len(again), 3)
+
+
+class OutAndWatchableTests(PicksTestCase):
+    """Only a title that is out, and can be watched at home or in cinemas, shows."""
+
+    def test_a_film_that_is_not_out_yet_is_never_offered(self):
+        for number in range(3):
+            self.movie(f"Shelf {number}", status=Status.PLANNING.value)
+        self.movie("Next month", days_ago=-30, status=Status.PLANNING.value)
+        self.trend(self.movie("Coming soon", days_ago=-10), 1)
+
+        offered = self.titles()
+
+        self.assertFalse({"Next month", "Coming soon"} & set(offered))
+
+    def test_a_this_year_title_with_no_date_waits_for_its_page_to_say_it_is_out(self):
+        unknown = Item.objects.create(
+            source=Sources.TMDB.value,
+            media_type="movie",
+            media_id="777",
+            title="Unknown date",
+            image="https://example.com/p.jpg",
+            release_year=self.today.year,
+        )
+        self.trend(unknown, 1)
+        for number in range(3):
+            self.movie(f"Shelf {number}", status=Status.PLANNING.value)
+
+        self.assertNotIn("Unknown date", self.titles(only=picks.WORLD))
+        recent = (self.today - timedelta(days=100)).isoformat()
+        self.pages["777"] = {"details": {"release_date": recent}, "providers": {"US": {"flatrate": [NETFLIX]}}}
+        self.assertIn("Unknown date", self.titles(only=picks.WORLD))
+
+    def test_a_new_film_with_nothing_to_stream_yet_is_said_to_be_in_cinemas(self):
+        new = self.movie("Just out", days_ago=20)
+        self.trend(new, 1)
+        self.pages[new.media_id] = {"details": {"release_date": new.release_date.isoformat()}, "providers": {"US": {}}}
+
+        found = [row for row in self.choose(only=picks.WORLD) if row[0] == "Just out"]
+
+        self.assertEqual(found[0][2], "in cinemas now, and big this week")
+
+    def test_a_new_film_is_offered_only_when_a_page_shows_it_is_playing_somewhere(self):
+        self.trend(self.movie("Just out", days_ago=20), 1)
+
+        self.assertEqual(self.titles(only=picks.WORLD), [])
+
+    def test_a_film_on_a_service_names_it(self):
+        streaming = self.movie("On a service", days_ago=300)
+        self.trend(streaming, 1)
+        self.pages[streaming.media_id] = {"details": {}, "providers": {"US": {"flatrate": [NETFLIX], "rent": [NETFLIX]}}}
+
+        found = self.choose(only=picks.WORLD)
+
+        self.assertEqual(found[0][2], "on netflix, and big this week")
+
+    def test_an_old_film_with_no_page_is_assumed_to_be_at_home_and_a_young_one_is_not(self):
+        self.trend(self.movie("Old enough", days_ago=400), 1)
+        self.trend(self.movie("Too young", days_ago=100), 2)
+
+        self.assertEqual(self.titles(only=picks.WORLD), ["Old enough"])
+
+
+class SequelTests(PicksTestCase):
+    """A sequel to something unseen is only offered from their own planning."""
+
+    def make_series(self):
+        first, second = self.movie("First", days_ago=900), self.movie("Second", days_ago=300)
+        series = MediaSeries.objects.create(source="tmdb", series_id="9", media_type="movie", name="Saga")
+        MediaSeriesItem.objects.create(series=series, item=first, position=1)
+        MediaSeriesItem.objects.create(series=series, item=second, position=2)
+        return first, second
+
+    def test_a_sequel_to_something_unseen_is_left_out_of_what_everyone_is_on(self):
+        _, second = self.make_series()
+        self.trend(second, 1)
+
+        self.assertEqual(self.titles(only=picks.WORLD), [])
+
+    def test_a_sequel_to_something_they_have_seen_is_offered(self):
+        first, second = self.make_series()
+        self.love(first, stars=3)
+        self.trend(second, 1)
+
+        self.assertEqual(self.titles(only=picks.WORLD), ["Second"])
+
+    def test_a_sequel_on_their_own_planning_is_offered(self):
+        _, second = self.make_series()
+        Movie.objects.create(user=self.user, item=second, status=Status.PLANNING.value)
+
+        self.assertEqual(self.titles(only=picks.SHELF), ["Second"])
+
+    def test_a_title_that_says_it_is_part_two_counts_when_nothing_is_known_of_its_series(self):
+        self.trend(self.movie("Saga: Part Two", days_ago=300), 1)
+        self.trend(self.movie("Saga 3", days_ago=300), 2)
+        self.trend(self.movie("Standalone", days_ago=300), 3)
+
+        self.assertEqual(self.titles(only=picks.WORLD), ["Standalone"])
+
+
+class LovedTests(PicksTestCase):
+    """What is like something they loved lately is named after it."""
+
+    def test_the_next_in_a_series_names_the_one_they_gave_stars(self):
+        first = self.movie("Dune", days_ago=900)
+        second = self.movie("Dune: Part Two", days_ago=300)
+        series = MediaSeries.objects.create(source="tmdb", series_id="2", media_type="movie", name="Dune")
+        MediaSeriesItem.objects.create(series=series, item=first, position=1)
+        MediaSeriesItem.objects.create(series=series, item=second, position=2)
+        self.love(first, stars=4.5)
+
+        self.assertEqual(self.choose(only=picks.LOVED), [("Dune: Part Two", picks.LOVED, "the next one after dune, which you gave a 4.5")])
+
+    def test_another_by_the_same_director_is_like_it(self):
+        heat = self.movie("Heat", year=1995, days_ago=11000)
+        collateral = self.movie("Collateral", days_ago=2000, rating=7.5)
+        for item in (heat, collateral):
+            ItemCredit.objects.create(item=item, person_source="tmdb", person_id="1", name="Michael Mann", role="director")
+        self.love(heat, stars=4.5)
+
+        found = self.choose(only=picks.LOVED)
+
+        self.assertEqual(found, [("Collateral", picks.LOVED, "same director as heat")])
+
+    def test_what_the_provider_recommends_is_kept_when_it_is_good_and_new_to_them(self):
+        heat = self.movie("Heat", year=1995, days_ago=11000)
+        good = self.movie("Good rec", days_ago=1500, rating=7.8)
+        poor = self.movie("Poor rec", days_ago=1500, rating=4.1)
+        too_old = self.movie("Too old", days_ago=9000, rating=8.2)
+        unrated = self.movie("Unrated rec", days_ago=1500, rating=None)
+        buried = self.movie("Buried rec", days_ago=1500, rating=None)
+        seen = self.movie("Seen rec", days_ago=1500, rating=8.0)
+        self.love(seen, stars=3)
+        order = (poor, good, unrated, too_old, seen, buried)
+        recs = [{"media_id": item.media_id, "title": item.title, "release_date": item.release_date.isoformat()} for item in order]
+        for item in order:
+            self.pages[item.media_id] = {"details": {}}
+        self.pages[heat.media_id] = {"related": {"recommendations": recs}}
+        self.love(heat, stars=4.5)
+
+        found = self.choose(only=picks.LOVED)
+
+        self.assertEqual([title for title, _, _ in found], ["Good rec", "Unrated rec"])
+        self.assertEqual(found[0][2], "you gave heat a 4.5")
+
+    def test_another_edition_of_what_they_loved_is_not_like_it(self):
+        sos = self.movie("SOS", days_ago=900)
+        deluxe = self.movie("SOS Deluxe: LANA", days_ago=300, rating=8.0)
+        for item in (sos, deluxe):
+            ItemCredit.objects.create(item=item, person_source="tmdb", person_id="5", name="SZA", role="director")
+        self.love(sos)
+
+        self.assertEqual(self.titles(only=picks.LOVED), [])
+        self.assertTrue(picks.same_work(sos, deluxe))
+        self.assertFalse(picks.same_work(sos, self.movie("Collateral")))
+
+    def test_only_what_they_loved_lately_counts(self):
+        old = self.movie("Old love", days_ago=900)
+        self.love(old, stars=5, days_ago=400)
+        meh = self.movie("Meh", days_ago=900)
+        self.love(meh, stars=3, days_ago=5)
+        self.pages[old.media_id] = self.pages[meh.media_id] = {"related": {"recommendations": [{"media_id": "999", "release_date": "2000-01-01"}]}}
+
+        self.assertEqual(picks.Chooser(self.user, None, kinds=["movie"]).loved_logs(), [])
+
+    def test_a_title_they_name_is_all_the_picks_are_like(self):
+        heat = self.movie("Heat", year=1995, days_ago=11000)
+        rec = self.movie("Close", days_ago=1500, rating=7.9)
+        self.pages[heat.media_id] = {"related": {"recommendations": [{"media_id": rec.media_id, "release_date": rec.release_date.isoformat()}]}}
+        self.pages[rec.media_id] = {"details": {}}
+        for number in range(3):
+            self.movie(f"Shelf {number}", status=Status.PLANNING.value)
+
+        found = self.choose(like=(heat, None))
+
+        self.assertEqual(found, [("Close", picks.LOVED, "close to heat")])
+
+
+class TonightTests(PicksTestCase):
+    """Best fit for tonight comes first, and what is too long for them is left out."""
+
+    def test_late_at_night_a_shorter_film_leads_and_on_a_weekend_a_longer_one(self):
+        short = self.movie("Short", minutes=95, status=Status.PLANNING.value, added=40)
+        long = self.movie("Long", minutes=165, status=Status.PLANNING.value, added=40)
+        monday_late = datetime(2026, 11, 30, 23, 0, tzinfo=UTC)
+        saturday_evening = datetime(2026, 11, 28, 19, 0, tzinfo=UTC)
+
+        with patch("app.user_calendar.now", return_value=monday_late):
+            late = picks.choose(self.user, None, kinds=["movie"], only=picks.SHELF)
+        with patch("app.user_calendar.now", return_value=saturday_evening):
+            weekend = picks.choose(self.user, None, kinds=["movie"], only=picks.SHELF)
+
+        self.assertEqual([pick.item for pick in late][:1], [short])
+        self.assertEqual([pick.item for pick in weekend][:1], [long])
+
+    def test_a_length_they_asked_for_is_the_most_it_may_be(self):
+        self.movie("Short", minutes=90, status=Status.PLANNING.value)
+        self.movie("Long", minutes=170, status=Status.PLANNING.value)
+
+        self.assertEqual(self.titles(max_minutes=100), ["Short"])
+
+    def test_the_longest_waiting_title_says_since_when(self):
+        self.movie("Old", status=Status.PLANNING.value, added=200, minutes=120)
+        self.movie("Newer", status=Status.PLANNING.value, added=45, minutes=120)
+        self.movie("Newest", status=Status.PLANNING.value, added=2, minutes=120)
+
+        reasons = {title: why for title, _, why in self.choose()}
+
+        self.assertTrue(reasons["Old"].startswith("the longest on your planning, since"))
+        self.assertEqual(reasons["Newest"], "you only just added it")
+        self.assertTrue(reasons["Newer"].startswith("on your planning since"))

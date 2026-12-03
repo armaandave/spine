@@ -31,7 +31,7 @@ import app
 import events
 import users
 from app import providers
-from app.mixins import CalendarTriggerMixin
+from app.mixins import CalendarTriggerMixin, in_dry_run
 from django.core.exceptions import ValidationError
 
 logger = logging.getLogger(__name__)
@@ -257,7 +257,8 @@ class Item(CalendarTriggerMixin, models.Model):
 
     def fetch_releases(self, delay):
         """Fetch releases for the item."""
-        if self._disable_calendar_triggers:
+        # A dry run's status change is rolled back: it mustn't queue a calendar reload.
+        if self._disable_calendar_triggers or in_dry_run():
             return
 
         if self.media_type == MediaTypes.SEASON.value:
