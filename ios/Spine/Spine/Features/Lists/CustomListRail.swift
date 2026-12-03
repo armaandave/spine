@@ -21,9 +21,11 @@ struct CustomListRail: View {
     private let live: FeaturedLiveState?
     private let items: [MediaSummary]
     private let people: [PersonListEntry]
+    /// Under the posters; nil shows none.
+    private let description: String?
 
-    /// A user's list.
-    init(list: CustomListSummary, maker: ListMaker? = nil) {
+    /// A user's list. Only a profile's pinned lists show their description.
+    init(list: CustomListSummary, maker: ListMaker? = nil, showsDescription: Bool = false) {
         name = list.name
         self.maker = maker
         count = list.railCount
@@ -32,6 +34,7 @@ struct CustomListRail: View {
         live = nil
         items = list.previewItems ?? []
         people = list.previewPeople
+        description = showsDescription ? list.railDescription : nil
     }
 
     /// A featured list on a media type's page, so there's no icon: the page says the type.
@@ -44,6 +47,7 @@ struct CustomListRail: View {
         live = card.live
         items = card.previewItems
         people = card.previewPeople
+        description = nil
     }
 
     var body: some View {
@@ -57,6 +61,16 @@ struct CustomListRail: View {
             .padding(.horizontal, 18)
 
             CustomListRailStrip(isPeople: isPeople, items: items, people: people)
+
+            if let description {
+                Text(description)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.72))
+                    .lineSpacing(2)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 18)
+            }
         }
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -263,6 +277,13 @@ extension CustomListSummary {
     /// What the rail counts: people on a people list, titles on a media list.
     var railCount: Int {
         listType == .people ? entriesCount : itemsCount
+    }
+
+    /// The description as one paragraph; nil when there's none. The list's own page keeps its line breaks.
+    var railDescription: String? {
+        let text = description.split(whereSeparator: \.isNewline).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        return text.isEmpty ? nil : text
     }
 
     /// "Anime and manga to start with, 10 titles, Anime and Manga": the name, the count in words, and what a mixed
