@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 
 # Seconds to connect, and most to wait for the next piece of a reply.
 TIMEOUT = httpx.Timeout(90, connect=10)
+# Seconds an idle connection is kept for the next message: httpx alone keeps it for 5.
+KEPT_OPEN = 60
 MAX_TOKENS = 2000
 # Only hosts that keep nothing of what they are sent. A model that has none is refused.
 KEEPS_NOTHING = {"zdr": True}
@@ -58,7 +60,7 @@ def warm_client():
     """Return the one client the guide's calls share, so none opens a new connection."""
     global _client  # noqa: PLW0603
     if _client is None:
-        _client = httpx.Client(timeout=TIMEOUT)
+        _client = httpx.Client(timeout=TIMEOUT, limits=httpx.Limits(keepalive_expiry=KEPT_OPEN))
     return _client
 
 
