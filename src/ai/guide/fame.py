@@ -49,11 +49,12 @@ KIND_WORDS = {
 }
 # Words that say they want a title other than the one he showed.
 OTHER = re.compile(r"\b(different|other|another|else|wrong|not that)\b", re.IGNORECASE)
-# Words that name a whole set of titles: all of them is every one, never a question.
-A_SET = re.compile(
-    r"\b(all (?:of )?(?:the|my|these|those)|both|every|each|the (?:whole|entire|complete) \w+|trilogy|saga|franchise)\b",
-    re.IGNORECASE,
-)
+# What can stand between "all" and a name, what the titles of a name are called, and the
+# words for all of them: "all three of the dune films", "both parts of dune", "the dune
+# trilogy".
+SMALL_WORDS = r"(?:(?:of|the|my|these|those|two|three|four|five|six|seven|eight|nine|ten|\d+)\s+)*"
+ONES = rf"(?:{'|'.join(word for words in KIND_WORDS.values() for word in words)}|version|part|volume)s?"
+ALL_OF_THEM = "movies|films|shows|books|novels|games|comics|albums|songs|trilogy|saga|franchise"
 YEAR = re.compile(r"\b(?:19|20)\d{2}\b")
 
 
@@ -67,6 +68,8 @@ class Signal:
     tracked: bool
     standing: int
     clear: bool = False
+    # They named every title of the name it was searched by, so none is asked about.
+    whole_set: bool = False
 
 
 def name_of(row):
@@ -97,13 +100,26 @@ def fame_of(row, votes):
     return (votes or 0) / household if household else 0.0
 
 
-def assess(query, rows, votes, *, complete):
+def names_them_all(name, said):
+    """Return whether their words name every title of a name, and not one of them.
+
+    "All the dune movies", "both dunes", "every version of dune" and "the dune trilogy"
+    do. "Dune, both my kids loved it" names one.
+    """
+    name = re.escape(re.sub(r"^the\s+", "", name, flags=re.IGNORECASE))
+    every = rf"\b(?:all|both|every|each)\s+{SMALL_WORDS}"
+    pattern = rf"{every}(?:{name}(?:s\b|\s+{ONES})|{ONES}\s+of\s+{SMALL_WORDS}{name})|\b{name}\s+(?:{ALL_OF_THEM})\b"
+    return re.search(pattern, said or "", re.IGNORECASE) is not None
+
+
+def assess(query, rows, votes, *, complete, whole_set=False):
     """Return a Signal for each search row by its id, calling the winner ``clear``.
 
     ``votes`` are the providers' rating counts by (source, kind, id). The winner is a
     title whose name is the query's exactly, and which is the only one of that name, or
     is ten times as well known as every other, while they have none of the others.
-    ``complete`` is whether the kinds that matter have all answered the search.
+    ``complete`` is whether the kinds that matter have all answered the search, and
+    ``whole_set`` whether they named all of them.
     """
     wanted = normalize_search_text(query)
     names = Counter(name_of(row) for row in rows)
@@ -116,6 +132,7 @@ def assess(query, rows, votes, *, complete):
             same=names[name_of(row)] if name_of(row) == wanted else 1,
             tracked=tracked(row),
             standing=standing_of(row),
+            whole_set=whole_set,
         )
     if complete:
         mark_winner(wanted, rows, signals)
