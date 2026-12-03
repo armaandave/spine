@@ -839,6 +839,21 @@ final class GuideStageModelTests: XCTestCase {
         XCTAssertEqual(nothingToSay.replies.map(\.text), ["a show"], "there is nothing to wait for")
     }
 
+    func testReturnSendsTheDraftAndAPastedTextStaysOneLine() async {
+        let model = makeModel(FakeGuide())
+        await model.start()
+
+        model.draft = "log\ndune"
+        model.typed(after: "")
+        XCTAssertEqual(model.draft, "log dune", "pasted: nothing is sent")
+        XCTAssertEqual(model.pages.count, 1)
+
+        model.draft = "log\n dune"
+        model.typed(after: "log dune")
+        XCTAssertEqual(model.draft, "", "Return, wherever the cursor is")
+        XCTAssertEqual(model.current?.said, "log dune")
+    }
+
     func testAFailedSendGivesTheWordsBackAndOffersToTryAgain() async {
         let repository = FakeGuide()
         repository.answers = [.failure(URLError(.notConnectedToInternet))]

@@ -146,7 +146,9 @@ struct GuideStageView: View {
                         context: GuideOfferContext(
                             guide: model.guide, turnID: page.key, state: page.state,
                             isCurrent: page.key == model.pages.last?.key, area: room,
-                            onPick: { model.pick($0) }, picked: model.picked(on: page),
+                            onPick: { model.pick($0) },
+                            // Left up, the keyboard would come back with the stage and lie over it.
+                            onOpen: { fieldFocused = false }, picked: model.picked(on: page),
                             loadTitles: { try await model.titles(turn: page.turnID ?? 0, page: $0) }
                         )
                     )
@@ -259,7 +261,11 @@ struct GuideStageView: View {
             onTalking: { key, talking in if key == model.currentKey { model.isTalking = talking } },
             onOpen: { key, open in if key == model.currentKey { model.isSpeaking = open } },
             onSpoke: { model.spoke($0) },
-            onReply: { model.tap($0) }, onLatest: { model.goToNewest() }, onOpenTitle: { openedTitle = $0 }
+            onReply: { model.tap($0) }, onLatest: { model.goToNewest() },
+            onOpenTitle: {
+                fieldFocused = false
+                openedTitle = $0
+            }
         )
         .simultaneousGesture(paging)
     }

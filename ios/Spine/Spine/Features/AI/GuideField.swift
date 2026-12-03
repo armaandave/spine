@@ -26,6 +26,12 @@ struct GuideField: View {
                 )
                 .lineLimit(1 ... 5)
                 .focused(focused)
+                // As in Search: a title is never "corrected".
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.send)
+                // A field that grows takes Return as a new line and never submits.
+                .onChange(of: model.draft) { old, _ in model.typed(after: old) }
                 .accessibilityLabel("Message")
                 .padding(.horizontal, 16)
                 .padding(.vertical, 11)

@@ -40,13 +40,18 @@ extension EnvironmentValues {
 /// Opens the pages what he holds leads to, through the page's own navigation, so they come up as the same pages Home's
 /// and Stats' taps do.
 private struct GuideOpensPages: ViewModifier {
+    let onOpen: () -> Void
+
     @Environment(\.pushRouteBuilder) private var routes
     @Environment(\.titlePageBuilder) private var titlePages
     @State private var opened: GuideDestination?
 
     func body(content: Content) -> some View {
         content
-            .environment(\.guideOpen, { opened = $0 })
+            .environment(\.guideOpen, {
+                onOpen()
+                opened = $0
+            })
             .pushDestination(item: $opened) { destination in
                 switch destination {
                 case let .route(route):
@@ -61,8 +66,9 @@ private struct GuideOpensPages: ViewModifier {
 }
 
 extension View {
-    /// Lets what he holds open pages. Apply it once, above everything he holds, inside the page the stage draws.
-    func guideOpensPages() -> some View {
-        modifier(GuideOpensPages())
+    /// Lets what he holds open pages, saying so first. Apply it once, above everything he holds, inside the page the stage
+    /// draws.
+    func guideOpensPages(onOpen: @escaping () -> Void) -> some View {
+        modifier(GuideOpensPages(onOpen: onOpen))
     }
 }

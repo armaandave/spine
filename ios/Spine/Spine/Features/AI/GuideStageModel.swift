@@ -617,6 +617,17 @@ final class GuideStageModel {
 
     // MARK: Saying something
 
+    /// The draft changed. Return sends it, and a pasted text's lines become one.
+    func typed(after old: String) {
+        guard draft.contains(where: \.isNewline) else { return }
+        if draft.filter({ !$0.isNewline }) == old {
+            draft = old
+            send()
+        } else {
+            draft = draft.split(whereSeparator: \.isNewline).joined(separator: " ")
+        }
+    }
+
     /// Sends what they typed.
     func send() {
         let text = trimmedDraft
