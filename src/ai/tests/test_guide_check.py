@@ -74,5 +74,6 @@ class SecondTapTests(GuideTestCase):
 
         again = self.tap(turn).json()["turn"]
 
-        self.assertEqual([one["view"]["posts"][0]["standing"]["from"] for one in (turn, again)], [100, 300])
+        self.assertEqual(turn["view"]["posts"][0]["item"]["object"]["label"], "20 pages")
+        self.assertEqual(again["view"]["title"]["badge"], "p. 120")
         self.assertEqual((again["state"], again["line"]), (Turn.WAITING, "wait, that changed. you were on 300. back to 120?"))

@@ -193,7 +193,7 @@ class OpeningRepliesTests(TestCase):
 
     def texts(self, items):
         """Return the texts of the opening's replies."""
-        return [chip["text"] for chip in opening.replies_for(self.user, items, hour=21, today=date(2026, 12, 3))]
+        return [chip["text"] for chip in opening.replies_for(self.user, items, today=date(2026, 12, 3))]
 
     def test_a_show_they_are_in_is_one_more_of_it_when_the_name_fits(self):
         found = self.texts([self.show("Ozark")])

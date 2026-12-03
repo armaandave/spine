@@ -1,7 +1,8 @@
 """The page the tab opens on: his first line and what they're in the middle of.
 
 Everything here is read from the database and worded from a small hand-written set, so
-the page is ready at once. It is a turn with id 0 that is never saved.
+the page is ready at once, also each time they choose another kind of title. It is a
+turn with id 0 that is never saved.
 """
 
 from datetime import timedelta
@@ -13,6 +14,7 @@ from django.utils import timezone
 
 from ai.guide import facts, presets, replies
 from ai.models import Turn
+from api.services.activity_list import TV_TYPES
 from app import user_calendar
 from app.models import DiaryEntry, MediaTypes, Status
 from social.models import ProgressChange
@@ -41,6 +43,16 @@ LATE_LINES = ("still up? one more episode?", "its late. one more?")
 EVENING_LINES = ("evening. what are we watching", "hey. watching something tonight")
 RETURN_LINES = ("welcome back. where'd you leave off", "morning. back to it?")
 EPISODIC = (MediaTypes.TV.value, MediaTypes.ANIME.value)
+# What he holds once they choose a kind, and what he says: of one title, then of more.
+IN_THE_MIDDLE, PLANNED, KNOWN, NONE = "middle", "planned", "known", "none"
+KIND_LINES = {
+    IN_THE_MIDDLE: (("back to {name}?", "still on {name}?"), ("which one are we {do}ing", "back to one of these?")),
+    PLANNED: (("you planned this one. {do} it?",), ("you planned these. {do} one?",)),
+    KNOWN: (("you know this one. more like it?",), ("you know these. more like them?",)),
+    NONE: (("no {kind} yet. whats one you love",),) * 2,
+}
+READ = (MediaTypes.BOOK.value, MediaTypes.MANGA.value, MediaTypes.COMIC.value)
+PLAYED = (MediaTypes.GAME.value, MediaTypes.MUSIC.value)
 
 
 def recent_in_progress(user, limit, *, media_type=None):
@@ -79,37 +91,65 @@ def short_name(title):
     return name if len(name) <= NAME_LIMIT else name[:NAME_LIMIT].rsplit(" ", 1)[0]
 
 
-def build(user, scene, chat, now=None):
-    """Return the opening turn: id 0, his line, what they're in, three replies."""
+def build(user, scene, chat, now=None, media_type=None):
+    """Return the opening turn: id 0, his line, what they're in, three replies.
+
+    With a kind chosen it is about that kind alone.
+    """
     now = now or timezone.now()
     zone = user_calendar.calendar_tz(user)
     with timezone.override(zone):
-        return opening_turn(user, scene, chat, now, zone)
+        today, here = user_calendar.today(user), now.astimezone(zone)
+        seed = f"{user.pk}{here.date()}"
+        if media_type is None:
+            why, items = IN_THE_MIDDLE, recent_in_progress(user, HELD_LIMIT)
+            line = greeting(user, chat, now, hour=here.hour, in_progress=bool(items), seed=seed)
+        else:
+            why, items = held_of(user, media_type, today)
+            line = kind_line(media_type, why, items, seed)
+        return {
+            "id": 0,
+            "said": "",
+            "line": line,
+            "view": scene.titles_view([item.pk for item in items], dense=False) if items else None,
+            "replies": replies_for(user, items, today=today, media_type=media_type, why=why),
+            "state": Turn.ANSWERED,
+            "media_type": media_type,
+            "created_at": None,
+        }
 
 
-def opening_turn(user, scene, chat, now, zone):
-    """Return the opening turn, read with the person's own calendar."""
-    items = recent_in_progress(user, HELD_LIMIT)
-    view = scene.titles_view([item.pk for item in items], dense=False) if items else None
+def greeting(user, chat, now, *, hour, in_progress, seed):
+    """Return his first line of a visit: how long they were away, what they just did."""
     last_seen = last_visit(chat)
-    finished = just_finished(user, now)
-    line = line_for(
-        hour=now.astimezone(zone).hour,
-        away=None if last_seen is None else now - last_seen,
-        finished=finished,
-        in_progress=bool(items),
-        seed=f"{user.pk}{now.astimezone(zone).date()}",
-    )
-    return {
-        "id": 0,
-        "said": "",
-        "line": line,
-        "view": view,
-        "replies": replies_for(user, items, hour=now.astimezone(zone).hour, today=user_calendar.today(user)),
-        "state": Turn.ANSWERED,
-        "media_type": None,
-        "created_at": None,
-    }
+    away = None if last_seen is None else now - last_seen
+    return line_for(hour=hour, away=away, finished=just_finished(user, now), in_progress=in_progress, seed=seed)
+
+
+def held_of(user, media_type, today):
+    """Return what he holds of a kind, and why: nothing only when they have none.
+
+    What they're in the middle of, else what they planned that is out, else the last
+    ones they added.
+    """
+    found = recent_in_progress(user, HELD_LIMIT, media_type=media_type)
+    if found:
+        return IN_THE_MIDDLE, found
+    rows = apps.get_model("app", media_type).objects.filter(user=user).select_related("item").order_by("-created_at", "-pk")
+    planned = rows.filter(status=Status.PLANNING.value).exclude(item__release_date__gt=today)
+    for why, those in ((PLANNED, planned), (KNOWN, rows)):
+        if found := [row.item for row in those[:HELD_LIMIT]]:
+            return why, found
+    return NONE, []
+
+
+def kind_line(media_type, why, items, seed):
+    """Return his line once they choose a kind, about what he holds of it."""
+    one, more = KIND_LINES[why]
+    line = presets.pick(one if len(items) == 1 else more, seed)
+    name = short_name(items[0].shown_title) if items else ""
+    do = "read" if media_type in READ else "play" if media_type in PLAYED else "watch"
+    return line.format(name=name, do=do, kind=facts.PLURALS[media_type])
 
 
 def last_visit(chat):
@@ -143,19 +183,24 @@ def line_for(*, hour, away, finished, in_progress, seed):
     return presets.pick(next((lines for holds, lines in moments if holds), FIRST_LINES), seed)
 
 
-def replies_for(user, items, *, hour, today):
+def replies_for(user, items, *, today, media_type=None, why=IN_THE_MIDDLE):
     """Return up to three things they might say now, made from what they're in.
 
     Each has a few ways to say it, the best first, so the three still fit in a row.
+    ``why`` is what he holds ``items`` for.
     """
     slots = []
     episodic = next((item for item in items if item.media_type in EPISODIC), None)
-    if episodic is not None:
+    if episodic is not None and why == IN_THE_MIDDLE:
         # "one more bear" reads wrong for "The Bear": a name with an article isn't said.
         name = next(iter(replies.names_of(episodic.shown_title)), "")
         named = f"one more {name}" if name and not replies.ARTICLE.match(name) else ""
         slots.append([named, "one more episode", "next episode"])
     slots.append(["pick for me", "pick one"])
-    this_year = facts.logged_since(user, today.replace(month=1, day=1)).filter(item__media_type=MediaTypes.MOVIE.value).exists()
-    slots.append(["films this year", "whats planned", "my planning"] if this_year else ["whats planned", "my planning"])
+    kind = media_type or MediaTypes.MOVIE.value
+    kinds = TV_TYPES if kind == MediaTypes.TV.value else (kind,)
+    this_year = facts.logged_since(user, today.replace(month=1, day=1)).filter(item__media_type__in=kinds).exists()
+    # Asking what they planned is only of use when he doesn't hold it, and some may be.
+    planning = ["whats planned", "my planning"] if why == IN_THE_MIDDLE else []
+    slots.append([f"{facts.PLURALS[kind]} this year", *planning] if this_year else planning)
     return replies.as_replies(replies.choose([[text for text in slot if text] for slot in slots]))

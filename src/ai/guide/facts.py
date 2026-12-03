@@ -21,7 +21,16 @@ MOST = 4
 # A person with this many titles in a grid (and a fifth of it) is worth naming.
 MANY_BY_ONE = 3
 MAKER_ROLES = ("director", "creator", "author", "artist")
-PLURALS = {"movie": "films", "tv": "shows", "anime": "anime", "game": "games", "book": "books", "music": "albums"}
+PLURALS = {
+    "movie": "films",
+    "tv": "shows",
+    "anime": "anime",
+    "game": "games",
+    "book": "books",
+    "manga": "manga",
+    "comic": "comics",
+    "music": "albums",
+}
 
 
 def stars_of(rating):

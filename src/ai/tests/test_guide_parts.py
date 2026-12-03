@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.test import RequestFactory, TestCase, override_settings
 
@@ -20,11 +21,11 @@ from ai.guide import (
     voice,
 )
 from ai.guide.counts import Counted
-from ai.guide.scene import Scene, choice_label, progress_of, stars_text
+from ai.guide.scene import Scene, choice_label, choice_labels, progress_of, stars_text
 from ai.model_api import ModelError, Reply
 from ai.models import Change, Chat, Turn
 from app import mixins
-from app.models import Item, MediaTypes, Sources
+from app.models import Item, ItemCredit, MediaTypes, Sources
 from social import push
 
 TODAY = date(2026, 12, 3)
@@ -667,6 +668,15 @@ class ProgressStandingTests(TestCase):
         self.assertEqual(choice_label({"ref": {"media_type": "tv"}, "release_date": "1984-12-14"}), "1984 · Show")
         self.assertEqual(choice_label({"ref": {"media_type": "game"}}), "Game")
 
+    def test_choices_of_one_year_and_kind_are_told_apart_by_what_else_is_known(self):
+        reading = {"status": "In progress", "series": {"current_journey": {"progress": {"unit": "issue", "value": 5, "max": 52}}}}
+        comics = [{"ref": {"media_type": "comic"}, "user_state": state} for state in (reading, {"status": "Planning"}, None)]
+        pinocchios = [{"ref": {"media_type": "movie"}, "year": 2022, "made_by": [name]} for name in ("Guillermo del Toro", "Robert Zemeckis")]
+
+        self.assertEqual(choice_labels(comics), ["Iss. 5", "Planning", "Comic"])
+        self.assertEqual(choice_labels(pinocchios), ["2022 · Guillermo del Toro", "2022 · Robert Zemeckis"])
+        self.assertEqual(choice_labels([pinocchios[0], comics[0]]), ["2022 · Movie", "Comic"])
+
 
 class SceneTests(TestCase):
     """A grid shows its first titles; the rest wait behind it, in the same order."""
@@ -674,6 +684,7 @@ class SceneTests(TestCase):
     def setUp(self):
         self.user = get_user_model().objects.create_user(username="scene-user", password="strong-password-123")
         self.scene = Scene(self.user, RequestFactory().get("/"))
+        self.makers = self.enterContext(patch("api.services.media.tmdb.made_by", return_value=[]))
         self.items = [
             Item.objects.create(
                 source=Sources.TMDB.value,
@@ -717,6 +728,19 @@ class SceneTests(TestCase):
 
         self.assertEqual([choice["pick"] for choice in view["choices"]], [0, 1])
         self.assertEqual(set(view["choices"][0]), {"pick", "media", "label"})
+
+    def test_choices_of_one_year_and_kind_carry_who_made_them(self):
+        cache.clear()
+        self.makers.side_effect = lambda _, media_id, **__: {"0": ["Guillermo del Toro"], "1": ["Robert Zemeckis"]}[media_id]
+        books = [Item.objects.create(source=Sources.HARDCOVER.value, media_type=MediaTypes.BOOK.value, media_id=str(number), title="Emma", image="x") for number in (1, 2)]
+        for book, name in zip(books, ("Jane Austen", "Alexander McCall Smith"), strict=True):
+            ItemCredit.objects.create(item=book, person_source=Sources.HARDCOVER.value, person_id=name, name=name, role=ItemCredit.Role.AUTHOR)
+
+        for items, makers in ((self.items[:2], ["Guillermo del Toro", "Robert Zemeckis"]), (books, ["Jane Austen", "Alexander McCall Smith"])):
+            view = self.scene.choice_view([self.scene.summaries([item])[item.pk] for item in items])
+
+            self.assertEqual([choice["media"]["made_by"] for choice in view["choices"]], [[name] for name in makers])
+            self.assertEqual([choice["label"] for choice in view["choices"]], makers)
 
     def test_suggestions_carry_their_reason(self):
         summary = self.scene.summaries([self.items[0]])[self.items[0].pk]

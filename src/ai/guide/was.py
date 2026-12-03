@@ -12,12 +12,12 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 
 from ai import api_calls, tools
+from ai.guide import their_lists
 from ai.guide.scene import titles_on
 from ai.models import Change
 from api.serializers.common import find_item
 from api.views.lists import list_payload
 from app.models import DiaryEntry
-from lists.models import CustomList
 
 
 @dataclass
@@ -34,9 +34,6 @@ class Was:
     status: str | None = None
     progress: str | None = None
     place: int | None = None
-    # Where they are in a title as a number, and what it counts: 200, "page".
-    at: float | None = None
-    unit: str = ""
     # The titles a list held, in order, and its card when an undo may take it away.
     titles: list = field(default_factory=list)
     card: dict | None = None
@@ -95,23 +92,15 @@ def logged(args, context):
 
 def standing(args, context):
     """Return where a title stands in their library: its status, stars and progress."""
-    state = tools.tracking_state(context, tools.show_ref(args))
-    facts = tools.tracking_facts(state)
+    facts = tools.tracking_facts(tools.tracking_state(context, tools.show_ref(args)))
     if not facts:
         return None
-    progress = state.get("progress") if isinstance(state.get("progress"), dict) else {}
-    return Was(
-        status=facts.get("status"),
-        stars=facts.get("your_stars"),
-        progress=facts.get("progress"),
-        at=progress.get("value"),
-        unit=progress.get("unit") or "",
-    )
+    return Was(status=facts.get("status"), stars=facts.get("your_stars"), progress=facts.get("progress"))
 
 
 def listed(args, context):
     """Return a list as it stands: its titles, and the place this one has if ranked."""
-    custom_list = CustomList.objects.filter(pk=tools.read_whole(args, "list_id", required=True, low=1)).first()
+    custom_list = their_lists.changeable(context.user).filter(pk=tools.read_whole(args, "list_id", required=True, low=1)).first()
     item = find_item(tools.title_ref(args))
     if custom_list is None:
         return None
@@ -125,7 +114,7 @@ def undoing(args, context):
     call = undone_call(tools.read_whole(args, "change_id", low=1), context.user)
     if call is None:
         return None
-    custom_list = CustomList.objects.filter(pk=call["args"].get("list_id")).first()
+    custom_list = their_lists.changeable(context.user).filter(pk=call["args"].get("list_id")).first()
     item = None if call["tool"] == "create_list" else title_of(call)
     if item is not None:
         name = f"{item.shown_title} ({item.release_year})" if item.release_year else item.shown_title

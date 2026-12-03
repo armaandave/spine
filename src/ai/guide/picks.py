@@ -922,9 +922,9 @@ def offer(chooser, only, like, *, wide=False):
         queues[source] = deque(pick for pick in ranked if pick.item.pk not in chooser.ago)
         back += [pick for pick in ranked if pick.item.pk in chooser.ago]
     back.sort(key=chooser.rank)
-    most = chooser.most()
-    chosen = blend(queues, most)
-    chosen = fill(chosen, back, most)
+    most, passed = chooser.most(), []
+    chosen = blend(queues, most, passed)
+    chosen = fill(chosen, back, most, passed)
     if len(chosen) < SUGGEST_MIN and only in (None, WORLD) and not feeling:
         # Too little fits what they asked: the providers' own good titles fill in, and
         # for "like this" the greats of what the title is.
@@ -933,8 +933,8 @@ def offer(chooser, only, like, *, wide=False):
             more = chooser.acclaimed(want, genres=genres_of_like(like)) if wide else []
         else:
             more = chooser.discovered(want, wide=wide)
-        chosen = fill(chosen, sorted((pick for pick in more if pick.item.pk not in taken), key=chooser.rank), most)
-    return assign(describe(not_older_first(chosen)))
+        chosen = fill(chosen, sorted((pick for pick in more if pick.item.pk not in taken), key=chooser.rank), most, passed)
+    return assign(describe(not_older_first(top_up(chosen, passed, most))))
 
 
 def genres_of_like(like):
@@ -943,13 +943,12 @@ def genres_of_like(like):
     return list(names) or None
 
 
-def blend(queues, most=None):
+def blend(queues, most, passed):
     """Order picks: the first three one of each kind, the best fit for tonight first.
 
     ``most`` is how many of a kind of title a set may hold: a title the set has no room
-    for is passed over.
+    for is passed over, and kept in ``passed``.
     """
-    most = most or {}
     picks = []
 
     def take(source):
@@ -958,6 +957,7 @@ def blend(queues, most=None):
             if room(picks, pick, most):
                 picks.append(pick)
                 return
+            passed.append(pick)
 
     for lead in sorted((queue[0] for queue in queues.values() if queue), key=lambda pick: (-pick.tonight, SOURCES.index(pick.source))):
         take(lead.source)
@@ -968,10 +968,26 @@ def blend(queues, most=None):
     return picks
 
 
-def fill(picks, more, most):
+def fill(picks, more, most, passed):
     """Add these picks, in their order, to a set that has room: see ``blend``."""
     for pick in more:
-        if len(picks) < SUGGEST_MAX and room(picks, pick, most):
+        if len(picks) >= SUGGEST_MAX:
+            break
+        if room(picks, pick, most):
+            picks.append(pick)
+        else:
+            passed.append(pick)
+    return picks
+
+
+def top_up(picks, passed, most):
+    """Fill what is still empty with what the mix passed over, bar a kind held to one.
+
+    The mix is for variety: where nothing else is left to fill a set it holds what
+    there is. A kind that may be one at most stays at one.
+    """
+    for pick in passed:
+        if len(picks) < SUGGEST_MAX and most.get(pick.item.media_type, SUGGEST_MAX) > SIDE_MAX:
             picks.append(pick)
     return picks
 

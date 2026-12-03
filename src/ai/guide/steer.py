@@ -87,7 +87,7 @@ media: movies | time: day | last: - | message: add heat to my best of the 90s li
 # steered.
 KINDS = [
     ("log", r"\b(log|rate|rated|gave|give)\b.*(\d|star)|\b(\d(\.5)?|star)s?\b.*\b(log|rate)"),
-    ("progress", r"\b(ep|episode|chapter|page|season|level|ch)\s*\d+|\b\d+\s*%"),
+    ("progress", r"\b(ep|episode|chapter|issue|page|season|level|ch)\s*\d+|\b\d+\s*%"),
     ("list", r"\blists?\b"),
     (
         "shelf",

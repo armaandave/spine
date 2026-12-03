@@ -15,14 +15,13 @@ from django.db import transaction
 from django.utils import timezone
 
 from ai import tools
-from ai.guide import cards, days, failures, pages, presets, was
+from ai.guide import cards, days, failures, pages, presets, steps, their_lists, was
 from ai.guide.scene import plain
 from ai.models import Change, Turn
 from api.serializers.common import find_item
 from app import mixins, user_calendar
 from app.models import DiaryEntry
 from app.providers import services as provider_services
-from lists.models import CustomListItem
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +49,8 @@ class Outcome:
     result: object
     failed: bool
     summary: str = ""
-    states: tuple = ()
+    # The steps of progress or status it left (steps.py), which its card tells.
+    steps: tuple = ()
     undoable: bool = True
     # What the call found there before it ran (was.Was), for his line while it waits.
     was: object = None
@@ -223,8 +223,8 @@ def made_list(call, made):
 ALREADY_LISTED = "It's already on that list. To take it off, call remove_from_list."
 
 
-def already_listed(call):
-    """Return whether this call adds a title to a list it is already on."""
+def already_listed(call, user):
+    """Return whether this call adds a title to a list of theirs it is already on."""
     args = call["args"]
     if call["tool"] != "add_to_list" or args.get("position") is not None or not isinstance(args.get("list_id"), int):
         return False
@@ -233,7 +233,7 @@ def already_listed(call):
     except tools.ToolError:
         # The call itself will fail the same way, and say why.
         return False
-    return item is not None and CustomListItem.objects.filter(custom_list_id=args["list_id"], item=item).exists()
+    return item is not None and their_lists.changeable(user).filter(pk=args["list_id"], customlistitem__item=item).exists()
 
 
 def run_calls(calls, *, scene, chat, turn=None, note_was=False):
@@ -246,10 +246,11 @@ def run_calls(calls, *, scene, chat, turn=None, note_was=False):
     outcomes, made = [], None
     for planned in calls:
         call = made_list(planned, made)
-        if already_listed(call):
+        if already_listed(call, scene.user):
             outcomes.append(Outcome(call, ALREADY_LISTED, failed=True))
             break
         found = was.read(call, scene.user, scene.request, chat) if note_was else None
+        newest = steps.newest()
         context = tools.Context(user=scene.user, request=scene.request, chat=chat, turn=turn)
         result, failed = tools.run(
             call["tool"],
@@ -260,7 +261,8 @@ def run_calls(calls, *, scene, chat, turn=None, note_was=False):
             turn=turn,
             context=context,
         )
-        outcome = Outcome(call, result, failed, context.summary, context.states, not context.cant_undo, found, context.may_pass)
+        left = steps.left_by(call, scene.user, newest) if call["tool"] in steps.TOOLS and not failed else ()
+        outcome = Outcome(call, result, failed, context.summary, left, not context.cant_undo, found, context.may_pass)
         outcomes.append(outcome)
         if not failed and (message := not_out_yet(outcome, user_calendar.today(scene.user))):
             outcome.result, outcome.failed = message, True

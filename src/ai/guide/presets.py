@@ -8,7 +8,8 @@ real reaction is written at the same time by the voice model and said once it's 
 import zlib
 from datetime import date, timedelta
 
-from ai.guide import days, replies, voice
+from ai import tools
+from ai.guide import days, replies, steps, voice
 from ai.guide.replies import MAX_REPLIES, as_replies, fit
 from lists.models import CustomList
 
@@ -206,7 +207,7 @@ def told(outcomes, today, seed, said, *, was):
     if tool in FIXED_LINES:
         return pick(FIXED_LINES[tool], seed)
     says = {
-        "update_progress": lambda: progress_line(args, seed, there),
+        "update_progress": lambda: progress_line(first, seed),
         "set_status": lambda: status_line(args, seed, there),
         "rate": lambda: rating_line(args, there),
         "create_list": lambda: f"new list, {tidy(args.get('name'))}?",
@@ -245,14 +246,16 @@ def edit_line(args, was, today):
     return line if fits else f"{there}. change it?"
 
 
-# How far along a save says it is: the argument, and how it reads.
-# How each kind of progress is said: where they are asked to go, and a place alone.
+# How far along a save says it is: the argument, how it reads, and how going back does,
+# with where they were ("you were on 200. back to 120?") when that is known.
 PROGRESS_LINES = {
-    "pages": ("page {}", "{}"),
-    "chapter": ("chapter {}", "chapter {}"),
-    "percent": ("{}%", "{}%"),
-    "hours": ("{} hours in", "{} hours"),
+    "pages": ("page {}?", "you were on {was}. back to {}?", "back to page {}?"),
+    "chapter": ("chapter {}?", "you were on chapter {was}. back to chapter {}?", "back to chapter {}?"),
+    "percent": ("{}%?", "you were on {was}%. back to {}%?", "back to {}%?"),
+    "hours": ("{} hours in?", "back to {} hours?", "back to {} hours?"),
 }
+# What a place is counted in when the steps tell it, by the way progress was said.
+PLACE_IN = {"pages": ("pages",), "chapter": ("chapters", "issues"), "percent": ("percent",)}
 
 
 def episode_words(args):
@@ -266,12 +269,13 @@ def episode_words(args):
     return f"episode {args['episode']}"
 
 
-def progress_line(args, seed, was=None):
-    """Say the progress that waits: the episode, the page, the chapter, the percent.
+def progress_line(outcome, seed):
+    """Say the progress that waits: the episode, the page, the issue, the percent.
 
-    An episode is just the episode: where they are is the bar's to show, not "4/62".
-    Going back says where they were, as a person would: "you were on 200. back to 120?".
+    Only what they said, and for a save that takes them back, where they were: "you
+    were on 200. back to 120?". Where they are now is on the card.
     """
+    args = outcome.args
     episode = args.get("episode")
     if episode is not None:
         if args.get("catch_up"):
@@ -282,14 +286,16 @@ def progress_line(args, seed, was=None):
     key = next((key for key in PROGRESS_LINES if args.get(key) is not None), None)
     if key is None:
         return "up to there?"
-    forward, place = PROGRESS_LINES[key]
-    if key == "chapter" and was is not None and was.unit == "issue":
-        # A comic is counted in issues.
-        forward = place = "issue {}"
-    target = number(args[key])
-    if was is not None and was.at is not None and float(args[key]) < float(was.at):
-        return f"you were on {place.format(number(was.at))}. back to {place.format(target)}?"
-    return f"{forward.format(target)}?"
+    on, back, back_alone = PROGRESS_LINES[key]
+    if steps.moved(outcome.steps)[0] < 0:
+        # They were further on: say where, when the steps count it the way they said it.
+        standing = steps.standing(outcome.steps) or {}
+        was = standing.get("from") if standing.get("unit") in PLACE_IN.get(key, ()) else None
+        line = (back if was is not None else back_alone).format(number(args[key]), was="" if was is None else number(was))
+    else:
+        line = on.format(number(args[key]))
+    is_comic = key == "chapter" and tools.parse_title(args["title"])[1] == "comic"
+    return line.replace("chapter", "issue") if is_comic else line
 
 
 def ticks_line(outcomes):
