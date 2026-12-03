@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from ai import tools
 from ai.guide import presets
-from ai.guide.scene import plain
+from ai.guide.scene import bar_number, plain
 from ai.models import Change, Turn
 from api.serializers.common import find_item
 from app import mixins, user_calendar
@@ -136,8 +136,9 @@ def confirm(turn, *, scene):
 
     The turn is locked, so a double tap or a second phone can't save twice: the second
     finds nothing waiting. A call that now fails (the world changed since it was shown)
-    saves nothing, and the turn is dropped with the reason in plain words. His line is
-    his reaction when it was ready by now, and a short one when it wasn't.
+    saves nothing, and the turn is dropped: his line says so plainly, and the reason is
+    kept on the turn for the model to read. His line is his reaction when it was ready
+    by now, and a short one when it wasn't.
     """
     with timezone.override(user_calendar.calendar_tz(scene.user)), transaction.atomic():
         locked = Turn.objects.select_for_update().select_related("chat").get(pk=turn.pk)
@@ -156,9 +157,9 @@ def confirm(turn, *, scene):
             locked.replies = presets.saved_replies(outcomes)
             locked.save(update_fields=["view", "held_ids", "state", "line", "replies"])
     if failed is not None:
-        locked.state, locked.replies = Turn.DROPPED, []
-        locked.line = presets.CANT_SAVE.format(why=reason)
-        locked.save(update_fields=["state", "replies", "line"])
+        locked.state, locked.replies, locked.line = Turn.DROPPED, [], presets.CANT_SAVE
+        locked.trace = {**locked.trace, "failed": reason}
+        locked.save(update_fields=["state", "replies", "line", "trace"])
     return locked
 
 
@@ -169,7 +170,8 @@ def drop(turn):
         if locked.state != Turn.WAITING:
             raise NothingWaitingError(locked)
         locked.state, locked.replies = Turn.DROPPED, []
-        locked.save(update_fields=["state", "replies"])
+        locked.line = presets.pick(presets.DROPPED, locked.pk)
+        locked.save(update_fields=["state", "replies", "line"])
     return locked
 
 
@@ -296,14 +298,9 @@ def standing_of(outcome):
     start = was.get("value") or 0 if was.get("unit") == now.get("unit") else 0
     return {
         "unit": unit,
-        "from": number_of(start),
-        "to": number_of(now["value"]),
-        "total": number_of(total) if total else None,
+        "from": bar_number(start),
+        "to": bar_number(now["value"]),
+        "total": bar_number(total) if total else None,
         "where": None,
     }
 
-
-def number_of(value):
-    """Return a number as an int when it has no fraction."""
-    value = float(value)
-    return int(value) if value.is_integer() else round(value, 2)

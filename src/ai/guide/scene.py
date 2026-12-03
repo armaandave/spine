@@ -88,6 +88,11 @@ def number(value):
     return int(value) if value.is_integer() else round(value, 2)
 
 
+def bar_number(value):
+    """Return a place on a bar, which the app counts in whole units."""
+    return round(float(value))
+
+
 class Scene:
     """Builds the pieces of what he holds for one person, with one request."""
 
@@ -279,7 +284,13 @@ def progress_of(kind, state):
             unit = METER_UNITS.get(progress.get("unit"))
             value, total = progress.get("value"), progress.get("max")
             if unit and value is not None:
-                standing = {"unit": unit, "from": number(value), "to": number(value), "total": number(total) if total else None, "where": None}
+                standing = {
+                    "unit": unit,
+                    "from": bar_number(value),
+                    "to": bar_number(value),
+                    "total": bar_number(total) if total else None,
+                    "where": None,
+                }
                 badge = BADGE_FORMATS[unit].format(number(value))
     return standing, badge
 

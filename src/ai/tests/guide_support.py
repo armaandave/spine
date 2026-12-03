@@ -8,9 +8,9 @@ from ai.model_api import ModelError, Reply
 _call_ids = itertools.count(1)
 
 
-def tool_call(name, **arguments):
+def tool_call(tool_name, /, **arguments):
     """Return a tool call as the model API sends it, with an id of its own."""
-    call = {"name": name, "arguments": json.dumps(arguments)}
+    call = {"name": tool_name, "arguments": json.dumps(arguments)}
     return {"id": f"call_{next(_call_ids)}", "type": "function", "function": call}
 
 

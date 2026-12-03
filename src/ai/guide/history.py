@@ -124,7 +124,9 @@ def proposal_result(turn, changes, index):
         saved = {"saved": True, **({"change_id": change["pk"], "summary": change["summary"]} if change else {})}
         return json.dumps(saved, ensure_ascii=False)
     if turn.state == Turn.DROPPED:
-        return json.dumps({"dropped": True, "note": DROPPED_NOTE}, ensure_ascii=False)
+        failed = turn.trace.get("failed")
+        note = f"The check failed and nothing was saved: {failed}" if failed else DROPPED_NOTE
+        return json.dumps({"dropped": True, "note": note}, ensure_ascii=False)
     return json.dumps({"waiting": True})
 
 

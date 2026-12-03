@@ -61,6 +61,12 @@ AFTER = {
     "saved_log": ["something like it", "add to a list"],
     "card_unsaved": ["plan it", "log it", "something newer"],
     "card_tracked": ["log it again", "something like it"],
+    "card_planned": ["log it", "something like it"],
+    "card_planned_to_start": ["start it", "something like it"],
+    "card_next": ["watched the next one", "pause it"],
+    "card_going": ["finished it", "pause it"],
+    "card_paused": ["pick it back up", "drop it"],
+    "card_dropped": ["pick it back up", "something like it"],
     "progress_saved": ["whats next"],
     "stat": ["top rated", "last year"],
     "shelf_saved": ["what else is planned", "something new"],
@@ -178,15 +184,27 @@ def clean(options, *, media_type=None, limit=MAX_REPLIES):
     return kept[:limit]
 
 
+def card_after(media):
+    """Say which row of the table fits a title card, by where they stand on it."""
+    state = media.get("user_state") or {}
+    kind = (media.get("ref") or {}).get("media_type")
+    status = state.get("status")
+    if status == "In progress":
+        return "card_next" if kind in ("tv", "anime") else "card_going"
+    if status == "Planning":
+        return "card_planned" if kind in ("movie", "music") else "card_planned_to_start"
+    if status in ("Paused", "Dropped"):
+        return f"card_{status.lower()}"
+    return "card_tracked" if status or state.get("diary_count") else "card_unsaved"
+
+
 def fallback(view):
     """Return the table's replies for what an answer shows (none when none fit)."""
     if view is None:
         return []
     kind = view["kind"]
     if kind == "title":
-        state = view["title"]["media"].get("user_state") or {}
-        tracked = state.get("status") or state.get("diary_count")
-        return as_replies(AFTER["card_tracked" if tracked else "card_unsaved"])
+        return as_replies(AFTER[card_after(view["title"]["media"])])
     if kind == "titles":
         return as_replies(AFTER["stat" if view.get("dense") else "grid"])
     if kind == "suggest":

@@ -62,11 +62,13 @@ def suggest_note(finish):
 
 def choice_note(finish):
     """Return the note for a question: nothing is saved yet, and what to pick from."""
-    if finish.view is not None:
-        options = [f"{title_of(row['media'])} ({row['label']})" for row in finish.view["choices"]]
+    view = finish.view
+    if view is not None and view["kind"] == "choice":
+        options = [f"{title_of(row['media'])} ({row['label']})" for row in view["choices"]]
         return f"not saved yet, need to know which: {', '.join(options)}. showing all of them to tap."
     options = [reply["text"] for reply in finish.replies]
-    return f"not saved yet. {finish.facts.strip()} the choices, as words they can tap: {', '.join(options)}."
+    held = f" showing {shown(view)}." if view else ""
+    return f"not saved yet. {finish.facts.strip()} the choices, as words they can tap: {', '.join(options)}.{held}"
 
 
 def saved_note(outcomes, subjects):

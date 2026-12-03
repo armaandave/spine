@@ -139,6 +139,7 @@ class ChangeTests(GuideTestCase):
         late = self.tap(turn)
 
         self.assertEqual(dropped.json()["turn"]["state"], Turn.DROPPED)
+        self.assertIn(dropped.json()["turn"]["line"], presets.DROPPED)
         self.assertEqual(dropped.json()["turn"]["replies"], [])
         self.assertEqual(late.status_code, status.HTTP_409_CONFLICT)
         self.assertFalse(DiaryEntry.objects.exists())
@@ -157,14 +158,18 @@ class ChangeTests(GuideTestCase):
         both = calls(tool_call("log", title=ARRIVAL), tool_call("add_to_list", list_id=favorites.pk, title=ARRIVAL))
         turn = turn_of(self.say("log arrival and put it on favorites", both))
         self.assertEqual(turn["state"], Turn.WAITING)
+        self.assertIn(turn["line"], presets.BATCH_LINES)
         # The world changes between the card and the check.
         favorites.delete()
 
         response = self.tap(turn)
+        self.say("why not", words("the list is gone"))
 
         self.assertEqual(response.json()["turn"]["state"], Turn.DROPPED)
-        self.assertIn("nothing was saved", response.json()["turn"]["line"])
+        self.assertEqual(response.json()["turn"]["line"], presets.CANT_SAVE)
         self.assertFalse(DiaryEntry.objects.exists())
+        read_back = [message["content"] for message in self.script.rounds[0] if message.get("role") == "tool"]
+        self.assertIn("The check failed and nothing was saved", read_back[0])
 
     def test_a_change_that_fails_is_never_shown(self):
         events = self.say(
@@ -350,6 +355,32 @@ class QuestionTests(GuideTestCase):
         self.assertEqual(turn["state"], Turn.ANSWERED)
         self.assertEqual([choice["pick"] for choice in turn["view"]["choices"]], [0, 1])
         self.assertEqual([choice["label"] for choice in turn["view"]["choices"]], ["2021 · Movie", "1984 · Movie"])
+
+    def test_episodes_are_asked_in_words_beside_the_title_card(self):
+        Item.objects.create(
+            source=Sources.TMDB.value,
+            media_type=MediaTypes.TV.value,
+            media_id="95396",
+            title="Severance",
+            image="https://example.com/severance.jpg",
+        )
+        options = [{"title": "tmdb/tv/95396", "season": 2, "episode": episode} for episode in (8, 7)]
+
+        turn = turn_of(self.say("log severance", calls(tool_call("ask", question="Which episode?", options=options)), lines=("which?",)))
+        told = self.script.notes[0]
+        picked = turn_of(self.send({"turn": turn["id"], "pick": 1}, Scripted(words("ok"), lines=("ok",))))
+
+        self.assertEqual(turn["view"]["kind"], "title")
+        self.assertEqual(turn["replies"], [{"text": "S2 E8", "pick": 0}, {"text": "S2 E7", "pick": 1}])
+        self.assertIn("showing the card for Severance", told)
+        self.assertEqual(picked["said"], "S2 E7")
+
+    def test_a_pick_that_is_not_an_option_is_refused(self):
+        asked = self.ask_which_dune()
+
+        events = self.send({"turn": asked["id"], "pick": 5}, Scripted())
+
+        self.assertEqual(events, [{"type": "error", "message": history.NOT_AN_OPTION}])
 
     def test_the_pick_answers_the_question_and_the_turn_goes_on(self):
         asked = self.ask_which_dune()

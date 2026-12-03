@@ -15,7 +15,7 @@ NEVER_MIND = {"text": "never mind", "drop": True}
 UNDO = {"text": "undo that"}
 SAVED = ("done", "saved", "got it", "all yours")
 DROPPED = ("ok, forgot it", "no worries", "never mind then")
-CANT_SAVE = "that didn't go through, nothing was saved: {why}"
+CANT_SAVE = "that didn't go through, so nothing was saved"
 
 
 def pick(options, seed):
@@ -65,6 +65,9 @@ def status_line(args, seed):
     return pick(lines[status], seed) if status in lines else "this?"
 
 
+# What he asks of several changes that aren't all logs.
+BATCH_LINES = ("all of that?", "like this?")
+
 # Lines that don't depend on what the change says.
 FIXED_LINES = {
     "edit_log": ("change that log?", "fix it like this?"),
@@ -77,8 +80,10 @@ def waiting_line(outcomes, today, seed):
     """Return his line for a change that waits: short, lowercase, one thing to check."""
     first = outcomes[0]
     tool, args = first.tool, first.args
-    if tool == "log":
+    if all(outcome.tool == "log" for outcome in outcomes):
         return log_line(outcomes, today, seed)
+    if len(outcomes) > 1:
+        return pick(BATCH_LINES, seed)
     if tool in FIXED_LINES:
         return pick(FIXED_LINES[tool], seed)
     says = {

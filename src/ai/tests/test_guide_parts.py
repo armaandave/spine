@@ -81,11 +81,20 @@ class RepliesTests(TestCase):
         def texts(view):
             return [reply["text"] for reply in replies.fallback(view)]
 
-        tracked = {"kind": "title", "title": {"media": {"user_state": {"status": "Completed"}}}}
+        def card(kind, status):
+            return {"kind": "title", "title": {"media": {"ref": {"media_type": kind}, "user_state": {"status": status}}}}
+
+        tracked = card("movie", "Completed")
         new = {"kind": "title", "title": {"media": {"user_state": None}}}
 
         self.assertEqual(texts(tracked), replies.AFTER["card_tracked"])
         self.assertEqual(texts(new), replies.AFTER["card_unsaved"])
+        self.assertEqual(texts(card("movie", "Planning")), replies.AFTER["card_planned"])
+        self.assertEqual(texts(card("game", "Planning")), replies.AFTER["card_planned_to_start"])
+        self.assertEqual(texts(card("tv", "In progress")), replies.AFTER["card_next"])
+        self.assertEqual(texts(card("book", "In progress")), replies.AFTER["card_going"])
+        self.assertEqual(texts(card("tv", "Paused")), replies.AFTER["card_paused"])
+        self.assertEqual(texts(card("movie", "Dropped")), replies.AFTER["card_dropped"])
         self.assertEqual(texts({"kind": "titles", "dense": True}), replies.AFTER["stat"])
         self.assertEqual(texts({"kind": "titles", "dense": False}), replies.AFTER["grid"])
         self.assertEqual(texts({"kind": "suggest"}), replies.AFTER["suggestions"])
@@ -332,12 +341,21 @@ class NotesTests(TestCase):
         self.assertEqual(note, "a thriller. showing these as posters to tap: Heat (big this week); Tenet (on your planning for a while).")
 
     def test_a_question_says_nothing_is_saved_yet(self):
-        view = {"choices": [{"media": {"title": "Dune"}, "label": "2021 · Movie"}, {"media": {"title": "Dune"}, "label": "1984 · Movie"}]}
+        view = {"kind": "choice", "choices": [{"media": {"title": "Dune"}, "label": "2021 · Movie"}, {"media": {"title": "Dune"}, "label": "1984 · Movie"}]}
 
         note = notes.choice_note(toolset.Finish(kind="ask", view=view))
 
         self.assertTrue(note.startswith("not saved yet"))
         self.assertIn("Dune (2021 · Movie), Dune (1984 · Movie)", note)
+
+    def test_a_question_in_words_says_what_stays_on_screen(self):
+        card = {"kind": "title", "title": {"media": {"title": "Severance"}}}
+        finish = toolset.Finish(kind="ask", view=card, facts="Which episode?", replies=[{"text": "S2 E8", "pick": 0}, {"text": "S2 E7", "pick": 1}])
+
+        self.assertEqual(
+            notes.choice_note(finish),
+            "not saved yet. Which episode? the choices, as words they can tap: S2 E8, S2 E7. showing the card for Severance.",
+        )
 
     def test_a_save_says_what_was_saved(self):
         done = proposals.Outcome({"tool": "log", "args": {}}, {}, failed=False, summary="Logged Arrival.")
