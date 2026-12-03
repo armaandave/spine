@@ -1582,6 +1582,7 @@ struct ProfileView: View {
             selectedTab: selectedTab,
             onSelectTab: onSelectTab,
             username: username,
+            avatarUrl: profile.avatarUrl,
             onUnauthorized: onUnauthorized
         )
     }

@@ -32,10 +32,6 @@ nonisolated enum FeaturedKind: String, CaseIterable, Codable, Hashable {
         case .unknown: "Featured"
         }
     }
-
-    var badgeLabel: String {
-        self == .unknown ? "FEATURED" : rawValue.uppercased()
-    }
 }
 
 nonisolated enum FeaturedCadence: String, Codable, Hashable {

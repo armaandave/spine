@@ -335,9 +335,9 @@ All curation lives in `src/lists/featured/order.py`; the weekly review edits onl
 ## iOS: shelves on Search
 
 - **Landing:** the "Now" strip of chart cards, then one sideways row of compact tiles per media type, then "Across Media". A tile is about 148×162 pt: a stack of five posters, a rank chip, a status badge, the name and a count.
-- **A type's page** (pick a type in the picker or tap its big word): one kind at a time. The kind shown is the title of a glass plate, a menu of the type's kinds; its lists are rows of the first cover, the name, and the source's icon and short name with the period (or LIVE). The first cover of the kind shown, blurred, runs behind the top of the page, and the plate condenses as the page scrolls, as Library's does.
+- **A type's page** (pick a type in the picker or tap its big word): one kind at a time. The kind shown is the title of a glass plate, a menu of the type's kinds; its lists are the Lists page's glass rails, each with its source's round icon and short name over its name, and its count (or LIVE). No preview says which week or year a list is from; the list's page does. The first cover of the kind shown, blurred, runs behind the top of the page, and the plate condenses as the page scrolls, as Library's does.
 - **Peek:** a long-press shows a context-menu preview.
-- **List detail:** gains a metadata line, a live banner and a source link. Its name line credits the source like a co-author, "[Spine] Spine & [logo] Netflix"; the source opens its page.
+- **List detail:** gains a metadata line, a live banner and a source link. Its name line credits the source like a co-author, "[Spine] Spine & [logo] Netflix"; the source opens its page. Its description ends with when the list is from (`ListDateWords`): the week, month or season a chart covers, the years an award covers, or when its titles last changed. A list that never changes says nothing, and neither does a live one. So descriptions never name the week themselves.
 - **Source page:** the source's round logo, name and list count, then its lists as the Lists page's glass rails.
 - **Edit and Delete:** Edit is shown to the list's owner and collaborators, Delete only to its owner, matching what the server allows. Before this feature every user saw both on Spine's lists.
 - **Legacy fallback:** if `shelves/` returns 404, fall back to the legacy endpoint.

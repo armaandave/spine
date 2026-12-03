@@ -57,62 +57,44 @@ struct FeaturedLiveDot: View {
     static let color = Color(red: 1.0, green: 0.27, blue: 0.27)
 }
 
-/// A tile's one status line: live, its period, or its kind.
+/// "● LIVE · 7 of 23 announced" while a list is live; nothing otherwise.
 struct FeaturedStatusBadge: View {
-    let card: FeaturedListCard
+    let live: FeaturedLiveState
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
-            content(FeaturedBadge.resolve(for: card, now: context.date))
-        }
-    }
-
-    @ViewBuilder
-    private func content(_ badge: FeaturedBadge) -> some View {
-        switch badge {
-        case let .live(label):
-            HStack(spacing: 5) {
-                FeaturedLiveDot(size: 6)
-                Text(label.isEmpty ? "LIVE" : "LIVE · \(label)")
-                    .font(.system(size: 11, weight: .heavy))
-                    .foregroundStyle(FeaturedLiveDot.color)
-                    .lineLimit(1)
+            if live.isLive(at: context.date) {
+                HStack(spacing: 5) {
+                    FeaturedLiveDot(size: 6)
+                    Text(live.label.isEmpty ? "LIVE" : "LIVE · \(live.label)")
+                        .font(.system(size: 11, weight: .heavy))
+                        .foregroundStyle(FeaturedLiveDot.color)
+                        .lineLimit(1)
+                }
             }
-        case let .period(label):
-            Text(label)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.62))
-                .lineLimit(1)
-        case let .kind(kind):
-            Text(kind.badgeLabel)
-                .font(.system(size: 10, weight: .heavy))
-                .tracking(0.6)
-                .foregroundStyle(.white.opacity(0.4))
-                .lineLimit(1)
         }
     }
 }
 
-/// Makes a featured card tappable, the source of the list cover's zoom, and long-pressable for a peek.
-struct FeaturedListButton<Label: View>: View {
+/// A featured list's rail: tappable, the source of the list page's zoom, and long-pressable for a peek.
+struct FeaturedListButton: View {
     @Environment(\.featuredZoomNamespace) private var zoomNamespace
     @Environment(\.openURL) private var openURL
 
     let card: FeaturedListCard
     let sourceKey: String
     let onSelect: (FeaturedListSelection) -> Void
-    @ViewBuilder let label: () -> Label
 
     var body: some View {
         let selection = FeaturedListSelection(card: card, sourceKey: sourceKey)
         Button {
             onSelect(selection)
         } label: {
-            label()
-                .contentShape(Rectangle())
+            CustomListRail(card: card)
                 .modifier(FeaturedZoomSource(id: selection.id, namespace: zoomNamespace))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CustomListRailButtonStyle())
+        .contentShape(.contextMenuPreview, CustomListRail.shape)
         .contextMenu {
             Button("Open list", systemImage: "list.bullet.rectangle") {
                 onSelect(selection)
@@ -191,11 +173,8 @@ struct FeaturedListPeek: View {
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    FeaturedStatusBadge(card: card)
-                    Spacer(minLength: 4)
-                    FeaturedMediaTypeIcons(mediaTypes: card.mediaTypes, size: 10)
-                        .opacity(0.6)
+                if let live = card.live {
+                    FeaturedStatusBadge(live: live)
                 }
 
                 Text(card.name)

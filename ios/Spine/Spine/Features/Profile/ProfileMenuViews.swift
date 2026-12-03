@@ -826,9 +826,12 @@ struct ProfileListsView: View {
     private let selectedTab: AppTab
     private let onSelectTab: (AppTab) -> Void
     private let onUnauthorized: () -> Void
-    private let isOwnProfile: Bool
+    private let username: String?
+    private let avatarUrl: String?
 
-    /// Your lists, or with a username someone else's, read-only.
+    private var isOwnProfile: Bool { username == nil }
+
+    /// Your lists, or with a username someone else's, read-only. `avatarUrl` is their picture.
     init(
         profileRepository: ProfileRepository,
         listRepository: ListRepository,
@@ -849,9 +852,11 @@ struct ProfileListsView: View {
         selectedTab: AppTab,
         onSelectTab: @escaping (AppTab) -> Void,
         username: String? = nil,
+        avatarUrl: String? = nil,
         onUnauthorized: @escaping () -> Void
     ) {
-        isOwnProfile = username == nil
+        self.username = username
+        self.avatarUrl = avatarUrl
         self.profileRepository = profileRepository
         self.listRepository = listRepository
         self.peopleRepository = peopleRepository
@@ -935,11 +940,24 @@ struct ProfileListsView: View {
                 await viewModel.load()
             }
         }
-        .navigationTitle("Lists")
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
+            if !isOwnProfile {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 8) {
+                        UserAvatar(urlString: avatarUrl, size: 26)
+                        Text(title)
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 ListFilterButton(
                     state: $viewModel.browse,
@@ -1044,13 +1062,24 @@ struct ProfileListsView: View {
                         onUnauthorized: onUnauthorized
                     )
                 } label: {
-                    CustomListRail(list: list)
+                    CustomListRail(list: list, maker: isSomeoneElses(list) ? .person(list.owner) : nil)
                 }
                 .buttonStyle(CustomListRailButtonStyle())
-                .accessibilityLabel(list.railAccessibilityLabel)
+                .accessibilityLabel(list.railAccessibilityLabel + (isSomeoneElses(list) ? ", by \(list.owner.username)" : ""))
                 .accessibilityHint("Opens list")
             }
         }
+    }
+
+    /// "Lists", or "maya’s lists" on someone else's page, which says it once so no list there has to.
+    private var title: String {
+        username.map { "\($0)’s lists" } ?? "Lists"
+    }
+
+    /// On your own page, a list you collaborate on.
+    private func isSomeoneElses(_ list: CustomListSummary) -> Bool {
+        guard isOwnProfile, let currentUserId else { return false }
+        return list.owner.id != currentUserId
     }
 
     private var filteredLists: [CustomListSummary] {
@@ -2141,16 +2170,16 @@ struct ProfileListDetailView: View {
         return url.flatMap(URL.init(string:))
     }
 
-    /// The plate: who made the list, its name, its description, its tags, then its count beside the completion
+    /// The plate: who made the list, its name, its description and date, its tags, then its count beside the completion
     /// bar. With `scroll` it is the live plate that condenses as the page scrolls.
     private func listPlate(_ list: CustomListDetail, scroll: ProfileListScroll?) -> some View {
         let isOwnerCurrentUser = list.owner.id == currentUserId
-        let description = list.description.trimmingCharacters(in: .whitespacesAndNewlines)
+        let description = descriptionText(list)
 
         return ProfileListPlate(
             scroll: scroll,
             name: list.name,
-            hasBelow: !description.isEmpty || !list.tags.isEmpty
+            hasBelow: description != nil || !list.tags.isEmpty
         ) {
             if let featured = featuredCard {
                 FeaturedListLiveBanner(card: featured)
@@ -2222,8 +2251,8 @@ struct ProfileListDetailView: View {
             }
         } below: {
             // The description comes before the tags.
-            if !description.isEmpty {
-                Text(description)
+            if let description {
+                description
                     .font(.system(size: 15))
                     .foregroundStyle(.white.opacity(0.84))
                     .lineSpacing(3)
@@ -2248,6 +2277,25 @@ struct ProfileListDetailView: View {
                 }
             }
         }
+    }
+
+    /// The description, then when the list is from as one more sentence, dimmer (on its own line when the description
+    /// doesn't end as a sentence). Your own lists have no date.
+    private func descriptionText(_ list: CustomListDetail) -> Text? {
+        let description = list.description.trimmingCharacters(in: .whitespacesAndNewlines)
+        let date: String? = if let featuredCard {
+            ListDateWords.text(for: featuredCard)
+        } else if let currentUserId, list.owner.id != currentUserId {
+            ListDateWords.updated(FeaturedDate.parse(list.updatedAt))
+        } else {
+            nil
+        }
+        guard let date else { return description.isEmpty ? nil : Text(description) }
+        // The date stays in one piece.
+        let dimmed = Text(date.replacingOccurrences(of: " ", with: "\u{A0}")).foregroundStyle(.white.opacity(0.55))
+        guard let last = description.last else { return dimmed }
+        let gap = ".!?…".contains(last) ? " " : "\n"
+        return Text("\(Text(description))\(gap)\(dimmed)")
     }
 
     /// A featured list's source, opening its page of every list it made; each of those opens here as this one did.
