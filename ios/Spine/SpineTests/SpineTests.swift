@@ -7881,7 +7881,6 @@ final class SpineTests: XCTestCase {
               "lists": 4,
               "library_items": 5,
               "reviews": 6,
-              "planned_items": 7,
               "liked_items": 8,
               "tags": 9,
               "activity": 10
@@ -7895,7 +7894,6 @@ final class SpineTests: XCTestCase {
         XCTAssertEqual(oldCounts.reviews, 0)
         XCTAssertEqual(newCounts.libraryItems, 5)
         XCTAssertEqual(newCounts.reviews, 6)
-        XCTAssertEqual(newCounts.plannedItems, 7)
         XCTAssertEqual(newCounts.likedItems, 8)
         XCTAssertEqual(newCounts.tags, 9)
     }
@@ -7908,7 +7906,6 @@ final class SpineTests: XCTestCase {
             lists: 4,
             libraryItems: 1,
             reviews: 3,
-            plannedItems: 5,
             likedItems: 6,
             tags: 7,
             activity: 8
@@ -7920,13 +7917,12 @@ final class SpineTests: XCTestCase {
             "Activity",
             "Reviews",
             "Lists",
-            "Planned",
             "Likes",
             "Tags",
             "Notifications",
             "Stats",
         ])
-        XCTAssertEqual(ProfileMenuDestination.allCases.map { $0.count(from: counts) }, [1, 2, 8, 3, 4, 5, 6, 7, nil, nil])
+        XCTAssertEqual(ProfileMenuDestination.allCases.map { $0.count(from: counts) }, [1, 2, 8, 3, 4, 6, 7, nil, nil])
     }
 
     private func profileFixture(

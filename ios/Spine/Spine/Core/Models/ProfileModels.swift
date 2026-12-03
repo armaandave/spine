@@ -136,7 +136,6 @@ struct ProfileCounts: Codable {
     let lists: Int
     let libraryItems: Int
     let reviews: Int
-    let plannedItems: Int
     let likedItems: Int
     let tags: Int
     /// Rows on the profile's Activity list for this viewer. Only the profile screens send it.
@@ -149,7 +148,6 @@ struct ProfileCounts: Codable {
         lists: Int,
         libraryItems: Int = 0,
         reviews: Int = 0,
-        plannedItems: Int = 0,
         likedItems: Int = 0,
         tags: Int = 0,
         activity: Int? = nil
@@ -160,7 +158,6 @@ struct ProfileCounts: Codable {
         self.lists = lists
         self.libraryItems = libraryItems
         self.reviews = reviews
-        self.plannedItems = plannedItems
         self.likedItems = likedItems
         self.tags = tags
         self.activity = activity
@@ -173,7 +170,6 @@ struct ProfileCounts: Codable {
         case lists
         case libraryItems
         case reviews
-        case plannedItems
         case likedItems
         case tags
         case activity
@@ -187,7 +183,6 @@ struct ProfileCounts: Codable {
         lists = try container.decodeIfPresent(Int.self, forKey: .lists) ?? 0
         libraryItems = try container.decodeIfPresent(Int.self, forKey: .libraryItems) ?? 0
         reviews = try container.decodeIfPresent(Int.self, forKey: .reviews) ?? 0
-        plannedItems = try container.decodeIfPresent(Int.self, forKey: .plannedItems) ?? 0
         likedItems = try container.decodeIfPresent(Int.self, forKey: .likedItems) ?? 0
         tags = try container.decodeIfPresent(Int.self, forKey: .tags) ?? 0
         activity = try container.decodeIfPresent(Int.self, forKey: .activity)

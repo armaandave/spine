@@ -118,6 +118,32 @@ struct LibraryPlate<Title: View, Trailing: View, Bar: View>: View {
     }
 }
 
+/// For a plate under a bar with buttons: posters slide under the plate and are gone at its top edge, so none show
+/// between it and the buttons.
+struct LibraryPlateCleanTop: ViewModifier {
+    private static let fade: CGFloat = 12
+
+    /// The plate's gap below the bar.
+    var plateTop: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .scrollEdgeEffectHidden(true, for: .top)
+            .mask {
+                GeometryReader { proxy in
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                            .frame(height: Self.fade)
+                        Rectangle()
+                    }
+                    .padding(.top, proxy.safeAreaInsets.top + plateTop)
+                    // Past the bottom too: the page still scrolls under the tab bar.
+                    .ignoresSafeArea(edges: .vertical)
+                }
+            }
+    }
+}
+
 /// The first poster of the status shown, blurred, from under the status bar down past the plate, fading into the
 /// black page. It moves up with the page, stays still when the page is pulled down to refresh, and cross-fades when
 /// the status changes.
