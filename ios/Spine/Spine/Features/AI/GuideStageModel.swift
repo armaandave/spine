@@ -1178,6 +1178,9 @@ final class GuideStageModel {
             pleasedUntil = Date().addingTimeInterval(1.6)
             GuideHaptics.saved()
             for ref in Self.refs(in: turn.view) { MediaStateChange.post(ref: ref) }
+            if case let .list(held)? = turn.view {
+                CustomListChange.post(listId: held.list.id, listType: held.list.listType)
+            }
         case .waiting:
             // The server could not save it either: the change waits on.
             GuideHaptics.failed()
@@ -1207,6 +1210,7 @@ final class GuideStageModel {
         switch offer {
         case let .posts(posts)?: posts.compactMap { $0.item.media?.ref }
         case let .title(held)?: [held.media.ref]
+        case let .titles(group)?: group.titles.map(\.media.ref)
         default: []
         }
     }
