@@ -1,5 +1,5 @@
 import json
-from datetime import date
+from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -23,6 +23,7 @@ from ai.tests.guide_support import (
     turn_of,
     words,
 )
+from app import user_calendar
 from app.models import Book, DiaryEntry, Game, Item, MediaTypes, Movie, Sources, Status
 from lists.models import CustomList
 
@@ -253,6 +254,13 @@ class ChangeTests(GuideTestCase):
 
         self.assertEqual(turn_of(events)["state"], Turn.ANSWERED)
         self.assertIn("error", str(last_result(self.script.rounds[1])).lower())
+
+    def test_words_alone_never_let_him_claim_a_change(self):
+        events = self.say("give it 4 stars", words("Done! I've given it 4 stars."))
+
+        note = Turn.objects.get(pk=turn_of(events)["id"]).trace["voice_notes"][0]
+        self.assertIn("nothing was saved or changed", note)
+        self.assertFalse(DiaryEntry.objects.exists())
 
     def test_undo_is_proposed_and_taken_back_by_the_check(self):
         first = self.propose_log()
@@ -611,6 +619,16 @@ class SearchRetryTests(GuideTestCase):
 
         self.assertEqual((asked, waited, not_searched), (2, 1, ["movie"]))
 
+    def test_a_failure_that_took_long_was_a_timeout_and_is_not_asked_again(self):
+        context = SimpleNamespace(user=self.user, request=None)
+        with (
+            patch("ai.guide.toolset.first_list", return_value=self.answered(unavailable=["movie"])) as first,
+            patch("ai.guide.toolset.monotonic", side_effect=[0.0, 8.0]),
+        ):
+            toolset.search_titles(context, "scarface", "movie")
+
+        self.assertEqual(first.call_count, 1)
+
     def test_a_search_of_every_kind_is_not_asked_again(self):
         context = SimpleNamespace(user=self.user, request=None)
         with patch("ai.guide.toolset.first_list", return_value=self.answered(unavailable=["movie"])) as first:
@@ -624,10 +642,22 @@ class PrefetchTests(GuideTestCase):
 
     prefetching = True
 
-    def test_a_plain_log_starts_the_model_with_the_search_already_done(self):
-        found = [{"title": "Whiplash", "year": 2014, "ref": {"source": "tmdb", "media_type": "movie", "media_id": "244786"}, "user_state": {}}]
-        with patch("ai.guide.toolset.search_titles", return_value=(found, [], {("tmdb", "movie", "244786"): 15000})):
-            events = self.say("log whiplash 4.5", calls(tool_call("log", title="tmdb/movie/244786", stars=4.5)))
+    def found(self, *rows):
+        """Return the search result patch for films given as (id, title, state)."""
+        results = [
+            {"title": title, "year": 2014, "ref": {"source": "tmdb", "media_type": "movie", "media_id": media_id}, "user_state": state}
+            for media_id, title, state in rows
+        ]
+        votes = {("tmdb", "movie", media_id): 15000 for media_id, _, _ in rows}
+        return patch("ai.guide.toolset.search_titles", return_value=(results, [], votes))
+
+    def logged_call(self, turn):
+        """Return the arguments of the log a turn proposed."""
+        return Turn.objects.get(pk=turn["id"]).calls[0]["args"]
+
+    def test_a_plain_message_starts_the_model_with_the_search_already_done(self):
+        with self.found(("244786", "Whiplash", {})):
+            events = self.say("rate whiplash 4.5", calls(tool_call("rate", title="tmdb/movie/244786", stars=4.5)))
         turn = turn_of(events)
 
         self.assertEqual(turn["state"], Turn.WAITING)
@@ -639,6 +669,43 @@ class PrefetchTests(GuideTestCase):
         self.assertEqual(Turn.objects.get(pk=turn["id"]).trace["first"], "search")
         kept = list(ChatMessage.objects.filter(turn_id=turn["id"]).values_list("data__role", flat=True))
         self.assertEqual(kept, ["user", "assistant", "tool", "assistant", "tool"], "what was done in code reads back whole")
+
+    def test_a_plain_log_of_the_clear_film_is_proposed_in_code_with_no_model(self):
+        with self.found(("244786", "Whiplash", {})):
+            events = self.say("log whiplash 4.5 yesterday")
+        turn = turn_of(events)
+
+        self.assertEqual(turn["state"], Turn.WAITING)
+        self.assertEqual(self.script.rounds, [], "the tool model was never asked")
+        args = self.logged_call(turn)
+        self.assertEqual((args["title"], args["stars"]), ("tmdb/movie/244786", 4.5))
+        self.assertEqual(args["date"], (user_calendar.today(self.user) - timedelta(days=1)).isoformat())
+        self.assertNotIn("rewatch", args)
+        self.assertEqual(Turn.objects.get(pk=turn["id"]).trace["at_once"], "log")
+        kept = list(ChatMessage.objects.filter(turn_id=turn["id"]).values_list("data__role", flat=True))
+        self.assertEqual(kept, ["user", "assistant", "tool", "assistant", "tool"], "it reads back whole")
+
+    def test_a_film_they_have_seen_is_a_rewatch_when_they_say_they_watched_it(self):
+        with self.found(("244786", "Whiplash", {"diary_count": 1, "is_tracked": True})):
+            turn = turn_of(self.say("watched whiplash a heart"))
+
+        self.assertEqual(turn["state"], Turn.WAITING)
+        args = self.logged_call(turn)
+        self.assertEqual((args["heart"], args["rewatch"]), (True, True))
+
+    def test_the_model_reads_what_code_could_get_wrong(self):
+        seen = {"diary_count": 1, "is_tracked": True}
+        cases = {
+            "log whiplash 4.5": [("244786", "Whiplash", seen)],
+            "rate whiplash 4.5": [("244786", "Whiplash", {})],
+            "log whiplash last night": [("244786", "Whiplash", {})],
+            "log toy story 3": [("862", "Toy Story", {}), ("10193", "Toy Story 3", {})],
+            "log dune": [("438631", "Dune", {}), ("841", "Dune", {})],
+        }
+        for text, rows in cases.items():
+            with self.subTest(text), self.found(*rows):
+                self.say(text, words("ok"))
+                self.assertEqual(len(self.script.rounds), 1, "the tool model was asked")
 
     def test_a_message_that_is_not_one_plain_title_is_left_to_the_model(self):
         for text in ("log dune and heat", "log the show severance", "log heat, then arrival", "hi there"):
@@ -813,6 +880,24 @@ class ThreadTests(GuideTestCase):
         arguments = [call["function"]["arguments"] for message in sent for call in message.get("tool_calls") or []]
         self.assertFalse(any("one title" in text for text in arguments), "the facts of an answer are not read back")
         self.assertTrue(any('"heading": "Planning"' in text for text in arguments), "what he held stays")
+
+    def test_what_a_question_turn_read_is_kept_for_the_pick_that_answers_it(self):
+        self.movie("1", "First", year=2000)
+        self.movie("2", "Second", year=2001)
+        options = [{"title": "tmdb/movie/1"}, {"title": "tmdb/movie/2"}]
+        with patch("ai.guide.toolset.search_titles", return_value=([], [], {})):
+            question = turn_of(
+                self.say(
+                    "make a list of first and second",
+                    calls(tool_call("search", query="second")),
+                    calls(tool_call("ask", question="Which first?", options=options)),
+                ),
+            )
+            self.send({"turn": question["id"], "pick": 0}, Scripted(words("ok")))
+
+        sent = [message["content"] for message in self.script.rounds[0] if message.get("role") == "tool"]
+        self.assertTrue(any('"results"' in text for text in sent), "the search is still there for the pick")
+        self.assertFalse(any("Read in an earlier message" in text for text in sent))
 
     def test_a_turn_that_never_finished_is_not_read_back(self):
         chat = Chat.objects.create(user=self.user, is_guide=True)

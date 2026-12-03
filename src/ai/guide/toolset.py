@@ -8,7 +8,7 @@ that sees to that: it runs the writes as a dry run and waits for the green check
 """
 
 from dataclasses import dataclass, field, replace
-from time import sleep
+from time import monotonic, sleep
 
 from ai import tools
 from ai.guide import fame, picks, proposals, replies
@@ -34,8 +34,10 @@ from lists.models import CustomList
 # (fame.MUST_ANSWER), then shows what it has. Most answer within a second and a half.
 SEARCH_FIRST_WAIT = 1.7
 # A kind that failed outright is asked once more after this long, when it was the one
-# searched: nothing else is waiting on it.
+# searched: nothing else is waiting on it. A failure that took longer than SEARCH_RETRY_
+# WITHIN seconds was a timeout, and asking again would only wait again.
 SEARCH_RETRY_AFTER = 0.4
+SEARCH_RETRY_WITHIN = 3.0
 HOLDS = ("nothing", "title", "titles", "wall", "list")
 
 
@@ -164,8 +166,10 @@ def search_titles(context, query, media_type):
     if media_type and media_type not in enabled:
         raise ToolError(f"{media_type} is turned off in their settings.")
     media_types = [media_type] if media_type else [kind for kind in exposure.primary_media_types() if kind in enabled]
+    started = monotonic()
     first = first_list(context, query, media_types)
-    if first is not None and media_type and media_type in first["unavailable_media_types"]:
+    failed = first is not None and media_type in first["unavailable_media_types"]
+    if failed and monotonic() - started < SEARCH_RETRY_WITHIN:
         sleep(SEARCH_RETRY_AFTER)
         first = first_list(context, query, media_types)
     if first is None:

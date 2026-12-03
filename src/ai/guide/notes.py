@@ -128,6 +128,8 @@ def answer_note(finish, facts=()):
     view = finish.view
     on_screen = shown(view)
     note = f"{words} showing {on_screen}." if on_screen else words
+    if finish.kind == "nothing":
+        note += " nothing was saved or changed: don't say anything was."
     if view and view["kind"] == "title":
         note += f" the title: {about_title(view['title']['media'])}."
     if view and view["kind"] == "titles" and view.get("dense"):

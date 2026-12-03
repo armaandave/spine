@@ -22,7 +22,12 @@ RECENT_TURNS = 3
 OFFERED_TURNS = 60
 ASK = "ask"
 DROPPED_NOTE = "They didn't tap the check, so nothing was saved. Their next message may correct it."
-READ_EARLIER = json.dumps({"note": "Read in an earlier message, so it is not kept. Read again to use or hold it."})
+READ_EARLIER = json.dumps(
+    {
+        "note": "Read in an earlier message, so it isn't kept. The titles he held are the ids in his "
+        "answers above: use those, or read again. Never say you can't."
+    },
+)
 # The endings that carry facts for his line, which are not read back.
 WITH_FACTS = ("answer", "suggest")
 NO_QUESTION = failures.NO_QUESTION
@@ -88,15 +93,20 @@ def history(chat, *, exclude):
         rows.setdefault(row.turn_id, []).append(row.data)
     messages = []
     for turn in turns:
-        messages += read_back(turn, rows.get(turn.pk, []))
+        messages += read_back(turn, rows.get(turn.pk, []), latest=turn is turns[-1])
     return messages
 
 
-def read_back(turn, rows):
-    """Return one turn's messages: its proposal as it ended up, and his line after."""
+def read_back(turn, rows, *, latest=False):
+    """Return one turn's messages: its proposal as it ended up, and his line after.
+
+    The latest turn, when it ended in a question, keeps what it read: the pick that
+    answers it goes on with the rest of what they asked, and needs those ids.
+    """
     proposed = {call["id"]: index for index, call in enumerate(turn.calls) if call.get("id")}
     changes = list(turn.changes.order_by("pk").values("pk", "summary")) if turn.state == Turn.SAVED else []
-    reads = read_calls(rows)
+    questioned = any(call["function"]["name"] == ASK for data in rows for call in data.get("tool_calls") or [])
+    reads = {} if latest and questioned else read_calls(rows)
     messages, waiting, asked = [], [], False
     for data in rows:
         role = data.get("role")

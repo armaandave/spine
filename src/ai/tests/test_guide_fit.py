@@ -314,6 +314,15 @@ class PrefetchPlanTests(SimpleTestCase):
         self.assertEqual(self.planned("drop elden ring"), ("search", {"query": "elden ring"}))
         self.assertEqual(self.planned("add heat to my watchlist"), ("search", {"query": "heat"}))
 
+    def test_a_plain_log_keeps_what_it_asks_for_and_only_a_watched_film_is_one(self):
+        self.assertEqual(prefetch.plan("log whiplash 4.5 yesterday").log, {"again": True, "stars": 4.5, "yesterday": True})
+        self.assertEqual(prefetch.plan("watched heat a heart").log, {"again": False, "heart": True})
+        self.assertEqual(prefetch.plan("log toy story 3").log, {"again": True, "stars": 3.0, "number": "3"})
+        self.assertNotIn("number", prefetch.plan("log toy story 3 stars").log)
+        for text in ("rate heat 4", "played elden ring", "log heat last night", "have i seen heat", "drop heat"):
+            with self.subTest(text):
+                self.assertIsNone(prefetch.plan(text).log)
+
     def test_a_plain_ask_for_something_to_do_is_a_suggestion_in_code(self):
         self.assertEqual(self.planned("what should i watch tonight"), ("suggest", {"to": "watch"}))
         self.assertEqual(self.planned("what should i read"), ("suggest", {"to": "read"}))

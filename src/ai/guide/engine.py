@@ -49,7 +49,10 @@ ONE_QUESTION = "Ask one thing at a time."
 ASK_ALONE = "Not run: ask goes on its own. Wait for their pick, then do this."
 QUESTION_FAILED = "Not run: the question with it failed. Ask again on its own, then do this."
 CHANGE_ENDS = "Not run: a change you proposed ends the turn by itself."
-READ_FIRST = "Not run: you read in this same round, so you hadn't seen what it found. Make the changes now."
+READ_FIRST = (
+    "Not run: you read in this same round, so you hadn't seen what it found. "
+    "Now call every change their message needs, all together."
+)
 ONE_ENDING = "Not run: a turn ends with one tool."
 NOT_PROPOSED = "Nothing was proposed, because {tool} failed. Fix that and call every change again."
 PROPOSED = '{"proposed": true, "note": "Shown. It waits for their green check: your turn is over."}'
@@ -147,6 +150,8 @@ class Exchange:
                 return
         elif first is not None:
             self.search_at_once(first, messages)
+            if (yield from self.log_at_once(first, messages)):
+                return
         for _ in range(MAX_ROUNDS):
             future = steer.POOL.submit(self.model_round, messages)
             try:
@@ -192,6 +197,22 @@ class Exchange:
         call = prefetch.call_for(first.tool, first.args, self.turn.pk)
         output, failed = self.run_tool(call)
         self.save_first(call, output, messages, failed=failed)
+
+    def log_at_once(self, first, messages):
+        """Propose the film a plain log names, in code; return whether the turn ended.
+
+        When the search didn't settle which title it is, or the change fails, the model
+        takes over from what was done, as it would have.
+        """
+        today = user_calendar.today(self.user)
+        call = prefetch.log_call(first, self.memory, today, self.turn.pk)
+        if call is None:
+            return False
+        asked = {"role": "assistant", "content": None, "tool_calls": [call]}
+        ChatMessage.objects.create(chat=self.chat, turn=self.turn, data=asked, model="code")
+        messages.append(asked)
+        self.trace["at_once"] = "log"
+        return (yield from self.run_round([call], messages))
 
     def save_first(self, call, output, messages, *, failed):
         """Keep a call made in code, and its result, as if the model had made it."""
