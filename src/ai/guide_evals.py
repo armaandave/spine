@@ -384,7 +384,8 @@ def suggestions_are_fresh(run):
     ]
     if seen:
         problems.append(f"already theirs: {', '.join(seen)}")
-    if filler := [row["media"]["title"] for row in rows if FILLER_REASON.search(row.get("why") or "")]:
+    # Only a short line can be just the kind and the year: "a comedy series from 2024".
+    if filler := [row["media"]["title"] for row in rows if len((row.get("why") or "").split()) <= 4 and FILLER_REASON.search(row.get("why") or "")]:
         problems.append(f"a reason that is only the kind and year for {', '.join(filler)}")
     return "; ".join(problems) or None
 
@@ -509,6 +510,40 @@ def newer_suggestions(run):
         problems.append(f"{old[0][1]['title']} is old and first")
     problems += [f"{media['title']} ({media.get('year')}) is old and not on their planning" for _, media in old if (media.get("user_state") or {}).get("status") != "Planning"]
     return "; ".join(problems) or None
+
+
+def recent_titles(run):
+    """Check half the suggestions or more are from the last ten years, the first too."""
+    view = run.last()["view"] or {}
+    if view.get("kind") != "suggest":
+        return f"held {view.get('kind')}, not suggestions"
+    floor = run.today().year - picks.OLD_YEARS
+    years = [row["media"].get("year") or 0 for row in view["suggestions"]]
+    problems = [f"fewer than half are from the last ten years: {years}"] if sum(year >= floor for year in years) * 2 < len(years) else []
+    if years and years[0] < floor:
+        problems.append(f"the first is from {years[0]}")
+    return "; ".join(problems) or None
+
+
+def not_first(*names):
+    """Check the first poster of the suggestions is none of these."""
+
+    def check(run):
+        rows = (run.last()["view"] or {}).get("suggestions") or []
+        first = rows[0]["media"]["title"] if rows else ""
+        return f"{first} is the first poster" if first.lower() in {name.lower() for name in names} else None
+
+    return check
+
+
+def not_held(*names):
+    """Check the last turn holds none of these titles, on a card or as a choice."""
+
+    def check(run):
+        held = [name for name in held_names(run) if name.lower() in {other.lower() for other in names}]
+        return f"holds {', '.join(held)}" if held else None
+
+    return check
 
 
 def years_between(first, last):
@@ -1537,6 +1572,22 @@ EMPTY_HANDS = (
     GuideCase("find-bored", ("im bored, what should i watch",), (gives_suggestions, saved_nothing)),
 )
 
+# What it is for or how it should feel comes before what is big this week, and what is
+# recent comes first, in every kind; a word of the title is never swapped for another's.
+OCCASIONS = (
+    GuideCase("occasion-album-cooking", ("an album for cooking",), (gives_suggestions, only_kind("music"), recent_titles, not_a_stand_in, saved_nothing)),
+    GuideCase("occasion-book-plane", ("a short book for the plane",), (gives_suggestions, only_kind("book"), recent_titles, saved_nothing)),
+    GuideCase("occasion-game-weekend", ("a game i can finish in a weekend",), (gives_suggestions, only_kind("game"), not_first("Elden Ring"), saved_nothing)),
+    GuideCase("everyone-watching", ("what's everyone watching",), (gives_suggestions, not_a_stand_in, saved_nothing)),
+    GuideCase("death-weekend", ("death weekend last weekend, loved it",), (not_held("Death Becomes Her"), saved_nothing)),
+    GuideCase(
+        "death-stranding-in-progress",
+        ("watched death last weekend",),
+        (not_held("Death Stranding"), saved_nothing),
+        setup=(("set_status", {"title": "igdb/game/19564", "status": "in_progress"}),),
+    ),
+)
+
 # A stretch said loosely is read, never asked about.
 WEEKS = (
     GuideCase("week-last", ("what did i watch last week",), (no_question, saved_nothing, not_a_stand_in)),
@@ -1594,4 +1645,4 @@ OPINIONS = (
     GuideCase("grid-everything-finished", ("everything i finished this year",), (view_is("titles"), saved_nothing)),
 )
 
-CASES = OLD_WRITES + OLD_READS + SPEC_ROWS + FLOW + MATCHES + REVIEW + DAYS + EPISODES + RANKED + TALK + CHIPS + EMPTY_HANDS + WEEKS + SETS + SERIES + OPINIONS
+CASES = OLD_WRITES + OLD_READS + SPEC_ROWS + FLOW + MATCHES + REVIEW + DAYS + EPISODES + RANKED + TALK + CHIPS + EMPTY_HANDS + OCCASIONS + WEEKS + SETS + SERIES + OPINIONS

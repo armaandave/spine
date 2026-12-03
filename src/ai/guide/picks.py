@@ -648,7 +648,9 @@ class Chooser:
         """
         picks = []
         for place, (item, found_page) in enumerate(found):
-            page = self.page(item, self.lengths_by) or found_page
+            # A book's or a game's page is read with the rest, in bulk; the others came
+            # with the search that found them.
+            page = (self.page(item, self.lengths_by) if item.media_type in LENGTHED else None) or found_page
             minutes = minutes_of(item, page)
             fresh = self.fresh_enough(item)
             if (self.max_minutes and minutes and minutes > self.max_minutes) or not self.allowed(item) or not (fresh or wide):
