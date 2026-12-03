@@ -9,6 +9,7 @@ on screen are added), and it answers with just the line.
 import logging
 import re
 import threading
+from time import monotonic
 
 from django.conf import settings
 from django.db import connection
@@ -223,6 +224,8 @@ on screen, under your words, they see what <app> says it is showing: a card of w
 # The reasoning effort the voice model is asked for: his lines are short and quick.
 EFFORT = {"effort": "low"}
 LINE_TOKENS = 400
+# Seconds a line has to be written; past them he says a short one that is always right.
+LINE_TIME = 10.0
 # How many earlier exchanges he sees, so a line can pick up from the one before.
 RECENT_TURNS = 3
 # Characters his lines never use: no dashes, no markdown, no tags from the examples.
@@ -611,7 +614,7 @@ def messages_for(recent, said, note):
     return messages
 
 
-def stream_line(recent, said, note, *, model=None):
+def stream_line(recent, said, note, *, model=None, deadline=None):
     """Write his line, yielding each piece as it comes; return the Reply or None."""
     try:
         return (
@@ -620,6 +623,7 @@ def stream_line(recent, said, note, *, model=None):
                 None,
                 model=model or settings.AI_VOICE_MODEL,
                 client=model_api.warm_client(),
+                deadline=deadline or monotonic() + LINE_TIME,
                 max_tokens=LINE_TOKENS,
                 reasoning=EFFORT,
                 usage={"include": True},
