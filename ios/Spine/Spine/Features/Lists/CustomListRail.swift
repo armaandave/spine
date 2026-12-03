@@ -13,6 +13,9 @@ struct CustomListRailMarks {
     var dimmed: Set<Int> = []
     /// The position of the poster the strip brings into view when it appears; nil leaves the strip at its start.
     var scrollTo: Int?
+    /// The card is in a hand that swings it. Live glass is drawn over a turned card's bounding box, so it swells as the
+    /// card turns: a held card's plate is drawn as flat shapes, as the feed's is.
+    var isHeld = false
 
     static let none = CustomListRailMarks()
 }
@@ -95,7 +98,8 @@ struct CustomListRail: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         // The strip scrolls under the rail's rounded ends.
         .clipShape(Self.shape)
-        .glassEffect(glass, in: Self.shape)
+        .glassEffect(marks.isHeld ? .identity : glass, in: Self.shape)
+        .background { if marks.isHeld { GlassRailSurface() } }
         .background { art }
         .contentShape(Self.shape)
         // The page is always dark; light glass would wash out the white text.

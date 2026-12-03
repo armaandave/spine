@@ -45,7 +45,8 @@ struct GuideListView: View {
         return CustomListRailMarks(
             ringed: changed,
             dimmed: Set(held.removed),
-            scrollTo: GuideListPlan.scrollTarget(changed: positions, width: width)
+            scrollTo: GuideListPlan.scrollTarget(changed: positions, width: width),
+            isHeld: true
         )
     }
 

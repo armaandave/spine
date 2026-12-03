@@ -35,7 +35,7 @@ nonisolated enum GuideGlow {
     /// main thread and once per poster, and this returns when it is; a title with no picture, or one that can't be read,
     /// gets the plain grey.
     @MainActor
-    static func light(for media: MediaSummary) async -> GuideGlowLight {
+    static func light(for media: MediaSummary) async -> MeterTint.RGB {
         var swatches: [PosterSwatch]?
         if accent(media.posterAccentColor) == nil {
             let url = FeedCardArt.url(from: media.displayPosterURL)
@@ -44,12 +44,6 @@ nonisolated enum GuideGlow {
                 swatches = await PosterPaletteStore.shared.swatches(server: nil, url: url)
             }
         }
-        return GuideGlowLight(id: media.id, tint: tint(accentHex: media.posterAccentColor, swatches: swatches))
+        return tint(accentHex: media.posterAccentColor, swatches: swatches)
     }
-}
-
-/// One title's light as the stage draws it: whose it is, so a new title's fades in over the old, and its colour.
-nonisolated struct GuideGlowLight: Equatable, Sendable {
-    let id: String
-    let tint: MeterTint.RGB
 }

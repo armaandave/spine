@@ -18,7 +18,7 @@ struct GuideStageView: View {
     @State private var hasPlaced = false
     @GestureState private var isDragging = false
     /// The light behind what he holds, kept while it fades out so it never cuts away.
-    @State private var glow: GuideGlowLight?
+    @State private var glow: MeterTint.RGB?
     @State private var glowVisible = false
     /// The title the suggestions' carousel is on, which lights the stage while it is up.
     @State private var carouselGlow: MediaSummary?
@@ -140,20 +140,20 @@ struct GuideStageView: View {
         ForEach(drawnPages) { page in
             if let offer = page.offer {
                 let isLeaving = page.key != model.currentKey && page.key != model.kept?.key
-                GuideOfferView(
-                    offer: offer,
-                    context: GuideOfferContext(
-                        guide: model.guide, turnID: page.key, state: page.state,
-                        isCurrent: page.key == model.pages.last?.key, area: layout.held.size,
-                        onPick: { model.pick($0) }, picked: model.picked(on: page),
-                        loadTitles: { try await model.titles(turn: page.turnID ?? 0, page: $0) }
+                GuideHeldRoom(room: layout.held, isLeaving: isLeaving) { room in
+                    GuideOfferView(
+                        offer: offer,
+                        context: GuideOfferContext(
+                            guide: model.guide, turnID: page.key, state: page.state,
+                            isCurrent: page.key == model.pages.last?.key, area: room,
+                            onPick: { model.pick($0) }, picked: model.picked(on: page),
+                            loadTitles: { try await model.titles(turn: page.turnID ?? 0, page: $0) }
+                        )
                     )
-                )
+                }
                 // Its holds are let go when it leaves: they are not listed any more, and the things go back under his
                 // wings.
                 .transformPreference(GuideHoldsKey.self) { if isLeaving { $0 = [] } }
-                .frame(width: layout.held.width, height: layout.held.height)
-                .position(x: layout.held.midX, y: layout.held.midY)
                 // Pulled with the finger; what he lets go of is taken back by him from where it is.
                 .modifier(GuidePulled(model: model, isLeaving: isLeaving))
                 .modifier(GuideLeaving(isLeaving: isLeaving))
@@ -166,23 +166,20 @@ struct GuideStageView: View {
     private var background: some View {
         ZStack {
             HomeDesign.Palette.pageBackground
-            if let light = glow {
-                let tint = light.tint.color
-                LinearGradient(colors: [tint, tint.opacity(0)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: GuideGlow.height)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .opacity(glowVisible ? 1 : 0)
-                    .id(light.id)
-                    .transition(.opacity)
-            }
+            // One light whose colour changes: two, one fading out under the other, let the black through between them.
+            let tint = glow?.color ?? .clear
+            LinearGradient(colors: [tint, tint.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: GuideGlow.height)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .opacity(glowVisible ? 1 : 0)
         }
         .ignoresSafeArea()
         // Only light and colour: nothing for VoiceOver to stop on.
         .accessibilityHidden(true)
     }
 
-    /// The light follows the page on screen: a new title's colour fades in over the old, and a page with none lets it fade
-    /// out. A title whose poster has to be counted first keeps the old light until its own is known, then fades in over it.
+    /// The light follows the page on screen: it turns to a new title's colour, and a page with none lets it fade out. A title
+    /// whose poster has to be counted first keeps the old light until its own is known.
     private func updateGlow() async {
         guard let media = carouselGlow ?? model.glowMedia else {
             showGlow(nil)
@@ -194,7 +191,9 @@ struct GuideStageView: View {
         showGlow(light)
     }
 
-    private func showGlow(_ light: GuideGlowLight?) {
+    private func showGlow(_ light: MeterTint.RGB?) {
+        // Nothing is lit: the new light comes up in its own colour, not from the last one's.
+        if let light, !glowVisible { glow = light }
         withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .easeInOut(duration: 0.5)) {
             if let light {
                 glow = light
@@ -226,11 +225,18 @@ struct GuideStageView: View {
         VStack(spacing: 0) {
             dialogueBox
                 .padding(.horizontal, 16)
-            if !model.isKeyboardUp {
-                // The box holds what he says and what you can answer; the type and the field are a group of their own.
-                typeBar
-                    .padding(.top, 10)
-            }
+            // The box holds what he says and what you can answer; the type and the field are a group of their own. Once the
+            // keyboard is going down the field passes over where the bar is, so the bar waits for it to have passed.
+            typeBar
+                .opacity(model.isKeyboardUp ? 0 : 1)
+                .animation(
+                    model.isKeyboardUp ? .easeOut(duration: 0.1) : .easeOut(duration: 0.2).delay(0.25),
+                    value: model.isKeyboardUp
+                )
+                .frame(height: model.isKeyboardUp ? 0 : nil)
+                .padding(.top, model.isKeyboardUp ? 0 : 10)
+                .allowsHitTesting(!model.isKeyboardUp)
+                .accessibilityHidden(model.isKeyboardUp)
             GuideField(model: model, focused: $fieldFocused)
                 .padding(.horizontal, 16)
                 .padding(.top, model.isKeyboardUp ? 8 : 10)
@@ -340,6 +346,25 @@ private struct WordsInFlight: ViewModifier, Animatable {
             .blur(radius: 4 * travel * travel * travel)
             .opacity(1 - Double(taken * taken))
             .position(x: x, y: y)
+    }
+}
+
+/// The room a held thing is drawn in. One he has let go of keeps the room it had: the keyboard goes down as something is
+/// sent, and laid out again for the bigger stage the thing would jump out of the hands that are taking it away.
+private struct GuideHeldRoom<Content: View>: View {
+    let room: CGRect
+    let isLeaving: Bool
+    @ViewBuilder let content: (CGSize) -> Content
+
+    /// The last room it had while he held it.
+    @State private var held: CGRect?
+
+    var body: some View {
+        let shown = isLeaving ? held ?? room : room
+        content(shown.size)
+            .frame(width: shown.width, height: shown.height)
+            .position(x: shown.midX, y: shown.midY)
+            .onChange(of: room, initial: true) { if !isLeaving { held = room } }
     }
 }
 
