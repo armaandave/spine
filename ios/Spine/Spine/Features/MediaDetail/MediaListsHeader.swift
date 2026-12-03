@@ -68,7 +68,6 @@ struct MediaListsHeaderLayout: Equatable {
     }
 
     var posterCorner: CGFloat { mix(PosterSlot.listRail.cornerRadius, 13 - 8 * fold, flight) }
-    var ring: CGFloat { 1.5 + 0.5 * flight * (1 - fold) }
     var shadowY: CGFloat { mix(6, 16 - 12 * fold, flight) }
     var shadowRadius: CGFloat { mix(9, 21 - 15 * fold, flight) }
 
@@ -319,7 +318,6 @@ struct MediaListsHeader: View, Animatable {
 
             LitPosterImage(poster: poster, size: layout.poster.size)
                 .clipShape(RoundedRectangle(cornerRadius: layout.posterCorner, style: .continuous))
-                .overlay { LitRing(corner: layout.posterCorner, width: layout.ring) }
                 .position(x: layout.poster.midX, y: layout.poster.midY)
                 .allowsHitTesting(false)
         }

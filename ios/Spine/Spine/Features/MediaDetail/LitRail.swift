@@ -35,7 +35,7 @@ nonisolated enum LitRailLayout {
     }
 }
 
-/// A list a title is in, as if scrolled to it: this title lit and ringed among the titles around it, and where it
+/// A list a title is in, as if scrolled to it: this title lit among the titles around it, which are dimmed, and where it
 /// stands. A featured list glows in the title's own colors, one of the community's in those of its maker's picture.
 struct LitRail: View {
     let row: MediaListRow
@@ -149,7 +149,6 @@ struct LitRail: View {
             mediaType: poster.mediaType,
             orientation: poster.orientation
         )
-        .overlay { LitRing(corner: PosterSlot.listRail.cornerRadius, width: 1.5) }
         .shadow(color: .black.opacity(0.45), radius: 9, y: 6)
     }
 
@@ -190,20 +189,6 @@ private struct LitRailGlow: View {
         .animation(.easeOut(duration: 0.35), value: luma)
         // A new picture is measured afresh, so it never shows at the last one's strength.
         .onChange(of: url) { measured = nil }
-    }
-}
-
-/// The white line round a lit poster: `width` outside its edge, and half a point over it, so nothing shows between them.
-struct LitRing: View {
-    let corner: CGFloat
-    let width: CGFloat
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: corner + width, style: .continuous)
-            .strokeBorder(Color(white: 0.97), lineWidth: width + 0.5)
-            .padding(-width)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
     }
 }
 
