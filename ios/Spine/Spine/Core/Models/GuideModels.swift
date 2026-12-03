@@ -1,7 +1,7 @@
 import Foundation
 
 /// One exchange with the guide: what they said, his line, the one thing he holds, and the ready-made replies.
-struct GuideTurn: Decodable, Identifiable, Equatable {
+struct GuideTurn: Decodable, Identifiable {
     enum State: String, Decodable {
         case answered
         /// A change waits for the green check; nothing is saved yet.
@@ -21,12 +21,10 @@ struct GuideTurn: Decodable, Identifiable, Equatable {
     var view: GuideOffer?
     var replies: [GuideReply]
     var state: State
-    var mediaType: String?
-    var createdAt: String?
 
     init(
         id: Int, said: String = "", line: String = "", view: GuideOffer? = nil, replies: [GuideReply] = [],
-        state: State = .answered, mediaType: String? = nil, createdAt: String? = nil
+        state: State = .answered
     ) {
         self.id = id
         self.said = said
@@ -34,12 +32,10 @@ struct GuideTurn: Decodable, Identifiable, Equatable {
         self.view = view
         self.replies = replies
         self.state = state
-        self.mediaType = mediaType
-        self.createdAt = createdAt
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, said, line, view, replies, state, mediaType, createdAt
+        case id, said, line, view, replies, state
     }
 
     init(from decoder: Decoder) throws {
@@ -49,15 +45,10 @@ struct GuideTurn: Decodable, Identifiable, Equatable {
         line = try container.decodeIfPresent(String.self, forKey: .line) ?? ""
         // A view this build can't read leaves his words.
         view = (try? container.decodeIfPresent(GuideOffer.self, forKey: .view)) ?? nil
-        replies = (try? container.decodeIfPresent([GuideReply].self, forKey: .replies)) ?? []
-        state = (try? container.decodeIfPresent(State.self, forKey: .state)) ?? .answered
-        mediaType = try container.decodeIfPresent(String.self, forKey: .mediaType)
-        createdAt = try container.decodeIfPresent(String.self, forKey: .createdAt)
-    }
-
-    static func == (lhs: GuideTurn, rhs: GuideTurn) -> Bool {
-        lhs.id == rhs.id && lhs.said == rhs.said && lhs.line == rhs.line && lhs.replies == rhs.replies
-            && lhs.state == rhs.state && lhs.mediaType == rhs.mediaType && lhs.view?.signature == rhs.view?.signature
+        replies = (try? container.decodeIfPresent(FeaturedLossyArray<GuideReply>.self, forKey: .replies))?.elements ?? []
+        let state = (try? container.decodeIfPresent(State.self, forKey: .state)) ?? .answered
+        // A change waits for the green check only while they can see it: the check would save what they can't.
+        self.state = state == .waiting && view == nil ? .answered : state
     }
 }
 
@@ -92,22 +83,25 @@ enum GuideOffer: Decodable {
         case "title": self = .title(try container.decode(GuideTitle.self, forKey: .title))
         case "titles": self = .titles(try GuideTitles(from: decoder))
         case "list": self = .list(try GuideList(from: decoder))
-        case "choice": self = .choice(try container.decode([GuideChoice].self, forKey: .choices))
-        case "suggest": self = .suggest(try container.decode([GuideSuggestion].self, forKey: .suggestions))
+        case "choice": self = .choice(try container.decode(FeaturedLossyArray<GuideChoice>.self, forKey: .choices).elements)
+        case "suggest":
+            self = .suggest(try container.decode(FeaturedLossyArray<GuideSuggestion>.self, forKey: .suggestions).elements)
         default:
             throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "Unknown view \(kind)")
         }
+        // A view with nothing in it is no view: his words stand alone.
+        if isEmpty {
+            throw DecodingError.dataCorruptedError(forKey: .kind, in: container, debugDescription: "Nothing to show")
+        }
     }
 
-    /// What it shows, in brief: two views with the same one draw the same titles in the same state.
-    var signature: String {
+    private var isEmpty: Bool {
         switch self {
-        case let .posts(posts): "posts:" + posts.map { "\($0.item.id)" }.joined(separator: ",")
-        case let .title(held): "title:" + held.id
-        case let .titles(titles): "titles:\(titles.total):" + titles.titles.map(\.id).joined(separator: ",")
-        case let .list(list): "list:\(list.list.id):\(list.list.entriesCount):\(list.ringed):\(list.removed)"
-        case let .choice(choices): "choice:" + choices.map { "\($0.media.id)" }.joined(separator: ",")
-        case let .suggest(suggestions): "suggest:" + suggestions.map { "\($0.media.id)" }.joined(separator: ",")
+        case let .posts(posts): posts.isEmpty
+        case let .titles(titles): titles.titles.isEmpty
+        case let .choice(choices): choices.isEmpty
+        case let .suggest(suggestions): suggestions.isEmpty
+        case .title, .list: false
         }
     }
 }
@@ -177,7 +171,7 @@ struct GuideTitles: Decodable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        titles = try container.decode([GuideTitle].self, forKey: .titles)
+        titles = try container.decode(FeaturedLossyArray<GuideTitle>.self, forKey: .titles).elements
         total = try container.decodeIfPresent(Int.self, forKey: .total) ?? titles.count
         dense = try container.decodeIfPresent(Bool.self, forKey: .dense) ?? false
         heading = try container.decodeIfPresent(String.self, forKey: .heading)
@@ -225,6 +219,23 @@ struct GuideTitlesPage: Decodable {
     let count: Int
     let next: Int?
     let results: [GuideTitle]
+
+    init(count: Int, next: Int?, results: [GuideTitle]) {
+        self.count = count
+        self.next = next
+        self.results = results
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case count, next, results
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        count = try container.decode(Int.self, forKey: .count)
+        next = try container.decodeIfPresent(Int.self, forKey: .next)
+        results = try container.decode(FeaturedLossyArray<GuideTitle>.self, forKey: .results).elements
+    }
 }
 
 /// `GET /ai/guide/`: the latest exchanges, oldest first, and the page the tab opens on.
@@ -232,6 +243,23 @@ struct GuideThread: Decodable {
     let turns: [GuideTurn]
     let hasMore: Bool
     let opening: GuideTurn?
+
+    init(turns: [GuideTurn], hasMore: Bool, opening: GuideTurn?) {
+        self.turns = turns
+        self.hasMore = hasMore
+        self.opening = opening
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case turns, hasMore, opening
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        turns = try container.decode(FeaturedLossyArray<GuideTurn>.self, forKey: .turns).elements
+        hasMore = try container.decodeIfPresent(Bool.self, forKey: .hasMore) ?? false
+        opening = (try? container.decodeIfPresent(GuideTurn.self, forKey: .opening)) ?? nil
+    }
 }
 
 /// `POST /ai/guide/`: something said, or a pick from what he offered.
@@ -251,7 +279,8 @@ enum GuideEvent {
     case view(GuideOffer?)
     case line(String)
     case done(GuideTurn)
-    case error(String)
+    /// The answer broke off; the stage says so in its own words.
+    case error
 
     /// Reads one event's JSON; nil for a kind this build doesn't know.
     static func decode(_ data: Data) throws -> GuideEvent? {
@@ -262,7 +291,7 @@ enum GuideEvent {
         case "view": return .view(raw.view)
         case "line": return .line(raw.text ?? "")
         case "turn_done": return raw.turn.map { .done($0) }
-        case "error": return .error(raw.message ?? "Something went wrong.")
+        case "error": return .error
         default: return nil
         }
     }
@@ -271,14 +300,13 @@ enum GuideEvent {
         let type: String
         let id: Int?
         let text: String?
-        let message: String?
         let steer: Bool?
         let replies: [GuideReply]?
         let view: GuideOffer?
         let turn: GuideTurn?
 
         private enum CodingKeys: String, CodingKey {
-            case type, id, text, message, steer, replies, view, turn
+            case type, id, text, steer, replies, view, turn
         }
 
         init(from decoder: Decoder) throws {
@@ -286,9 +314,8 @@ enum GuideEvent {
             type = try container.decode(String.self, forKey: .type)
             id = try container.decodeIfPresent(Int.self, forKey: .id)
             text = try container.decodeIfPresent(String.self, forKey: .text)
-            message = try container.decodeIfPresent(String.self, forKey: .message)
             steer = try container.decodeIfPresent(Bool.self, forKey: .steer)
-            replies = (try? container.decodeIfPresent([GuideReply].self, forKey: .replies)) ?? nil
+            replies = (try? container.decodeIfPresent(FeaturedLossyArray<GuideReply>.self, forKey: .replies))?.elements
             view = (try? container.decodeIfPresent(GuideOffer.self, forKey: .view)) ?? nil
             turn = try container.decodeIfPresent(GuideTurn.self, forKey: .turn)
         }
