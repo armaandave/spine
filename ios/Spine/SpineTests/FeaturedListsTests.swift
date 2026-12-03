@@ -427,18 +427,6 @@ final class FeaturedLegacyFallbackTests: XCTestCase {
 final class FeaturedPresentationTests: XCTestCase {
     private let now = FeaturedFixtures.date("2026-10-21T18:00:00Z")
 
-    func testBadgePriorityIsLiveThenPeriodThenKind() {
-        let live = FeaturedLiveState(status: .live, label: "7 of 23 announced")
-        let recent = now.addingTimeInterval(-2 * 3600)
-
-        XCTAssertEqual(
-            FeaturedBadge.resolve(for: card(live: live, changed: recent, period: "2026"), now: now),
-            .live(label: "7 of 23 announced")
-        )
-        XCTAssertEqual(FeaturedBadge.resolve(for: card(changed: recent, period: "2026"), now: now), .period("2026"))
-        XCTAssertEqual(FeaturedBadge.resolve(for: card(kind: .award), now: now), .kind(.award))
-    }
-
     func testLiveStateEndsAtItsEndEvenWhenTheServerSaidLive() {
         // A card restored from the cache keeps the server's "live" past the window's end.
         let ending = FeaturedLiveState(status: .live, startsAt: now.addingTimeInterval(-3600), endsAt: now.addingTimeInterval(60))
@@ -454,19 +442,10 @@ final class FeaturedPresentationTests: XCTestCase {
         // With neither, the server's word is all there is.
         XCTAssertTrue(FeaturedLiveState(status: .live).isLive(at: now))
 
-        let card = card(live: ending, changed: now.addingTimeInterval(-60), period: "2027")
-        XCTAssertEqual(FeaturedBadge.resolve(for: card, now: now.addingTimeInterval(120)), .period("2027"))
+        let card = card(live: ending)
         XCTAssertFalse(FeaturedShelvesResponse(shelves: [
             FeaturedShelf(key: "now", title: "Now", mediaType: nil, lists: [card]),
         ]).hasLiveList(now: now.addingTimeInterval(120)))
-    }
-
-    func testRecentlyChangedListsShowTheirKindNotWhenTheyChanged() {
-        let weekly = FeaturedListCard(
-            id: 2, name: "Chart", itemsCount: 10, mediaTypes: ["movie"], kind: .chart, cadence: .weekly,
-            contentChangedAt: now.addingTimeInterval(-3600)
-        )
-        XCTAssertEqual(FeaturedBadge.resolve(for: weekly, now: now), .kind(.chart))
     }
 
     func testPeopleListsCountPeople() {
@@ -484,7 +463,7 @@ final class FeaturedPresentationTests: XCTestCase {
         XCTAssertEqual(books.countText, "121 books")
     }
 
-    func testAccessibilitySummaryReadsTheBadgeTheCountAndTheSource() {
+    func testAccessibilitySummaryReadsLiveTheCountAndTheSource() {
         let live = FeaturedListCard(
             id: 1, name: "Oscars 2027", itemsCount: 7, mediaTypes: ["movie"], kind: .award,
             source: FeaturedSource(name: "The Academy"), cadence: .live,
@@ -494,9 +473,10 @@ final class FeaturedPresentationTests: XCTestCase {
 
         let chart = FeaturedListCard(
             id: 2, name: "Netflix Top 10", isRanked: true, itemsCount: 10, mediaTypes: ["movie"], kind: .chart,
-            source: FeaturedSource(name: "Netflix"), cadence: .weekly, contentChangedAt: now.addingTimeInterval(-2 * 3600)
+            source: FeaturedSource(name: "Netflix"), cadence: .weekly, periodLabel: "Week of Oct 13, 2026",
+            contentChangedAt: now.addingTimeInterval(-2 * 3600)
         )
-        XCTAssertEqual(chart.accessibilitySummary(now: now), "Netflix Top 10, Chart, 10 films, Netflix")
+        XCTAssertEqual(chart.accessibilitySummary(now: now), "Netflix Top 10, 10 films, Netflix")
     }
 
     func testNextLiveStartIsTheEarliestUpcomingWindow() {
@@ -578,7 +558,6 @@ final class FeaturedPresentationTests: XCTestCase {
     private func card(
         live: FeaturedLiveState? = nil,
         changed: Date? = nil,
-        period: String? = nil,
         kind: FeaturedKind = .chart
     ) -> FeaturedListCard {
         FeaturedListCard(
@@ -587,7 +566,6 @@ final class FeaturedPresentationTests: XCTestCase {
             itemsCount: 10,
             mediaTypes: ["movie"],
             kind: kind,
-            periodLabel: period,
             contentChangedAt: changed,
             live: live
         )

@@ -39,16 +39,13 @@ enum FeaturedKindLayout {
     /// The plate's gap below the page's top (Search's type bar).
     static let plateTop: CGFloat = 4
     /// The first list starts this far below the page's top: under the plate, after a gap.
-    static let contentTop: CGFloat = plateTop + fullHeight + 8
+    static let contentTop: CGFloat = plateTop + fullHeight + 12
     /// How far the art reaches below the page's top: about Library's reach below its plate.
     static let artBelowPage: CGFloat = contentTop + 170
-    static let rowHeight: CGFloat = 104
-    /// A row of square album art.
-    static let squareRowHeight: CGFloat = 84
 }
 
 /// A media type's lists, one kind at a time (Library's twin): a glass plate whose title is the kind shown, a menu of
-/// the type's kinds, over that kind's lists. The plate condenses as the page scrolls.
+/// the type's kinds, over that kind's lists as the Lists page's rails. The plate condenses as the page scrolls.
 struct FeaturedTypeLayer: View {
     let store: FeaturedListsStore
     let mediaType: String
@@ -134,15 +131,14 @@ struct FeaturedTypeLayer: View {
         let shelf = shown(response) ?? shelves[0]
         return ZStack(alignment: .top) {
             ScrollView(showsIndicators: false) {
-                LazyVStack(spacing: 0) {
+                LazyVStack(spacing: 12) {
                     ForEach(shelf.lists) { card in
-                        FeaturedListButton(card: card, sourceKey: "\(mediaType)/\(shelf.key)", onSelect: onSelect) {
-                            FeaturedKindRow(card: card)
-                        }
+                        FeaturedListButton(card: card, sourceKey: "\(mediaType)/\(shelf.key)", onSelect: onSelect)
                     }
                 }
                 .id(shelf.key)
                 .transition(.opacity.combined(with: .offset(y: 6)))
+                .padding(.horizontal, 16)
                 .padding(.bottom, 28)
             }
             .scrollPosition($position)
@@ -159,13 +155,14 @@ struct FeaturedTypeLayer: View {
             } action: { _, offset in
                 top.scroll.offset = offset
             }
-            // Rows fade out where the page meets the type bar instead of being cut.
+            // Rails fade out where the page meets the type bar instead of being cut, and run on under the tab bar.
             .mask {
                 VStack(spacing: 0) {
                     LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
                         .frame(height: FeaturedKindLayout.plateTop + 8)
                     Color.black
                 }
+                .ignoresSafeArea(edges: .bottom)
             }
 
             FeaturedKindPlate(

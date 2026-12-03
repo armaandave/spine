@@ -83,7 +83,7 @@ CHARTS = [
         cadence=EVERY_OTHER_DAY,
         source_name="Official Charts",
         source_url="https://www.officialcharts.com/charts/albums-chart/",
-        description="The UK's best-selling and most-streamed albums of the week.",
+        description="The UK's best-selling and most-streamed albums.",
         guards=CHART_GUARDS,
     ),
     FeaturedList(
@@ -97,7 +97,7 @@ CHARTS = [
         cadence=DAILY,  # the stats land a day or two after the week ends
         source_name="ListenBrainz",
         source_url="https://listenbrainz.org/statistics/?range=week",
-        description="The albums ListenBrainz users played most last week.",
+        description="The albums ListenBrainz users played most.",
         guards=CHART_GUARDS,
     ),
     FeaturedList(

@@ -31,6 +31,8 @@ ICON_FOLDER = "img/sources"
 # source_name: (the name Search shows, "" to keep source_name; icon file stem, "" for none)
 SOURCES = {
     "1001 Albums Generator": ("", "albumsgenerator"),
+    "1001 Albums You Must Hear Before You Die": ("1001 Albums", ""),
+    "1001 Movies You Must See Before You Die": ("1001 Movies", ""),
     "Academy of Interactive Arts & Sciences": ("D.I.C.E. Awards", "dice"),
     "American Film Institute": ("AFI", "afi"),
     "American Library Association": ("ALA", "ala"),

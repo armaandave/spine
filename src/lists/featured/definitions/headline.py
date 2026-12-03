@@ -27,6 +27,13 @@ LETTERBOXD_TOP_500 = FeaturedList(
 
 NYT_TAGS = ("NYT Best Sellers", "Books")
 NYT_MONTHLY = {"business-books", "graphic-books-and-manga"}  # NYT moved these to monthly
+NYT_DESCRIPTIONS = {
+    "combined-print-and-e-book-fiction": "The week's best-selling fiction, in print and ebook.",
+    "combined-print-and-e-book-nonfiction": "The week's best-selling nonfiction, in print and ebook.",
+    "advice-how-to-and-miscellaneous": "The week's best-selling advice, how-to and self-help.",
+    "business-books": "The month's best-selling business books.",
+    "graphic-books-and-manga": "The month's best-selling graphic books and manga.",
+}
 
 NYT_CHARTS = [
     FeaturedList(
@@ -46,7 +53,7 @@ NYT_CHARTS = [
         source_name="The New York Times",
         source_url=f"https://www.nytimes.com/books/best-sellers/{chart['slug']}/",
         identity=("nyt", chart["slug"]),
-        description="The current New York Times Best Sellers list.",
+        description=NYT_DESCRIPTIONS[chart["slug"]],
         headline=True,
         tags=NYT_TAGS,
     )

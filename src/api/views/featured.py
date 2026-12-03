@@ -9,7 +9,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist
-from django.db.models import Count, F, Window
+from django.db.models import Count, F, Max, Min, Window
 from django.db.models.functions import RowNumber
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -399,11 +399,23 @@ def card_payload(featured, request, *, items_count, previews=None, people=None, 
     return payload
 
 
+def _award_years(custom_list):
+    """Return the first and last year on a list's rows, or None when no row has one.
+
+    An all-time award's rows each show their year; a one-year award's show categories.
+    """
+    people = custom_list.list_type == CustomList.ListType.PEOPLE
+    rows = custom_list.person_items if people else custom_list.customlistitem_set
+    years = rows.filter(fact__regex=r"^\d{4}$").aggregate(first=Min("fact"), last=Max("fact"))
+    return "–".join(dict.fromkeys(year for year in years.values() if year)) or None  # noqa: RUF001
+
+
 def featured_block(custom_list, request, *, items_count):
     """Return the card fields (no previews) for one featured list, or None.
 
-    A list below its bar has no ``source.slug``: its source's page shows only the lists
-    Search shows, so it may not exist.
+    An all-time award's ``period_label`` is the years it covers, which only its own page
+    shows. A list below its bar has no ``source.slug``: its source's page shows only the
+    lists Search shows, so it may not exist.
     """
     if not custom_list.is_featured or custom_list.visibility != CustomList.Visibility.PUBLIC:
         return None
@@ -412,6 +424,8 @@ def featured_block(custom_list, request, *, items_count):
     if not cards:
         return None
     payload = card_payload(cards[0], request, items_count=items_count, now=now)
+    if cards[0].kind == "award":
+        payload["period_label"] = _award_years(custom_list) or payload["period_label"]
     if is_partial(cards[0].definition, cards[0].sync, items_count):
         payload["source"]["slug"] = None
     return payload
@@ -496,13 +510,13 @@ def shelf_cards(now):
 class _CardRenderer:
     """Renders cards from ``shelf_cards``' counts and a preview query per list type."""
 
-    def __init__(self, request, counts, shown):
+    def __init__(self, request, counts, shown, preview_limit):
         self.request = request
         self.counts = counts
-        self.previews = preview_items([card.custom_list.id for card in shown], CARD_PREVIEW_LIMIT)
+        self.previews = preview_items([card.custom_list.id for card in shown], preview_limit)
         self.people = _preview_people(
             [card.custom_list.id for card in shown if card.custom_list.list_type == CustomList.ListType.PEOPLE],
-            CARD_PREVIEW_LIMIT,
+            preview_limit,
         )
         prime_collection_items(
             [row.item for rows in self.previews.values() for row in rows],
@@ -558,7 +572,7 @@ def landing_shelves(request, cards, now, counts):
     shown = {card.custom_list.id: card for card in now_cards}
     for media_type in shelf_order:
         shown.update({card.custom_list.id: card for card in by_type[media_type][:SHELF_LIMIT]})
-    render = _CardRenderer(request, counts, list(shown.values()))
+    render = _CardRenderer(request, counts, list(shown.values()), CARD_PREVIEW_LIMIT)
     shelves = []
     if now_cards:
         shelves.append(_shelf("now", None, now_cards, NOW_LIMIT, render))
@@ -578,12 +592,15 @@ def landing_shelves(request, cards, now, counts):
 
 
 def media_type_shelves(request, cards, media_type, counts):
-    """Return one shelf per kind for a media type (or ``mixed``), with every card."""
+    """Return one shelf per kind for a media type (or ``mixed``), with every card.
+
+    Cards preview as many titles as a user's lists: the app shows both the same way.
+    """
     selected = _shelf_sorted(
         (card for card in cards if media_type in _shelf_types(card)),
         media_type,
     )
-    render = _CardRenderer(request, counts, selected)
+    render = _CardRenderer(request, counts, selected, LIST_PREVIEW_ITEM_LIMIT)
     return [
         _shelf(kind, media_type, kind_cards, None, render)
         for kind in KIND_TITLES

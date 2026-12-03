@@ -69,11 +69,6 @@ def fetch_result_from_chart(chart, *, monthly=False):
         entries=entries,
         edition=edition_label(published, monthly=monthly),
         name=chart.get("name") or None,
-        description=(
-            f"The New York Times Best Sellers list published {published}."
-            if published
-            else "The current New York Times Best Sellers list."
-        ),
     )
 
 
