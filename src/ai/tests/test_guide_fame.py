@@ -83,6 +83,27 @@ class DominantMatchTests(SimpleTestCase):
 
         self.assertEqual(clear_ones("whiplash", [(whiplash, 15000)], complete=False), set())
 
+    def test_the_one_they_have_that_is_by_far_the_best_known_is_the_one(self):
+        heat = row("Heat", "movie", "949", 1995, state={"status": "Completed", "is_tracked": True})
+        manga = row("Heat", "manga", "77", 2008, source="mal")
+        short = row("The Heat", "movie", "5", 2013)
+        found = [(heat, 8000), (manga, 60), (short, 900)]
+
+        self.assertEqual(clear_ones("heat", found), {"tmdb/movie/949"})
+        self.assertEqual(clear_ones("heat", found, complete=False), {"tmdb/movie/949"})
+
+    def test_one_they_have_that_is_not_by_far_the_best_known_stays_a_question(self):
+        dune_2021 = row("Dune", "movie", "438631", 2021, state={"status": "Completed"})
+        book = row("Dune", "book", "dune", 1965, source="hardcover")
+
+        self.assertEqual(clear_ones("dune", [(dune_2021, 12000), (book, 9000)]), set())
+        self.assertEqual(clear_ones("dune", [(dune_2021, 12000), (book, 9000)], complete=False), set())
+
+    def test_a_title_they_have_alone_of_its_name_is_the_one_though_a_kind_is_missing(self):
+        mine = row("Heat", "movie", "949", 1995, state={"status": "Planning"})
+
+        self.assertEqual(clear_ones("heat", [(mine, 8000)], complete=False), {"tmdb/movie/949"})
+
     def test_a_name_that_is_not_what_they_typed_is_never_the_one(self):
         part_two = row("Dune: Part Two", "movie", "693134", 2024)
 
