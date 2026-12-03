@@ -194,7 +194,7 @@ class Scene:
     def titles_view(self, ids, *, total=None, heading=None, dense=False, stars=None):
         """Return a grid of the first of ``ids``; ``total`` is how many there are.
 
-        A wall (``dense``) is nothing but posters, so titles without one come last on it.
+        A wall (``dense``) is nothing but posters, so titles without one come last.
         """
         shown = self.held_items(self.items_in_order(ids[: GRID_LIMIT * 2 if dense else GRID_LIMIT]), stars=stars)
         if dense:
