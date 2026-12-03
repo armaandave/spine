@@ -7,6 +7,7 @@ watch) and ``ask`` (which one did they mean). A change ends it too, but it's the
 that sees to that: it runs the writes as a dry run and waits for the green check.
 """
 
+import re
 from dataclasses import dataclass, field, replace
 from time import monotonic, sleep
 
@@ -299,6 +300,8 @@ def ask(context, args):
     scene = memory.scene
     if any(not isinstance(option, dict) for option in options):
         raise ToolError("Each option is a title or a list_id.")
+    if any("list_id" in option for option in options) and not all("list_id" in option for option in options):
+        raise ToolError("To ask which list, every option is a list_id: the title goes in the change, not here.")
     if all(option.get("title") and not {"list_id", "season", "episode"} & option.keys() for option in options):
         refuse_needless(memory, options)
         options = fame.arrange(options, memory.rows, memory.signals, memory.said)
@@ -354,6 +357,16 @@ def refuse_guess(memory, title):
         if key != title and fame.name_of(other) == name and (rival.fame >= fame.KNOWN or rival.tracked):
             return GUESSED.format(title=title)
     return None
+
+
+def refuse_episode_guess(said, call_args):
+    """Return why an episode they didn't name is a guess, or None when it isn't one.
+
+    An episode is clear when their words give its number, or say it is the next one.
+    """
+    if call_args.get("episode") in (None, "") or NAMES_AN_EPISODE.search(said or ""):
+        return None
+    return NO_EPISODE
 
 
 def shared_card(context, options):
@@ -636,6 +649,15 @@ GUIDE_ONLY = [
 # The tools that end a turn by themselves.
 ASK = "ask"
 ENDING = ("answer", "suggest", ASK)
+NAMES_AN_EPISODE = re.compile(
+    r"\d|\b(?:next|previous|finale|premiere|pilot|first|second|third|fourth|fifth|another|again"
+    r"|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b|\blast (?:episode|one)\b",
+    re.IGNORECASE,
+)
+NO_EPISODE = (
+    "Not run: they didn't say which episode. Call ask with that show's episodes, the next "
+    "one first: each option is the show's title with a season and an episode."
+)
 GUESSED = (
     "Not run: {title} shares its name with another title they might mean, and none "
     "is marked clear. Call ask with the ones that fit, the one they're in the middle "
@@ -657,6 +679,10 @@ REGISTRY = {name: tools.TOOLS[name] for name in KEPT} | {tool.name: tool for too
 CHANGES = frozenset(name for name in KEPT if not tools.TOOLS[name].read_only)
 
 
+# What the guide's model is told beyond a shared tool's own description.
+ALSO_TOLD = {"rate": " To change the stars or heart of a log they made, use edit_log instead."}
+
+
 def definitions():
     """Return the tools as the chat API describes them, the same each time to cache."""
     return [
@@ -664,7 +690,7 @@ def definitions():
             "type": "function",
             "function": {
                 "name": tool.name,
-                "description": tool.description,
+                "description": tool.description + ALSO_TOLD.get(tool.name, ""),
                 "parameters": tool.definition()["inputSchema"],
             },
         }

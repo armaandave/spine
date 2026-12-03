@@ -51,7 +51,7 @@ WANT = re.compile(r"\b(watch|read|play|listen)\b", re.IGNORECASE)
 READS = {1: "seen", 2: "gave"}
 CALL_ID = "call_first_{}"
 # The verbs of a plain log that is proposed in code, for a film: they watched it.
-# "Rate" is stars alone, "finished" is as often a show, and "last night" has a rule.
+# "Rate" is stars alone, and "finished" is as often a show.
 WATCHED = frozenset({"log", "logged", "watched", "just watched", "saw", "just saw"})
 LOGGED_AT_ONCE = ("movie",)
 # The kinds a plain "have i seen" or "what did i give" is answered for in code.
@@ -92,7 +92,7 @@ def plan(text):
 def wanted_log(found):
     """Return what a plain log asks for, or None when the model should read it."""
     verb, when = found.group("verb").lower(), (found.group("when") or "").lower()
-    if verb not in WATCHED or when in ("last night", "tonight"):
+    if verb not in WATCHED:
         return None
     wanted = {"again": verb in ("log", "logged")}
     if found.group("stars"):
@@ -102,7 +102,7 @@ def wanted_log(found):
             wanted["number"] = str(int(wanted["stars"]))
     if found.group("heart"):
         wanted["heart"] = True
-    if when == "yesterday":
+    if when in ("yesterday", "last night"):
         wanted["yesterday"] = True
     return wanted
 

@@ -13,6 +13,7 @@ from ai.guide import (
     presets,
     proposals,
     replies,
+    toolset,
     voice,
 )
 from app.models import Item, MediaTypes, Sources
@@ -319,7 +320,8 @@ class PrefetchPlanTests(SimpleTestCase):
         self.assertEqual(prefetch.plan("watched heat a heart").log, {"again": False, "heart": True})
         self.assertEqual(prefetch.plan("log toy story 3").log, {"again": True, "stars": 3.0, "number": "3"})
         self.assertNotIn("number", prefetch.plan("log toy story 3 stars").log)
-        for text in ("rate heat 4", "played elden ring", "log heat last night", "have i seen heat", "drop heat"):
+        self.assertEqual(prefetch.plan("log heat last night").log, {"again": True, "yesterday": True})
+        for text in ("rate heat 4", "played elden ring", "have i seen heat", "drop heat"):
             with self.subTest(text):
                 self.assertIsNone(prefetch.plan(text).log)
 
@@ -348,3 +350,24 @@ class PrefetchPlanTests(SimpleTestCase):
         ):
             with self.subTest(text):
                 self.assertIsNone(self.planned(text))
+
+
+class EpisodeGuessTests(SimpleTestCase):
+    """An episode they didn't name is a question; one their words give is not."""
+
+    def refused(self, said, **args):
+        """Return whether a change with these arguments is refused for their words."""
+        return toolset.refuse_episode_guess(said, args) is not None
+
+    def test_a_show_with_no_episode_in_their_words_is_refused(self):
+        self.assertTrue(self.refused("i watched breaking bad last night", season=1, episode=5))
+        self.assertTrue(self.refused("watched severance", season=2, episode=3))
+
+    def test_their_words_giving_the_episode_let_it_through(self):
+        for said in ("ep 6 andor", "watched the next one", "severance s2e3", "episode five", "the finale", "again"):
+            with self.subTest(said):
+                self.assertFalse(self.refused(said, season=2, episode=3))
+
+    def test_a_whole_season_or_a_film_is_never_refused(self):
+        self.assertFalse(self.refused("watched severance season 2", season=2))
+        self.assertFalse(self.refused("watched heat"))

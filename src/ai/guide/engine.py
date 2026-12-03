@@ -340,7 +340,9 @@ class Exchange:
         for call in writes:
             arguments = chat_loop.call_arguments(call) or {}
             title = arguments.get("title")
-            message = toolset.refuse_guess(self.memory, title) if isinstance(title, str) else None
+            message = None
+            if isinstance(title, str):
+                message = toolset.refuse_guess(self.memory, title) or toolset.refuse_episode_guess(self.memory.said, arguments)
             if message and not self.just_shown(title):
                 results[call["id"]] = (message, True)
                 refused = True

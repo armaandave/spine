@@ -641,6 +641,26 @@ class DominantMatchTests(GuideTestCase):
 
                 self.assertEqual(turn_of(events)["state"], Turn.WAITING)
 
+    def test_an_episode_they_did_not_name_is_asked_about_first(self):
+        Item.objects.create(source=Sources.TMDB.value, media_type=MediaTypes.TV.value, media_id="95396", title="Severance", image="https://example.com/s.jpg")
+        options = [{"title": "tmdb/tv/95396", "season": 2, "episode": episode} for episode in (8, 7)]
+        events = self.say(
+            "i watched severance last night",
+            calls(tool_call("log", title="tmdb/tv/95396", season=2, episode=8)),
+            calls(tool_call("ask", question="Which episode?", options=options)),
+            lines=("which one?",),
+        )
+
+        self.assertIn("didn't say which episode", str(last_result(self.script.rounds[1])))
+        self.assertEqual(turn_of(events)["state"], Turn.ANSWERED)
+        self.assertFalse(DiaryEntry.objects.exists())
+
+    def test_a_question_about_lists_has_only_lists_in_it(self):
+        mixed = [{"title": ARRIVAL}, {"list_id": 1}, {"list_id": 2}]
+        self.say("add arrival to my list", calls(tool_call("ask", question="Which list?", options=mixed)), words("which list?"))
+
+        self.assertIn("every option is a list_id", str(last_result(self.script.rounds[1])))
+
     def test_a_pick_between_namesakes_is_not_a_guess(self):
         options = [{"title": "tmdb/movie/438631"}, {"title": "tmdb/movie/841"}]
         with self.search_finds(("Dune", "438631", 2021, 12000), ("Dune", "841", 1984, 2900)):
@@ -786,7 +806,6 @@ class PrefetchTests(GuideTestCase):
         cases = {
             "log whiplash 4.5": [("244786", "Whiplash", seen)],
             "rate whiplash 4.5": [("244786", "Whiplash", {})],
-            "log whiplash last night": [("244786", "Whiplash", {})],
             "log toy story 3": [("862", "Toy Story", {}), ("10193", "Toy Story 3", {})],
             "log dune": [("438631", "Dune", {}), ("841", "Dune", {})],
             "have i seen dune": [("438631", "Dune", {}), ("841", "Dune", {})],
