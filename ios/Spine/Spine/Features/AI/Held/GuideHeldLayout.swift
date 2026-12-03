@@ -3,8 +3,8 @@ import CoreGraphics
 /// How the things he holds fit the room they are given. Everything here is worked out from the room's size and what
 /// there is to show, never from fixed steps, and drawn nowhere, so the rules are tested without a screen.
 nonisolated enum GuideHeldLayout {
-    /// The widest a rail or a plate stands, so a big phone doesn't stretch a rail's words into long lines.
-    static let maxWidth: CGFloat = 360
+    /// The widest a rail or a plate stands, so nothing wider than a phone stretches a rail's words into long lines.
+    static let maxWidth: CGFloat = 440
 
     /// The width a rail or a plate takes in `area`.
     static func width(in area: CGSize) -> CGFloat {
@@ -47,18 +47,23 @@ nonisolated enum GuideTitlesMode: Equatable {
 }
 
 /// The plate a grid of titles stands on: how many posters sit in a row, how many rows the room allows, which posters are
-/// drawn and what the last cell says when there are more than fit.
+/// drawn and what the last cell says when there are more than fit. The plate is as wide as its posters, and a short last
+/// row is centered under the others.
 nonisolated struct GuideGridPlan: Equatable {
     /// Between the plate's edge and its posters, as a post's rail has between its edge and its poster.
     static let inset: CGFloat = HomeFeedSpec.railPadding
     /// Stats' Top grid's gaps.
     static let columnGap: CGFloat = 6
     static let rowGap: CGFloat = 8
-    /// The width the owner asked the posters to be, about, a quarter or a third smaller than the first design's: a row
-    /// takes the whole number of posters that comes closest to it.
-    static let targetPosterWidth: CGFloat = 60
+    /// The widest a poster stands: the size the owner asked for, a quarter or a third under the first design's.
+    static let posterWidth: CGFloat = 60
+    /// The narrowest a poster may be made so that a row comes out full: a little under the widest, never a different size.
+    static let narrowestPosterWidth: CGFloat = 54
     static let columnRange = 3 ... 7
+    /// How much of a row the last one has to fill, or it reads as left over: three under five stand centered, one never does.
+    static let shortestLastRow = 0.6
 
+    /// How many posters stand in a row. A plate of one row is only as wide as its posters.
     let columns: Int
     /// A portrait poster's cell: 2:3. An album's cover is as wide and as tall as its width, on the cell's bottom edge.
     let cell: CGSize
@@ -68,8 +73,15 @@ nonisolated struct GuideGridPlan: Equatable {
     let posters: Int
     /// What the last cell says ("+30"), the titles the grid leaves out. Nil when every title is drawn.
     let more: Int?
+    /// How many cells stand in the last row.
+    let lastRow: Int
     /// The plate's size round the rows.
     let plate: CGSize
+
+    /// How much of its row the last row fills.
+    var lastRowFill: Double {
+        rows == 1 || lastRow == 0 ? 1 : Double(lastRow) / Double(columns)
+    }
 
     /// - Parameters:
     ///   - area: the room between his arms and the dialogue.
@@ -79,71 +91,246 @@ nonisolated struct GuideGridPlan: Equatable {
     static func make(area: CGSize, loaded: Int, total: Int, allSquare: Bool) -> GuideGridPlan {
         let width = GuideHeldLayout.width(in: area)
         let inner = max(width - 2 * inset, 0)
-        let wanted = Int(((inner + columnGap) / (targetPosterWidth + columnGap)).rounded())
-        let columns = min(max(wanted, columnRange.lowerBound), columnRange.upperBound)
-        let cellWidth = max((inner - columnGap * CGFloat(columns - 1)) / CGFloat(columns), 0)
-        let cell = CGSize(width: cellWidth, height: allSquare ? cellWidth : cellWidth * 1.5)
-
         let room = max(area.height - 2 * inset, 0)
+        let loaded = max(loaded, 0)
+        let total = max(total, loaded)
+
+        func plan(columns: Int, posterWidth: CGFloat) -> GuideGridPlan {
+            make(
+                columns: columns, posterWidth: posterWidth, room: room, loaded: loaded, total: total, allSquare: allSquare
+            )
+        }
+        let widths = columnRange.map { ($0, min(posterWidth, (inner - columnGap * CGFloat($0 - 1)) / CGFloat($0))) }
+        var candidates = widths.filter { $0.1 >= narrowestPosterWidth }.map { plan(columns: $0.0, posterWidth: $0.1) }
+        if candidates.isEmpty {
+            // Too narrow a room for any row at the narrowest poster: the fewest columns, at the width they get.
+            candidates = [plan(columns: columnRange.lowerBound, posterWidth: max(widths[0].1, 0))]
+        }
+        return candidates.max { $0.rank.lexicographicallyPrecedes($1.rank) } ?? candidates[0]
+    }
+
+    /// The plate for `columns` posters to a row, each `posterWidth` wide.
+    private static func make(
+        columns: Int, posterWidth: CGFloat, room: CGFloat, loaded: Int, total: Int, allSquare: Bool
+    ) -> GuideGridPlan {
+        let cell = CGSize(width: posterWidth, height: allSquare ? posterWidth : posterWidth * 1.5)
         let fitting = max(Int(((room + rowGap) / (cell.height + rowGap)).rounded(.down)), 1)
         let capacity = columns * fitting
 
-        let total = max(total, loaded)
         let posters: Int
         let more: Int?
-        if total <= capacity {
+        if total <= loaded, loaded <= capacity {
             posters = loaded
-            more = total > loaded ? total - loaded : nil
+            more = nil
         } else {
-            // The last cell is "+N", so one less poster than the room holds.
-            posters = min(loaded, capacity - 1)
+            // "+N" ends the grid, and the rows before it are whole, so the last row comes out full.
+            let drawable = min(loaded, capacity - 1)
+            let wholeRows = (drawable + 1) / columns
+            posters = wholeRows > 0 ? wholeRows * columns - 1 : drawable
             more = total - posters
         }
         let cells = posters + (more == nil ? 0 : 1)
-        let rows = max(Int((Double(cells) / Double(columns)).rounded(.up)), 1)
+        let across = max(min(columns, cells), 1)
+        let rows = max((cells + across - 1) / across, 1)
+        let width = 2 * inset + CGFloat(across) * cell.width + CGFloat(across - 1) * columnGap
         let height = 2 * inset + CGFloat(rows) * cell.height + CGFloat(rows - 1) * rowGap
         return GuideGridPlan(
-            columns: columns, cell: cell, rows: rows, posters: posters, more: more,
-            plate: CGSize(width: width, height: height)
+            columns: across, cell: cell, rows: rows, posters: posters, more: more,
+            lastRow: cells - (rows - 1) * across, plate: CGSize(width: width, height: height)
         )
     }
 
-    /// Where cell `index` starts, in the plate.
+    /// What decides between two column counts, most important first: a last row that is not left over (and, when none is,
+    /// the fuller one), the more titles shown, the bigger poster, the fewer rows. The posters of every candidate are within a
+    /// few points of each other, so showing one more of them counts for more than a hair of size.
+    private var rank: [Double] {
+        let acceptable = lastRowFill >= Self.shortestLastRow
+        return [
+            acceptable ? 1 : 0,
+            acceptable ? 0 : lastRowFill,
+            Double(posters),
+            Double(cell.width),
+            -Double(rows),
+        ]
+    }
+
+    /// Where cell `index` starts, in the plate. A short last row is centered.
     func origin(ofCell index: Int) -> CGPoint {
-        CGPoint(
-            x: Self.inset + CGFloat(index % columns) * (cell.width + Self.columnGap),
-            y: Self.inset + CGFloat(index / columns) * (cell.height + Self.rowGap)
-        )
+        let row = index / columns
+        var x = Self.inset + CGFloat(index % columns) * (cell.width + Self.columnGap)
+        if row == rows - 1, lastRow < columns {
+            x += CGFloat(columns - lastRow) * (cell.width + Self.columnGap) / 2
+        }
+        return CGPoint(x: x, y: Self.inset + CGFloat(row) * (cell.height + Self.rowGap))
     }
 }
 
-/// The opening page's row of posters: each one hangs on its own strand with its bar under it.
-struct GuideOpeningPlan: Equatable {
-    /// Between two posters, a page margin.
-    static let gap: CGFloat = 16
+/// The opening page's row of posters: each one hangs on its own strand with its bar under it, the size Home's own row
+/// draws them, so four fill the width they are given.
+nonisolated struct GuideOpeningPlan: Equatable {
+    /// Between two posters: Home's closed row has them 8 pt apart.
+    static let gap: CGFloat = HomeDesign.Metric.stripStep - HomeDesign.Metric.stripPoster.width
     /// The bar under a poster: thin, a little way below it.
-    static let barHeight: CGFloat = 4
+    static let barHeight: CGFloat = 6
     static let barGap: CGFloat = 6
 
-    /// A poster, at most as wide as Home's own strip draws them.
+    /// A poster, never wider than Home's carousel poster, which it is drawn at and scaled down from.
     let posterWidth: CGFloat
-    /// The poster's size against Home's, which it is drawn at and scaled down from, so its corners shrink with it.
-    let scale: CGFloat
 
     var size: CGSize { CGSize(width: posterWidth, height: posterWidth * 1.5) }
 
-    static func make(count: Int, area: CGSize) -> GuideOpeningPlan {
-        let slot = PosterSlot.homeCarousel.size.width
-        let count = max(count, 1)
-        let shared = (max(area.width, 0) - gap * CGFloat(count - 1)) / CGFloat(count)
+    /// The posters are sized as if there were four, so one title is as big as each of four.
+    static func make(area: CGSize) -> GuideOpeningPlan {
+        let slot = HomeDesign.Metric.carouselPoster.width
+        let capacity = CGFloat(GuideTitlesMode.openingCapacity)
+        let shared = (max(area.width, 0) - gap * (capacity - 1)) / capacity
         // A poster leaves room for its bar under it.
         let tall = (max(area.height, 0) - barGap - barHeight) / 1.5
-        let width = max(min(slot, shared, tall), 0)
-        return GuideOpeningPlan(posterWidth: width, scale: width / slot)
+        return GuideOpeningPlan(posterWidth: max(min(slot, shared, tall), 0))
     }
 
     /// The row's width for `count` posters, so it can be centered.
     func rowWidth(count: Int) -> CGFloat {
         posterWidth * CGFloat(count) + Self.gap * CGFloat(max(count - 1, 0))
+    }
+}
+
+/// The posters he offers to choose between, one on each arm: in a row, or two rows from five.
+nonisolated struct GuideChoicePlan: Equatable {
+    /// Between two posters, wide enough for a strand to come down between them.
+    static let gap: CGFloat = 12
+    /// The widest a poster stands.
+    static let widest: CGFloat = 104
+    /// From a poster to the line under it.
+    static let lineGap: CGFloat = 6
+    static let rowGap: CGFloat = 14
+    /// The most posters in a row.
+    static let perRow = 4
+
+    let posterWidth: CGFloat
+    let rows: [Range<Int>]
+
+    var size: CGSize { CGSize(width: posterWidth, height: posterWidth * 1.5) }
+
+    /// - Parameters:
+    ///   - count: how many posters he offers.
+    ///   - area: the room between his arms and the dialogue.
+    ///   - lineHeight: how tall the line under a poster is at the text size in use.
+    static func make(count: Int, area: CGSize, lineHeight: CGFloat) -> GuideChoicePlan {
+        let count = max(count, 1)
+        // Up to four stand in one row; five and six in two rows of as even a count as they allow.
+        let rowCount = (count + perRow - 1) / perRow
+        let across = (count + rowCount - 1) / rowCount
+        var rows: [Range<Int>] = []
+        var start = 0
+        while start < count {
+            let end = min(start + across, count)
+            rows.append(start ..< end)
+            start = end
+        }
+        let shared = (max(area.width, 0) - gap * CGFloat(across - 1)) / CGFloat(across)
+        // Every row is a poster and its line; the posters are 2:3.
+        let tall = (max(area.height, 0) - CGFloat(rowCount - 1) * rowGap - CGFloat(rowCount) * (lineGap + lineHeight))
+            / (1.5 * CGFloat(rowCount))
+        return GuideChoicePlan(posterWidth: max(min(widest, shared, tall), 0), rows: rows)
+    }
+
+    /// A row's width, so it can be centered.
+    func rowWidth(_ row: Range<Int>) -> CGFloat {
+        posterWidth * CGFloat(row.count) + Self.gap * CGFloat(max(row.count - 1, 0))
+    }
+}
+
+/// Which poster of a list's strip is brought to the middle so the one that changed shows.
+nonisolated enum GuideListPlan {
+    /// The strip's own metrics, `CustomListRail`'s: a 52 pt poster, 6 pt apart, 18 pt in from the card's edge.
+    static let posterWidth: CGFloat = 52
+    static let spacing: CGFloat = 6
+    static let inset: CGFloat = 18
+
+    /// The poster to scroll to the middle of a card `width` wide, or nil when the first one that changed already stands in
+    /// full view without scrolling.
+    static func scrollTarget(changed indexes: [Int], width: CGFloat) -> Int? {
+        guard let first = indexes.min() else { return nil }
+        let end = inset + CGFloat(first) * (posterWidth + spacing) + posterWidth
+        return end <= width - inset ? nil : first
+    }
+}
+
+/// The suggestions' carousel: Home's Trending tile, laid out in the room he gives it. Everything is in the tile's own
+/// coordinates (the ones Home's poses are made in) until `areaRect` puts it in the room. A tile too big for the room shrinks
+/// to fit, from its top, and its rows stand in the middle of what is left.
+nonisolated struct GuideSuggestPlan: Equatable {
+    /// Where the title block ends. No rail stands under it, so the tile is as tall as that.
+    static let tileHeight: CGFloat = HomeDesign.Metric.trendingTitleTop + HomeDesign.Metric.trendingTitleHeight
+        + HomeDesign.Metric.trendingInfoGap + HomeDesign.Metric.trendingInfoHeight
+    /// Home keeps 70 pt over the posters for its header; here only the close button's circle is over them, so the rest is
+    /// taken off the top.
+    static let trim: CGFloat = TileGeometry.top - TileGeometry.closeSize
+    /// The tile's height once the top is trimmed.
+    static let openHeight: CGFloat = tileHeight - trim
+    /// The closed row's top: its posters' middles are level with the middle poster's of the open carousel, so opening is a
+    /// zoom about one point.
+    static let closedTop: CGFloat = TileGeometry.top
+        + (TileGeometry.posterSize.height - HomeDesign.Metric.stripPoster.height) / 2
+    /// The closed row's foot, in the tile once the top is trimmed.
+    static let closedBottom: CGFloat = closedTop + HomeDesign.Metric.stripPoster.height - trim
+    /// How many posters the closed row stands.
+    static let rowCount = TileGeometry.fanMountedCount
+    /// The closed row's width: its posters, 8 pt apart.
+    static let rowWidth: CGFloat = HomeDesign.Metric.stripPoster.width * CGFloat(rowCount)
+        + (HomeDesign.Metric.stripStep - HomeDesign.Metric.stripPoster.width) * CGFloat(rowCount - 1)
+
+    /// The room he gives it.
+    let area: CGSize
+
+    /// The width the tile is laid out at: Home's rows span the page's content width, and this is the room's.
+    var width: CGFloat { max(area.width, 0) }
+
+    static func make(area: CGSize) -> GuideSuggestPlan {
+        GuideSuggestPlan(area: area)
+    }
+
+    /// How much the tile shrinks, never more than to fit: closed it is the row, open the whole carousel and its words.
+    func scale(open: Bool) -> CGFloat {
+        let height = max(area.height, 0)
+        if open { return min(1, height / Self.openHeight) }
+        return min(1, height / HomeDesign.Metric.stripPoster.height, width / Self.rowWidth)
+    }
+
+    /// Where the trimmed top of the tile is in the room. The open carousel and the closed row both hang at the bottom of it,
+    /// as everything he holds does.
+    func top(open: Bool) -> CGFloat {
+        let scale = scale(open: open)
+        return area.height - (open ? Self.openHeight : Self.closedBottom) * scale
+    }
+
+    /// A rectangle of the tile (in its own coordinates), in the room.
+    func areaRect(_ rect: CGRect, open: Bool) -> CGRect {
+        let scale = scale(open: open)
+        return CGRect(
+            x: width / 2 + (rect.minX - width / 2) * scale,
+            y: top(open: open) + (rect.minY - Self.trim) * scale,
+            width: rect.width * scale,
+            height: rect.height * scale
+        )
+    }
+
+    /// The closed row in the room when it stands `count` posters: side by side, in the middle, as many as the row takes.
+    func closedRow(count: Int) -> CGRect {
+        let shown = CGFloat(min(max(count, 0), Self.rowCount))
+        let poster = HomeDesign.Metric.stripPoster
+        let width = poster.width * shown + (HomeDesign.Metric.stripStep - poster.width) * max(shown - 1, 0)
+        return areaRect(
+            CGRect(x: (self.width - width) / 2, y: Self.closedTop, width: width, height: poster.height), open: false
+        )
+    }
+
+    /// The middle poster of the open carousel, in the tile.
+    var middlePoster: CGRect {
+        CGRect(
+            x: (width - TileGeometry.posterSize.width) / 2, y: TileGeometry.top,
+            width: TileGeometry.posterSize.width, height: TileGeometry.posterSize.height
+        )
     }
 }

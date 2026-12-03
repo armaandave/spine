@@ -40,6 +40,6 @@ struct GuideRailsView: View {
             .frame(width: natural.width * scale, height: natural.height * scale, alignment: .topLeading)
         }
         .guideHold(id, grips: GuideHeldLayout.cornerGrips)
-        .frame(width: context.area.width, height: context.area.height, alignment: .center)
+        .frame(width: context.area.width, height: context.area.height, alignment: .bottom)
     }
 }

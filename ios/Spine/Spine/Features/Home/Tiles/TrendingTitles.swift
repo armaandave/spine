@@ -261,6 +261,8 @@ struct TrendingTileDetail: Equatable {
     let accessibilityLabel: String
     /// "Maya, Theo and 2 more logged or finished it".
     let facesLabel: String
+    /// A line of the title's own, shown in the faces' place: the guide's reason for suggesting it.
+    var note: String?
 
     /// Who the row shows and how many more: the same key is the same faces, so the row only cross-fades when it changes.
     var facesKey: String {
