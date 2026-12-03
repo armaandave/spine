@@ -220,6 +220,16 @@ final class GuideStageModel {
         if let guide { self.guide = guide }
     }
 
+    /// One page of everything behind a grid's "+N", counting from 1.
+    func titles(turn: Int, page: Int) async throws -> GuideTitlesPage {
+        do {
+            return try await repository.guideTitles(turn: turn, page: page)
+        } catch APIError.unauthorized {
+            onUnauthorized()
+            throw APIError.unauthorized
+        }
+    }
+
     // MARK: Reading the state
 
     var current: GuidePage? {

@@ -1,0 +1,192 @@
+import CoreGraphics
+import Foundation
+import Observation
+import SwiftUI
+
+/// The AI tab's character: the app's logo as a living creature, hanging from the top of the screen on a big hand-sketched
+/// spine, with one small light in the logo's opening for an eye and bundles of strands from its two wings for arms, which
+/// hold whatever he offers.
+///
+/// The stage owns him through this object: it sets his `mood`, says where his head is (`place`), which things he holds
+/// (`hold`), where to look (`look`), and what just happened (`take`, `nod`, `shake`, `spark`). He does the rest: how he
+/// moves, what he does between orders, how the strands trail. Draw him with `GuideBack` behind the things he holds and
+/// `GuideFront` over them, and put each thing in a `GuideHeld`; all three read the same simulation, so a strand and the
+/// thing it holds never part.
+///
+/// Everything is in the stage's space: points from its top-left corner, the space `GuideBack` and `GuideFront` fill.
+@MainActor @Observable
+public final class Guide {
+    public enum Mood: Equatable, Sendable {
+        case resting, listening, thinking, speaking, offering, waiting, pleased, puzzled
+    }
+
+    /// One thing he holds: a poster, a card, a grid's plate.
+    public struct Hold: Identifiable, Equatable, Sendable {
+        public var id: String
+        /// Where it hangs when settled, in the stage's space.
+        public var rest: CGRect
+        /// Unit points on it his strands hold (default: top centre; a wide card: two, near the top corners).
+        public var grips: [CGPoint]
+
+        public init(id: String, rest: CGRect, grips: [CGPoint] = [CGPoint(x: 0.5, y: 0)]) {
+            self.id = id
+            self.rest = rest
+            self.grips = grips.isEmpty ? [CGPoint(x: 0.5, y: 0)] : grips
+        }
+    }
+
+    /// Where a held thing is right now: the item view applies it (`GuideHeld` does), so strand and thing never part. The
+    /// item is laid out at its `rest`; scale and angle turn it about `anchor` (where it hangs from), then it is moved by
+    /// `offset`.
+    public struct Pose: Equatable, Sendable {
+        public var offset: CGSize
+        public var angle: Angle
+        public var scale: CGFloat
+        public var opacity: Double
+        public var anchor: UnitPoint
+        /// He has let go of it: it is on its way back under him and takes no taps.
+        public var isLeaving: Bool
+
+        public static let rest = Pose(offset: .zero, angle: .zero, scale: 1, opacity: 1, anchor: .top, isLeaving: false)
+        /// A thing he does not hold (any more): nowhere, invisible.
+        public static let gone = Pose(offset: .zero, angle: .zero, scale: 1, opacity: 0, anchor: .top, isLeaving: true)
+    }
+
+    // MARK: What the stage sets
+
+    /// How he feels; he eases between moods.
+    public var mood: Mood = .resting
+    /// How far the person has scrolled back, in points: the spine slides through as he climbs it.
+    public var climb: CGFloat = 0
+    /// False when the tab is off screen: nothing ticks.
+    public var isActive = true
+    /// No sway, no flights: things fade in place and the eye still changes.
+    public var reduceMotion = false
+    /// Where waiting looks for the send button (default: the stage's bottom right).
+    public var sendPoint: CGPoint?
+    /// The rest of his body, huge, dim and out of focus far behind the scene, sliding slowly along its own curve (faster
+    /// while he thinks). It is drawn once into an image and costs one image a frame. Off: it fades away.
+    public var showsFarBody = true
+
+    // MARK: What the views read
+
+    /// False while he is only breathing and glancing: the views then tick at 30 fps instead of every frame.
+    public internal(set) var isCalm = false
+    /// The things that are still moving (and so need their view ticking).
+    public internal(set) var movingIDs: Set<String> = []
+    /// The things he holds or is letting go of, in the order they were given.
+    public internal(set) var heldIDs: [String] = []
+
+    @ObservationIgnored let engine: GuideEngine
+
+    /// `mark` draws the logo into the rectangle it is given (the logo's box, 710 x 803 in proportion): the app's one
+    /// definition of it. The Guide works out where the mark's crown, opening, wings and tail are from that path.
+    public init(mark: @escaping @Sendable (CGRect) -> Path) {
+        engine = GuideEngine(mark: GuideMark(shape: mark))
+    }
+
+    // MARK: Orders
+
+    /// The mark's centre and height in the stage's space. He travels there on springs and the spine follows. The first
+    /// call also sets where he comes to when he first appears: the first time in a session, a light comes up there in the
+    /// dark and he is lowered into it from above the top edge, his spine after him, overshooting a little (under 1.1 s);
+    /// after that, and whenever the views have been off screen, a short drop (0.35 s). With Reduce Motion he fades in where
+    /// he stands.
+    public func place(head: CGPoint, height: CGFloat, animated: Bool) {
+        sync()
+        engine.place(centre: V2(head), height: Double(height), animated: animated)
+    }
+
+    /// The things he holds from now on: new ones he reaches for, brings out and lets settle; gone ones he lets go of and
+    /// reels in.
+    public func hold(_ holds: [Hold]) {
+        sync()
+        engine.hold(holds)
+        if heldIDs != engine.heldIDs { heldIDs = engine.heldIDs }
+        if movingIDs != engine.movingIDs { movingIDs = engine.movingIDs }
+    }
+
+    /// Where `id` is right now (`.gone` for anything he does not hold).
+    public func pose(_ id: String) -> Pose {
+        engine.pose(id)
+    }
+
+    /// The point he looks at; nil: he looks around by himself.
+    public func look(at point: CGPoint?) {
+        engine.look(at: point.map(V2.init))
+    }
+
+    /// The person's words just rose into his opening: the light flares.
+    public func take(from point: CGPoint) {
+        engine.take(from: V2(point))
+    }
+
+    /// A small nod: yes.
+    public func nod() { engine.nod() }
+    /// A quick shake of the head: no.
+    public func shake() { engine.shake() }
+    /// A burst of `color` in the eye (something was saved).
+    public func spark(_ color: Color) { engine.spark(color) }
+    /// A light pulse for one word, for the stage to call as words appear; with none, speaking paces itself.
+    public func pulse() { engine.pulse() }
+
+    // MARK: The clock
+
+    /// Lab and tests: step the simulation by hand instead of from the views' timelines.
+    public var isManual: Bool {
+        get { engine.manual }
+        set { engine.manual = newValue }
+    }
+
+    /// Lab and tests: advance the simulation by `seconds` of fixed steps.
+    public func advance(by seconds: Double) {
+        sync()
+        engine.advance(by: seconds)
+    }
+
+    var mark: GuideMark { engine.mark }
+
+    /// The views call this once a frame: bring the simulation to `date` and make the frame.
+    func tick(_ date: Date) -> GuideFrame {
+        sync()
+        let frame = engine.frame(at: date)
+        publish()
+        return frame
+    }
+
+    /// A held thing's view: bring the simulation to `date` and read where `id` is.
+    func pose(_ id: String, at date: Date) -> Pose {
+        sync()
+        engine.advance(to: date)
+        publish()
+        return engine.pose(id)
+    }
+
+    /// What was drawn last (for a view that only draws).
+    func lastFrame() -> GuideFrame {
+        sync()
+        return engine.currentFrame()
+    }
+
+    private func sync() {
+        engine.mood = mood
+        engine.reduceMotion = reduceMotion
+        engine.climb = Double(climb)
+        engine.sendPoint = sendPoint.map(V2.init)
+        engine.showsFarBody = showsFarBody
+    }
+
+    /// Hand what changed to the observed properties, after the view update that asked for it is done.
+    private func publish() {
+        let calm = engine.isCalm
+        let moving = engine.movingIDs
+        let held = engine.heldIDs
+        guard calm != isCalm || moving != movingIDs || held != heldIDs else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if self.isCalm != calm { self.isCalm = calm }
+            if self.movingIDs != moving { self.movingIDs = moving }
+            if self.heldIDs != held { self.heldIDs = held }
+        }
+    }
+}

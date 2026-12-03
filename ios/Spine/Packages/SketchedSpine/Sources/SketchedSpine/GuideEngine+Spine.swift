@@ -1,0 +1,98 @@
+import CoreGraphics
+import Foundation
+
+/// The spine as a long taut string, hung from far above the top of the screen to the neck: a damped wave medium whose two
+/// ends are held (the neck follows the head, the top follows the head's x slowly), so a push at the head runs up the
+/// spine, comes back, and dies; the wind along it keeps idle from ever being still. The coil is added on top when the
+/// frame is built.
+extension GuideEngine {
+    /// How fast a wave runs along the chain, squared, in nodes a second: one crosses the whole spine in about half a second.
+    static let waveKappa = 5500.0
+    /// Viscous damping between neighbours: ripples die at once, the long swing lasts.
+    static let waveNu = 22.0
+    static let waveDamp = 1.1
+    /// Where the bones rest along the spine: a little toward the head, so the nearest one comes out from behind the crown.
+    static let restSlide = 0.3
+
+    func spineTop() -> Double { min(-60, pivotOut.y - 140) }
+
+    func resetSpine() {
+        let n = Self.nodeCount
+        spineX = [Double](repeating: pivotOut.x, count: n)
+        spineV = [Double](repeating: 0, count: n)
+        spineA = [Double](repeating: 0, count: n)
+        nodes = [V2](repeating: .zero, count: n)
+        let topY = spineTop()
+        for i in 0 ..< n {
+            nodes[i] = V2(pivotOut.x, lerp(pivotOut.y, topY, Double(i) / Double(n - 1)))
+        }
+    }
+
+    /// Lights come down the spine toward his head while he thinks (never with Reduce Motion), faster as they near it; each one
+    /// that arrives makes the eye flicker.
+    func stepSignals(_ dt: Double) {
+        if mood == .thinking, !reduceMotion, thinkDial.x > 0.04, time >= nextSignal, appearT < 0 {
+            let escalate = ramp(thinkT, 3.0, 9.0)
+            // The first ones start in the clear, below the fade, so the first of them is seen at once.
+            let reach = max(60, pivotOut.y - 4)
+            signals.append((d: reach * (thinkT < 1 ? rng.range(0.45, 0.65) : rng.range(0.5, 1)), strength: rng.range(0.7, 1)))
+            nextSignal = time + rng.range(0.3, 0.62) / (1 + 0.7 * escalate)
+        }
+        guard !signals.isEmpty else { return }
+        let reach = max(60, pivotOut.y - 4)
+        var i = 0
+        while i < signals.count {
+            let near = 1 - clamp01(signals[i].d / reach)
+            signals[i].d -= (120 + 170 * near) * dt
+            if signals[i].d <= 0 {
+                pulseLevel = max(pulseLevel, 0.5 * signals[i].strength)
+                signals.remove(at: i)
+            } else {
+                i += 1
+            }
+        }
+    }
+
+    func stepSpine(_ dt: Double) {
+        let n = Self.nodeCount
+        let H = height.x
+        let sway = swayDial.x
+        let topY = spineTop()
+        let topX = anchorX.x
+        // The ends are held.
+        spineX[0] = pivotOut.x
+        spineV[0] = pivotVelocity.x
+        spineX[n - 1] = topX
+        spineV[n - 1] = anchorX.v
+        let kappa = Self.waveKappa, nu = Self.waveNu, damp = Self.waveDamp
+        // The wind: slow lumps of sideways push that travel down the spine.
+        let windAmp = 150.0 * sway * (H / 90)
+        for i in 1 ..< (n - 1) {
+            let f = Double(i) / Double(n - 1)
+            let lap = spineX[i + 1] - 2 * spineX[i] + spineX[i - 1]
+            let lapV = spineV[i + 1] - 2 * spineV[i] + spineV[i - 1]
+            let wind = noiseC.fbm(time * 0.32 - f * 2.4) * pow(sin(.pi * f), 0.7) * windAmp
+            spineA[i] = kappa * lap + nu * lapV - damp * spineV[i] + wind
+        }
+        for i in 1 ..< (n - 1) {
+            spineV[i] += spineA[i] * dt
+            spineX[i] += spineV[i] * dt
+        }
+        for i in 0 ..< n {
+            nodes[i] = V2(spineX[i], lerp(pivotOut.y, topY, Double(i) / Double(n - 1)))
+        }
+        // The bones slide back to where they belong; the coil and the fibres turn.
+        slide.step(to: Self.restSlide, omega: 2.6, zeta: 0.85, dt: dt)
+        coilPhase += rateDial.x * dt
+        flowPhase += dt * (1.2 + 15 * thinkDial.x)
+    }
+
+    /// The far body slides slowly (a bone's length in about twelve seconds) and, while he thinks, about four times as fast,
+    /// as if he were moving his weight in the dark. It comes up a few seconds after he has appeared, and goes when it is
+    /// switched off. With Reduce Motion it does not move.
+    func stepFarBody(_ dt: Double) {
+        let wanted = showsFarBody && (appearT < 0 || appearT > 0.9)
+        farGain.step(to: wanted ? 1 : 0, omega: 1.1, dt: dt)
+        if !reduceMotion { farSlide += GuideFarBody.idleRate * (1 + 3.5 * thinkDial.x) * dt }
+    }
+}

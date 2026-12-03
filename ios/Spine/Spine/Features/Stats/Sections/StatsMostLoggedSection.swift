@@ -105,19 +105,24 @@ struct StatsMostLoggedPosterCell: View {
 /// The count on a most-logged poster: the rewatch mark and the times, in the glass and height of Library's marks pill.
 struct StatsTimesPill: View {
     let times: Int
+    /// The pill against a Stats poster: set larger where it stands beside bigger things, in the same proportions.
+    var scale: CGFloat = 1
+
+    /// The size of the number on a Stats poster.
+    static let numberSize: CGFloat = 9.5
 
     var body: some View {
-        HStack(spacing: 2.5) {
-            FeedMarkView(mark: .rewatch, ink: .dark, size: 8, glow: 0.7)
-                .frame(width: 8.5, height: 8.5)
+        HStack(spacing: 2.5 * scale) {
+            FeedMarkView(mark: .rewatch, ink: .dark, size: 8 * scale, glow: 0.7)
+                .frame(width: 8.5 * scale, height: 8.5 * scale)
             Text(times.formatted())
-                .font(.system(size: 9.5, weight: .heavy))
+                .font(.system(size: Self.numberSize * scale, weight: .heavy))
                 .monospacedDigit()
                 .foregroundStyle(.white)
         }
-        .padding(.leading, 4)
-        .padding(.trailing, 5)
-        .frame(height: PosterMarksPill.height)
+        .padding(.leading, 4 * scale)
+        .padding(.trailing, 5 * scale)
+        .frame(height: PosterMarksPill.height * scale)
         .glassEffect(.regular.tint(.black.opacity(0.3)), in: .capsule)
     }
 }

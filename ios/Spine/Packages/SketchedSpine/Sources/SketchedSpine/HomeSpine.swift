@@ -276,7 +276,7 @@ public enum HomeSpine {
 
     /// The bone's outline as a closed control polygon, before its tilt (`bonePolyK`): a block, a little waisted, with a
     /// short thick wing high on each side, every point a little off.
-    private static func outline(_ b: Bone, _ random: inout Stream) -> [CGPoint] {
+    static func outline(_ b: Bone, _ random: inout Stream) -> [CGPoint] {
         let W = b.W
         let a = b.h
         func side(_ sd: CGFloat, _ reach: CGFloat, _ ut: CGFloat, _ th: CGFloat) -> [CGPoint] {
@@ -305,14 +305,14 @@ public enum HomeSpine {
     }
 
     /// A point of the bone turned by its tilt and moved off the line by its `dx` (`tiltK`).
-    private static func tilted(_ q: CGPoint, _ b: Bone) -> CGPoint {
+    static func tilted(_ q: CGPoint, _ b: Bone) -> CGPoint {
         let c = cos(b.tilt)
         let s = sin(b.tilt)
         return CGPoint(x: q.x * c - q.y * s + b.dx * b.W, y: q.x * s + q.y * c)
     }
 
     /// A closed Catmull-Rom loop through `points`, `k` samples per segment (`loopPts`).
-    private static func loop(_ points: [CGPoint], _ k: Int) -> [CGPoint] {
+    static func loop(_ points: [CGPoint], _ k: Int) -> [CGPoint] {
         let n = points.count
         var out: [CGPoint] = []
         out.reserveCapacity(n * k)
@@ -340,7 +340,7 @@ public enum HomeSpine {
     }
 
     /// A closed outline split into a few strokes that overlap, wander off the line and overshoot their ends (`strokesK`).
-    private static func pencil(_ dense: [CGPoint], _ random: inout Stream, _ o: Strokes, _ k: CGFloat) -> [[CGPoint]] {
+    static func pencil(_ dense: [CGPoint], _ random: inout Stream, _ o: Strokes, _ k: CGFloat) -> [[CGPoint]] {
         let n = dense.count
         let r0 = random.next()
         var cuts: [CGFloat] = []
@@ -414,7 +414,7 @@ public enum HomeSpine {
     }
 
     /// The drop in two strokes, one down each side, crossing past the tip (`dropStrokesK`).
-    private static func drop(_ b: Bone, _ random: inout Stream, _ k: CGFloat) -> [[CGPoint]] {
+    static func drop(_ b: Bone, _ random: inout Stream, _ k: CGFloat) -> [[CGPoint]] {
         let span = dropSpan(b)
         let length = span.end - span.start
         let c = cos(b.dLean)

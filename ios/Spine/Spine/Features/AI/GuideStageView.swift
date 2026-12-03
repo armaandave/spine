@@ -127,7 +127,8 @@ struct GuideStageView: View {
                     context: GuideOfferContext(
                         guide: model.guide, turnID: page.key, state: page.state,
                         isCurrent: page.key == model.pages.last?.key, area: layout.held.size,
-                        onPick: { model.pick($0) }
+                        onPick: { model.pick($0) },
+                        loadTitles: { try await model.titles(turn: page.turnID ?? 0, page: $0) }
                     )
                 )
                 // Its holds are let go when it leaves: they are not listed any more, and the things go back under his

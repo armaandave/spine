@@ -83,6 +83,10 @@ nonisolated struct FeedPostLayout: Equatable {
     let details: [Detail]
     /// The meter's own height, or nil without a meter.
     let meterHeight: CGFloat?
+    /// The rail's room on each side in the width it was made for: Home's cord and page margin, or none where a rail
+    /// stands alone (the AI tab's).
+    var railLeft: CGFloat = HomeFeedSpec.railLeft
+    var railRight: CGFloat = HomeFeedSpec.railRightInset
 
     /// The text column's height: its author, title, marks, words and meter.
     var textHeight: CGFloat {
@@ -101,7 +105,10 @@ nonisolated struct FeedPostLayout: Equatable {
     /// The words decide how tall a post is and its art is exactly as tall. The art's width narrows the column, which can
     /// only make the words take more lines, so this starts from the art for the fewest lines the words can take (one
     /// each, often what they do take, so one measuring is enough) and lets the art grow until the two agree.
-    static func make(for card: FeedCardModel, width: CGFloat) -> FeedPostLayout {
+    static func make(
+        for card: FeedCardModel, width: CGFloat, railLeft: CGFloat = HomeFeedSpec.railLeft,
+        railRight: CGFloat = HomeFeedSpec.railRightInset
+    ) -> FeedPostLayout {
         let aspect = HomeFeedSpec.artAspect(card.art)
         let fewest = FeedPostLayout(
             posterSize: .zero, textLeft: 0, textWidth: 0, titleLines: 1, hasMarks: rendersMarks(card.headline),
@@ -109,12 +116,12 @@ nonisolated struct FeedPostLayout: Equatable {
             meterHeight: card.meter.map { ProgressMeterMetrics.height(for: $0.kind) }
         )
         var artWidth = (fewest.textHeight * aspect).rounded()
-        var layout = make(for: card, width: width, artWidth: artWidth)
+        var layout = make(for: card, width: width, artWidth: artWidth, railLeft: railLeft, railRight: railRight)
         for _ in 0 ..< 8 {
             let fits = (layout.textHeight * aspect).rounded()
             if fits == artWidth { break }
             artWidth = fits
-            layout = make(for: card, width: width, artWidth: artWidth)
+            layout = make(for: card, width: width, artWidth: artWidth, railLeft: railLeft, railRight: railRight)
         }
         return layout.withPoster(CGSize(width: artWidth, height: layout.textHeight))
     }
@@ -122,14 +129,16 @@ nonisolated struct FeedPostLayout: Equatable {
     private func withPoster(_ size: CGSize) -> FeedPostLayout {
         FeedPostLayout(
             posterSize: size, textLeft: textLeft, textWidth: textWidth, titleLines: titleLines, hasMarks: hasMarks,
-            details: details, meterHeight: meterHeight
+            details: details, meterHeight: meterHeight, railLeft: railLeft, railRight: railRight
         )
     }
 
     /// The post's words in the column left beside art `artWidth` wide.
-    private static func make(for card: FeedCardModel, width: CGFloat, artWidth: CGFloat) -> FeedPostLayout {
-        let textLeft = HomeFeedSpec.railLeft + HomeFeedSpec.railPadding + artWidth + HomeFeedSpec.textGap
-        let textWidth = max(width - HomeFeedSpec.railRightInset - HomeFeedSpec.railPadding - textLeft, 80)
+    private static func make(
+        for card: FeedCardModel, width: CGFloat, artWidth: CGFloat, railLeft: CGFloat, railRight: CGFloat
+    ) -> FeedPostLayout {
+        let textLeft = railLeft + HomeFeedSpec.railPadding + artWidth + HomeFeedSpec.textGap
+        let textWidth = max(width - railRight - HomeFeedSpec.railPadding - textLeft, 80)
 
         let title = NSMutableAttributedString(
             string: card.title, attributes: [.font: HomeFeedSpec.titleFont]
@@ -169,7 +178,9 @@ nonisolated struct FeedPostLayout: Equatable {
             titleLines: titleLines,
             hasMarks: rendersMarks(card.headline),
             details: details,
-            meterHeight: card.meter.map { ProgressMeterMetrics.height(for: $0.kind) }
+            meterHeight: card.meter.map { ProgressMeterMetrics.height(for: $0.kind) },
+            railLeft: railLeft,
+            railRight: railRight
         )
     }
 
