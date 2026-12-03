@@ -402,10 +402,11 @@ final class HomeGlowTests: XCTestCase {
         XCTAssertEqual(home.components(separatedBy: "HomeGlow(model:").count - 1, 1)
         XCTAssertEqual(home.components(separatedBy: "HomeTopArtView(art:").count - 1, 1)
 
-        // Today's picture is the same kind of thing: placed by the render-time effect, nothing applied live.
+        // Today's picture is the same kind of thing: placed by the render-time effect, nothing applied live. (It is one
+        // compositing group, for its fade: `testAHalfFadedPictureIsHalfOfThePictureEverywhere`.)
         let art = try String(contentsOf: features.appendingPathComponent("HomeTopArt.swift"), encoding: .utf8)
         XCTAssertTrue(art.contains("GlowPlacement("))
-        for banned in [".blur(", ".mask", "compositingGroup", "drawingGroup", "GeometryReader", "scrollOffset", "Material"] {
+        for banned in [".blur(", ".mask", "drawingGroup", "GeometryReader", "scrollOffset", "Material"] {
             XCTAssertFalse(art.contains(banned), "HomeTopArt.swift uses \(banned)")
         }
     }
