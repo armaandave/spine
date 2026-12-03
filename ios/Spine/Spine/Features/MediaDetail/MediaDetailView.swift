@@ -9356,17 +9356,14 @@ extension View {
     }
 }
 
-/// A related card is its artwork, a gap and two lines of title. Square album covers make shorter cards than 2:3
-/// posters, so each row is as tall as its tallest artwork.
+/// A related card is its artwork and the glass under it that holds its name. Square album covers make shorter cards than
+/// 2:3 posters, so each row is as tall as its tallest artwork.
 enum RelatedCardLayout {
-    static let spacing: CGFloat = 8
-    static let titleHeight: CGFloat = 32
-
     static func height(for items: [MediaSummary]) -> CGFloat {
         let artwork = items
             .map { PosterSlot.carousel.artworkSize(mediaType: $0.ref.mediaType, orientation: $0.posterOrientation).height }
             .max() ?? PosterSlot.carousel.size.height
-        return artwork + spacing + titleHeight
+        return artwork + PosterNameplateLayout.depth
     }
 
     /// The badge on the card's artwork, such as an anime's "Sequel". Album cards show none: their relation
@@ -9423,54 +9420,62 @@ private struct RecommendationsSection: View {
                     Spacer()
                 }
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 10) {
-                        ForEach(section.items) { item in
-                            Button {
-                                onSelect(item)
-                            } label: {
-                                VStack(alignment: .leading, spacing: RelatedCardLayout.spacing) {
-                                    MediaArtwork(
-                                        url: item.displayPosterURL,
-                                        title: item.displayTitle,
-                                        slot: .carousel,
-                                        mediaType: item.ref.mediaType,
-                                        orientation: item.posterOrientation
-                                    )
-                                    .posterHoldMenu(item)
-                                    .overlay(alignment: .bottomLeading) {
-                                        if let badge = RelatedCardLayout.badge(item) {
-                                            Text(badge)
-                                                .font(.system(size: 9, weight: .heavy))
-                                                .foregroundStyle(.white.opacity(0.92))
-                                                .lineLimit(1)
-                                                .padding(.horizontal, 7)
-                                                .frame(height: 20)
-                                                .background(.black.opacity(0.72), in: Capsule())
-                                                .padding(6)
-                                        }
-                                    }
-                                    Text(item.displayTitle)
-                                        .font(.system(size: 12, weight: .heavy))
-                                        .foregroundStyle(.white)
-                                        .lineLimit(2)
-                                        .frame(height: RelatedCardLayout.titleHeight, alignment: .topLeading)
+                GlassEffectContainer(spacing: 4) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 10) {
+                            ForEach(section.items) { item in
+                                Button {
+                                    onSelect(item)
+                                } label: {
+                                    card(item)
+                                        .frame(
+                                            width: MediaDetailLayout.recommendationPosterSize.width,
+                                            height: RelatedCardLayout.height(for: section.items),
+                                            alignment: .top
+                                        )
                                 }
-                                .frame(
-                                    width: MediaDetailLayout.recommendationPosterSize.width,
-                                    height: RelatedCardLayout.height(for: section.items),
-                                    alignment: .topLeading
-                                )
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(RelatedCardLayout.accessibilityLabel(item))
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(RelatedCardLayout.accessibilityLabel(item))
                         }
                     }
+                    // To the screen's edge, as the Friends rail goes: glass cut off short of it looks broken.
+                    .scrollClipDisabled()
                 }
+                // The page is always dark; light glass would wash out the white text.
+                .environment(\.colorScheme, .dark)
             }
         }
     }
 
+    /// The poster, standing in the glass that holds its name.
+    private func card(_ item: MediaSummary) -> some View {
+        VStack(spacing: -PosterNameplateLayout.tuck) {
+            MediaArtwork(
+                url: item.displayPosterURL,
+                title: item.displayTitle,
+                slot: .carousel,
+                mediaType: item.ref.mediaType,
+                orientation: item.posterOrientation
+            )
+            .posterHoldMenu(item)
+            .overlay(alignment: .bottomLeading) {
+                if let badge = RelatedCardLayout.badge(item) {
+                    Text(badge)
+                        .font(.system(size: 9, weight: .heavy))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
+                        .frame(height: 20)
+                        .background(.black.opacity(0.72), in: Capsule())
+                        .padding(6)
+                }
+            }
+            .zIndex(1)
+
+            PosterNameplate(name: item.displayTitle)
+        }
+    }
 }
 
 extension MediaDetail {

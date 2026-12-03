@@ -1335,14 +1335,14 @@ final class MusicContractTests: XCTestCase {
 
     func testRelatedCardsAreAsTallAsTheirArtworkAndReadTheirRelation() throws {
         let sections = try XCTUnwrap(Self.appleAlbumDetail().relatedSections)
-        XCTAssertEqual(sections.map { RelatedCardLayout.height(for: $0.items) }, [140, 140, 140], "Square covers")
+        XCTAssertEqual(sections.map { RelatedCardLayout.height(for: $0.items) }, [146, 146, 146], "Square covers")
 
         let movie = MediaSummary(
             ref: MediaRef(itemId: nil, source: "tmdb", mediaType: "movie", mediaId: "550", seasonNumber: nil, episodeNumber: nil),
             title: "Fight Club"
         )
-        XCTAssertEqual(RelatedCardLayout.height(for: [movie]), 190, "2:3 posters keep their cards")
-        XCTAssertEqual(RelatedCardLayout.height(for: sections[0].items + [movie]), 190)
+        XCTAssertEqual(RelatedCardLayout.height(for: [movie]), 196, "2:3 posters keep their cards")
+        XCTAssertEqual(RelatedCardLayout.height(for: sections[0].items + [movie]), 196)
 
         XCTAssertEqual(RelatedCardLayout.accessibilityLabel(sections[0].items[0]), "Open SOS Deluxe: LANA, Deluxe")
         XCTAssertEqual(RelatedCardLayout.accessibilityLabel(sections[1].items[0]), "Open \(sections[1].items[0].displayTitle)")
