@@ -91,6 +91,7 @@ private struct UpNextBranch: View {
                 context.stroke(line.path, with: .color(HomePlastinate.Ink.ivory.opacity(line.opacity)), lineWidth: line.width)
             }
         }
+        .modifier(SpineAside())
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

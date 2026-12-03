@@ -1,9 +1,11 @@
 import SketchedSpine
+import SwiftUI
 import XCTest
 @testable import Spine
 
 /// Home's main cord as a hand-sketched spine: how wide it is along the line, its bones (every one its own, the first at the
-/// mark's tail), the fibres parting around the drops, and that the page top and the feed's rows draw one spine with no seam.
+/// mark's tail), the fibres parting around the drops, that the page top and the feed's rows draw one spine with no seam, and
+/// how it leaves the screen as a tile opens.
 final class HomeSpineTests: XCTestCase {
     private let accuracy: CGFloat = 0.000_1
 
@@ -28,12 +30,6 @@ final class HomeSpineTests: XCTestCase {
         }
         XCTAssertEqual(envelope.half(486), 5, accuracy: accuracy, "the feed's width a little past the bend")
         XCTAssertEqual(envelope.half(5000), 5, accuracy: accuracy)
-        // With a tile open it starts small again at the bend (the glass's bottom edge), then the same bend and feed.
-        var open = envelope
-        open.open = 1
-        XCTAssertEqual(open.half(300), 2.2, accuracy: accuracy)
-        XCTAssertEqual(open.half(400), 7.4, accuracy: accuracy)
-        XCTAssertEqual(open.half(486), 5, accuracy: accuracy)
     }
 
     // MARK: Bones
@@ -141,6 +137,85 @@ final class HomeSpineTests: XCTestCase {
                     }
                 }
                 XCTAssertGreaterThan(shared, 1, "they overlap at the seam")
+            }
+        }
+    }
+
+    // MARK: Leaving as a tile opens
+
+    /// The points of one fibre, as the page top or a row draws it.
+    private func points(ofFibre index: Int, in layers: [HomeSpineTop.Layer]) -> [CGPoint] {
+        let fibre = HomeSpine.fibres[index]
+        var points: [CGPoint] = []
+        layers.first { $0.width == fibre.width && $0.opacity == Double(fibre.opacity) }?.path.forEach { element in
+            switch element {
+            case let .move(to), let .line(to): points.append(to)
+            default: break
+            }
+        }
+        return points
+    }
+
+    private func spine(p: CGFloat, q: CGFloat, width: CGFloat) -> [HomeSpineTop.Layer] {
+        let layout = HomeHeaderLayout(width: width, topInset: 62)
+        // The page top is as tall as the tile and the header make it at this moment.
+        let height = 720 + OpenPose.pageShift(p: p, layout: layout)
+        return HomeSpineTop.layers(HomeSpineTop.Key(p: p, q: q, layout: layout, height: height))
+    }
+
+    /// How far open the tile is when the spine is `q` of its way off: on the way out, and on the way back.
+    private func openProgress(q: CGFloat) -> [CGFloat] {
+        [TileMotion.spineLeaves, TileMotion.spineReturns].map { q * $0 / TileMotion.openDuration }
+    }
+
+    func testNoneOfTheSpineIsLeftOnScreenWhileATileIsOpen() {
+        for width: CGFloat in [375, 390, 402, 430, 440] {
+            let closed = spine(p: 0, q: 0, width: width)
+            XCTAssertGreaterThan(closed.map(\.path.boundingRect.maxX).max() ?? 0, width / 2, "it starts at the mark")
+            for p in openProgress(q: 1) + [1] {
+                let gone = spine(p: p, q: 1, width: width)
+                XCTAssertLessThan(gone.map(\.path.boundingRect.maxX).max() ?? .infinity, 0, "\(width) pt wide, \(p) open")
+            }
+        }
+        // The feed's spine and the branches that hang on it, as far as the rails' left edge.
+        XCTAssertLessThan(HomeFeedSpec.railLeft - OpenPose.spineAside(1), 0)
+    }
+
+    func testItComesBackIntoTheMarkGently() {
+        // In the last frame of the way back (a 120th of a second) the spine hardly moves.
+        let frame: CGFloat = 1 / (120 * TileMotion.spineReturns)
+        for part in [OpenPose.spineAside, OpenPose.spineWhip] {
+            XCTAssertEqual(part(0), 0)
+            XCTAssertLessThan(part(frame), 0.2)
+        }
+        XCTAssertEqual(OpenPose.spineSlide(frame), 0)
+        XCTAssertEqual(OpenPose.spineWhip(1), 0, accuracy: accuracy)
+        for q in stride(from: CGFloat(0), to: 1, by: 0.01) {
+            XCTAssertLessThanOrEqual(OpenPose.spineAside(q), OpenPose.spineAside(q + 0.01))
+            XCTAssertLessThanOrEqual(OpenPose.spineSlide(q), OpenPose.spineSlide(q + 0.01))
+        }
+    }
+
+    func testItStaysOneSpineWithTheFeedsUntilBothAreOffTheScreen() {
+        let layout = HomeHeaderLayout(width: 430, topInset: 62)
+        let feed = HomeSpine.row(top: 0, height: 200, x: HomeSectionSpec.cordX).layers.map {
+            HomeSpineTop.Layer(path: Path($0.path), width: $0.width, opacity: Double($0.opacity))
+        }
+        // While any of the left edge's bones, at most 10 pt to each side, is on the screen.
+        for q in stride(from: CGFloat(0), to: 1, by: 0.05) where HomeSectionSpec.cordX + 10 > OpenPose.spineAside(q) {
+            for p in openProgress(q: q) {
+                let top = spine(p: p, q: q, width: 430)
+                let bottom = 720 + OpenPose.pageShift(p: p, layout: layout)
+                for index in HomeSpine.fibres.indices {
+                    let row = points(ofFibre: index, in: feed)
+                    var shared = 0
+                    for a in points(ofFibre: index, in: top) where a.y > bottom - 0.5 {
+                        guard let b = row.first(where: { abs($0.y + bottom - a.y) < 0.01 }) else { continue }
+                        XCTAssertEqual(a.x, b.x - OpenPose.spineAside(q), accuracy: 0.01, "fibre \(index) at \(q)")
+                        shared += 1
+                    }
+                    XCTAssertGreaterThan(shared, 0, "they overlap at the seam")
+                }
             }
         }
     }

@@ -4,7 +4,8 @@ import SwiftUI
 
 /// "Word rises" (round 6, then the logo alone): how Home's top looks at every moment of a tile opening, as pure functions of
 /// one open progress `p` (0 closed, 1 open) and, for the carousel, one continuous position `c` (an integer is a title
-/// centered). The header, the posters, the strands and the cord are all drawn from these, so they cannot drift apart.
+/// centered). The header, the posters, the strands and the spine are all drawn from these, so they cannot drift apart. The
+/// spine's flight off the screen has a progress of its own, `q`.
 ///
 /// The header is only the mark while a tile is open: "H", "me", the date and the profile picture fade out in place and the
 /// mark rises, grows and centers (it never fades), with Close alone at the right, level with it. The posters ride from their
@@ -299,34 +300,25 @@ nonisolated enum OpenPose {
         )
     }
 
-    // MARK: The cord
+    // MARK: The spine
 
-    /// The bottom edge of an open tile's glass (Trending's rail, In progress's buttons), in the tile's own coordinates.
-    static func panelBottomLocal(tile: HomeTileID) -> CGFloat {
-        switch tile {
-        case .inProgress:
-            TileGeometry.panelTop + CGFloat(InProgressPanelMetrics.buttonsTop + InProgressPanelMetrics.buttonHeight)
-        case .trending:
-            HomeDesign.Metric.tileOpenHeight - HomeDesign.Metric.trendingRailBottom
-        }
-    }
+    // As a tile opens the spine lets go of the mark, slides down its own line and shoots off the left of the screen, and the
+    // stretch down the left edge (the feed's too) moves out sideways ahead of it. It stays away while the tile is open, and a
+    // close plays it backwards, so it comes in the way it went and eases into the mark. All of it is worked out from its own
+    // progress `q` (0 in place, 1 gone), because it leaves faster than it comes back (`TileMotion.spineFlight`).
 
-    /// Where the cord's S-bend starts in the page: under the closed row's posters with the tile closed (moved with the page
-    /// as the tile opens), and, as the tile opens, down to the bottom edge of its glass, so the line comes out from under
-    /// the rail and never shows through it.
-    static func bendStart(p: CGFloat, tile: HomeTileID?, layout: HomeHeaderLayout) -> CGFloat {
-        let base = HomeSectionSpec.bendStart(rowTop: layout.rowTop) + pageShift(p: p, layout: layout)
-        guard let tile else { return base }
-        let glass = header(p: p, layout: layout).height + panelBottomLocal(tile: tile)
-        return base + max(0, glass - base) * headerProgress(p)
-    }
+    /// How far (points) the stretch down the left edge has moved left.
+    static func spineAside(_ q: CGFloat) -> CGFloat { 74 * ease(clamp(q / 0.63)) }
 
-    /// How much of the cord above the S-bend is still there: all of it with the tile closed, none once it has opened.
-    static func cordAbove(p: CGFloat) -> Double { Double(1 - clamp(headerProgress(p) * 3)) }
+    /// How much of its way off the screen the spine has slid: gently out of the mark, then faster and faster.
+    static func spineSlide(_ q: CGFloat) -> CGFloat { pow(clamp((q - 0.05) / 0.95), 2.6) }
+
+    /// How far (points) its free end swings out on the way.
+    static func spineWhip(_ q: CGFloat) -> CGFloat { 24 * 16 * q * q * (1 - q) * (1 - q) }
 }
 
 /// How long an open or a close takes, and its curve: one linear sweep of `p`, whose parts (`OpenPose`) ease themselves. The
-/// header, the posters, the strands and the cord all run on this one animation, so they always agree.
+/// header, the posters and the strands all run on this one animation, so they always agree.
 extension TileMotion {
     static let openDuration = 0.75
 
@@ -334,5 +326,18 @@ extension TileMotion {
     static func openProgress(swiped: Bool = false, reduceMotion: Bool) -> Animation {
         guard !reduceMotion else { return HomeDesign.Motion.reduced }
         return .linear(duration: swiped ? openDuration / swipeOpenSpeed : openDuration)
+    }
+
+    /// The spine is off the screen this long after a tile starts to open, as the tile's words come in, and takes this long to
+    /// come back.
+    static let spineLeaves = 0.3
+    static let spineReturns = 0.6
+
+    /// One linear sweep of the spine's own progress (`OpenPose.spineSlide` and the others): out from the moment a tile opens,
+    /// and back so that it reaches the mark as the close ends.
+    static func spineFlight(opening: Bool, swiped: Bool, reduceMotion: Bool) -> Animation {
+        guard !reduceMotion else { return HomeDesign.Motion.reduced }
+        guard opening else { return .linear(duration: spineReturns).delay(openDuration - spineReturns) }
+        return .linear(duration: swiped ? spineLeaves / swipeOpenSpeed : spineLeaves)
     }
 }
