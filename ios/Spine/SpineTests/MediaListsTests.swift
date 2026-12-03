@@ -37,6 +37,7 @@ final class MediaListsTests: XCTestCase {
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let lists = try decoder.decode(MediaLists.self, from: Data(json.utf8))
 
+        XCTAssertEqual(lists.count, 3)
         XCTAssertEqual(lists.featured.results.map(\.id), [12])
         let oscars = try XCTUnwrap(lists.featured.results.first)
         XCTAssertEqual(oscars.items.map(\.title), ["Nomadland", "Parasite"])
@@ -68,25 +69,37 @@ final class MediaListsTests: XCTestCase {
         XCTAssertNil(row().ownerName(viewerId: 1))
     }
 
-    // MARK: On the spine
+    // MARK: What shows
 
-    func testEachListStartsWhereTheOneBeforeItEnds() {
-        let rows = MediaListsLayout.rows(of: lists(featured: [1, 2], community: [3, 4]), poster: film)
-        XCTAssertEqual(rows.map(\.id), [1, 2, 3, 4], "The featured ones come first")
-        // The bones are counted from the end of the first row, where the drawing with the mark's bend ends.
-        XCTAssertEqual(rows.map { $0.top + $0.height }.dropLast(), rows.map(\.top).dropFirst())
-        XCTAssertEqual(rows[0].top + rows[0].height, 0)
+    func testTheTitlePageShowsThreeWithOneOfTheCommunitys() {
+        XCTAssertEqual(lists(featured: [1, 2, 3], community: [4, 5]).highlights.map(\.id), [1, 2, 4])
+        // A kind with too few leaves room for the other.
+        XCTAssertEqual(lists(featured: [1], community: [4, 5, 6]).highlights.map(\.id), [1, 4, 5])
+        XCTAssertEqual(lists(featured: [1, 2, 3, 7]).highlights.map(\.id), [1, 2, 3])
+        XCTAssertEqual(lists(community: [4, 5, 6, 7]).highlights.map(\.id), [4, 5, 6])
+        XCTAssertEqual(lists(featured: [1], community: [4]).highlights.map(\.id), [1, 4])
+        XCTAssertTrue(MediaLists().highlights.isEmpty)
     }
 
-    func testTheCommunitysListsComeAfterAWiderGap() {
-        func gaps(_ lists: MediaLists) -> [CGFloat] {
-            MediaListsLayout.rows(of: lists, poster: film).map { $0.height - $0.railHeight }
-        }
-        XCTAssertEqual(gaps(lists(featured: [1, 2], community: [3, 4])), [8, 24, 8, 8])
-        // One kind alone has nothing to keep apart.
-        XCTAssertEqual(gaps(lists(featured: [1, 2])), [8, 8])
-        XCTAssertEqual(gaps(lists(community: [3, 4])), [8, 8])
-        XCTAssertTrue(gaps(MediaLists()).isEmpty)
+    func testTheListsPageOpensFromFour() {
+        XCTAssertFalse(lists(featured: [1]).hasMore)
+        XCTAssertFalse(lists(featured: [1, 2], community: [4]).hasMore)
+        XCTAssertTrue(lists(featured: [1, 2], community: [4, 5]).hasMore)
+        XCTAssertTrue(lists(featured: [1, 2, 3, 7]).hasMore)
+    }
+
+    func testTheListsPageHasASideForEachKindThereIs() {
+        XCTAssertEqual(lists(featured: [1], community: [4]).kinds(viewerId: 1).map(\.id), [.featured, .community])
+        XCTAssertEqual(lists(featured: [1]).kinds(viewerId: 1).map(\.id), [.featured])
+        XCTAssertEqual(lists(community: [4]).kinds(viewerId: 1).map(\.id), [.community])
+    }
+
+    func testTheCommunitysSideIsYoursWhileYouMadeThemAll() {
+        let mine = MediaLists(community: MediaListGroup(count: 2, results: [row(id: 1, owner: 9), row(id: 2, owner: 9)]))
+        let shared = MediaLists(community: MediaListGroup(count: 2, results: [row(id: 1, owner: 5), row(id: 2, owner: 9)]))
+        let yours = mine.kinds(viewerId: 9).first?.title
+        XCTAssertNotEqual(yours, shared.kinds(viewerId: 9).first?.title)
+        XCTAssertEqual(mine.kinds(viewerId: nil).first?.title, shared.kinds(viewerId: 9).first?.title)
     }
 
     // MARK: The rail
@@ -105,15 +118,108 @@ final class MediaListsTests: XCTestCase {
         XCTAssertEqual(litX(index: 2, before: 0, count: 3), 16 + 2 * 58)
     }
 
-    func testARailIsAsTallAsItsTallestPoster() {
-        func height(_ types: [String], index: Int = 0, poster: LitPoster) -> CGFloat {
-            LitRailLayout.height(of: row(items: types.map(title), index: index), poster: poster)
+    // MARK: The header
+
+    func testTheHeaderOpenAndFolded() {
+        let open = header(fold: 0)
+        XCTAssertEqual(open.plate, CGRect(x: 14, y: 118, width: 402, height: 114))
+        XCTAssertEqual(open.poster, CGRect(x: 165, y: 66, width: 100, height: 150))
+        let bar = header(fold: 1)
+        XCTAssertEqual(bar.plate, CGRect(x: 72, y: 62, width: 342, height: 52))
+        XCTAssertEqual(bar.poster, CGRect(x: 229.5, y: 68, width: 27, height: 40))
+    }
+
+    func testTheFirstRailKeepsItsGapUnderThePlate() {
+        for fold in stride(from: CGFloat(0), through: 1, by: 0.125) {
+            let firstRail = 66 + MediaListsHeaderLayout.openBottom + MediaListsHeaderLayout.railGap
+                - MediaListsHeaderLayout.foldDistance * fold
+            XCTAssertEqual(firstRail - header(fold: fold).plate.maxY, MediaListsHeaderLayout.railGap, accuracy: 0.01)
         }
-        XCTAssertEqual(height(["movie", "tv"], poster: film), 63 + 78)
-        XCTAssertEqual(height(["music", "music"], poster: album), 63 + 52)
-        XCTAssertEqual(height(["music", "movie"], poster: album), 63 + 78)
-        // The title itself is as tall as its own page shows it.
-        XCTAssertEqual(height(["music", "movie"], index: 1, poster: album), 63 + 52)
+    }
+
+    func testThePosterTakesOffFromItsRail() {
+        for fold in [CGFloat(0), 0.5, 1] {
+            let onTheRail = header(fold: fold, flight: 0, glass: 0)
+            XCTAssertEqual(onTheRail.poster, rail)
+            XCTAssertEqual(onTheRail.posterCorner, PosterSlot.listRail.cornerRadius)
+            // The plate starts behind it.
+            XCTAssertEqual(onTheRail.plate.minX, rail.minX)
+            XCTAssertEqual(onTheRail.plate.width, rail.width)
+        }
+    }
+
+    func testANumberStandsOverItsNameThenBesideIt() {
+        let open = header(fold: 0).side(0, number: 80, name: 68)
+        XCTAssertEqual(open.number.x, (14 + 165) / 2)
+        XCTAssertEqual(open.name.x, open.number.x)
+        XCTAssertLessThan(open.number.y, open.name.y)
+        XCTAssertEqual(open.numberScale, 1)
+
+        let bar = header(fold: 1).side(1, number: 80, name: 68)
+        let gap = bar.name.x - 68 / 2 - (bar.number.x + 80 * bar.numberScale / 2)
+        XCTAssertEqual(gap, 6, accuracy: 0.01)
+        // The pair is in the middle of its half.
+        let left = bar.number.x - 80 * bar.numberScale / 2
+        let right = bar.name.x + 68 / 2
+        XCTAssertEqual((left + right) / 2, (256.5 + 414) / 2, accuracy: 0.01)
+    }
+
+    func testANumberTooLongForItsHalfStartsSmaller() {
+        let side = header(fold: 0).side(0, number: 200, name: 68)
+        XCTAssertLessThanOrEqual(200 * side.numberScale, 165 - 14 - 20)
+    }
+
+    func testOneKindsLineIsCenteredAndFoldsToACapsule() {
+        let line = MediaListsHeaderLayout.Line(count: 36, word: 120)
+        for fold in [CGFloat(0), 0.5, 1] {
+            let layout = header(fold: fold, line: line)
+            let left = layout.poster.minX - layout.lineGap - line.count * layout.lineScale
+            let right = layout.poster.maxX + layout.lineGap + line.word * layout.lineScale
+            XCTAssertEqual((left + right) / 2, 215, accuracy: 0.01)
+            XCTAssertEqual(layout.plate.midX, 215, accuracy: 0.01)
+            if fold == 1 {
+                XCTAssertEqual(left - layout.plate.minX, 18, accuracy: 0.01)
+                XCTAssertEqual(layout.plateCorner, layout.plate.height / 2)
+            }
+        }
+    }
+
+    func testAWordIsPlacedByItsInk() {
+        let word = HeadlineWord("11", size: 70, tracking: -3)
+        XCTAssertGreaterThan(word.width, 0)
+        let ink = word.placed(at: CGPoint(x: 100, y: 50), anchor: 0.5, scale: 0.5).boundingRect
+        XCTAssertEqual(ink.midX, 100, accuracy: 0.1)
+        XCTAssertEqual(ink.midY, 50, accuracy: 0.5)
+        XCTAssertEqual(ink.width, word.width / 2, accuracy: 0.1)
+    }
+
+    // MARK: The two sides
+
+    func testTheSidesFoldTogetherAndKeepTheirOwnPlacePastIt() {
+        let scroll = MediaListsScroll()
+        scroll.scrolled(0, to: 59)
+        XCTAssertEqual(scroll.fold, 0.5)
+        XCTAssertEqual(scroll.offset(bringingIn: 1), 59)
+
+        scroll.scrolled(0, to: 700)
+        XCTAssertEqual(scroll.fold, 1)
+        XCTAssertEqual(scroll.offset(bringingIn: 1), MediaListsHeaderLayout.foldDistance)
+
+        scroll.scrolled(1, to: 300)
+        XCTAssertEqual(scroll.offset(bringingIn: 1), 300)
+    }
+
+    func testTheHeaderFollowsTheSideOnScreen() {
+        let scroll = MediaListsScroll()
+        scroll.scrolled(1, to: 118)
+        XCTAssertEqual(scroll.fold, 0)
+        scroll.slid(to: 0.4)
+        XCTAssertEqual(scroll.side, 0)
+        scroll.slid(to: 0.6)
+        XCTAssertEqual(scroll.side, 1)
+        XCTAssertEqual(scroll.fold, 1)
+        scroll.slid(to: 1.1)
+        XCTAssertEqual(scroll.slide, 1)
     }
 
     // MARK: Loading
@@ -121,7 +227,7 @@ final class MediaListsTests: XCTestCase {
     func testLoadingFillsTheSection() async {
         let viewModel = makeViewModel { self.lists(featured: [1]) }
         await viewModel.loadLists()
-        XCTAssertEqual(viewModel.lists.featured.results.count, 1)
+        XCTAssertEqual(viewModel.lists.count, 1)
     }
 
     func testAFailedLoadKeepsWhatThereWas() async {
@@ -129,7 +235,7 @@ final class MediaListsTests: XCTestCase {
         let viewModel = makeViewModel { throw APIError.httpStatus(500, nil) } onUnauthorized: { signedOut = true }
         viewModel.lists = lists(featured: [1])
         await viewModel.loadLists()
-        XCTAssertEqual(viewModel.lists.featured.results.count, 1)
+        XCTAssertEqual(viewModel.lists.count, 1)
         XCTAssertFalse(signedOut)
     }
 
@@ -155,7 +261,7 @@ final class MediaListsTests: XCTestCase {
         await viewModel.loadLists()
         releaser.finish()
         await first.value
-        XCTAssertEqual(viewModel.lists.featured.results.count, 2)
+        XCTAssertEqual(viewModel.lists.count, 2)
     }
 
     func testALoadThatComesToNothingLeavesTheOneBeforeItsAnswer() async {
@@ -172,35 +278,42 @@ final class MediaListsTests: XCTestCase {
         await viewModel.loadLists()
         releaser.finish()
         await first.value
-        XCTAssertEqual(viewModel.lists.featured.results.count, 1)
+        XCTAssertEqual(viewModel.lists.count, 1)
     }
 
     // MARK: Making things
 
-    private let film = LitPoster(url: nil, title: "Parasite", mediaType: "movie", orientation: .portrait)
-    private let album = LitPoster(url: nil, title: "In Rainbows", mediaType: "music", orientation: .square)
+    private let rail = CGRect(x: 189, y: 573, width: 52, height: 78)
 
-    private func title(_ mediaType: String) -> MediaSummary {
-        MediaSummary(
-            ref: MediaRef(
-                itemId: nil, source: "test", mediaType: mediaType, mediaId: "1", seasonNumber: nil, episodeNumber: nil
-            ),
-            title: "A title"
+    /// The header on a 430 pt phone.
+    private func header(
+        fold: CGFloat,
+        flight: CGFloat = 1,
+        glass: CGFloat = 1,
+        line: MediaListsHeaderLayout.Line? = nil
+    ) -> MediaListsHeaderLayout {
+        MediaListsHeaderLayout(
+            width: 430,
+            top: 66,
+            isSquare: false,
+            rail: rail,
+            line: line,
+            fold: fold,
+            flight: flight,
+            glass: glass
         )
     }
 
     private func lists(featured: [Int] = [], community: [Int] = []) -> MediaLists {
         MediaLists(
-            featured: MediaListGroup(results: featured.map { row(id: $0) }),
-            community: MediaListGroup(results: community.map { row(id: $0, owner: 5) })
+            featured: MediaListGroup(count: featured.count, results: featured.map { row(id: $0) }),
+            community: MediaListGroup(count: community.count, results: community.map { row(id: $0, owner: 5) })
         )
     }
 
     private func row(
         id: Int = 1,
         count: Int = 10,
-        items: [MediaSummary] = [],
-        index: Int = 0,
         place: Int? = nil,
         places: Int? = nil,
         won: Bool? = nil,
@@ -212,8 +325,8 @@ final class MediaListsTests: XCTestCase {
             name: "A list",
             mediaTypes: ["movie"],
             itemsCount: count,
-            items: items,
-            index: index,
+            items: [],
+            index: 0,
             before: 0,
             place: place,
             places: places,

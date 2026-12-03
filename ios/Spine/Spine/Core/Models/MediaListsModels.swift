@@ -5,20 +5,59 @@ import Foundation
 struct MediaLists: Decodable, Equatable {
     var featured = MediaListGroup()
     var community = MediaListGroup()
+
+    var count: Int { featured.count + community.count }
+
+    /// The three rails on the title's page: the two best featured lists and the first of the community's. When one kind
+    /// has too few, the other fills in.
+    var highlights: [MediaListRow] {
+        let theirs = min(community.results.count, max(1, 3 - featured.results.count))
+        return Array(featured.results.prefix(3 - theirs) + community.results.prefix(theirs))
+    }
+
+    /// From four lists, there are more than the title's page shows.
+    var hasMore: Bool { count > highlights.count }
+
+    /// One side of the lists page: a number in its header, and the lists under it.
+    struct Kind: Equatable, Identifiable {
+        enum Group { case featured, community }
+
+        let id: Group
+        let title: String
+        let count: Int
+        let rows: [MediaListRow]
+    }
+
+    /// The sides of the lists page, without an empty one. The community's is "Yours" while you're all of it.
+    func kinds(viewerId: Int?) -> [Kind] {
+        let areYours = viewerId != nil && community.results.allSatisfy { $0.owner?.id == viewerId }
+        return [
+            Kind(id: .featured, title: "Featured", count: featured.count, rows: featured.results),
+            Kind(
+                id: .community,
+                title: areYours ? "Yours" : "Community",
+                count: community.count,
+                rows: community.results
+            ),
+        ].filter { !$0.rows.isEmpty }
+    }
 }
 
-/// At most a hundred of the community's.
 struct MediaListGroup: Decodable, Equatable {
+    /// All of them; the server sends at most a hundred of the community's.
+    var count = 0
     var results: [MediaListRow] = []
 }
 
 extension MediaListGroup {
     private enum CodingKeys: String, CodingKey {
+        case count
         case results
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        count = try container.decode(Int.self, forKey: .count)
         // A list this build can't read is left out, not the others with it.
         results = try container.decode(FeaturedLossyArray<MediaListRow>.self, forKey: .results).elements
     }

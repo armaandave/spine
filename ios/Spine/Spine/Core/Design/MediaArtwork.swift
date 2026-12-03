@@ -12,16 +12,19 @@ struct MediaArtwork: View {
     var placeholderFill: Color?
     /// A size of its own, for a grid whose cells fill the row, in place of the slot's.
     var sizeOverride: CGSize?
+    /// Corners of its own, for a poster that's part of a card, in place of the slot's.
+    var cornerRadius: CGFloat?
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius ?? slot.cornerRadius, style: .continuous)
         SpineAsyncImage(url: imageURL, thumbnailSize: artworkSize) { phase in
             artwork(for: phase)
         }
         .frame(width: artworkSize.width, height: artworkSize.height)
-        .clipShape(RoundedRectangle(cornerRadius: slot.cornerRadius, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: slot.cornerRadius, style: .continuous))
+        .clipShape(shape)
+        .contentShape(shape)
         // A held poster lifts with its own corners.
-        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: slot.cornerRadius, style: .continuous))
+        .contentShape(.contextMenuPreview, shape)
         .accessibilityLabel(title)
     }
 

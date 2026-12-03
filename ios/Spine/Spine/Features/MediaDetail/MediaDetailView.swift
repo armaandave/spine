@@ -2145,6 +2145,7 @@ struct MediaDetailView: View {
     @Namespace private var posterTransitionNamespace
     @State private var selectedID: MediaRef.ID?
     @State private var presentedPoster: PosterViewerItem?
+    @State private var presentedLists: MediaListsPresentation?
 
     private let ref: MediaRef
     private let browsingContext: MediaBrowsingContext?
@@ -2237,8 +2238,21 @@ struct MediaDetailView: View {
                     }
                 }
                 .ignoresSafeArea(edges: .top)
-                .scrollDisabled(presentedPoster != nil)
-                .accessibilityHidden(presentedPoster != nil)
+                .scrollDisabled(isCovered)
+                .accessibilityHidden(isCovered)
+            }
+
+            if let presentedLists {
+                MediaListsPage(
+                    viewModel: presentedLists.viewModel,
+                    poster: presentedLists.poster,
+                    flight: presentedLists.flight,
+                    viewerId: currentUserId,
+                    selectedTab: selectedTab,
+                    onClosed: { self.presentedLists = nil },
+                    listPage: presentedLists.listPage
+                )
+                .transition(.identity)
             }
 
             if let presentedPoster {
@@ -2251,9 +2265,12 @@ struct MediaDetailView: View {
             }
         }
         // The page draws its own Home and Search buttons beside its rail. A poster opened full screen takes the
-        // swipes until it closes.
-        .navigationPage(.exploring, showsExplorationButtons: false, allowsSwipeBack: presentedPoster == nil)
+        // swipes until it closes, and so do the title's lists.
+        .navigationPage(.exploring, showsExplorationButtons: false, allowsSwipeBack: !isCovered)
     }
+
+    /// A poster opened full screen or the title's lists are over the page.
+    private var isCovered: Bool { presentedPoster != nil || presentedLists != nil }
 
     private func selectedIndex(in context: MediaBrowsingContext) -> Int {
         context.refs.firstIndex(where: { $0.id == selectedID }) ?? 0
@@ -2280,6 +2297,7 @@ struct MediaDetailView: View {
             posterTransitionNamespace: posterTransitionNamespace,
             presentedPosterID: presentedPoster?.id,
             onOpenPoster: presentPoster,
+            onOpenLists: { presentedLists = $0 },
             onSelectTab: onSelectTab,
             onUnauthorized: onUnauthorized,
             onReturnToOriginSeason: onReturnToOriginSeason,
@@ -2399,6 +2417,7 @@ private struct MediaDetailPageView: View {
     @State private var backdropTint: Color?
     @State private var viewerAvatarURL: String?
     @State private var didRunRailHandoff = false
+    @State private var litPosterFlight = LitPosterFlight()
 
     private let mediaRepository: MediaRepository
     private let musicRepository: MusicRepository
@@ -2412,6 +2431,7 @@ private struct MediaDetailPageView: View {
     private let posterTransitionNamespace: Namespace.ID
     private let presentedPosterID: PosterViewerItem.ID?
     private let onOpenPoster: (PosterViewerItem) -> Void
+    private let onOpenLists: (MediaListsPresentation) -> Void
     private let onSelectTab: (AppTab) -> Void
     private let onUnauthorized: () -> Void
     private let onReturnToOriginSeason: (() -> Void)?
@@ -2436,6 +2456,7 @@ private struct MediaDetailPageView: View {
         posterTransitionNamespace: Namespace.ID,
         presentedPosterID: PosterViewerItem.ID?,
         onOpenPoster: @escaping (PosterViewerItem) -> Void,
+        onOpenLists: @escaping (MediaListsPresentation) -> Void,
         onSelectTab: @escaping (AppTab) -> Void = { _ in },
         onUnauthorized: @escaping () -> Void = {},
         onReturnToOriginSeason: (() -> Void)? = nil,
@@ -2457,6 +2478,7 @@ private struct MediaDetailPageView: View {
         self.posterTransitionNamespace = posterTransitionNamespace
         self.presentedPosterID = presentedPosterID
         self.onOpenPoster = onOpenPoster
+        self.onOpenLists = onOpenLists
         self.onSelectTab = onSelectTab
         self.onUnauthorized = onUnauthorized
         self.onReturnToOriginSeason = onReturnToOriginSeason
@@ -4453,6 +4475,7 @@ private struct MediaDetailPageView: View {
                           let series = relatedSections(detail).first(where: { $0.id == "series" }) {
                     RecommendationsSection(
                         sections: [series],
+                        title: detail.displayTitle,
                         onSelectSection: { _ in
                             presentedSeries = seriesRef(detail)
                         }
@@ -4510,6 +4533,7 @@ private struct MediaDetailPageView: View {
                     sections: relatedSections(detail).filter {
                         detail.ref.mediaType != "anime" || $0.id != "series"
                     },
+                    title: detail.displayTitle,
                     onSelectSection: { section in
                         if section.id == "series" || section.id == "collection" {
                             presentedSeries = seriesRef(detail)
@@ -4558,7 +4582,7 @@ private struct MediaDetailPageView: View {
                 }
             )
             // Other Versions, More by and You Might Also Like follow the tracklist, as in Apple Music.
-            RecommendationsSection(sections: relatedSections(detail)) { item in
+            RecommendationsSection(sections: relatedSections(detail), title: detail.displayTitle) { item in
                 presentedRef = item.ref
             }
             MediaFactsSection(
@@ -4613,10 +4637,20 @@ private struct MediaDetailPageView: View {
     }
 
     private func listsSection(_ detail: MediaDetail) -> some View {
-        MediaListsSection(
+        let poster = LitPoster(detail: detail)
+        return MediaListsSection(
             lists: viewModel.lists,
-            poster: LitPoster(detail: detail),
+            poster: poster,
             viewerId: currentUserId,
+            flight: litPosterFlight,
+            onSeeAll: {
+                onOpenLists(MediaListsPresentation(
+                    viewModel: viewModel,
+                    poster: poster,
+                    flight: litPosterFlight,
+                    listPage: listPage
+                ))
+            },
             listPage: listPage
         )
     }
@@ -5577,7 +5611,7 @@ struct SpinePageBackground: View {
     }
 }
 
-private struct CircleIconButton: View {
+struct CircleIconButton: View {
     let systemName: String
     let label: String
     let action: () -> Void
@@ -8877,16 +8911,16 @@ private struct SeasonsSection: View {
 
     var body: some View {
         if !cards.isEmpty {
+            let glassHeight = PosterName.height(for: cards.map { PosterName($0.title, note: label($0)) })
             VStack(alignment: .leading, spacing: 14) {
                 SectionLabel(title: "Seasons")
                 ScrollView(.horizontal, showsIndicators: false) {
-                    // Lazy and to the screen's edges for its glass, as the recommendations' rail is.
                     LazyHStack(alignment: .top, spacing: 10) {
                         ForEach(cards) { card in
                             Button {
                                 onSelect(card)
                             } label: {
-                                TVSeasonCard(card: card, label: label(card), hold: hold(card))
+                                TVSeasonCard(card: card, label: label(card), glassHeight: glassHeight, hold: hold(card))
                             }
                             .buttonStyle(.plain)
                             .accessibilityHint("Opens \(card.title)")
@@ -9323,11 +9357,11 @@ extension View {
 /// A related card is its artwork and the glass under it that holds its name. Square album covers make shorter cards than
 /// 2:3 posters, so each row is as tall as its tallest artwork.
 enum RelatedCardLayout {
-    static func height(for items: [MediaSummary]) -> CGFloat {
+    static func height(for items: [MediaSummary], glassHeight: CGFloat) -> CGFloat {
         let artwork = items
             .map { PosterSlot.carousel.artworkSize(mediaType: $0.ref.mediaType, orientation: $0.posterOrientation).height }
             .max() ?? PosterSlot.carousel.size.height
-        return artwork + PosterNameplateLayout.depth
+        return artwork + glassHeight
     }
 
     /// The badge on the card's artwork, such as an anime's "Sequel". Album cards show none: their relation
@@ -9346,21 +9380,30 @@ enum RelatedCardLayout {
 
 private struct RecommendationsSection: View {
     let sections: [RelatedMediaSection]
+    /// The page's own.
+    let title: String
     let onSelectSection: ((RelatedMediaSection) -> Void)?
     let onSelect: (MediaSummary) -> Void
 
     init(
         sections: [RelatedMediaSection],
+        title: String,
         onSelectSection: ((RelatedMediaSection) -> Void)? = nil,
         onSelect: @escaping (MediaSummary) -> Void
     ) {
-        self.sections = sections
+        self.sections = sections.filter { !$0.items.isEmpty }
+        self.title = title
         self.onSelectSection = onSelectSection
         self.onSelect = onSelect
     }
 
     var body: some View {
-        ForEach(sections.filter { !$0.items.isEmpty }) { section in
+        let shortened = PosterName.shortened(
+            sections.flatMap { $0.items.map(\.displayTitle) }, on: [title] + sections.map(\.title)
+        )
+        ForEach(sections) { section in
+            let names = section.items.map { PosterName(shortened[$0.displayTitle] ?? $0.displayTitle) }
+            let glassHeight = PosterName.height(for: names)
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 12) {
                     if (section.id == "series" || section.id == "collection"),
@@ -9384,20 +9427,27 @@ private struct RecommendationsSection: View {
                     Spacer()
                 }
 
-                // Not in a glass container: it would draw the names' glass over the posters they hang from.
                 ScrollView(.horizontal, showsIndicators: false) {
-                    // Lazy, as a whole rail of glass at once would hold up the page as it opens.
                     LazyHStack(alignment: .top, spacing: 10) {
-                        ForEach(section.items) { item in
+                        ForEach(Array(zip(section.items, names)), id: \.0.id) { item, name in
                             Button {
                                 onSelect(item)
                             } label: {
-                                card(item)
-                                    .frame(
-                                        width: MediaDetailLayout.recommendationPosterSize.width,
-                                        height: RelatedCardLayout.height(for: section.items),
-                                        alignment: .top
-                                    )
+                                NamedPoster(
+                                    name: name,
+                                    glassHeight: glassHeight,
+                                    url: item.displayPosterURL,
+                                    title: item.displayTitle,
+                                    mediaType: item.ref.mediaType,
+                                    orientation: item.posterOrientation,
+                                    badge: RelatedCardLayout.badge(item)
+                                )
+                                .posterHoldMenu(item)
+                                .frame(
+                                    width: MediaDetailLayout.recommendationPosterSize.width,
+                                    height: RelatedCardLayout.height(for: section.items, glassHeight: glassHeight),
+                                    alignment: .top
+                                )
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(RelatedCardLayout.accessibilityLabel(item))
@@ -9405,33 +9455,8 @@ private struct RecommendationsSection: View {
                     }
                     .padding(.horizontal, 14)
                 }
-                // To the screen's edges: glass cut off short of them looks broken.
+                // To the screen's edges.
                 .padding(.horizontal, -14)
-            }
-        }
-    }
-
-    private func card(_ item: MediaSummary) -> some View {
-        NamedPoster(name: item.displayTitle) {
-            MediaArtwork(
-                url: item.displayPosterURL,
-                title: item.displayTitle,
-                slot: .carousel,
-                mediaType: item.ref.mediaType,
-                orientation: item.posterOrientation
-            )
-            .posterHoldMenu(item)
-            .overlay(alignment: .bottomLeading) {
-                if let badge = RelatedCardLayout.badge(item) {
-                    Text(badge)
-                        .font(.system(size: 9, weight: .heavy))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .lineLimit(1)
-                        .padding(.horizontal, 7)
-                        .frame(height: 20)
-                        .background(.black.opacity(0.72), in: Capsule())
-                        .padding(6)
-                }
             }
         }
     }

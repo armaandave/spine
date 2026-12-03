@@ -329,9 +329,8 @@ struct HomeTitleWord: View {
     }
 }
 
-/// The Spine mark in the word's color with the word's glow. Its opening is a plain cut-out (even-odd fill). A title's lists
-/// hang from one too (`MediaListsSection`).
-struct HomeMark: View {
+/// The Spine mark in the word's color with the word's glow. Its opening is a plain cut-out (even-odd fill).
+private struct HomeMark: View {
     let color: Color
     /// The glow's color: the word's, even while the mark itself is milk.
     let glow: Color
