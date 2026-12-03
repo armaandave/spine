@@ -11,16 +11,29 @@
 # STOPPED. A failed ship's merge is undone (never pushed), leaving the main checkout as it
 # was. Watching CI and the deploy happens afterwards, outside the line.
 #
+# There is one line, on HomeMac. On any other Mac (the laptop), this hands the branch to it
+# (scripts/ship-via-homemac.sh) and prints the same results.
+#
 # Usage: scripts/ship-merge.sh <branch> <merge commit message>
 # Run it under agent-cleanup with a deadline that covers the wait (up to 3 hours) plus the
 # checks, e.g. --timeout 14400.
 set -euo pipefail
 
-[ $# -eq 2 ] || { sed -n '2,17p' "$0"; exit 2; }
+[ $# -eq 2 ] || { sed -n '2,20p' "$0"; exit 2; }
+
+# HomeMac is the Mac that has production's clone.
+[ -d "$HOME/projects/spine-deploy" ] || exec "$(dirname "$0")/ship-via-homemac.sh" "$@"
 
 main=$(cd "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")" && pwd)
 lock="$main/.git/spine-ship.lock"
 queue="$main/.git/spine-ship-queue"
+
+# Take a ticket along. One atomic step, and the laptop's way out of the line is the same one
+# (ship-via-homemac.sh, stop), so a ship is either taken along or taken out, never both.
+claim() {
+  ln -s shipping "$1/claim" 2>/dev/null || true
+  [ "$(readlink "$1/claim")" = shipping ]
+}
 
 # Print a ticket's result and exit with its status.
 finish() {
@@ -47,6 +60,7 @@ fi
 ticket=$SPINE_SHIP_TICKET
 # A batch that ran while this ship waited may already have shipped (or stopped) it.
 [ -f "$ticket/result" ] && finish "$ticket"
+claim "$ticket" || { rm -rf "$ticket"; echo "STOPPED: it was taken out of the line"; exit 1; }
 
 cd "$main"
 result() {  # result <ticket> <exit code> <message>
@@ -59,7 +73,7 @@ batch=()
 for t in "$queue"/*/; do
   t=${t%/}
   [ -f "$t/result" ] && continue
-  if [ "$t" = "$ticket" ] || kill -0 "$(cat "$t/pid")" 2>/dev/null; then
+  if claim "$t" && { [ "$t" = "$ticket" ] || kill -0 "$(cat "$t/pid")" 2>/dev/null; }; then
     batch+=("$t")
   else
     rm -rf "$t"

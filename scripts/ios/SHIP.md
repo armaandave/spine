@@ -157,6 +157,34 @@ Run from the feature worktree unless a step says otherwise.
 11. **Report** the deploy (or why it was skipped), the CI result, migrations, the build
     number and whether it's in "Me" and submitted for "Friends", and anything left to do.
 
+## Shipping from a chat on the laptop
+
+A chat that runs on Armaan's laptop (no `~/projects/spine-deploy` there) ships with the same
+Workflow A and the same command. There is one ship line, on HomeMac, so these steps differ:
+
+- **Steps 1 and 2, the machine:** don't ask "laptop or HomeMac?" and don't use
+  `scripts/ios/laptop.sh`, which is HomeMac's way in. Build and test iOS right here, in the
+  laptop's own queue (`agent-cleanup run ... --queue ios`).
+- **Step 6, the line:** run `scripts/ship-merge.sh` as written, with `--grace 20` added to
+  `agent-cleanup run` so a stop has time to reach HomeMac. It sends the branch straight to
+  HomeMac's main checkout, and HomeMac merges it, checks it and pushes it, batched with any
+  ships waiting there. Never merge or push `myapp-main` from the laptop.
+  - The ship runs on HomeMac by itself. If the laptop sleeps or loses its connection, it
+    carries on; run the same command again to pick up its result. `Lost contact` is not a
+    failure.
+  - Stopping the command takes a ship that's still waiting out of the line. One that's
+    already being merged and checked finishes. The command says which; if it says it
+    couldn't confirm, the ship may still go out.
+  - `STOPPED: HomeMac isn't reachable` means nothing was sent. Tell Armaan and wait; don't
+    ship another way.
+- **Step 8, production:** it runs on HomeMac, so put `ssh homemac` in front and use Docker's full
+  path: `ssh homemac /usr/local/bin/docker exec spine printenv SPINE_COMMIT_SHA`, and
+  `ssh homemac '/usr/local/bin/docker logs --since 10m spine 2>&1' | grep -iE 'error|traceback'`.
+  A one-time data step runs the same way, from HomeMac's `~/projects/spine`.
+- **Step 10, cleanup:** the test backend never serves a laptop checkout, so there's nothing to
+  release. Update the laptop's main checkout first
+  (`git -C ~/projects/spine pull --ff-only`), then remove the worktree and the branch here.
+
 ## One-time data steps
 
 Some ships carry a data step or a look that has to run once, around their deploy (Workflow A,
