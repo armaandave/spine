@@ -14,6 +14,8 @@ from lists.models import CustomList
 
 NEVER_MIND = {"text": "never mind", "drop": True}
 UNDO = {"text": "undo that"}
+# Asks for what the card that was saved had no room for.
+REST = {"text": "and the rest"}
 SAVED = ("done", "saved", "got it", "all yours")
 DROPPED = ("ok, forgot it", "no worries", "never mind then")
 CANT_SAVE = failures.CANT_SAVE
@@ -61,7 +63,7 @@ def log_line(outcomes, today, seed, said="", *, was=True):
     day = date.fromisoformat(first.args["date"])
     words = day_words(day, today)
     if len(outcomes) > 1:
-        return several_logs(outcomes, words, seed)
+        return several_logs(outcomes, words if len({outcome.args["date"] for outcome in outcomes}) == 1 else "", seed)
     if was and first.was is not None and first.was.logs and not days.ANOTHER_TIME.search(said):
         there = log_there(first.was, today)
         return f"{there} already. another one?" if day == first.was.day else f"{there}. another, {words}?"
@@ -73,20 +75,51 @@ def log_line(outcomes, today, seed, said="", *, was=True):
 COUNT_WORDS = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
 
 
+def count_words(count):
+    """Say how many there are: "three", "12"."""
+    return COUNT_WORDS[count] if count < len(COUNT_WORDS) else str(count)
+
+
+def every_one(count):
+    """Say all of them together: "both", "all three", "all 12"."""
+    return "both" if count == 2 else f"all {count_words(count)}"
+
+
 def several_logs(outcomes, words, seed):
     """Say logs that wait together: "all three, 5 stars?" when they share the stars.
 
     The stars they gave each are what they would check, so they come first; the day
-    comes with them only when it isn't today.
+    (``words``, "" when they don't share it) comes with them only when it isn't today.
     """
-    count = COUNT_WORDS[len(outcomes)] if len(outcomes) < len(COUNT_WORDS) else str(len(outcomes))
-    every = "both" if len(outcomes) == 2 else f"all {count}"
+    every = every_one(len(outcomes))
     stars = {outcome.args.get("stars") for outcome in outcomes}
     if len(stars) == 1 and None not in stars and float(next(iter(stars))):
         value = float(next(iter(stars)))
         said = f"{number(value)} {'star' if value == 1 else 'stars'}"
-        return f"{every}, {said}?" if words == "today" else f"{every}, {said}, {words}?"
-    return pick((f"{every}, {words}?", f"{count} of them, {words}?"), seed)
+        return f"{every}, {said}?" if words in ("", "today") else f"{every}, {said}, {words}?"
+    if not words:
+        return f"{every} of them?"
+    return pick((f"{every}, {words}?", f"{count_words(len(outcomes))} of them, {words}?"), seed)
+
+
+# What has to be the same for one line to say a change to several titles.
+SHARED = ("status", "stars", "heart", "list_id", "position")
+
+
+def sets_line(outcomes, seed):
+    """Say one change made to several titles ("pause both?"), or "" for any other."""
+    first = outcomes[0]
+    asks = {
+        "undo": lambda: "take it back?",
+        "rate": lambda: rating_line(first.args),
+        "set_status": lambda: status_line(first.args, seed),
+        "add_to_list": lambda: list_line(first.args, seed),
+        "remove_from_list": lambda: "take it off?",
+    }
+    if len({(outcome.tool, *map(outcome.args.get, SHARED)) for outcome in outcomes}) > 1 or first.tool not in asks:
+        return ""
+    line, every = asks[first.tool](), every_one(len(outcomes))
+    return line.replace(" it", f" {every}", 1) if " it" in line else f"{every}, {line}"
 
 
 # What a title's status is called when it is what it has now.
@@ -132,14 +165,22 @@ FIXED_LINES = {
 }
 
 
-def waiting_line(outcomes, today, seed, said=""):
+def waiting_line(outcomes, today, seed, said="", *, later=False, instead_of=""):
     """Return his line for a change that waits: short, lowercase, one thing to check.
 
     A change to something that is there says what it was ("you logged it tuesday with
     a 4. make it a 4.5?"), unless that doesn't fit the two lines of the dialogue box.
+    What the card doesn't show is said: what is taken back for it (``instead_of``), and
+    that there is more to come (``later``).
     """
-    line = told(outcomes, today, seed, said, was=True)
-    return line if voice.lines_in(line) <= voice.SHORT_LINES else told(outcomes, today, seed, said, was=False)
+    if instead_of:
+        line = f"take {instead_of.lower()} back, this instead?"
+        return line if voice.lines_in(line) <= voice.SHORT_LINES else "take that back, this instead?"
+    rest = " then the rest." if later else ""
+    line = (sets_line(outcomes, seed) if len(outcomes) > 1 else "") or told(outcomes, today, seed, said, was=True)
+    if voice.lines_in(line + rest) > voice.SHORT_LINES:
+        line = told(outcomes, today, seed, said, was=False)
+    return line + rest
 
 
 def told(outcomes, today, seed, said, *, was):
@@ -217,10 +258,6 @@ def progress_line(args, seed, was=None):
     return f"{now}up to there?"
 
 
-# How many episodes a line says in words.
-COUNT_WORDS = ("", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
-
-
 def ticks_line(outcomes):
     """Say several episodes of one title ticked together, or "" when it is none.
 
@@ -231,11 +268,9 @@ def ticks_line(outcomes):
         return ""
     if len({call.get("title") for call in args}) != 1:
         return ""
-    count, last = len(args), args[-1]
-    more = COUNT_WORDS[count] if count < len(COUNT_WORDS) else str(count)
-    first_season = args[0].get("season")
+    last, first_season = args[-1], args[0].get("season")
     where = f"season {last['season']} episode {last['episode']}" if last.get("season") not in (None, first_season) else str(last["episode"])
-    return f"{more} more, up to {where}?"
+    return f"{count_words(len(args))} more, up to {where}?"
 
 
 def rating_line(args, was=None):
@@ -304,21 +339,23 @@ def waiting_replies(outcomes, said, today, others=0):
     return fit([*reading, *([DIFFERENT_ONE] if others else []), *rest, NEVER_MIND])
 
 
-def saved_replies(outcomes, media=None):
+def saved_replies(outcomes, media=None, *, later=False):
     """Return the replies after a save: undo when it can be put back, then what follows.
 
-    What follows is in their words and about the title that was saved (``media``, its
-    summary): more like it, the next episode, what to start next. A log with no stars
-    offers to rate it.
+    The rest of what they asked comes first when the card had no room for it
+    (``later``). What follows is in their words and about the title that was saved
+    (``media``, its summary): more like it, the next episode, what to start next. A log
+    with no stars offers to rate it.
     """
     undoable = outcomes and all(o.undoable and o.tool != "undo" for o in outcomes)
-    first = outcomes[0] if outcomes else None
-    follow = after_save(first, media or {}) if first is not None and len(outcomes) == 1 else []
-    return fit([*([UNDO] if undoable else []), *as_replies(follow)][:MAX_REPLIES])
+    # Several episodes of one show are one thing saved, as one log is.
+    one = len(outcomes) == 1 or ticks_line(outcomes)
+    follow = after_save(outcomes[0], media or {}) if one else []
+    return fit([*([REST] if later else []), *([UNDO] if undoable else []), *as_replies(follow)][:MAX_REPLIES])
 
 
 def after_save(first, media):
-    """Return what they'd say after this one saved change, as plain texts."""
+    """Return what they'd say after the one thing this change saved, as plain texts."""
     tool, args = first.tool, first.args
     if tool == "create_list":
         return ["add something"]
