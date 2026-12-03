@@ -13,7 +13,7 @@ struct GuideListView: View {
     @State private var natural = CGSize.zero
 
     var body: some View {
-        let width = GuideHeldLayout.width(in: context.area)
+        let width = context.area.width
         let scale = GuideHeldLayout.scale(toFit: natural, in: context.area)
         let id = "\(context.turnID)-list"
         GuideHeld(guide: context.guide, id: id) {
