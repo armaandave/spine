@@ -14,7 +14,7 @@ struct GuideRailsView: View {
     @Environment(\.guideOpen) private var open
 
     var body: some View {
-        let width = GuideHeldLayout.width(in: context.area)
+        let width = context.area.width
         let layouts = GuidePostPlan.layouts(for: rails.map(\.card), width: width)
         let natural = CGSize(
             width: width,

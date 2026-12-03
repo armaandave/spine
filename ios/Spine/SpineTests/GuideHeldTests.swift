@@ -10,7 +10,7 @@ final class GuideHeldTests: XCTestCase {
         let area = CGSize(width: 370, height: 330)
         let plan = GuideGridPlan.make(area: area, loaded: 24, total: 44, allSquare: false)
 
-        XCTAssertLessThanOrEqual(plan.plate.width, area.width)
+        XCTAssertLessThanOrEqual(plan.plate.width, area.width + 0.001)
         XCTAssertLessThanOrEqual(plan.plate.height, area.height)
         // The last cell is "+N", so the posters drawn and the number add up to every title.
         XCTAssertEqual(plan.posters + (plan.more ?? 0), 44)
@@ -56,21 +56,11 @@ final class GuideHeldTests: XCTestCase {
             let plan = GuideGridPlan.make(area: area, loaded: 24, total: 44, allSquare: false)
 
             XCTAssertLessThanOrEqual(plan.plate.height, area.height)
-            XCTAssertLessThanOrEqual(plan.plate.width, area.width)
+            XCTAssertLessThanOrEqual(plan.plate.width, area.width + 0.001)
             XCTAssertEqual(plan.posters + (plan.more ?? 0), 44)
             // "+N" ends a full row.
             XCTAssertEqual(plan.lastRow, plan.columns)
         }
-    }
-
-    func testAWidePhoneDoesNotStretchThePlate() {
-        let wide = GuideGridPlan.make(area: CGSize(width: 600, height: 330), loaded: 24, total: 44, allSquare: false)
-        let widest = GuideGridPlan.make(
-            area: CGSize(width: GuideHeldLayout.maxWidth, height: 330), loaded: 24, total: 44, allSquare: false
-        )
-
-        XCTAssertEqual(wide, widest)
-        XCTAssertLessThanOrEqual(wide.plate.width, GuideHeldLayout.maxWidth)
     }
 
     func testACellStartsWhereItsRowAndColumnPutIt() {
@@ -161,14 +151,57 @@ final class GuideHeldTests: XCTestCase {
         }
     }
 
-    func testWithPlusNEveryRowIsFullAndPostersStayWithinTheSizeAsked() {
-        for area in [CGSize(width: 370, height: 330), CGSize(width: 343, height: 200), CGSize(width: 343, height: 150)] {
-            let plan = GuideGridPlan.make(area: area, loaded: 24, total: 140, allSquare: false)
+    func testAPlateThatLeavesTitlesOutFillsTheWidthInFiveColumnsOrSixWhenFiveWouldBeTooBig() {
+        // Five columns on the 375 and 390 pt phones; on the 402 pt one five would make posters of 64 pt, so six.
+        let columnsByWidth: [(width: CGFloat, columns: Int)] = [(343, 5), (358, 5), (370, 6)]
+        for (width, columns) in columnsByWidth {
+            let plan = GuideGridPlan.make(area: CGSize(width: width, height: 279), loaded: 24, total: 140, allSquare: false)
 
-            XCTAssertEqual(plan.lastRow, plan.columns)
-            XCTAssertEqual(plan.posters + 1, plan.columns * plan.rows)
-            XCTAssertLessThanOrEqual(plan.cell.width, GuideGridPlan.posterWidth)
-            XCTAssertGreaterThanOrEqual(plan.cell.width, GuideGridPlan.narrowestPosterWidth)
+            XCTAssertEqual(plan.plate.width, width, accuracy: 0.001, "\(width) pt")
+            XCTAssertEqual(plan.columns, columns, "\(width) pt")
+            XCTAssertLessThanOrEqual(plan.cell.width, GuideGridPlan.tallestFillingPoster + 0.001, "\(width) pt")
+            XCTAssertGreaterThanOrEqual(plan.cell.width, GuideGridPlan.narrowestPosterWidth, "\(width) pt")
+        }
+    }
+
+    func testAPlateThatLeavesTitlesOutTakesAsManyRowsAsTheRoomHolds() {
+        // A poster 52.7 pt wide is 79 pt tall: one row, two and three take 103, 190 and 277 pt with their inset.
+        let rowsByHeight: [(height: CGFloat, rows: Int)] = [(150, 1), (212, 2), (279, 3)]
+        for (height, rows) in rowsByHeight {
+            let plan = GuideGridPlan.make(area: CGSize(width: 370, height: height), loaded: 24, total: 140, allSquare: false)
+
+            XCTAssertEqual(plan.rows, rows, "\(height) pt")
+            XCTAssertEqual(plan.posters + 1, plan.columns * rows, "\(height) pt")
+            XCTAssertLessThanOrEqual(plan.plate.height, height, "\(height) pt")
+        }
+    }
+
+    func testAFewTitlesOfManyStillFillTheWidthAndAllStand() {
+        // What the server sends for "best films this year": seven titles of 154.
+        let plan = GuideGridPlan.make(area: phoneRoom, loaded: 7, total: 154, allSquare: false)
+
+        XCTAssertEqual(plan.columns, 6)
+        XCTAssertEqual(plan.rows, 2)
+        XCTAssertEqual(plan.posters, 7)
+        XCTAssertEqual(plan.more, 147)
+        XCTAssertEqual(plan.plate.width, phoneRoom.width, accuracy: 0.001)
+    }
+
+    func testPlusNNeverStandsAloneInARow() {
+        for loaded in [5, 6, 10, 12, 18] {
+            let plan = GuideGridPlan.make(area: phoneRoom, loaded: loaded, total: 154, allSquare: false)
+
+            XCTAssertGreaterThan(plan.lastRow, 1, "\(loaded) titles carried")
+        }
+    }
+
+    func testOnlyAPlateThatShowsEveryTitleIsNarrowerThanTheRoom() {
+        for area in [phoneRoom, CGSize(width: 343, height: 236), CGSize(width: 358, height: 279)] {
+            for count in 1 ... 60 {
+                let plan = GuideGridPlan.make(area: area, loaded: min(count, 24), total: count, allSquare: false)
+
+                if plan.more != nil { XCTAssertEqual(plan.plate.width, area.width, accuracy: 0.001, "\(count) titles in \(area)") }
+            }
         }
     }
 
@@ -190,6 +223,8 @@ final class GuideHeldTests: XCTestCase {
         let area = CGSize(width: 370, height: 300)
 
         XCTAssertEqual(GuideHeldLayout.scale(toFit: CGSize(width: 360, height: 200), in: area), 1)
+        // A size worked out to fit the room exactly can come out a rounding error wider: that is no reason to shrink.
+        XCTAssertEqual(GuideHeldLayout.scale(toFit: CGSize(width: 370.000000001, height: 200), in: area), 1)
         XCTAssertEqual(GuideHeldLayout.scale(toFit: CGSize(width: 360, height: 600), in: area), 0.5)
         XCTAssertEqual(GuideHeldLayout.scale(toFit: CGSize(width: 740, height: 100), in: area), 0.5)
     }

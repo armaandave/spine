@@ -8,8 +8,8 @@ enum StatsTopGridMetrics {
     static let slot: PosterSlot = .statsTopGrid
     static var capacity: Int { columns * 2 }
     /// Space between two posters in a row, and between the two rows.
-    static let columnGap: CGFloat = 6
-    static let rowGap: CGFloat = 8
+    nonisolated static let columnGap: CGFloat = 6
+    nonisolated static let rowGap: CGFloat = 8
 
     /// A poster's width: the row less its four gaps, shared by five (about 75 pt on a 430 pt phone).
     static func cellWidth(width: CGFloat) -> CGFloat {
