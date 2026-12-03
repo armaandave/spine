@@ -775,8 +775,9 @@ class Writer:
             self.events.put((self, "done", done.value))
         except model_api.ModelError:
             self.events.put((self, "failed", None))
-        except Exception as error:  # noqa: BLE001 - a bug is the turn's, raised where it reads.
-            self.events.put((self, "crashed", error))
+        except Exception:  # a writer that breaks is one that wrote nothing: none waits for it.
+            logger.exception("Writing the line failed")
+            self.events.put((self, "failed", None))
         finally:
             pieces.close()
 
@@ -819,8 +820,6 @@ class Line:
                     return None
                 self.add_spare()
                 continue
-            if kind == "crashed":
-                raise value
             if kind == "piece":
                 for other in self.writers:
                     if other is not writer:
@@ -837,8 +836,6 @@ class Line:
             except queue.Empty:
                 return None
             if writer is chosen:
-                if kind == "crashed":
-                    raise value
                 if kind == "piece":
                     yield value
                 else:

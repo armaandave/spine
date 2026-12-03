@@ -1284,7 +1284,8 @@ class FailureWordsTests(GuideTestCase):
         with patch("ai.guide.engine.MAX_ROUNDS", 2):
             stuck = self.say("hi", read, read)
         crashed = self.say("hi", lambda _messages: ValueError("boom"))
-        speechless = self.say("hi", words("hey"), lines=[ValueError("boom")])
+        with patch("ai.guide.voice.stream_line", side_effect=ValueError("boom")):
+            speechless = self.say("hi", words("hey"))
 
         self.assertEqual(stuck[-1], {"type": "error", "message": failures.TANGLED})
         self.assertEqual([crashed[-1], speechless[-1]], [{"type": "error", "message": failures.LOST}] * 2)
