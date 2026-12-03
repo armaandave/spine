@@ -184,6 +184,68 @@ final class InPlaceRefreshTests: XCTestCase {
         XCTAssertFalse(viewModel.isLoading)
     }
 
+    /// The Diary tab has every log loaded, so waiting for all of them would hold a new log back for seconds.
+    func testDiaryRefreshShowsEachPageAsItComes() async throws {
+        let logs = try (1...9).map { try Self.diaryEntry($0) }
+        let moved = try (1...9).map { try Self.diaryEntry($0, month: 7) }
+        // A minus marks a log moved to another date.
+        func pages(_ ids: [Int]) -> [[DiaryEntry]] {
+            stride(from: 0, to: ids.count, by: 3).map { start in
+                ids[start..<min(start + 3, ids.count)].map { $0 < 0 ? moved[-$0 - 1] : logs[$0 - 1] }
+            }
+        }
+        let cases: [(name: String, after: [Int], shown: [[Int]])] = [
+            ("A new log", [9, 1, 2, 3, 4, 5, 6, 7, 8], [[1, 2, 3, 4, 5, 6, 7, 8], [9, 1, 2, 3, 4, 5, 6, 7, 8], [9, 1, 2, 3, 4, 5, 6, 7, 8]]),
+            ("A deleted log", [1, 3, 4, 5, 6, 7, 8], [[1, 2, 3, 4, 5, 6, 7, 8], [1, 3, 4, 5, 6, 7, 8], [1, 3, 4, 5, 6, 7, 8]]),
+            ("A log moved up to a page's end", [1, 2, -8, 3, 4, 5, 6, 7], [[1, 2, 3, 4, 5, 6, 7, 8], [1, 2, 8, 3, 4, 5, 6, 7], [1, 2, 8, 3, 4, 5, 6, 7]]),
+            ("Two logs moved up", [-7, -8, 1, 2, 3, 4, 5, 6], [[1, 2, 3, 4, 5, 6, 7, 8], [7, 8, 1, 2, 3, 4, 5, 6], [7, 8, 1, 2, 3, 4, 5, 6]]),
+            ("A log moved down", [1, 3, 4, 5, 6, 7, -2, 8], [[1, 2, 3, 4, 5, 6, 7, 8], [1, 3, 4, 5, 6, 7, 8], [1, 3, 4, 5, 6, 7, 8]]),
+        ]
+
+        for change in cases {
+            let diary = PagedDiaryRepository(pages: pages([1, 2, 3, 4, 5, 6, 7, 8]))
+            let viewModel = DiaryViewModel(diaryRepository: diary, onUnauthorized: {})
+            await viewModel.load()
+            await viewModel.loadRemainingPages()
+
+            diary.pages = pages(change.after)
+            var shown: [[Int]] = []
+            diary.onPageRequest = {
+                shown.append(viewModel.entries.map(\.id))
+                XCTAssertFalse(viewModel.canLoadRemainingPages, "Loading more meanwhile would leave a gap")
+            }
+            await viewModel.refreshLoadedEntries()
+
+            XCTAssertEqual(shown, change.shown, change.name)
+            XCTAssertEqual(viewModel.entries.map(\.id), change.after.map(abs), change.name)
+            XCTAssertFalse(viewModel.hasMorePages, change.name)
+        }
+    }
+
+    /// A log moved to an older date leaves with the first page and is back with a later one. If that one never comes, the
+    /// log mustn't be gone until something else refreshes the diary.
+    func testDiaryLoadsTheRestAgainWhenARefreshFailsPartway() async throws {
+        let logs = try (1...6).map { try Self.diaryEntry($0) }
+        let diary = PagedDiaryRepository(pages: [Array(logs[0...1]), Array(logs[2...3]), Array(logs[4...5])])
+        let viewModel = DiaryViewModel(diaryRepository: diary, onUnauthorized: {})
+        await viewModel.load()
+        await viewModel.loadRemainingPages()
+
+        diary.pages = [Array(logs[1...2]), Array(logs[3...4]), [logs[5], try Self.diaryEntry(1, month: 5)]]
+        diary.onPageRequest = {
+            guard diary.requestedPages.last == "2" else { return }
+            diary.onPageRequest = nil
+            throw URLError(.networkConnectionLost)
+        }
+        await viewModel.refreshLoadedEntries()
+        XCTAssertEqual(viewModel.entries.map(\.id), [2, 3, 4, 5, 6])
+        XCTAssertTrue(viewModel.canLoadRemainingPages)
+
+        await viewModel.loadRemainingPages()
+        XCTAssertEqual(viewModel.entries.map(\.id), [2, 3, 4, 5, 6, 1])
+        XCTAssertFalse(viewModel.hasMorePages)
+    }
+
     // MARK: Fixtures
 
     static func ref(_ id: Int) throws -> MediaRef {
@@ -200,7 +262,7 @@ final class InPlaceRefreshTests: XCTestCase {
         TVTrackingSurfacesTests.item(id, id, mediaType: "movie", updatedAt: nil)
     }
 
-    static func diaryEntry(_ id: Int) throws -> DiaryEntry {
+    static func diaryEntry(_ id: Int, month: Int = 6) throws -> DiaryEntry {
         let json = """
         {
           "id": \(id),
@@ -210,7 +272,7 @@ final class InPlaceRefreshTests: XCTestCase {
             "title": "Entry \(id)",
             "image_url": null, "poster_url": null, "custom_poster_url": null
           },
-          "consumed_at": "2026-06-\(10 + id)T12:00:00Z",
+          "consumed_at": "2026-0\(month)-\(10 + id)T12:00:00Z",
           "rating": null, "review_title": "", "review": "", "contains_spoilers": false, "liked": false,
           "is_rewatch": false, "tags": [], "visibility": "public", "like_count": 0, "viewer_has_liked": false,
           "created_at": "2026-06-20T12:00:00Z", "updated_at": "2026-06-20T12:00:00Z"
@@ -314,9 +376,9 @@ private final class PagedTrackingRepository: TrackingRepository {
 }
 
 private final class PagedDiaryRepository: DiaryRepository {
-    let pages: [[DiaryEntry]]
+    var pages: [[DiaryEntry]]
     var requestedPages: [String?] = []
-    var onPageRequest: (() -> Void)?
+    var onPageRequest: (() throws -> Void)?
 
     init(pages: [[DiaryEntry]]) {
         self.pages = pages
@@ -324,7 +386,7 @@ private final class PagedDiaryRepository: DiaryRepository {
 
     func page(filter: MediaFilterState, page: String?) async throws -> PagedResponse<DiaryEntry> {
         requestedPages.append(page)
-        onPageRequest?()
+        try onPageRequest?()
         return pagedResponse(pages, cursor: page)
     }
 

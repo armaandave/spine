@@ -6,6 +6,8 @@ enum PosterSlot {
     case diaryRow
     /// The small poster in a diary entry row.
     case diaryEntry
+    /// A month's posters in the diary's month list.
+    case diaryMonth
     case profileRow
     case profileRail
     case listPreview
@@ -41,6 +43,8 @@ enum PosterSlot {
             CGSize(width: 56, height: 84)
         case .diaryEntry:
             CGSize(width: 42, height: 63)
+        case .diaryMonth:
+            CGSize(width: 26, height: 39)
         case .profileRail:
             CGSize(width: 70, height: 105)
         case .listPreview:
@@ -78,7 +82,7 @@ enum PosterSlot {
 
     var cornerRadius: CGFloat {
         switch self {
-        case .episodeStill:
+        case .episodeStill, .diaryMonth:
             4
         case .diaryEntry:
             6

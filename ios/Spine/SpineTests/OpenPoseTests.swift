@@ -204,37 +204,4 @@ final class OpenPoseTests: XCTestCase {
         XCTAssertEqual(reeled.end, wings.0)
         XCTAssertEqual(reeled.opacity, 0, accuracy: 0.0001)
     }
-
-    // MARK: The cord
-
-    func testTheBendStartsUnderTheRowClosedAndAtTheGlassesBottomEdgeOpen() {
-        let closed = HomeSectionSpec.bendStart(rowTop: layout.rowTop)
-        for tile in HomeTileID.allCases {
-            XCTAssertEqual(OpenPose.bendStart(p: 0, tile: tile, layout: layout), closed, accuracy: accuracy)
-            let open = OpenPose.bendStart(p: 1, tile: tile, layout: layout)
-            XCTAssertEqual(
-                open, OpenPose.header(p: 1, layout: layout).height + OpenPose.panelBottomLocal(tile: tile), accuracy: accuracy,
-                "starts exactly at the bottom edge of the rail or the buttons"
-            )
-            // And never above it, at any moment of the open.
-            for p in stride(from: CGFloat(0), through: 1, by: 0.1) {
-                let glass = OpenPose.header(p: p, layout: layout).height + OpenPose.panelBottomLocal(tile: tile)
-                let start = OpenPose.bendStart(p: p, tile: tile, layout: layout)
-                XCTAssertGreaterThanOrEqual(start, closed + OpenPose.pageShift(p: p, layout: layout) - accuracy)
-                XCTAssertLessThanOrEqual(start, max(glass, closed + OpenPose.pageShift(p: p, layout: layout)) + accuracy)
-            }
-        }
-        XCTAssertEqual(OpenPose.panelBottomLocal(tile: .inProgress), 268 + 78 + 36)
-        XCTAssertEqual(OpenPose.panelBottomLocal(tile: .trending), 410 - 16)
-    }
-
-    func testTheCordAboveTheBendFadesAsTheTileOpensAndIsAllThereClosed() {
-        XCTAssertEqual(OpenPose.cordAbove(p: 0), 1)
-        XCTAssertEqual(OpenPose.cordAbove(p: 1), 0)
-        var last = 1.0
-        for p in stride(from: CGFloat(0), through: 1, by: 0.05) {
-            XCTAssertLessThanOrEqual(OpenPose.cordAbove(p: p), last)
-            last = OpenPose.cordAbove(p: p)
-        }
-    }
 }

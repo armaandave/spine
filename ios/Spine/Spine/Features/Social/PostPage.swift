@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The page a log and a day's progress share, so the two can only differ in their middle: the poster-tinted background,
 /// Back and who posted it (with Edit and Delete for the owner), the hero, the date and how long ago under the middle, the
-/// comments under a hairline and the comment bar. Each page brings its own hero (`PostHero`) and middle, and its own
+/// comments and the comment bar. Each page brings its own hero (`PostHero`) and middle, and its own
 /// sheets and dialogs, and sets itself up with `navigationPage(.post)` (the swipe back, the hidden bottom bar, the Home
 /// button's return).
 struct PostPage<Item, Hero: View, Middle: View>: View {
@@ -123,7 +123,7 @@ struct PostPage<Item, Hero: View, Middle: View>: View {
         .resolve(isLoading: isLoading, hasContent: item != nil, hasError: errorMessage != nil)
     }
 
-    /// The hero, then the page's own middle, the date, the hairline and the comments.
+    /// The hero, then the page's own middle, the date and the comments.
     private func content(_ item: Item) -> some View {
         VStack(alignment: .leading, spacing: 22) {
             hero(item)
@@ -133,10 +133,8 @@ struct PostPage<Item, Hero: View, Middle: View>: View {
 
                 PostDateLines(date: date, note: dateNote)
 
-                PostHairline()
-                    .padding(.top, 8)
-
                 PostCommentsSection(model: engagement, hidesComments: hidesComments)
+                    .padding(.top, 8)
 
                 Color.clear
                     .frame(height: 1)
