@@ -156,7 +156,8 @@ extension GuideEngine {
         // Hanging free, the fingers curl in toward him at their ends, the middle ones most.
         let side: Double = arm.port == .right ? 1 : (arm.port == .left ? -1 : 0)
         let curlReach = (1 - held) * 8 * u
-        let rootHalf = 3.0 * u
+        // The tail is narrow (a head's width in thirteen): its arms start as a tight cord, so every strand leaves from inside it.
+        let rootHalf = (arm.port == .tail ? 0.7 : 3.0) * u
         let widthBase = 1.05 * (0.7 + 0.3 * u)
         var ends: [(point: V2, direction: V2, j: Int, kappa: Double, width: Double, alpha: Double)] = []
         // Where the strands end the grip is on or off (not a switch), so a strand never changes its end's brightness in a step.
@@ -207,13 +208,14 @@ extension GuideEngine {
             let beta = e.kappa * 0.55 + (hj - 0.5) * 0.25
             let cb = cos(beta), sb = sin(beta)
             direction = V2(cb * direction.x - sb * direction.y, sb * direction.x + cb * direction.y)
-            let length = (10 + 13 * hj) * u * min(1, 0.35 + arm.scale * 0.65)
+            // The fingers grip the top edge: they carry on a few points over it, never far over the face, and thin to a hair.
+            let length = (3.0 + 2.5 * hj) * u * min(1, 0.35 + arm.scale * 0.65)
             let side = V2(-direction.y, direction.x)
             // It starts where its strand ends, as wide and as bright, so the two are one line; the shade under it begins a little
             // way along, so it never draws a dark edge across the join.
             let start = e.point
-            let tipPoint = e.point + direction * length + side * ((hash(arm.seed &+ 53, e.j) - 0.5) * 3.0 * u)
-            let control = e.point + direction * (length * 0.5) + side * ((hj - 0.5) * 6 * u)
+            let tipPoint = e.point + direction * length + side * ((hash(arm.seed &+ 53, e.j) - 0.5) * 1.2 * u)
+            let control = e.point + direction * (length * 0.5) + side * ((hj - 0.5) * 2.0 * u)
             // A fingertip: a hair that thins to nothing, with a soft shade under it, lying on the thing's face.
             var along: [V2] = []
             for q in 0 ... 7 {

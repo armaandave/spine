@@ -17,10 +17,13 @@ struct GuideMark: @unchecked Sendable {
     /// The opening's middle and its half extents.
     let openingCenter: CGPoint
     let openingHalf: CGSize
-    /// Where an arm starts inside each wing, and where the tail's strands start.
+    /// Where an arm starts inside each wing, and where the tail's strands come out.
     let leftPort: CGPoint
     let rightPort: CGPoint
     let tailPort: CGPoint
+    /// Where the arms that start from the tail start: well up inside it, where it is as wide as it gets, so that every
+    /// strand leaves the bone under the head and none starts in the air beside it.
+    let tailRoot: CGPoint
 
     init(shape: @Sendable (CGRect) -> Path) {
         let reference: CGFloat = 1000
@@ -119,5 +122,6 @@ struct GuideMark: @unchecked Sendable {
         leftPort = port(near: left, toward: -1)
         rightPort = port(near: right, toward: 1)
         tailPort = CGPoint(x: bottom.x, y: bottom.y - 0.03)
+        tailRoot = CGPoint(x: bottom.x, y: bottom.y - 0.12)
     }
 }

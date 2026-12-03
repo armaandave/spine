@@ -55,12 +55,15 @@ enum GuideDraw {
         let shading = GraphicsContext.Shading.linearGradient(
             fade, startPoint: CGPoint(x: 0, y: 0), endPoint: CGPoint(x: 0, y: s.crown)
         )
+        // The bones in line, and over them the fibres: the brightest thing in the spine.
+        for b in s.bones {
+            bone(b, alpha: s.alpha, near: clamp01((b.alpha - s.topStrength) / max(1 - s.topStrength, 0.01)), &ctx)
+        }
         for f in s.fibres {
             var c = ctx
             c.opacity = f.opacity * s.alpha
             c.fill(f.path, with: shading)
         }
-        for b in s.bones { bone(b, alpha: s.alpha, &ctx) }
         pulses(s, &ctx)
     }
 
@@ -88,28 +91,17 @@ enum GuideDraw {
         }
     }
 
-    /// One vertebra: its dark body (the fibres run behind it) and its pencil, placed, turned and scaled.
-    static func bone(_ b: BoneDraw, alpha: Double, _ ctx: inout GraphicsContext) {
-        let warm = Color(red: 1.0, green: 0.96, blue: 0.88)
+    /// One vertebra: dark inside (the fibres run over it), with a little of the head's ivory in it near the neck (`near`, 1 at
+    /// the crown to 0 at the top of the screen), and its pencil, placed, turned and scaled.
+    static func bone(_ b: BoneDraw, alpha: Double, near: Double = 0, _ ctx: inout GraphicsContext) {
         var c = ctx
         c.translateBy(x: b.center.x, y: b.center.y)
         c.rotate(by: .radians(b.rotation))
         c.scaleBy(x: b.scale * b.widthScale, y: b.scale)
         let a = b.alpha * alpha
-        c.fill(b.art.body, with: .color(.black.opacity(0.84 * a)))
-        // The bone's own mass: the head's ivory, solid under the pencil, lit from the upper left and a little deeper toward
-        // the lower right as the head is toward its edges. It is as strong as the bone is, so it eases off going up.
-        let e = b.art.extent
-        let k = 0.45 * a
-        let mass = Gradient(colors: [ivory.opacity(k), Color(red: 0.83, green: 0.78, blue: 0.70).opacity(0.7 * k)])
-        c.fill(
-            b.art.body,
-            with: .linearGradient(mass, startPoint: CGPoint(x: -0.45 * e.width, y: -0.5 * e.height), endPoint: CGPoint(x: 0.4 * e.width, y: 0.5 * e.height))
-        )
-        for layer in b.art.layers {
-            let colour = layer.isEdge ? warm : ivory
-            c.fill(layer.path, with: .color(colour.opacity(layer.opacity * a)))
-        }
+        c.fill(b.art.body, with: .color(.black.opacity(0.45 * a)))
+        if near > 0.001 { c.fill(b.art.body, with: .color(ivory.opacity(0.2 * near * near * a))) }
+        for layer in b.art.layers { c.fill(layer.path, with: .color(ivory.opacity(layer.opacity * a))) }
     }
 
     // MARK: Strands

@@ -83,8 +83,8 @@ struct GuideSpineLayout {
     /// The bone's half-width at the neck, and how far up (in head heights of 90 pt) it takes to grow by a factor of e.
     static let neckHalf = 19.0
     static let growth = 180.0
-    /// A bone's pitch is this many half-widths.
-    static let pitchPerHalf = 1.0
+    /// A bone's pitch is this many half-widths: Home's (`HomeSpine.pitch(half:)`), so a bone is as tall as Home's is wide.
+    static let pitchPerHalf = 1.95
     /// Bones counted from the neck up: this many would fit in all if they grew without end.
     static var bonesInAll: Double { growth / (pitchPerHalf * neckHalf) }
     /// They stop growing at this many times the neck's half-width (far above the top of the screen at the usual place).
@@ -92,14 +92,25 @@ struct GuideSpineLayout {
     /// The line coordinate the fibres' phase is counted from.
     static let origin = 4000.0
 
-    /// The size a bone's pencil is drawn for, as a half-width. The first few are drawn for the size they rest at, a head of
-    /// 90 points: bone `k` there is half a bone up from where `k` whole bones fit (`k + 0.5` of `bonesInAll`). The bones
-    /// that come up as the spine slides (the person climbing back) take the sizes of the middle ones in turn, because the
-    /// law of size grows without end past the top of the screen and a bone drawn for a size it never has would be all hair.
+    /// The size a bone's pencil is drawn for, as a half-width: the size it has at rest on the usual stage (402 wide, a head of
+    /// 90 points), where bone `k` is centred half a bone up from `k` whole bones less the way the bones rest toward the head.
+    /// The bones that come up as the spine slides (the person climbing back) are all the biggest size, because every bone past
+    /// the easing is, and a bone drawn for a size it never has would be all hair.
     static func artHalf(_ index: Int) -> Double {
-        let k = index <= 3 ? max(index, 0) : 1 + (index - 1) % 3
-        return neckHalf / (1 - (Double(k) + 0.5) / bonesInAll)
+        let law = Law(u: 1, plateau: plateau(width: 402))
+        return law.half(at: law.arc(ofBone: Double(min(max(index, 0), 3)) + 0.5 - GuideEngine.restSlide))
     }
+
+    /// Where bone `k` starts, in bones from the neck: its number, give or take a little of Home's (a third of it: the bones
+    /// of so big a spine are more alike in length, or the small ones would stand apart as gaps).
+    static func boundary(_ k: Int) -> Double {
+        Double(k) + 0.35 * Double(HomeSpine.boundary(k) - CGFloat(k))
+    }
+
+    /// The nine fibres are Home's, with their lines this many times as thick and as bright: a drawing so much bigger would
+    /// lose them at Home's own weight, and they are the life of it.
+    static let fibreWidth = 2.4
+    static let fibreGain = 1.3
 
     /// How strong the spine is at the screen's top edge, as a share of its strength at the head's crown: it dims toward the
     /// top (so the clock stays readable) and runs on off the screen.
@@ -126,7 +137,7 @@ struct GuideSpineLayout {
     /// thinks, stays inside it.
     static let swayShare = 0.024
     /// How far a bone's side processes reach, as a multiple of its half-width, for a typical bone (the longest are 2.4).
-    static let wingReach = 1.9
+    static let wingReach = 1.75
     /// No bone is drawn bigger than about this many times the size its pencil was drawn for: past it the line work is
     /// coarse next to the neck's.
     static let maxScale = 1.6
@@ -159,6 +170,7 @@ struct GuideSpineLayout {
         let h0: Double, G: Double, P: Double, h1: Double
         /// The easing: from bone coordinate `b1` to `b2`, `half = P - A (b2 - b)^2`; the arcs at the two ends.
         let b1: Double, b2: Double, A: Double, arc1: Double, arc2: Double
+        private let q = GuideSpineLayout.pitchPerHalf
 
         init(u: Double, plateau: Double) {
             self.u = u
@@ -168,12 +180,12 @@ struct GuideSpineLayout {
             P = min(max(plateau, 1.05 * h0), cap * h0)
             h1 = h0 + 0.7 * (P - h0)
             b1 = bonesInAll * (1 - h0 / h1)
-            let kappa = h1 * h1 / G
+            let kappa = q * h1 * h1 / G
             let span = 2 * (P - h1) / kappa
             b2 = b1 + span
             A = kappa / (2 * span)
             arc1 = G * log(h1 / h0)
-            arc2 = arc1 + span * (2 * P + h1) / 3
+            arc2 = arc1 + q * span * (2 * P + h1) / 3
         }
 
         /// Arc above the neck at which bone coordinate `b` falls.
@@ -182,17 +194,18 @@ struct GuideSpineLayout {
             if b <= b1 { return -G * log(1 - b / GuideSpineLayout.bonesInAll) }
             if b <= b2 {
                 let y = b2 - b
-                return arc2 - (P * y - A * y * y * y / 3)
+                return arc2 - q * (P * y - A * y * y * y / 3)
             }
-            return arc2 + P * (b - b2)
+            return arc2 + q * P * (b - b2)
         }
 
         /// The half-width of a bone at arc `d` above the neck joint.
         func half(at d: Double) -> Double {
             if d <= arc1 { return h0 * exp(max(d, -40 * u) / G) }
             if d >= arc2 { return P }
-            // On the easing: solve P y - A y^3 / 3 = arc2 - d, concave and rising in y, so Newton from the left never overshoots.
-            let want = arc2 - d
+            // On the easing: solve P y - A y^3 / 3 = (arc2 - d) / q, concave and rising in y, so Newton from the left never
+            // overshoots.
+            let want = (arc2 - d) / q
             var y = want / P
             for _ in 0 ..< 6 {
                 let f = P * y - A * y * y * y / 3 - want
@@ -218,8 +231,8 @@ struct GuideSpineLayout {
         let farthest = curve.length
         var tries = 0
         while true {
-            let near = carried(law.arc(ofBone: HomeSpine.boundary(k) - slide), dip: dipShift, u: u)
-            let far = carried(law.arc(ofBone: HomeSpine.boundary(k + 1) - slide), dip: dipShift, u: u)
+            let near = carried(law.arc(ofBone: boundary(k) - slide), dip: dipShift, u: u)
+            let far = carried(law.arc(ofBone: boundary(k + 1) - slide), dip: dipShift, u: u)
             if far > near, far >= -0.5 * (far - near), near <= farthest { boundaries.append((k, near, far)) }
             tries += 1
             // On up until a bone starts above the screen's top edge: the spine runs off it, never ends on it.
@@ -276,11 +289,11 @@ struct GuideSpineLayout {
         for (j, fibre) in HomeSpine.fibres.enumerated() {
             let pts = lines[j]
             var path = Path()
-            let w = Double(fibre.width) * 1.25
+            let w = Double(fibre.width) * fibreWidth
             GuideBoneArt.ribbon(into: &path, pts) {
                 GuideBoneArt.swell(CGFloat(w) * widthAt[$0], at: CGFloat($0) / CGFloat(pts.count - 1), ends: 0.3, power: 0.5)
             }
-            draw.fibres.append(RibbonDraw(path: path, opacity: min(1, Double(fibre.opacity) * 1.12)))
+            draw.fibres.append(RibbonDraw(path: path, opacity: min(1, Double(fibre.opacity) * fibreGain)))
         }
 
         // The bones, each placed along the line, turned to it.

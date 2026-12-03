@@ -12,7 +12,7 @@ extension GuideEngine {
     static let waveNu = 22.0
     static let waveDamp = 1.1
     /// Where the bones rest along the spine: a little toward the head, so the nearest one comes out from behind the crown.
-    static let restSlide = 0.3
+    nonisolated static let restSlide = 0.3
     /// The spine is heavy: in the upper half of what shows it never leans more than `leanSlope` (rise over run), it stays within
     /// a cone of `coneSlope` about straight above the neck, and at the screen's top edge it is never more than `topReach`
     /// points to the side of it.

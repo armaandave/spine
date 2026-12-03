@@ -2,13 +2,14 @@ import CoreGraphics
 import Foundation
 import SwiftUI
 
-/// The rest of him: far behind the scene, the same body of the same bones as the spine over his head comes back round, much
-/// bigger and out of focus. It enters at the top right, passes behind him and leaves on the left, a bone at a time, so five or
-/// six whole bones, wings and all, are on the stage at once, and it slides slowly along its own curve.
+/// The rest of him: far behind the scene, the same body of the same bones as the spine over his head (the bones in line and
+/// the nine fibres through them) comes back round, much bigger and out of focus. It enters at the top right, passes behind
+/// him and leaves on the left, a bone at a time, so five or six whole bones, wings and all, are on the stage at once, and it
+/// slides slowly along its own curve.
 ///
-/// Each bone is drawn once into a small soft image (the bone's own drawing, blurred a few points, with a hair of light along
-/// its top edge) on a background thread the first time it is wanted, never in the middle of a frame; until it is there the far
-/// body is simply not shown. A frame then only places and draws about seven images.
+/// Each bone is drawn once into a small soft image (the bone's own drawing with its fibres, blurred a few points, with a hair
+/// of light along its top edge) on a background thread the first time it is wanted, never in the middle of a frame; until it
+/// is there the far body is simply not shown. A frame then only places and draws about seven images.
 @MainActor
 final class GuideFarBody {
     /// Where the body runs and how big its bones are. Everything is in stage units: a point on a stage 402 wide, from the
@@ -30,18 +31,20 @@ final class GuideFarBody {
         var narrow = 1.0
         /// How much brighter the body of a bone is than its wings, 0...1.
         var centre = 0.5
+        /// How much of its own light the inside of a bone has (the lines and fibres are what shows), 0...1.
+        var mass = 0.12
         /// How much dimmer it is right behind him, 0...1.
         var shy = 0.4
     }
 
     /// His largest visible bone's drawing scale on the usual stage (head 78 pt, crown 105 pt).
-    nonisolated static let reference = 1.236
+    nonisolated static let reference = 0.91
     /// How many different bones the body is made of (so the pattern repeats only every `count` bones), and which of the
     /// bones' numbers they are (any that the spine over his head does not use up close).
     nonisolated static let count = 9
     nonisolated static let firstBone = 31
-    /// The bones' own mean pitch at the size they are drawn at.
-    nonisolated static let ownPitch = 26.2
+    /// The bones' own pitch at the size they are drawn at (they are all the biggest size).
+    nonisolated static var ownPitch: Double { GuideSpineLayout.pitchPerHalf * GuideSpineLayout.artHalf(firstBone) }
     /// The seconds a bone takes to move one pitch while he idles.
     nonisolated static let idleSeconds = 12.0
     /// It shows only while he thinks: it comes up over `riseSeconds` once he has been thinking for `thinkingDelay` seconds,
@@ -139,12 +142,14 @@ final class GuideFarBody {
         (0 ..< count).compactMap { piece(GuideBoneArt(index: firstBone + $0), shape) }
     }
 
-    /// One bone: its own drawing (a body lit from the top, the pencil on it), blurred, with a hair of light along the edge that
-    /// faces up.
+    /// One bone: its own drawing (the pencil and the fibres through it, with a little light in its body, lit from the top),
+    /// blurred, with a hair of light along the edge that faces up.
     nonisolated static func piece(_ art: GuideBoneArt, _ shape: Shape) -> Piece? {
         let s = shape.times * reference
+        let fibres = art.fibres(beyond: 0.3, width: CGFloat(GuideSpineLayout.fibreWidth * 1.3))
         var box = art.body.boundingRect
         for layer in art.layers { box = box.union(layer.path.boundingRect) }
+        for fibre in fibres { box = box.union(fibre.path.boundingRect) }
         let ppu = pixelsPerUnit
         let pad = 3.4 * shape.blur + 4
         let w = Int(((box.width * s + 2 * pad) * ppu).rounded(.up)), h = Int(((box.height * s + 2 * pad) * ppu).rounded(.up))
@@ -177,9 +182,14 @@ final class GuideFarBody {
                 ctx.addPath(layer.path.cgPath)
                 ctx.fillPath()
             }
+            for fibre in fibres {
+                ctx.setFillColor(gray: CGFloat(fibre.opacity), alpha: 1)
+                ctx.addPath(fibre.path.cgPath)
+                ctx.fillPath()
+            }
         }) else { return nil }
 
-        // The light on the body: strongest along its top (the bone's own up), a little less below.
+        // The light on it: strongest along its top (the bone's own up), a little less below.
         let top = Double(box.minY), tall = max(Double(box.height), 1)
         let bodyW = Double(art.bone.W) * 1.15, bodyH = Double(art.bone.h) * 1.25
         var lit = [Float](repeating: 0, count: w * h)
@@ -192,7 +202,7 @@ final class GuideFarBody {
                 let across = (Double(x) - ox) / (s * ppu) / bodyW, along = local / bodyH
                 let core = Float(1 - ramp((across * across + along * along).squareRoot(), 0.85, 1.6))
                 let heart = 1 - Float(shape.centre) * (1 - core)
-                lit[i] = min(1, body[i] * k * 0.9 * heart + lines[i] * 0.55 * body[i].squareRoot())
+                lit[i] = min(1, k * (body[i] * Float(shape.mass) * heart + lines[i] * 0.9))
             }
         }
         let soft = blur(lit, w, h, sigma: shape.blur * ppu)
@@ -258,7 +268,7 @@ extension GuideFarBody.Shape {
     /// An S that enters steeply at the top right, runs across behind him and drops away off the left a third of the way down.
     static let chosen = Self(
         path: [V2(430, -120), V2(410, -30), V2(355, 40), V2(270, 90), V2(190, 125), V2(110, 160), V2(50, 225), V2(10, 310), V2(-20, 400)],
-        times: 2.2, gap: 1.3, blur: 3, strength: 0.19, rim: 0.7, narrow: 0.85, centre: 0.5, shy: 0.4
+        times: 2.2, gap: 1.1, blur: 3, strength: 0.30, rim: 0.4, narrow: 0.85, centre: 0.5, shy: 0.4
     )
 }
 

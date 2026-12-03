@@ -642,15 +642,15 @@ final class GuideTests: XCTestCase {
 
     func testTheFarBodyIsNotShownWhenOneOfItsBonesCannotBeMade() throws {
         // A bone's image is not made when it would come out 8 px or less across: size the bones so that is true of some of
-        // them, not all.
-        let shorter = (0 ..< GuideFarBody.count).map { k -> Double in
-            let art = GuideBoneArt(index: GuideFarBody.firstBone + k)
-            var box = art.body.boundingRect
-            for layer in art.layers { box = box.union(layer.path.boundingRect) }
-            return Double(min(box.width, box.height))
-        }.sorted()
+        // them, not all. (With no blur there is no padding round a bone, so its image is as big as the bone is, fibres and all.)
         var shape = GuideFarBody.Shape.chosen
         shape.blur = -1.17
+        let s = shape.times * GuideFarBody.reference
+        let shorter = (0 ..< GuideFarBody.count).compactMap { k in
+            GuideFarBody.piece(GuideBoneArt(index: GuideFarBody.firstBone + k), shape)
+        }.map { Double(min($0.size.width, $0.size.height)) / s }.sorted()
+        XCTAssertEqual(shorter.count, GuideFarBody.count)
+        XCTAssertLessThan(shorter.first ?? 0, shorter.last ?? 0, "the bones are not all of one size")
         shape.times = 8 / shorter[GuideFarBody.count / 2] / GuideFarBody.reference
         let far = GuideFarBody(shape: shape)
         let made = far.prepare(now: true).count
@@ -903,16 +903,20 @@ final class GuideTests: XCTestCase {
     }
 
     func testABonesPencilIsDrawnForTheSizeItRestsAt() {
-        // Bone k rests half a bone up from where k whole bones fit, on the law of size.
-        let law = GuideSpineLayout.Law(u: 1, plateau: GuideSpineLayout.cap * GuideSpineLayout.neckHalf)
+        // Bone k rests half a bone up from where k whole bones fit, less the way the bones rest toward the head, on the law of
+        // size for the usual stage.
+        let law = GuideSpineLayout.Law(u: 1, plateau: GuideSpineLayout.plateau(width: 402))
         for k in 0 ... 3 {
-            XCTAssertEqual(GuideSpineLayout.artHalf(k), law.half(at: law.arc(ofBone: Double(k) + 0.5)), accuracy: 1e-9, "bone \(k)")
+            let at = law.arc(ofBone: Double(k) + 0.5 - GuideEngine.restSlide)
+            XCTAssertEqual(GuideSpineLayout.artHalf(k), law.half(at: at), accuracy: 1e-9, "bone \(k)")
         }
         XCTAssertLessThan(GuideSpineLayout.artHalf(0), GuideSpineLayout.artHalf(3), "the bones nearer the viewer are bigger")
-        // The bones that come up as the spine slides take the sizes of the middle ones in turn, never a size it never has.
-        for (index, k) in [(-2, 0), (4, 1), (5, 2), (6, 3), (7, 1), (12, 3)] {
-            XCTAssertEqual(GuideSpineLayout.artHalf(index), GuideSpineLayout.artHalf(k), "bone \(index)")
+        // The bones that come up as the spine slides are all the size the biggest at rest has (every bone past the easing is
+        // the same size), never a size it never has.
+        for index in [4, 5, 6, 7, 12] {
+            XCTAssertEqual(GuideSpineLayout.artHalf(index), GuideSpineLayout.artHalf(3), "bone \(index)")
         }
+        XCTAssertEqual(GuideSpineLayout.artHalf(-2), GuideSpineLayout.artHalf(0))
     }
 
     // MARK: The spine on a stage of a given width
@@ -948,8 +952,8 @@ final class GuideTests: XCTestCase {
                     let after = (law.half(at: d + 2 * e) - law.half(at: d)) / (2 * e)
                     XCTAssertEqual(before, after, accuracy: 2e-3, "\(note) slope at arc \(d)")
                 }
-                // The arc never stalls or jumps, and above the neck a bone's pitch is its half-width (the arc is the sum of
-                // them), whichever piece of the law it is on.
+                // The arc never stalls or jumps, and above the neck a bone's pitch is its half-width times Home's ratio (the arc
+                // is the sum of them), whichever piece of the law it is on.
                 var previous = law.arc(ofBone: -2)
                 for b in stride(from: -2.0, through: 14.0, by: 0.05) {
                     let arc = law.arc(ofBone: b)
@@ -957,7 +961,8 @@ final class GuideTests: XCTestCase {
                     previous = arc
                     guard b >= 0.01 else { continue }
                     let slope = (law.arc(ofBone: b + 1e-4) - law.arc(ofBone: b - 1e-4)) / 2e-4
-                    XCTAssertEqual(slope, law.half(at: arc), accuracy: 2e-3 * max(law.half(at: arc), 1), "\(note) bone \(b)")
+                    let want = GuideSpineLayout.pitchPerHalf * law.half(at: arc)
+                    XCTAssertEqual(slope, want, accuracy: 2e-3 * max(want, 1), "\(note) bone \(b)")
                 }
             }
         }

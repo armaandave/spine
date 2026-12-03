@@ -293,7 +293,7 @@ extension GuideEngine {
         case .right:
             return (headPoint(V2(mark.rightPort)), headDirection(V2(cos(0.92), sin(0.92))))
         case .tail:
-            return (headPoint(V2(mark.tailPort) + V2(rope.shift, 0)), headDirection(V2(0, 1)))
+            return (headPoint(V2(mark.tailRoot) + V2(rope.shift, 0)), headDirection(V2(0, 1)))
         }
     }
 
@@ -472,7 +472,7 @@ extension GuideEngine {
                 while ropes.count <= r {
                     let k = ropes.count - 2
                     var rope = Rope(port: .tail, seed: UInt64(300 + 17 * k), isBase: false, count: Self.armNodes)
-                    rope.shift = k % 2 == 0 ? 0 : (k % 4 == 1 ? 0.03 : -0.03)
+                    rope.shift = k % 2 == 0 ? 0 : (k % 4 == 1 ? 0.012 : -0.012)
                     let (p0, exit) = portOf(rope)
                     rope.lay(from: p0, exit: exit, to: p0 + V2(0, 12), land: V2(0, 1))
                     ropes.append(rope)
