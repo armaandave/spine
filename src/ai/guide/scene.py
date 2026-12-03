@@ -12,7 +12,7 @@ from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory, force_authenticate
 from rest_framework.utils.encoders import JSONEncoder
 
-from ai import api_calls
+from ai import api_calls, tools
 from api.serializers.common import (
     media_summary_from_item,
     prime_viewer_state,
@@ -102,7 +102,11 @@ def bar_number(value):
 
 
 class Scene:
-    """Builds the pieces of what he holds for one person, with one request."""
+    """Builds the pieces of what he holds for one person, with one request.
+
+    Stars are 0.5 to 5 for every kind of title, as the app reads them. The scale is set
+    here because an answer streams after the request that chose it has ended.
+    """
 
     def __init__(self, user, outer_request):
         """Keep the person and a request the app's serializers can read."""
@@ -119,13 +123,13 @@ class Scene:
     def summaries(self, items):
         """Return each Item's summary by id: the person's state, year and colors."""
         items = list(items)
-        prime_viewer_state(items, self.user)
-        summaries = {}
+        with tools.stars_on_the_wire():
+            prime_viewer_state(items, self.user)
+            summaries = {item.pk: media_summary_from_item(item, request=self.request, user=self.user) for item in items}
         for item in items:
-            summary = media_summary_from_item(item, request=self.request, user=self.user)
+            summary = summaries[item.pk]
             summary["release_date"] = item.release_date.isoformat() if item.release_date else None
             summary["year"] = item.release_year or (item.release_date.year if item.release_date else None)
-            summaries[item.pk] = summary
         posters = {
             pk: summary.get("custom_poster_url") or summary.get("poster_url") or summary.get("image_url")
             for pk, summary in summaries.items()
@@ -304,7 +308,8 @@ class Scene:
 
     def feed_items(self, rows):
         """Return the feed's items for these rows, as GET /feed/ sends them."""
-        return activity.page_response(self.request, rows).data["results"]
+        with tools.stars_on_the_wire():
+            return activity.page_response(self.request, rows).data["results"]
 
     def post(self, item, *, draft=None, standing=None):
         """Return a post: the feed's item and, for a progress day, where its bar goes.
