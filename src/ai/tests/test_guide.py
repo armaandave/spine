@@ -591,6 +591,19 @@ class DominantMatchTests(GuideTestCase):
         labels = [choice["label"] for choice in turn_of(events)["view"]["choices"]]
         self.assertEqual(labels, ["2021 · Movie", "1984 · Movie"])
 
+    def test_a_pick_is_a_place_in_the_posters_shown_not_in_what_the_model_wrote(self):
+        found = (("Dune", "5", 1989, 9), ("Dune", "841", 1984, 2900), ("Dune", "438631", 2021, 12000))
+        written = [{"title": f"tmdb/movie/{media_id}"} for _, media_id, _, _ in found]
+        with self.search_finds(*found):
+            asked = turn_of(self.say("log dune", calls(tool_call("search", query="dune")), calls(tool_call("ask", question="Which Dune?", options=written))))
+            picked = turn_of(self.send({"turn": asked["id"], "pick": 0}, Scripted(calls(tool_call("log", title="tmdb/movie/438631")))))
+
+        shown = [choice["media"]["ref"]["media_id"] for choice in asked["view"]["choices"]]
+        self.assertEqual(shown, ["438631", "841"], "the famous one first, the unknown one left out")
+        answer = json.loads([message for message in self.script.rounds[0] if message.get("role") == "tool"][-1]["content"])
+        self.assertEqual(answer, {"picked": {"title": "tmdb/movie/438631"}}, "the first poster is the first pick")
+        self.assertEqual(picked["state"], Turn.WAITING)
+
     def test_their_own_words_bring_the_obscure_one_back(self):
         found = (("Dune", "438631", 2021, 12000), ("Dune", "841", 1984, 2900), ("Dune", "5", 1989, 9))
         options = [{"title": f"tmdb/movie/{media_id}"} for _, media_id, _, _ in found]

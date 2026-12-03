@@ -59,7 +59,7 @@ class Finish:
     held_ids: list = field(default_factory=list)
     facts: str = ""
     replies: list = field(default_factory=list)
-    # A question waits for their pick: the options as the model asked them.
+    # A question waits for their pick: the options as they were shown.
     options: list = field(default_factory=list)
     stars: dict = field(default_factory=dict)
 
@@ -291,7 +291,10 @@ def ask(context, args):
     question = tools.read_text(args, "question", required=True)
     options = args.get("options")
     if not isinstance(options, list) or not 2 <= len(options) <= tools.ASK_LIMIT:
-        raise ToolError(f"Give between 2 and {tools.ASK_LIMIT} options.")
+        raise ToolError(
+            f"Give between 2 and {tools.ASK_LIMIT} options. To ask which episode of a show, "
+            "make each option the show's title with a season and an episode, the next one first.",
+        )
     memory = context.memory
     scene = memory.scene
     if any(not isinstance(option, dict) for option in options):

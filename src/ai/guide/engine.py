@@ -8,6 +8,7 @@ waits, so the card and the check arrive right after the dry run. While the tool 
 works, replies that steer a suggestion are shown at once (steer.py).
 """
 
+import json
 import logging
 from concurrent.futures import FIRST_COMPLETED, wait
 from time import monotonic, sleep, time
@@ -51,7 +52,7 @@ QUESTION_FAILED = "Not run: the question with it failed. Ask again on its own, t
 CHANGE_ENDS = "Not run: a change you proposed ends the turn by itself."
 READ_FIRST = (
     "Not run: you read in this same round, so you hadn't seen what it found. "
-    "Now call every change their message needs, all together."
+    "Now call every change their message needs, all together, with these: {again}."
 )
 GUESS_FIRST = "Not run: another change in this round has to be asked about first."
 ONE_ENDING = "Not run: a turn ends with one tool."
@@ -310,8 +311,9 @@ class Exchange:
             results[call["id"]] = self.run_tool(call)
         if reads and (writes or endings):
             # What a change needs is what the reads found, which the model hasn't seen.
+            again = ", ".join(f"{call['function']['name']}({call['function']['arguments']})" for call in writes)
             for call in (*writes, *endings):
-                results[call["id"]] = (READ_FIRST, True)
+                results[call["id"]] = (READ_FIRST.format(again=again or "your answer"), True)
             self.save_results(calls, results, messages)
             return False
         if writes and self.answer is None and self.guessing(writes, endings, results):
@@ -391,11 +393,28 @@ class Exchange:
                 results[call["id"]] = (QUESTION_FAILED if failed else ASK_ALONE, True)
         if failed:
             results[question["id"]] = (output, True)
+        else:
+            self.keep_asked_order(question)
         self.save_results(calls, results, messages, deferred=None if failed else question["id"])
         if failed:
             return False
         yield from self.end_with_finish(self.memory.finish)
         return True
+
+    def keep_asked_order(self, question):
+        """Save the question with the options as they were shown, so a pick lands.
+
+        The code orders them by how likely each is and leaves some out; a pick is a
+        place in what they saw, not in what the model wrote.
+        """
+        shown = self.memory.finish.options
+        for row in ChatMessage.objects.filter(chat=self.chat, turn=self.turn, data__role="assistant"):
+            for call in row.data.get("tool_calls") or []:
+                if call["id"] == question["id"]:
+                    arguments = chat_loop.call_arguments(call)
+                    call["function"]["arguments"] = json.dumps({**arguments, "options": shown}, ensure_ascii=False)
+                    row.save(update_fields=["data"])
+                    return
 
     def run_tool(self, call):
         """Run one tool call as the person, held to the kind they chose."""
