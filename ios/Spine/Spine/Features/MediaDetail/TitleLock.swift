@@ -9,8 +9,8 @@ final class TitleLock {
     /// The page's own coordinates, so a page sliding in or between titles never counts as scrolling.
     nonisolated static let space = "title-lock.page"
 
-    /// The title's place in the page. It stops at the lock line, where the flight starts and ends, so a fast scroll
-    /// can't pull the logo off the top of the screen.
+    /// The title's place in the page. It stops level with the buttons, so a fast scroll can't pull the logo off the top
+    /// of the screen as it flies.
     private(set) var slot = CGRect.zero
     private(set) var isLocked = false
     /// 0 in its place, 1 locked. Changed only with an animation.
@@ -31,7 +31,7 @@ final class TitleLock {
 enum TitleLockLayout {
     /// The page's buttons: 44 pt circles, 6 under the status bar, one on the left and two on the right.
     private static let buttonsTop: CGFloat = 6
-    private static let buttonSize: CGFloat = 44
+    nonisolated static let buttonSize: CGFloat = 44
     private static let leftButtonsWidth: CGFloat = 60
     private static let rightButtonsWidth: CGFloat = 112
     private static let height: CGFloat = 38
@@ -73,7 +73,7 @@ private struct TitleLockSlot: ViewModifier {
             .modifier(TitleLockSlotOpacity(progress: lock.progress, isLogo: isLogo))
             .onGeometryChange(for: CGRect.self) { [line] proxy in
                 var frame = proxy.frame(in: .named(TitleLock.space))
-                frame.origin.y = max(frame.minY, line - 1)
+                frame.origin.y = max(frame.minY, line - TitleLockLayout.buttonSize)
                 return frame
             } action: { frame in
                 lock.slotMoved(to: frame, line: line, reduceMotion: reduceMotion)
@@ -141,7 +141,7 @@ private struct TitleLockFlight: View, Animatable {
 
     var body: some View {
         ZStack(alignment: .top) {
-            TitleLockGlass(solidHeight: dock.maxY)
+            TitleLockGlass(height: dock.maxY + 10)
                 .opacity(progress)
 
             TitleLockMark(title: title, logoURL: logoURL)
@@ -194,31 +194,16 @@ private struct TitleLockMark: View {
     }
 }
 
-/// The glass behind the locked title: the page shows through it, softly enough that its words don't compete with the
-/// title. Clear glass alone leaves them readable, and the material alone is a gray band.
+/// The frosted glass behind the locked title, from the top of the screen to just under the buttons.
 private struct TitleLockGlass: View {
-    private static let fade: CGFloat = 30
-
-    let solidHeight: CGFloat
+    let height: CGFloat
 
     var body: some View {
-        ZStack {
-            Color.clear
-                .glassEffect(.clear, in: .rect)
-                // Glass bends what's at its edges, so those stay off the screen.
-                .padding([.horizontal, .top], -60)
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .opacity(0.75)
-        }
-        .mask {
-            VStack(spacing: 0) {
-                Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: Self.fade)
-            }
-        }
-        .frame(height: solidHeight + Self.fade)
-        .environment(\.colorScheme, .dark)
+        Color.clear
+            .glassEffect(.regular, in: .rect)
+            // Glass bends what's at its edges, so only the bottom one is on the screen.
+            .padding([.horizontal, .top], -60)
+            .frame(height: height)
+            .environment(\.colorScheme, .dark)
     }
 }
