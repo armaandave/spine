@@ -1,19 +1,29 @@
 import SwiftUI
 
-/// A list's likes and comments, small, on the last line of its plate. The bubble opens the comments over the list
-/// (`ListCommentsSheet`).
+/// Which of a list's buttons is under a finger. The plate is drawn twice, a still copy in the page taking the touches and
+/// the one that shows over it, so the press is shared.
+@MainActor
+@Observable
+final class ListActionsPress {
+    var like = false
+    var comments = false
+}
+
+/// A list's likes and comments on the last line of its plate: two small glass circles, each with its count beside it. The
+/// bubble opens the comments (`ListCommentsSheet`).
 struct ListActionsRow: View {
     let model: PostEngagementModel
+    @Bindable var press: ListActionsPress
     let onOpenComments: () -> Void
 
-    private static let ink = Color.white.opacity(0.72)
+    private static let ink = Color.white.opacity(0.9)
     private static let rim = StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
 
     var body: some View {
         let engagement = model.engagement
         let heart = HomeDesign.Palette.heart
         HStack(spacing: 14) {
-            button(count: engagement.likeCount, action: toggleLike) {
+            button(count: engagement.likeCount, isPressed: $press.like, action: toggleLike) {
                 HeartShape()
                     .fill(heart.opacity(engagement.hasLiked ? 1 : 0))
                     .stroke(engagement.hasLiked ? heart : Self.ink, style: Self.rim)
@@ -22,7 +32,7 @@ struct ListActionsRow: View {
             .accessibilityValue(engagement.likeCount == 1 ? "1 like" : "\(engagement.likeCount.formatted()) likes")
             .accessibilityIdentifier("list.like")
 
-            button(count: engagement.commentCount, action: onOpenComments) {
+            button(count: engagement.commentCount, isPressed: $press.comments, action: onOpenComments) {
                 CommentBubbleShape()
                     .stroke(Self.ink, style: Self.rim)
             }
@@ -40,136 +50,82 @@ struct ListActionsRow: View {
         .animation(.smooth(duration: 0.25), value: engagement)
     }
 
-    private func button(count: Int, action: @escaping () -> Void, @ViewBuilder icon: () -> some View) -> some View {
+    private func button(
+        count: Int,
+        isPressed: Binding<Bool>,
+        action: @escaping () -> Void,
+        @ViewBuilder icon: () -> some View
+    ) -> some View {
         Button(action: action) {
-            HStack(spacing: 4) {
+            HStack(spacing: 7) {
                 icon()
                     .frame(width: 15, height: 15)
+                    .frame(width: 36, height: 36)
+                    .background { ListActionCircle() }
+                    .scaleEffect(isPressed.wrappedValue ? 0.9 : 1)
+                    .animation(.smooth(duration: 0.2), value: isPressed.wrappedValue)
                 Text(count.formatted())
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .monospacedDigit()
-                    .foregroundStyle(Self.ink)
+                    .foregroundStyle(.white.opacity(0.8))
                     .contentTransition(.opacity)
             }
             // Easier to hit than it looks.
-            .padding(.horizontal, 7)
-            .padding(.vertical, 11)
+            .padding(5)
             .contentShape(Rectangle())
-            .padding(.horizontal, -7)
-            .padding(.vertical, -11)
+            .padding(-5)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ListActionButtonStyle(isPressed: isPressed))
     }
 
     private func toggleLike() {
-        guard !model.isChangingLike else { return }
         // On the tap itself, so it never waits on the server.
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         Task { await model.toggleLike() }
     }
 }
 
-/// A list's comments, over the list: a long list never has to be scrolled through to reach them. It opens half height
-/// to read, with the comment box at the bottom; a list nobody has commented on opens as little more than the box, ready
-/// to type.
-struct ListCommentsSheet: View {
-    @Environment(\.dismiss) private var dismiss
-    @FocusState private var isFocused: Bool
-
-    let model: PostEngagementModel
-    /// Someone's picture was tapped: the list's page closes this and opens their profile.
-    let onOpenProfile: (String) -> Void
-    /// Settled as it opens: the first comment sent doesn't resize it.
-    @State private var detents: Set<PresentationDetent>
-
-    init(model: PostEngagementModel, onOpenProfile: @escaping (String) -> Void) {
-        self.model = model
-        self.onOpenProfile = onOpenProfile
-        // Without a taller size to go to, the keyboard lifts the small sheet instead of stretching it up the screen.
-        _detents = State(initialValue: model.engagement.commentCount == 0 ? [.height(220)] : [.medium, .large])
-    }
-
-    private var isEmpty: Bool {
-        model.comments.isEmpty && model.engagement.commentCount == 0
-    }
-
+/// A circle of glass standing a little off the plate: lit from above, a bright edge on top, a soft shadow under it. Drawn,
+/// because the plate is already glass and glass on glass goes flat.
+private struct ListActionCircle: View {
     var body: some View {
-        NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 0) {
-                        PostCommentsSection(model: model, showsCount: false, onOpenProfile: onOpenProfile)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            // A comment just sent springs in.
-                            .animation(.bouncy(duration: 0.4), value: model.sentCount)
-
-                        Color.clear
-                            .frame(height: 1)
-                            .id("post-end")
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .onChange(of: model.sentCount) {
-                    PostCommentsSection.scrollToSent(model, with: proxy)
-                }
+        Circle()
+            .fill(LinearGradient(colors: [.white.opacity(0.3), .white.opacity(0.07)], startPoint: .top, endPoint: .bottom))
+            // Light caught inside the bottom edge.
+            .fill(RadialGradient(
+                colors: [.white.opacity(0.16), .clear],
+                center: UnitPoint(x: 0.5, y: 1.1),
+                startRadius: 0,
+                endRadius: 20
+            ))
+            .strokeBorder(
+                LinearGradient(
+                    stops: [
+                        .init(color: .white.opacity(0.75), location: 0),
+                        .init(color: .white.opacity(0.1), location: 0.5),
+                        .init(color: .white.opacity(0.35), location: 1)
+                    ],
+                    startPoint: UnitPoint(x: 0.3, y: 0),
+                    endPoint: UnitPoint(x: 0.7, y: 1)
+                ),
+                lineWidth: 0.75
+            )
+            .background {
+                Circle()
+                    .fill(.black.opacity(0.45))
+                    .blur(radius: 5)
+                    .offset(y: 4)
             }
-            .overlay {
-                if isEmpty {
-                    emptyState
-                        .transition(.opacity)
-                }
-            }
-            .animation(.smooth(duration: 0.25), value: isEmpty)
-            .safeAreaBar(edge: .bottom) {
-                PostCommentBar(model: model, isFocused: $isFocused, showsLike: false)
-            }
-            .navigationTitle("Comments")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .close) {
-                        dismiss()
-                    }
-                }
-            }
-        }
-        .preferredColorScheme(.dark)
-        .presentationDetents(detents)
-        .presentationDragIndicator(.visible)
-        // One solid color: the system's glass turns opaque as the keyboard lifts the sheet.
-        .presentationBackground(Color(white: 0.11))
-        .background {
-            if isEmpty {
-                EarlyKeyboard()
-                    .frame(width: 1, height: 1)
-                    .accessibilityHidden(true)
-            }
-        }
-        .onAppear {
-            if isEmpty { isFocused = true }
-        }
-        .task {
-            await model.loadComments()
-        }
-    }
-
-    private var emptyState: some View {
-        Text("No comments yet")
-            .font(.system(size: 15, weight: .medium))
-            .foregroundStyle(.white.opacity(0.5))
     }
 }
 
-/// Raises the keyboard along with the sheet it's in. SwiftUI's own focus waits for the sheet to finish opening; the
-/// comment box takes the keyboard over then.
-private struct EarlyKeyboard: UIViewRepresentable {
-    func makeUIView(context _: Context) -> AutofocusTextField {
-        let field = AutofocusTextField()
-        field.tintColor = .clear
-        return field
-    }
+private struct ListActionButtonStyle: ButtonStyle {
+    @Binding var isPressed: Bool
 
-    func updateUIView(_: AutofocusTextField, context _: Context) {}
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .onChange(of: configuration.isPressed) { _, pressed in
+                isPressed = pressed
+            }
+    }
 }

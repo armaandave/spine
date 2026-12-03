@@ -1712,9 +1712,7 @@ struct ProfileListDetailView: View {
     /// The list's likes and comments.
     @State private var engagement: PostEngagementModel
     @State private var isShowingComments = false
-    /// The profile picked in the comments; it opens once they've closed.
-    @State private var pickedCommenter: CommenterSelection?
-    @State private var openedCommenter: CommenterSelection?
+    @State private var actionsPress = ListActionsPress()
     @State private var topSafeAreaInset: CGFloat = 0
     @State private var statusBarHeight: CGFloat = 0
     @State private var listHeaderWidth: CGFloat = 0
@@ -2000,18 +1998,8 @@ struct ProfileListDetailView: View {
         .sheet(isPresented: $isSharing) {
             shareSheet
         }
-        .sheet(isPresented: $isShowingComments, onDismiss: {
-            openedCommenter = pickedCommenter
-            pickedCommenter = nil
-        }) {
-            ListCommentsSheet(model: engagement) { username in
-                pickedCommenter = CommenterSelection(username: username)
-                isShowingComments = false
-            }
-        }
-        // Back from a commenter's profile is back to the comments.
-        .pushDestination(item: $openedCommenter, onDismiss: { isShowingComments = true }) { commenter in
-            UserProfileDestination(username: commenter.username)
+        .sheet(isPresented: $isShowingComments) {
+            ListCommentsSheet(model: engagement)
         }
         .alert("Delete List?", isPresented: $isDeleteAlertPresented) {
             Button("Delete", role: .destructive) {
@@ -2323,7 +2311,7 @@ struct ProfileListDetailView: View {
                 }
             }
         } actions: {
-            ListActionsRow(model: engagement) {
+            ListActionsRow(model: engagement, press: actionsPress) {
                 engagement.actionErrorMessage = nil
                 isShowingComments = true
             }
@@ -2617,13 +2605,6 @@ struct ProfileListDetailView: View {
             hasError: viewModel.nextPageErrorMessage != nil
         )
     }
-}
-
-/// Someone whose picture was tapped in a list's comments.
-private struct CommenterSelection: Identifiable {
-    let username: String
-
-    var id: String { username }
 }
 
 enum CustomListBackdropSelection {
