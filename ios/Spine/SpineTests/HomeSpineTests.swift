@@ -203,6 +203,14 @@ final class HomeSpineTests: XCTestCase {
         }
     }
 
+    /// A tile opened while another is still closing: the spine is on its way back and leaves again, and SwiftUI adds the two
+    /// animations up, so `q` runs past 1.
+    func testItGoesNoFurtherWhenATileOpensWhileAnotherIsClosing() {
+        let layout = HomeHeaderLayout(width: 430, topInset: 62)
+        let away = HomeSpineTop.Key(p: 1, q: 1, layout: layout, height: 700)
+        XCTAssertEqual(HomeSpineTop.Key(p: 1, q: 1.6, layout: layout, height: 700), away)
+    }
+
     func testItsLastFrameBackIsAlreadyInPlace() {
         // A 120th of a second before it is whole again, as a tile closes.
         let q: CGFloat = 1 / (120 * TileMotion.spineReturns)

@@ -448,6 +448,8 @@ nonisolated enum HomeSpineTop {
         var q: CGFloat
 
         init(p: CGFloat, q: CGFloat, layout: HomeHeaderLayout, height: CGFloat) {
+            // With a tile opened while another is still closing, SwiftUI adds the two animations up, to more than 1.
+            let q = OpenPose.clamp(q)
             rest = Track(p: 0, q: 0, layout: layout, height: height - OpenPose.pageShift(p: p, layout: layout))
             track = Track(p: p, q: q, layout: layout, height: height)
             self.q = q
