@@ -478,7 +478,8 @@ class Exchange:
         """Return the changes these calls ask for, or None when one can't go on.
 
         One that can't be read, or that guesses between titles, goes back to the model
-        with the reason, as any call that fails does, and the others wait for it.
+        with the reason, as any call that fails does, and the others wait for it. What
+        they picked is never a guess.
         """
         if len(writes) > MOST_CHANGES:
             results.update({call["id"]: (TOO_MANY_CHANGES, True) for call in writes})
@@ -492,7 +493,7 @@ class Exchange:
                 changes.append({"tool": name, "args": args, "id": call["id"]})
             except tools.ToolError as error:
                 results[call["id"]], why = (str(error), True), NOT_PROPOSED.format(tool=name)
-        if not why and self.answer is None and self.guessing(changes, results):
+        if not why and self.text is not None and self.guessing(changes, results):
             why = GUESS_FIRST
         if not why:
             return changes
