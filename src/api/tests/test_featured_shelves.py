@@ -323,6 +323,17 @@ class ShelvesEndpointTests(FeaturedApiTestCase):
         )
         self.assertEqual(self.shelves(media_type="mixed")["shelves"][0]["lists"][0]["slug"], "across")
 
+    def test_a_media_types_page_previews_more_titles_than_the_landing(self):
+        chart = next(item for item in self.definitions if item.key == "chart-films")
+        with registry.override_definitions(self.definitions):
+            self.assertEqual(self.run_list(chart, movie_entries("cf", 13)).status, "ok")
+
+        def previews(**params):
+            cards = [card for shelf in self.shelves(**params)["shelves"] for card in shelf["lists"]]
+            return len(next(card for card in cards if card["slug"] == "chart-films")["preview_items"])
+
+        self.assertEqual((previews(), previews(media_type="movie")), (5, 12))
+
     def test_bad_and_hidden_media_types(self):
         self.assertEqual(self.get("/api/v1/lists/featured/shelves/", media_type="podcast").status_code, 400)
         with override_settings(MUSIC_ENABLED=False):
@@ -362,7 +373,7 @@ class ShelvesEndpointTests(FeaturedApiTestCase):
         self.assertEqual(book["lists"][0]["items_count"], PersonListItem.objects.count())
         self.assertEqual(book["lists"][0]["preview_items"], [])
 
-    def test_people_cards_preview_up_to_five_people(self):
+    def test_people_cards_preview_people(self):
         laureates = CustomList.objects.get(import_source_id="laureates")
         PersonListItem.objects.bulk_create([
             PersonListItem(
@@ -377,13 +388,13 @@ class ShelvesEndpointTests(FeaturedApiTestCase):
         ])
         drf_request = Request(APIRequestFactory().get("/api/v1/lists/featured/"))
         drf_request.user = self.viewer
-        expected = list_payload(laureates, request=drf_request, include_preview_items=True)["preview_people"][:5]
+        expected = list_payload(laureates, request=drf_request, include_preview_items=True)["preview_people"]
 
         card = self.shelves()["shelves"][3]["lists"][0]
         self.assertEqual(card["list_type"], "people")
         self.assertEqual(card["items_count"], 8)
         self.assertEqual(card["preview_items"], [])
-        self.assertEqual(card["preview_people"], expected)
+        self.assertEqual(card["preview_people"], expected[:5])
         self.assertEqual([person["name"] for person in card["preview_people"]][:2], ["Annie Ernaux", "Laureate 2"])
         self.assertEqual(self.shelves(media_type="book")["shelves"][0]["lists"][0]["preview_people"], expected)
         movie = self.shelves()["shelves"][1]
@@ -716,6 +727,19 @@ class FeaturedItemNotesTests(FeaturedApiTestCase):
         card = next(card for card in mixed["lists"] if card["slug"] == "across")
         self.assertEqual(card["items_count"], 3)
         self.assertEqual([item["position"] for item in card["preview_items"]], [1, 2, 3])
+
+    def test_an_awards_page_says_the_years_it_covers(self):
+        def period(key, entries, facts):
+            custom_list = self.rerun(key, [replace(entry, fact=fact) for entry, fact in zip(entries, facts, strict=True)])
+            FeaturedListSync.objects.filter(key=key).update(edition="2026")
+            return self.get(f"/api/v1/lists/{custom_list.id}/").data["featured"]["period_label"]
+
+        films = movie_entries("aw", 3)
+        self.assertEqual(period("awards-live", films, ["2026", "2025", "1929"]), "1929–2026")  # noqa: RUF001
+        # One year's winners: the rows say what they won, so the edition stays.
+        self.assertEqual(period("awards-live", films, ["Best Picture", "Best Sound", ""]), "2026")
+        people = [Entry(rank, f"Laureate {rank}", ids={"openlibrary_person": f"OL{rank}A"}) for rank in (1, 2)]
+        self.assertEqual(period("laureates", people, ["2022", "1901"]), "1901–2022")  # noqa: RUF001
 
     def test_people_list_entries_carry_notes(self):
         custom_list = self.rerun("laureates", [Entry(1, "Annie Ernaux", ids={"openlibrary_person": "OL1A"}, image="https://p/1.jpg", note="2022 · shared", fact="2022")])

@@ -1,17 +1,62 @@
 import SwiftUI
 
-/// A list on the Lists page: a glass rail with the list's name, its type icon and count at the end of the name's line,
-/// and its first posters. A dim blur of the list's first poster sits behind the glass, so each rail takes on its
-/// list's own colors.
-struct CustomListRail: View {
-    let list: CustomListSummary
+/// Who made a list, for a rail on a page that doesn't already say: a featured list's source, or a person.
+enum ListMaker {
+    case source(FeaturedSource)
+    case person(UserSummary)
+}
 
-    private static let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+/// A list as a glass rail: its name, its type icon and count at the end of the line, and its first posters. With a
+/// maker, a line over the name says who made it and takes the count. A dim blur of the list's first poster sits behind
+/// the glass, so each rail takes on its list's own colors.
+struct CustomListRail: View {
+    static let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+
+    private let name: String
+    private let maker: ListMaker?
+    private let count: Int
+    /// What the list holds, for the icon beside the count; nil shows no icon.
+    private let iconTypes: [String]?
+    private let isPeople: Bool
+    private let live: FeaturedLiveState?
+    private let items: [MediaSummary]
+    private let people: [PersonListEntry]
+
+    /// A user's list.
+    init(list: CustomListSummary, maker: ListMaker? = nil) {
+        name = list.name
+        self.maker = maker
+        count = list.railCount
+        iconTypes = list.mediaTypes
+        isPeople = list.listType == .people
+        live = nil
+        items = list.previewItems ?? []
+        people = list.previewPeople
+    }
+
+    /// A featured list on a media type's page, so there's no icon: the page says the type.
+    init(card: FeaturedListCard) {
+        name = card.name
+        maker = card.source.flatMap { $0.shownName.isEmpty ? nil : .source($0) }
+        count = card.itemsCount
+        iconTypes = nil
+        isPeople = card.isPeopleList
+        live = card.live
+        items = card.previewItems
+        people = card.previewPeople
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            nameLine
-            CustomListRailStrip(list: list)
+            VStack(alignment: .leading, spacing: 4) {
+                if let maker {
+                    makerLine(maker)
+                }
+                nameLine
+            }
+            .padding(.horizontal, 18)
+
+            CustomListRailStrip(isPeople: isPeople, items: items, people: people)
         }
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -24,39 +69,92 @@ struct CustomListRail: View {
         .environment(\.colorScheme, .dark)
     }
 
-    /// The name, then the type icon and the count, quiet, at the end of its first line.
+    /// The maker's logo or face and name, as on the list's own page, then the count.
+    private func makerLine(_ maker: ListMaker) -> some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 7) {
+                switch maker {
+                case let .source(source):
+                    FeaturedSourceIcon(name: source.shownName, iconURL: source.iconURL, side: 18, isRound: true)
+                    Text(source.shownName)
+                case let .person(user):
+                    UserAvatar(urlString: user.avatarUrl, size: 18)
+                    Text(user.username)
+                }
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.66))
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            countOrLive
+        }
+        .frame(height: 20)
+    }
+
+    /// The name; without a maker, the count ends its first line.
     private var nameLine: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(list.name)
+            Text(name)
                 .font(.system(size: 17, weight: .semibold))
                 .tracking(-0.2)
                 .foregroundStyle(.white)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            HStack(spacing: 6) {
-                ListMediaTypeIcons(mediaTypes: list.mediaTypes, isPeople: list.listType == .people, size: 13)
-                Text(list.railCount.formatted())
-                    .font(.system(size: 15, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(.white)
+            if maker == nil {
+                countOrLive
             }
-            .opacity(0.62)
-            .fixedSize()
         }
-        .padding(.horizontal, 18)
+    }
+
+    /// The type icon and the count, quiet; "LIVE" in their place while the list is live.
+    @ViewBuilder
+    private var countOrLive: some View {
+        if let live {
+            // A live window can start or end while the page is open.
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                if live.isLive(at: context.date) {
+                    HStack(spacing: 6) {
+                        FeaturedLiveDot()
+                        Text("LIVE")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(FeaturedLiveDot.color)
+                    }
+                    .fixedSize()
+                } else {
+                    countLabel
+                }
+            }
+        } else {
+            countLabel
+        }
+    }
+
+    private var countLabel: some View {
+        HStack(spacing: 6) {
+            if let iconTypes {
+                ListMediaTypeIcons(mediaTypes: iconTypes, isPeople: isPeople, size: 13)
+            }
+            Text(count.formatted())
+                .font(.system(size: 15, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+        }
+        .opacity(0.62)
+        .fixedSize()
     }
 
     /// A hint of the first poster's color in the glass, when the server knows it.
     private var glass: Glass {
-        guard let rgb = ArtHex.rgb(list.previewItems?.first?.posterAccentColor) else { return .regular }
+        guard let rgb = ArtHex.rgb(items.first?.posterAccentColor) else { return .regular }
         return .regular.tint(Color(red: rgb.red, green: rgb.green, blue: rgb.blue).opacity(0.08))
     }
 
     /// The first poster (or photo), blurred and dimmed behind the rail for the glass to bend.
     private var art: some View {
         BlurredArtBackground(
-            url: list.railArtURL,
+            url: artURL,
             accentHex: nil,
             style: .card,
             artOpacity: 0.55,
@@ -67,26 +165,31 @@ struct CustomListRail: View {
         .padding(.top, 8)
         .padding(.bottom, -2)
     }
+
+    private var artURL: URL? {
+        (isPeople ? people.first?.profileUrl : items.first?.displayPosterURL).flatMap(URL.init(string:))
+    }
 }
 
 /// The rail's posters: a row that scrolls sideways (square art for albums, round photos for people).
 private struct CustomListRailStrip: View {
-    let list: CustomListSummary
+    let isPeople: Bool
+    let items: [MediaSummary]
+    let people: [PersonListEntry]
 
     private static let spacing: CGFloat = 6
     private static let inset: CGFloat = 18
 
     var body: some View {
-        if list.listType == .people {
-            people
+        if isPeople {
+            peopleRow
         } else {
-            media
+            mediaRow
         }
     }
 
     @ViewBuilder
-    private var media: some View {
-        let items = list.previewItems ?? []
+    private var mediaRow: some View {
         if items.isEmpty {
             emptyState("No items yet")
         } else {
@@ -109,13 +212,13 @@ private struct CustomListRailStrip: View {
     }
 
     @ViewBuilder
-    private var people: some View {
-        if list.previewPeople.isEmpty {
+    private var peopleRow: some View {
+        if people.isEmpty {
             emptyState("No people yet")
         } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: Self.spacing) {
-                    ForEach(list.previewPeople, id: \.entryId) { person in
+                    ForEach(people, id: \.entryId) { person in
                         PersonArtwork(
                             urlString: person.profileUrl,
                             name: person.name,
@@ -160,12 +263,6 @@ extension CustomListSummary {
     /// What the rail counts: people on a people list, titles on a media list.
     var railCount: Int {
         listType == .people ? entriesCount : itemsCount
-    }
-
-    /// The art behind the rail: the first poster, or the first person's photo.
-    var railArtURL: URL? {
-        let url = listType == .people ? previewPeople.first?.profileUrl : previewItems?.first?.displayPosterURL
-        return url.flatMap(URL.init(string:))
     }
 
     /// "Anime and manga to start with, 10 titles, Anime and Manga": the name, the count in words, and what a mixed

@@ -14,23 +14,6 @@ extension EnvironmentValues {
     @Entry var featuredZoomNamespace: Namespace.ID?
 }
 
-/// The one status line a featured tile shows, highest priority first.
-enum FeaturedBadge: Equatable {
-    case live(label: String)
-    case period(String)
-    case kind(FeaturedKind)
-
-    static func resolve(for card: FeaturedListCard, now: Date) -> FeaturedBadge {
-        if let live = card.live, live.isLive(at: now) {
-            return .live(label: live.label)
-        }
-        if let period = card.periodLabel {
-            return .period(period)
-        }
-        return .kind(card.kind)
-    }
-}
-
 extension FeaturedListCard {
     func isLive(at now: Date) -> Bool {
         live?.isLive(at: now) == true
@@ -58,23 +41,12 @@ extension FeaturedListCard {
         previews.isEmpty ? previewPeople : []
     }
 
-    /// What VoiceOver reads for a tile: the name, the status badge, the count and the source.
+    /// What VoiceOver reads for a rail: the name, "Live, 7 of 23 announced" while it's live, the count and the source.
     func accessibilitySummary(now: Date) -> String {
-        [name, FeaturedBadge.resolve(for: self, now: now).accessibilityText, countText, source?.name]
+        [name, isLive(at: now) ? "Live" : nil, isLive(at: now) ? live?.label : nil, countText, source?.name]
             .compactMap { $0 }
             .filter { !$0.isEmpty }
             .joined(separator: ", ")
-    }
-}
-
-extension FeaturedBadge {
-    /// The badge as VoiceOver reads it ("Live, 7 of 23 announced", "2026", "Award").
-    var accessibilityText: String? {
-        switch self {
-        case let .live(label): label.isEmpty ? "Live" : "Live, \(label)"
-        case let .period(label): label
-        case let .kind(kind): kind == .unknown ? nil : kind.rawValue.capitalized
-        }
     }
 }
 

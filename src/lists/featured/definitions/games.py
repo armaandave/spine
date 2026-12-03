@@ -21,7 +21,7 @@ CHARTS = [
         cadence=timedelta(days=2),  # weekly chart, checked every other day so a new week lands soon
         source_name="Steam",
         source_url="https://store.steampowered.com/charts/topsellers/US",
-        description="Last week's best-selling games on Steam in the US, by revenue. Hardware, DLC and preorders left out.",
+        description="The week's best-selling games on Steam in the US, by revenue. Hardware, DLC and preorders left out.",
         guards=Guards(min_resolve_rate=0.8),
     ),
     FeaturedList(
