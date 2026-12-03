@@ -239,6 +239,57 @@ final class GuideSpeechTests: XCTestCase {
     }
 }
 
+@MainActor
+final class GuideTypistTests: XCTestCase {
+    private func typist(canSpeak: Bool) -> GuideTypist {
+        let typist = GuideTypist()
+        typist.configure(font: .systemFont(ofSize: 20), width: 300, maxLines: 3)
+        typist.update(line: "one two three four five six seven eight nine ten", isComplete: true, silent: false, canSpeak: canSpeak)
+        return typist
+    }
+
+    func testHeDoesNotBeginWhereHeMayNotSpeakAndSaysItWhenHeMay() async {
+        let typist = typist(canSpeak: false)
+        try? await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(typist.progress, 0)
+        XCTAssertTrue(typist.isOpen, "his line is still to be said")
+
+        typist.update(line: typist.text, isComplete: true, silent: false, canSpeak: true)
+        try? await Task.sleep(for: .milliseconds(150))
+        XCTAssertGreaterThan(typist.progress, 0)
+        typist.stop()
+    }
+
+    func testHeStopsWhereHeIsWhenTheTabLeavesAndGoesOnFromThere() async {
+        let typist = typist(canSpeak: true)
+        try? await Task.sleep(for: .milliseconds(200))
+        typist.update(line: typist.text, isComplete: true, silent: false, canSpeak: false)
+        let stoppedAt = typist.progress
+        XCTAssertGreaterThan(stoppedAt, 0)
+
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(typist.progress, stoppedAt, "nothing is said while he may not speak")
+
+        typist.update(line: typist.text, isComplete: true, silent: false, canSpeak: true)
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertGreaterThan(typist.progress, stoppedAt, "he goes on from where he was")
+        typist.stop()
+    }
+
+    func testALineSaidBeforeShowsWholeAtOnceAndFinishes() {
+        let typist = GuideTypist()
+        var finished = 0
+        typist.onFinish = { finished += 1 }
+        typist.configure(font: .systemFont(ofSize: 20), width: 300, maxLines: 3)
+
+        typist.update(line: "back already?", isComplete: true, silent: true, canSpeak: true)
+
+        XCTAssertEqual(typist.progress, 1)
+        XCTAssertFalse(typist.isOpen)
+        XCTAssertEqual(finished, 1)
+    }
+}
+
 final class GuideLinePagerTests: XCTestCase {
     private let font = UIFont.systemFont(ofSize: 20, weight: .medium)
 
@@ -487,6 +538,8 @@ final class GuideStageModelTests: XCTestCase {
         XCTAssertEqual(model.current?.line, "back already?")
         XCTAssertEqual(model.current?.isOpening, true)
         XCTAssertTrue(model.isNewest)
+        XCTAssertTrue(model.replies.isEmpty, "nothing of the dialogue shows before he has said his line")
+        model.spoke(model.currentKey ?? -1)
         XCTAssertEqual(model.replies.map(\.text), ["one more severance"])
     }
 
@@ -557,6 +610,36 @@ final class GuideStageModelTests: XCTestCase {
         XCTAssertFalse(model.showsCheck)
     }
 
+    func testACheckThatFailsKeepsTheChangeWaitingAndHeSaysSo() async {
+        let repository = FakeGuide()
+        let model = await modelWithAWaitingChange(repository)
+        repository.checkAnswer = nil
+
+        model.confirm()
+        await settle { model.current?.line == GuideCopy.notSaved }
+
+        XCTAssertEqual(model.current?.line, GuideCopy.notSaved)
+        XCTAssertEqual(model.current?.state, .waiting, "nothing was saved")
+        XCTAssertTrue(model.showsCheck, "the check is still there")
+        XCTAssertFalse(model.isChecking)
+        XCTAssertFalse(model.current?.spoken ?? true, "he says it out loud")
+
+        // And it can be tried again.
+        repository.checkAnswer = GuideTurn(id: 41, said: "log whiplash", line: "that last drum solo", state: .saved)
+        model.confirm()
+        await settle { model.current?.state == .saved }
+        XCTAssertEqual(repository.checks.map { $0.yes }, [true, true])
+    }
+
+    func testWaitingLooksForTheCheckWhereTheCheckIs() {
+        let model = makeModel(FakeGuide())
+        XCTAssertNil(model.guide.sendPoint)
+
+        model.sendCenter = CGPoint(x: 360, y: 740)
+
+        XCTAssertEqual(model.guide.sendPoint, CGPoint(x: 360, y: 740))
+    }
+
     func testNeverMindDropsTheChangeWithoutSavingIt() async {
         let repository = FakeGuide()
         let model = await modelWithAWaitingChange(repository)
@@ -605,12 +688,26 @@ final class GuideStageModelTests: XCTestCase {
     func testHisRepliesWaitUntilHeIsDoneSpeaking() async {
         let repository = FakeGuide()
         let model = await modelWithAWaitingChange(repository)
+        XCTAssertTrue(model.replies.isEmpty, "his line has not been said yet")
 
+        model.spoke(model.currentKey ?? -1)
+        XCTAssertEqual(model.replies.count, 2)
+
+        // A line that is waiting behind a tap is not done either.
         model.isSpeaking = true
         XCTAssertTrue(model.replies.isEmpty)
         model.isSpeaking = false
 
         XCTAssertEqual(model.replies.count, 2)
+    }
+
+    func testAPageWithNoLineHasItsRepliesAtOnce() async {
+        let repository = FakeGuide()
+        repository.thread = GuideThread(turns: [], hasMore: false, opening: GuideTurn(id: 0, line: "", replies: [GuideReply(text: "a show")]))
+        let model = makeModel(repository)
+        await model.start()
+
+        XCTAssertEqual(model.replies.map(\.text), ["a show"], "there is nothing to wait for")
     }
 
     func testAFailedSendGivesTheWordsBackAndOffersToTryAgain() async {
@@ -626,6 +723,8 @@ final class GuideStageModelTests: XCTestCase {
         XCTAssertEqual(model.current?.phase, .failed(GuideCopy.offline))
         XCTAssertEqual(model.current?.line, GuideCopy.offline)
         XCTAssertEqual(model.draft, "log dune")
+        XCTAssertTrue(model.replies.isEmpty, "he says what went wrong first")
+        model.spoke(model.currentKey ?? -1)
         XCTAssertEqual(model.replies.map(\.text), [GuideCopy.retry])
 
         repository.answers = [answer(GuideTurn(id: 9, said: "log dune", line: "which one?"))]
@@ -635,6 +734,62 @@ final class GuideStageModelTests: XCTestCase {
         XCTAssertEqual(repository.requests, [GuideRequest(message: "log dune"), GuideRequest(message: "log dune")])
         XCTAssertEqual(model.draft, "", "sending the words again empties the field")
         XCTAssertEqual(model.pages.filter(\.isFailed).count, 0)
+    }
+
+    func testTappingAReplyWhileTheyAreTypingKeepsWhatTheyTyped() async {
+        let repository = FakeGuide()
+        let model = await modelWithAWaitingChange(repository)
+        repository.answers = [answer(GuideTurn(id: 42, said: "yesterday", line: "yesterday, right?", state: .waiting))]
+        model.draft = "actually, the thi"
+
+        model.tap(GuideReply(text: "yesterday"))
+        await settle { isAnswered(model, 42) }
+
+        XCTAssertEqual(model.draft, "actually, the thi", "the reply is not what they were typing")
+        XCTAssertEqual(repository.requests.last, GuideRequest(message: "yesterday"))
+        XCTAssertEqual(model.sends, 2, "the keyboard goes down for it like for a send")
+    }
+
+    func testLeavingTheTabMidAnswerAndComingBackFindsTheAnswerComplete() async {
+        let repository = FakeGuide()
+        repository.answers = [.open]
+        let model = makeModel(repository)
+        await model.start()
+        model.draft = "heat"
+        model.send()
+        await settle { repository.open.count == 1 }
+
+        model.leave()
+        let pages = model.pages.count
+        repository.open[0].yield(.turn(id: 9))
+        repository.open[0].yield(.line("two men."))
+        repository.open[0].yield(.done(GuideTurn(id: 9, said: "heat", line: "two men.")))
+        repository.open[0].finish()
+        await model.returned()
+        await settle { model.current?.phase == .settled }
+
+        XCTAssertEqual(model.current?.line, "two men.")
+        XCTAssertEqual(model.current?.turnID, 9)
+        XCTAssertEqual(model.pages.count, pages, "the same page, not a new opening: a short time away changes nothing")
+    }
+
+    func testNoConnectionAtTheStartLeavesHimPuzzledWithAWayToTryAgain() async {
+        let repository = FakeGuide()
+        repository.threadFailure = URLError(.notConnectedToInternet)
+        let model = makeModel(repository)
+
+        await model.start()
+
+        XCTAssertEqual(model.current?.phase, .failed(GuideCopy.offline))
+        XCTAssertEqual(model.mood, .puzzled)
+        model.spoke(model.currentKey ?? -1)
+        XCTAssertEqual(model.replies.map(\.text), [GuideCopy.retry])
+
+        model.tap(GuideReply(text: GuideCopy.retry))
+        await settle { model.current?.isOpening == true && model.current?.isFailed == false }
+
+        XCTAssertEqual(model.current?.line, "back already?")
+        XCTAssertEqual(model.pages.count, 1)
     }
 
     func testAnAnswerThatStopsShortSaysSo() async {
@@ -929,6 +1084,275 @@ final class GuideStageHoldingTests: XCTestCase {
     }
 }
 
+@MainActor
+final class GuideClimbTests: XCTestCase {
+    func testTheSpineEasesToWhereItIsHeadedWithoutPassingItOrJumping() {
+        let climb = GuideClimb()
+        var seen: [CGFloat] = []
+        climb.onChange = { seen.append($0) }
+
+        climb.move(to: 96, omega: 12)
+        for _ in 0 ..< 240 { climb.step(1.0 / 60) }
+
+        XCTAssertEqual(climb.value, 96, accuracy: 0.001)
+        XCTAssertTrue(climb.isSettled)
+        XCTAssertLessThanOrEqual(seen.max() ?? 0, 96.001, "critically damped: it never passes")
+        let biggestStep = zip(seen, seen.dropFirst()).map { $1 - $0 }.max() ?? 0
+        XCTAssertLessThan(biggestStep, 9, "no jump: the bones slide a few points a frame, not the whole way at once")
+        XCTAssertGreaterThan(seen.first ?? 0, 0)
+        XCTAssertLessThan(seen.first ?? 0, 5, "the first frame has hardly moved")
+    }
+
+    func testAMoreBriskSpineFollowsAFingerClosely() {
+        let slow = GuideClimb()
+        let brisk = GuideClimb()
+        slow.move(to: 50, omega: 12)
+        brisk.move(to: 50, omega: 30)
+
+        for _ in 0 ..< 6 {
+            slow.step(1.0 / 60)
+            brisk.step(1.0 / 60)
+        }
+
+        XCTAssertGreaterThan(brisk.value, slow.value)
+    }
+
+    func testSnappingGoesAtOnceAndStopsAnyEasing() {
+        let climb = GuideClimb()
+        climb.move(to: 96, omega: 12)
+        climb.step(1.0 / 60)
+
+        climb.snap(to: 10)
+
+        XCTAssertEqual(climb.value, 10)
+        XCTAssertEqual(climb.target, 10)
+        XCTAssertTrue(climb.isSettled)
+    }
+
+    func testTheModelEasesTheSpineAndSnapsItWithReduceMotion() async {
+        let repository = FakeGuide()
+        repository.thread = GuideThread(
+            turns: (1 ... 3).map { GuideTurn(id: $0, said: "q\($0)", line: "a\($0)") }, hasMore: false,
+            opening: GuideTurn(id: 0, line: "back already?")
+        )
+        let model = GuideStageModel(repository: repository, onUnauthorized: {}, guide: Guide(mark: { _ in Path() }))
+        await model.start()
+
+        model.goBack()
+        XCTAssertEqual(model.climbTarget, GuideStageModel.climbStep)
+        XCTAssertLessThan(model.guide.climb, GuideStageModel.climbStep / 2, "it eases there")
+
+        model.guide.reduceMotion = true
+        model.goBack()
+        XCTAssertEqual(model.guide.climb, 2 * GuideStageModel.climbStep, "with less motion it is there at once")
+    }
+}
+
+final class GuidePullTests: XCTestCase {
+    func testTowardAPageThatIsThereItFollowsAboutHalfTheFingerNeverFurtherThanTheLimit() {
+        XCTAssertEqual(GuidePull.offset(forFinger: 100, hasPage: true), 55, accuracy: 0.01)
+        XCTAssertEqual(GuidePull.offset(forFinger: -100, hasPage: true), -55, accuracy: 0.01)
+        XCTAssertEqual(GuidePull.offset(forFinger: 0, hasPage: true), 0)
+        XCTAssertEqual(GuidePull.offset(forFinger: 2000, hasPage: true), GuidePull.limit)
+        XCTAssertEqual(GuidePull.offset(forFinger: -2000, hasPage: true), -GuidePull.limit)
+    }
+
+    func testWhereThereIsNoPageItStartsTheSameThenIsHeldBackUntilItCanGiveNoMore() {
+        XCTAssertEqual(GuidePull.offset(forFinger: 2, hasPage: false), 2 * GuidePull.follow, accuracy: 0.05)
+        var last: CGFloat = 0
+        for finger in stride(from: CGFloat(10), through: 600, by: 10) {
+            let offset = GuidePull.offset(forFinger: finger, hasPage: false)
+            XCTAssertGreaterThan(offset, last - 0.0001, "it never goes back while the finger goes on")
+            XCTAssertLessThan(offset, GuidePull.rubberLimit)
+            XCTAssertLessThan(offset, finger * GuidePull.follow, "held back from the first point")
+            last = offset
+        }
+        XCTAssertEqual(GuidePull.offset(forFinger: -100, hasPage: false), -GuidePull.offset(forFinger: 100, hasPage: false))
+    }
+
+    func testLettingGoPastTheDistanceOrThrowingTurnsAndNothingElseDoes() {
+        XCTAssertTrue(GuidePull.turns(finger: 57, predicted: 57, hasPage: true))
+        XCTAssertTrue(GuidePull.turns(finger: -57, predicted: -57, hasPage: true))
+        XCTAssertFalse(GuidePull.turns(finger: 55, predicted: 55, hasPage: true))
+        XCTAssertTrue(GuidePull.turns(finger: 20, predicted: 170, hasPage: true), "a throw")
+        XCTAssertTrue(GuidePull.turns(finger: -20, predicted: -170, hasPage: true))
+        XCTAssertFalse(GuidePull.turns(finger: 20, predicted: -300, hasPage: true), "thrown back the way it came")
+        XCTAssertFalse(GuidePull.turns(finger: 300, predicted: 400, hasPage: false), "there is no page to go to")
+        XCTAssertFalse(GuidePull.turns(finger: 0, predicted: 400, hasPage: true))
+    }
+
+    func testTheSpineClimbsWithThePageAndNeverMoreThanAStep() {
+        let step = GuideStageModel.climbStep
+        XCTAssertEqual(GuidePull.climb(forOffset: 0, step: step), 0)
+        let atTheDistance = GuidePull.climb(forOffset: GuidePull.commit * GuidePull.follow, step: step)
+        XCTAssertEqual(atTheDistance, step / 2, accuracy: step * 0.05, "about half a step when letting go turns the page")
+        XCTAssertEqual(GuidePull.climb(forOffset: 1000, step: step), step)
+        XCTAssertEqual(GuidePull.climb(forOffset: -1000, step: step), step)
+    }
+
+    func testOnlyAMostlyVerticalFingerPulls() {
+        XCTAssertTrue(GuidePull.isVertical(CGSize(width: 3, height: 20)))
+        XCTAssertFalse(GuidePull.isVertical(CGSize(width: 20, height: 20)))
+        XCTAssertFalse(GuidePull.isVertical(CGSize(width: 30, height: 5)))
+    }
+}
+
+@MainActor
+final class GuidePagingTests: XCTestCase {
+    private func makeModel(_ repository: FakeGuide) -> GuideStageModel {
+        GuideStageModel(repository: repository, onUnauthorized: {}, guide: Guide(mark: { _ in Path() }))
+    }
+
+    /// The opening and three exchanges before it, the newest page on screen.
+    private func modelWithExchanges() async -> GuideStageModel {
+        let repository = FakeGuide()
+        repository.thread = GuideThread(
+            turns: (1 ... 3).map { GuideTurn(id: $0, said: "q\($0)", line: "a\($0)") }, hasMore: false,
+            opening: GuideTurn(id: 0, line: "back already?")
+        )
+        let model = makeModel(repository)
+        await model.start()
+        model.goBack()
+        return model
+    }
+
+    func testThePageFollowsTheFingerAndTheSpineClimbsBeforeAnythingIsLetGoOf() async {
+        let model = await modelWithExchanges()
+        let page = model.currentKey
+        let climbBefore = model.climbTarget
+
+        model.pull(by: CGSize(width: 2, height: 60))
+
+        XCTAssertTrue(model.isPulling)
+        XCTAssertEqual(model.pull, 60 * GuidePull.follow, accuracy: 0.01)
+        XCTAssertEqual(model.boxPull, model.pull, "his words go with what he holds")
+        XCTAssertEqual(model.pullDirection, 1, "down is an earlier exchange")
+        XCTAssertGreaterThan(model.climbTarget, climbBefore, "the spine slides through")
+        XCTAssertLessThanOrEqual(model.climbTarget, climbBefore + GuideStageModel.climbStep)
+        XCTAssertEqual(model.currentKey, page, "the page has not turned")
+    }
+
+    func testLettingGoFarEnoughTurnsExactlyOnePageWhateverTheThrow() async {
+        let model = await modelWithExchanges()
+        let index = model.currentIndex!
+
+        model.pull(by: CGSize(width: 0, height: 80))
+        model.endPull(translation: CGSize(width: 0, height: 80), predicted: CGSize(width: 0, height: 2000))
+
+        XCTAssertEqual(model.currentIndex, index - 1, "one exchange per throw")
+        XCTAssertFalse(model.isPulling)
+        XCTAssertEqual(model.pull, 0)
+        XCTAssertEqual(model.boxPull, 0)
+        XCTAssertEqual(model.climbTarget, model.climbDistance, "the spine climbs to where the page is")
+    }
+
+    func testPullingUpGoesForwardToTheLaterExchange() async {
+        let model = await modelWithExchanges()
+        let index = model.currentIndex!
+
+        model.pull(by: CGSize(width: 0, height: -90))
+        XCTAssertEqual(model.pullDirection, -1)
+        model.endPull(translation: CGSize(width: 0, height: -90), predicted: CGSize(width: 0, height: -90))
+
+        XCTAssertEqual(model.currentIndex, index + 1)
+    }
+
+    func testAShortPullComesBackAndTurnsNothing() async {
+        let model = await modelWithExchanges()
+        let page = model.currentKey
+        let climb = model.climbTarget
+
+        model.pull(by: CGSize(width: 0, height: 30))
+        model.endPull(translation: CGSize(width: 0, height: 30), predicted: CGSize(width: 0, height: 60))
+
+        XCTAssertEqual(model.currentKey, page)
+        XCTAssertEqual(model.pull, 0)
+        XCTAssertEqual(model.boxPull, 0)
+        XCTAssertEqual(model.pullDirection, 0)
+        XCTAssertEqual(model.climbTarget, climb, "the spine is back where it was")
+    }
+
+    func testAThrowTurnsThePageHoweverLittleTheFingerWent() async {
+        let model = await modelWithExchanges()
+        let index = model.currentIndex!
+
+        model.pull(by: CGSize(width: 0, height: 18))
+        model.endPull(translation: CGSize(width: 0, height: 18), predicted: CGSize(width: 0, height: 220))
+
+        XCTAssertEqual(model.currentIndex, index - 1)
+    }
+
+    func testAtTheEndsThePageGivesALittleAndNothingTurns() async {
+        let model = await modelWithExchanges()
+        model.goToNewest()
+        let newest = model.currentKey
+        let climb = model.climbTarget
+
+        // There is nothing after the newest exchange.
+        model.pull(by: CGSize(width: 0, height: -300))
+        XCTAssertLessThan(model.pull, 0)
+        XCTAssertGreaterThan(model.pull, -GuidePull.rubberLimit)
+        XCTAssertEqual(model.pullDirection, 0, "nothing is on its way")
+        XCTAssertEqual(model.climbTarget, climb, "the spine stays")
+        model.endPull(translation: CGSize(width: 0, height: -300), predicted: CGSize(width: 0, height: -900))
+        XCTAssertEqual(model.currentKey, newest)
+
+        // Nor before the oldest.
+        for _ in 0 ..< 10 { model.goBack() }
+        let oldest = model.currentKey
+        model.pull(by: CGSize(width: 0, height: 300))
+        model.endPull(translation: CGSize(width: 0, height: 300), predicted: CGSize(width: 0, height: 900))
+        XCTAssertEqual(model.currentKey, oldest)
+    }
+
+    func testASidewaysFingerIsNotAPullAndTheStartIsDecidedOnce() async {
+        let model = await modelWithExchanges()
+
+        model.pull(by: CGSize(width: 40, height: 6))
+        model.pull(by: CGSize(width: 40, height: 90))
+
+        XCTAssertFalse(model.isPulling, "it started sideways, so it stays the rails'")
+        XCTAssertEqual(model.pull, 0)
+        let page = model.currentKey
+        model.endPull(translation: CGSize(width: 40, height: 90), predicted: CGSize(width: 40, height: 900))
+        XCTAssertEqual(model.currentKey, page)
+
+        // A finger that has barely moved has not decided anything.
+        model.pull(by: CGSize(width: 0, height: 4))
+        XCTAssertFalse(model.isPulling)
+    }
+
+    func testWhileThePageIsPulledHisReachStaysAndWhatHeHoldsIsGivenToHimMoved() async {
+        let model = await modelWithExchanges()
+        let key = model.currentKey!
+        let hold = Guide.Hold(id: "a", rest: CGRect(x: 20, y: 300, width: 60, height: 90))
+        model.held([hold], for: key)
+        XCTAssertEqual(model.heldTop, 300)
+
+        model.pull(by: CGSize(width: 0, height: 40))
+        // The places the screen reports while the page moves are the page's own moving: he does not chase them.
+        model.held([Guide.Hold(id: "a", rest: hold.rest.offsetBy(dx: 0, dy: model.pull), grips: hold.grips)], for: key)
+
+        XCTAssertEqual(model.heldTop, 300, "his reach does not follow the pull")
+        XCTAssertEqual(model.guide.heldIDs, ["a"])
+        model.endPull(translation: CGSize(width: 0, height: 40), predicted: .zero)
+        XCTAssertEqual(model.heldTop, 300)
+    }
+
+    func testLeavingTheTabCutsAPullShortAndPutsTheStageBack() async {
+        let model = await modelWithExchanges()
+        let page = model.currentKey
+
+        model.pull(by: CGSize(width: 0, height: 120))
+        model.leave()
+
+        XCTAssertFalse(model.isPulling)
+        XCTAssertEqual(model.pull, 0)
+        XCTAssertEqual(model.boxPull, 0)
+        XCTAssertEqual(model.currentKey, page, "a pull that was cut short turns nothing")
+    }
+}
+
 private final class ChangeBox: @unchecked Sendable {
     private(set) var refs: [MediaRef] = []
 
@@ -948,6 +1372,8 @@ final class FakeGuide: AIRepository {
     }
 
     var thread = GuideThread(turns: [], hasMore: false, opening: GuideTurn(id: 0, line: "back already?"))
+    /// When set, the next ask for the thread fails with it.
+    var threadFailure: Error?
     var answers: [Answer] = []
     var checkAnswer: GuideTurn?
     private(set) var requests: [GuideRequest] = []
@@ -961,6 +1387,10 @@ final class FakeGuide: AIRepository {
 
     func guideThread(before: Int?) async throws -> GuideThread {
         threadRequests.append(before)
+        if let failure = threadFailure {
+            threadFailure = nil
+            throw failure
+        }
         if before != nil, !older.isEmpty { return older.removeFirst() }
         return thread
     }

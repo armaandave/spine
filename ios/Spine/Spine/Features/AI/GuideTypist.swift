@@ -81,6 +81,9 @@ final class GuideTypist {
             speech.finishNow()
         } else if canSpeak {
             run()
+        } else {
+            // He may not speak now (the tab is off screen): he stops where he is and goes on from there.
+            stop()
         }
         sync()
     }
@@ -122,7 +125,8 @@ final class GuideTypist {
             var last = CACurrentMediaTime()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(16))
-                guard let self else { return }
+                // Stopped while it slept: not one more step.
+                guard !Task.isCancelled, let self else { return }
                 let now = CACurrentMediaTime()
                 step(min(now - last, 0.1), at: now)
                 last = now

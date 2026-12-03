@@ -33,6 +33,8 @@ struct GuideDialogueBox: View {
     let page: GuidePage?
     /// He may begin: he has come down and this is the page on screen.
     let canSpeak: Bool
+    /// The tab is on screen: off it, he stops where he is.
+    var isActive = true
     /// Their words show: not while they are still flying up to him.
     var showsWords = true
     let replies: [GuideReply]
@@ -42,6 +44,10 @@ struct GuideDialogueBox: View {
     let showsLatest: Bool
     /// The titles he holds, for the gold words in his line.
     let titles: [GuideNamedTitle]
+    /// How far a finger has pulled his words, down being positive, and which way the page is going: his words slide out
+    /// and in that way (0: they only fade).
+    var pull: CGFloat = 0
+    var direction: CGFloat = 0
     /// What the page with this key is doing: its letters are coming out, its line is not finished, its line was said.
     var onTalking: (_ key: Int, _ talking: Bool) -> Void
     var onOpen: (_ key: Int, _ open: Bool) -> Void
@@ -88,26 +94,52 @@ struct GuideDialogueBox: View {
         ZStack(alignment: .top) {
             if let page {
                 GuideDialogueContent(
-                    page: page, canSpeak: canSpeak, showsWords: showsWords, replies: replies,
+                    page: page, canSpeak: canSpeak && isActive, showsWords: showsWords, replies: replies,
                     showsReplies: showsReplies, showsLatest: showsLatest, titles: titles, size: size, uiFont: uiFont,
                     textWidth: textWidth, lineRoom: lineRoom, onTalking: onTalking, onOpen: onOpen, onSpoke: onSpoke,
                     onReply: onReply, onLatest: onLatest, onOpenTitle: onOpenTitle
                 )
                 .id(page.key)
-                .transition(.opacity)
+                .offset(y: pull)
+                .opacity(1 - Double(min(abs(pull), 80)) / 160)
+                .transition(.guidePage(direction: direction))
             }
         }
         .frame(maxWidth: .infinity)
         .frame(height: height, alignment: .top)
         .background { GuideBoxSurface() }
-        // Until the first page is in, there is no box to see.
-        .opacity(page == nil ? 0 : 1)
-        .animation(.easeOut(duration: 0.2), value: page?.key)
+        // Until the first page is in and he has come down to say it, there is no box to see.
+        .opacity(page == nil || !canSpeak ? 0 : 1)
+        .animation(.easeOut(duration: 0.25), value: canSpeak)
+        .animation(direction == 0 ? .easeOut(duration: 0.2) : .smooth(duration: 0.32), value: page?.key)
         .animation(.smooth(duration: 0.25), value: height)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
             // A little less than the text has, so a line the pager keeps in three never takes four.
             textWidth = $0 - 2 * Self.sideInset - 4
         }
+    }
+}
+
+/// His words going out one way and the next page's coming in from the other, as a page is pulled.
+private struct GuideSlide: ViewModifier {
+    var offset: CGFloat
+    var opacity: Double
+
+    func body(content: Content) -> some View {
+        content.offset(y: offset).opacity(opacity)
+    }
+}
+
+extension AnyTransition {
+    /// `direction` is the way the page goes, 1 for down: the words that leave go that way and the ones that come in start
+    /// from the other side. With none they cross-fade.
+    static func guidePage(direction: CGFloat) -> AnyTransition {
+        guard direction != 0 else { return .opacity }
+        let rest = GuideSlide(offset: 0, opacity: 1)
+        return .asymmetric(
+            insertion: .modifier(active: GuideSlide(offset: -direction * 56, opacity: 0), identity: rest),
+            removal: .modifier(active: GuideSlide(offset: direction * 56, opacity: 0), identity: rest)
+        )
     }
 }
 

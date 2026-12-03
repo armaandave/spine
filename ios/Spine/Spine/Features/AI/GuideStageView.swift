@@ -16,6 +16,7 @@ struct GuideStageView: View {
     @Environment(\.titlePageBuilder) private var titlePage
     @FocusState private var fieldFocused: Bool
     @State private var hasPlaced = false
+    @GestureState private var isDragging = false
     /// The art the light behind what he holds is made of, kept while it fades out so it never cuts away.
     @State private var glow: MediaSummary?
     @State private var glowVisible = false
@@ -56,6 +57,11 @@ struct GuideStageView: View {
                 }
             }
             .onChange(of: reduceMotion, initial: true) { _, reduce in model.guide.reduceMotion = reduce }
+            .onChange(of: isDragging) { _, dragging in
+                // A finger the system took away never says it lifted: what is pulled comes back. The yield lets a finger
+                // that did lift say so first.
+                if !dragging { Task { await Task.yield(); model.cancelPull() } }
+            }
             .onChange(of: model.glowMedia?.id, initial: true) { updateGlow() }
             .onChange(of: fieldFocused) { _, focused in
                 model.isKeyboardUp = focused
@@ -82,6 +88,9 @@ struct GuideStageView: View {
             ZStack(alignment: .topLeading) {
                 GuideBack(guide: model.guide)
                 heldThings(layout)
+                    // Read after his words and before what they can answer.
+                    .accessibilityElement(children: .contain)
+                    .accessibilitySortPriority(2)
                 GuideFront(guide: model.guide)
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
@@ -104,6 +113,7 @@ struct GuideStageView: View {
 
     private func place(_ layout: GuideSceneLayout) {
         model.headCenter = layout.head
+        model.headHeight = layout.headHeight
         model.guide.place(head: layout.head, height: layout.headHeight, animated: hasPlaced && !reduceMotion)
         hasPlaced = true
     }
@@ -136,6 +146,8 @@ struct GuideStageView: View {
                 .transformPreference(GuideHoldsKey.self) { if isLeaving { $0 = [] } }
                 .frame(width: layout.held.width, height: layout.held.height)
                 .position(x: layout.held.midX, y: layout.held.midY)
+                // Pulled with the finger; what he lets go of is taken back by him from where it is.
+                .offset(y: isLeaving ? 0 : model.pull)
                 .modifier(GuideLeaving(isLeaving: isLeaving))
                 .allowsHitTesting(!isLeaving)
             }
@@ -160,6 +172,8 @@ struct GuideStageView: View {
             }
         }
         .ignoresSafeArea()
+        // Only light and colour: nothing for VoiceOver to stop on.
+        .accessibilityHidden(true)
     }
 
     /// The light follows the page on screen: new art fades in over the old, and a page with none lets it fade out.
@@ -177,20 +191,16 @@ struct GuideStageView: View {
 
     // MARK: Going through the exchanges
 
-    /// A swipe down goes back to the exchange before, a swipe up forward to the one after.
+    /// Pulling down goes back to the exchange before, pulling up forward to the one after: what he holds and his words follow
+    /// the finger, and letting go far enough, or throwing, turns one page.
     private var paging: some Gesture {
-        DragGesture(minimumDistance: 24, coordinateSpace: .global)
+        DragGesture(minimumDistance: GuidePull.slop, coordinateSpace: .global)
+            .updating($isDragging) { _, dragging, _ in dragging = true }
+            .onChanged { model.pull(by: $0.translation) }
             .onEnded { value in
-                let rise = value.translation.height
-                guard abs(rise) > abs(value.translation.width) * 1.4 else { return }
-                let thrown = value.predictedEndTranslation.height
-                if rise > 56 || thrown > 160 {
-                    fieldFocused = false
-                    model.goBack()
-                } else if rise < -56 || thrown < -160 {
-                    fieldFocused = false
-                    model.goForward()
-                }
+                let before = model.currentKey
+                model.endPull(translation: value.translation, predicted: value.predictedEndTranslation)
+                if model.currentKey != before { fieldFocused = false }
             }
     }
 
@@ -219,9 +229,10 @@ struct GuideStageView: View {
 
     private var dialogueBox: some View {
         GuideDialogueBox(
-            page: model.current, canSpeak: model.hasArrived, showsWords: model.flight == nil,
+            page: model.current, canSpeak: model.hasArrived, isActive: isActive, showsWords: model.flight == nil,
             replies: model.replies, showsReplies: !model.isKeyboardUp,
             showsLatest: model.current != nil && !model.isNewest, titles: model.heldTitles,
+            pull: model.boxPull, direction: reduceMotion ? 0 : model.pullDirection,
             onTalking: { key, talking in if key == model.currentKey { model.isTalking = talking } },
             onOpen: { key, open in if key == model.currentKey { model.isSpeaking = open } },
             onSpoke: { model.spoke($0) },
