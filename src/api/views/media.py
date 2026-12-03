@@ -1,7 +1,12 @@
+import json
+from contextlib import suppress
+from contextvars import copy_context
+from itertools import chain
+
 from django.conf import settings
 from django.db.models import Count, IntegerField, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Coalesce
-from django.http import Http404
+from django.http import Http404, StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils.http import urlencode
 from drf_spectacular.utils import extend_schema
@@ -9,6 +14,7 @@ from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.utils.encoders import JSONEncoder
 from rest_framework.views import APIView
 
 from api.exceptions import (
@@ -80,8 +86,7 @@ class MediaSearchView(MediaExposureMixin, APIView):
         results = activity_service.friends_on_results(request.user, results, request=request)
         return Response({"count": len(results), "next": None, "previous": None, "results": results})
 
-    @staticmethod
-    def _search_all(request, query):
+    def _search_all(self, request, query):
         if not query:
             return Response({"q": ["This field is required."]}, status=status.HTTP_400_BAD_REQUEST)
         if request.query_params.get("page", "1") != "1":
@@ -96,6 +101,8 @@ class MediaSearchView(MediaExposureMixin, APIView):
                 {"media_types": ["Enable at least one media type in Settings."]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if request.query_params.get("stream") == "1":
+            return self._stream_all(request, query, media_types)
         try:
             payload = media_service.search_all_media(
                 media_types=media_types,
@@ -107,17 +114,68 @@ class MediaSearchView(MediaExposureMixin, APIView):
             raise SearchReplaced from None
         if not payload["completed_media_types"]:
             raise AllMediaSearchUnavailable
-        results = media_service.with_made_by(payload["results"])
-        results = activity_service.friends_on_results(request.user, results, request=request)
-        return Response(
-            {
-                "count": len(results),
-                "next": None,
-                "previous": None,
-                "results": results,
-                "unavailable_media_types": payload["unavailable_media_types"],
-            },
+        media_service.with_made_by(payload["results"])
+        return Response(self._all_media_answer(request, payload))
+
+    def _stream_all(self, request, query, media_types):
+        """Answer as server-sent events: the whole list again each time more types join.
+
+        Each event is the usual answer plus `pending_media_types`, the types still being
+        searched; the last has none. The first list is made before the stream starts, so
+        a search that failed or was replaced by then is still a plain error.
+        """
+        steps = media_service.search_all_media_steps(
+            media_types=media_types,
+            query=query,
+            first_wait=media_service.ALL_MEDIA_FIRST_WAIT,
+            request=request,
+            user=request.user,
         )
+        try:
+            first = next(steps)
+        except provider_services.SearchSuperseded:
+            raise SearchReplaced from None
+        if not first["completed_media_types"]:
+            raise AllMediaSearchUnavailable
+        events = self._all_media_events(request, chain([first], steps))
+        # The app's time zone and star scale are set only while this view runs, so the
+        # events are made in a copy of them.
+        context = copy_context()
+        response = StreamingHttpResponse(
+            iter(lambda: context.run(next, events, None), None),
+            content_type="text/event-stream",
+        )
+        response["Cache-Control"] = "no-cache"
+        # Production's nginx holds a response back until it ends, unless told not to.
+        response["X-Accel-Buffering"] = "no"
+        return response
+
+    def _all_media_events(self, request, steps):
+        def event(payload):
+            answer = self._all_media_answer(request, payload)
+            answer["pending_media_types"] = payload["pending_media_types"]
+            return f"data: {json.dumps(answer, cls=JSONEncoder)}\n\n"
+
+        with suppress(provider_services.SearchSuperseded):
+            for payload in steps:
+                # Rows don't wait for who made them; a later list has those names.
+                media_service.with_made_by(payload["results"], wait_for_names=False)
+                yield event(payload)
+            names = [result.get("made_by") for result in payload["results"]]
+            media_service.with_made_by(payload["results"])
+            if [result.get("made_by") for result in payload["results"]] != names:
+                yield event(payload)
+
+    @staticmethod
+    def _all_media_answer(request, payload):
+        results = activity_service.friends_on_results(request.user, payload["results"], request=request)
+        return {
+            "count": len(results),
+            "next": None,
+            "previous": None,
+            "results": results,
+            "unavailable_media_types": payload["unavailable_media_types"],
+        }
 
 
 class MediaSourcesView(APIView):

@@ -6,7 +6,7 @@ import re
 import threading
 import time
 from collections import Counter
-from concurrent.futures import wait
+from concurrent.futures import FIRST_COMPLETED, wait
 from contextlib import suppress
 from copy import deepcopy
 from datetime import UTC, date, datetime
@@ -132,6 +132,10 @@ MUSIC_CACHE_STALE_TTL = 60 * 60 * 24 * 7
 MUSIC_CACHE_LOCK_TIMEOUT = 120
 MUSIC_REFRESH_SCHEDULE_TTL = 60
 ALL_MEDIA_SEARCH_TIMEOUT = 8
+# A streamed all-media search sends its first list after this long, with the types that
+# have answered. Later lists wait this long for types landing right behind each other.
+ALL_MEDIA_FIRST_WAIT = 1
+ALL_MEDIA_SETTLE_WAIT = 0.25
 PEOPLE_SEARCH_TIMEOUT = 4
 PEOPLE_SEARCH_PROVIDER_LIMIT = 10
 ALL_MEDIA_CANDIDATE_STALE_TTL = 60 * 60 * 24 * 7
@@ -689,6 +693,25 @@ def search_media(*, media_type, query, page=1, source=None, request=None, user=N
 
 def search_all_media(*, media_types, query, request=None, user=None):
     """Search enabled providers concurrently and return one ranked result list."""
+    *_, payload = search_all_media_steps(
+        media_types=media_types,
+        query=query,
+        first_wait=ALL_MEDIA_SEARCH_TIMEOUT,
+        request=request,
+        user=user,
+    )
+    return payload
+
+
+def search_all_media_steps(*, media_types, query, first_wait, request=None, user=None):
+    """Search enabled providers concurrently and yield one ranked list as it fills.
+
+    The first list comes after ``first_wait`` seconds with the types that have answered
+    by then (if none has, it waits for the first one that does), and a new one each time
+    more do. The types still being searched are its ``pending_media_types``. The last
+    list has none: whatever hasn't answered within ``ALL_MEDIA_SEARCH_TIMEOUT`` is
+    unavailable.
+    """
     started_at = time.monotonic()
     query_hash = hashlib.sha256(query.strip().lower().encode()).hexdigest()[:24]
     search_id = uuid4().hex[:12]
@@ -711,7 +734,7 @@ def search_all_media(*, media_types, query, request=None, user=None):
     music = MediaTypes.MUSIC.value
     superseded = _music_search_superseded(user, query) if music in media_types else None
     executor = DatabaseThreadPoolExecutor(max_workers=len(media_types))
-    futures = {
+    pending = {
         media_type: executor.submit(
             _candidate_worker,
             media_type=media_type,
@@ -722,82 +745,96 @@ def search_all_media(*, media_types, query, request=None, user=None):
         )
         for media_type in media_types
     }
-    done, pending = wait(futures.values(), timeout=ALL_MEDIA_SEARCH_TIMEOUT)
     completed = []
     unavailable = []
     candidates = []
     reported_metrics = []
 
-    for media_type in media_types:
-        future = futures[media_type]
-        if future not in done:
-            unavailable.append(media_type)
-            future.cancel()
-            metrics = provider_metrics[media_type]
-            metrics.update(
-                outcome="aggregate_deadline_timeout",
-                elapsed_ms=int((time.monotonic() - started_at) * 1000),
-            )
-            logger.warning(
-                "All-media search provider unavailable search_id=%s query=%s media_type=%s "
-                "reason=timeout deadline_seconds=%s",
-                search_id,
-                query_hash,
-                media_type,
-                ALL_MEDIA_SEARCH_TIMEOUT,
-            )
-            logger.warning(
-                "all_media_search_provider_summary %s",
-                json.dumps(metrics, sort_keys=True),
-            )
-            reported_metrics.append(dict(metrics))
-            continue
-        source, data = future.result()
-        metrics = provider_metrics[media_type]
-        if metrics["outcome"] == "superseded":
-            continue
-        if data is None:
-            unavailable.append(media_type)
-            logger.warning(
-                "All-media search provider unavailable search_id=%s query=%s media_type=%s "
-                "reason=%s exception_type=%s",
-                search_id,
-                query_hash,
-                media_type,
-                metrics["outcome"],
-                metrics.get("exception_type"),
-            )
-            logger.warning(
-                "all_media_search_provider_summary %s",
-                json.dumps(metrics, sort_keys=True),
-            )
-            reported_metrics.append(dict(metrics))
-            continue
+    def time_left():
+        return max(0, started_at + ALL_MEDIA_SEARCH_TIMEOUT - time.monotonic())
 
-        logger.info(
-            "all_media_search_provider_summary %s",
-            json.dumps(metrics, sort_keys=True),
-        )
-        reported_metrics.append(dict(metrics))
+    try:
+        wait(pending.values(), timeout=first_wait)
+        while pending:
+            out_of_time = not time_left()
+            for media_type in [name for name, future in pending.items() if out_of_time or future.done()]:
+                metrics = provider_metrics[media_type]
+                found = _finished_candidates(pending.pop(media_type), metrics, started_at)
+                reported_metrics.append(dict(metrics))
+                if found is None:
+                    unavailable.append(media_type)
+                else:
+                    completed.append(media_type)
+                    candidates += found
+            if completed or not pending:
+                results = _ranked_media(query, candidates, request=request, user=user)
+                if not pending:
+                    _log_all_media_search(search_id, query_hash, started_at, reported_metrics, completed, unavailable)
+                yield {
+                    "results": results,
+                    "completed_media_types": list(completed),
+                    "unavailable_media_types": list(unavailable),
+                    "pending_media_types": list(pending),
+                }
+            # The next type in, and any that land right behind it.
+            wait(pending.values(), timeout=time_left(), return_when=FIRST_COMPLETED)
+            wait(pending.values(), timeout=min(ALL_MEDIA_SETTLE_WAIT, time_left()))
+    finally:
+        # A type still being asked keeps going and fills the cache for the next search.
+        executor.shutdown(wait=False, cancel_futures=True)
 
-        completed.append(media_type)
-        raw_results = data.get("results") or data.get("items") or []
-        for provider_rank, item in enumerate(raw_results):
-            candidate = dict(item)
-            candidate.setdefault("media_type", media_type)
-            candidate.setdefault("source", source)
-            candidates.append((provider_rank, candidate))
 
-    for future in pending:
+def _finished_candidates(future, metrics, started_at):
+    """Log how one type's search went and return what it found.
+
+    None means it couldn't be searched: it failed, or ran out of time.
+    """
+    if not future.done():
         future.cancel()
-    executor.shutdown(wait=False, cancel_futures=True)
-    if provider_metrics.get(music, {}).get("outcome") == "superseded":
+        metrics.update(
+            outcome="aggregate_deadline_timeout",
+            elapsed_ms=int((time.monotonic() - started_at) * 1000),
+        )
+        logger.warning(
+            "All-media search provider unavailable search_id=%s query=%s media_type=%s "
+            "reason=timeout deadline_seconds=%s",
+            metrics["search_id"],
+            metrics["query_hash"],
+            metrics["media_type"],
+            ALL_MEDIA_SEARCH_TIMEOUT,
+        )
+        logger.warning("all_media_search_provider_summary %s", json.dumps(metrics, sort_keys=True))
+        return None
+    source, data = future.result()
+    if metrics["outcome"] == "superseded":
         raise provider_services.SearchSuperseded
+    if data is None:
+        logger.warning(
+            "All-media search provider unavailable search_id=%s query=%s media_type=%s "
+            "reason=%s exception_type=%s",
+            metrics["search_id"],
+            metrics["query_hash"],
+            metrics["media_type"],
+            metrics["outcome"],
+            metrics.get("exception_type"),
+        )
+        logger.warning("all_media_search_provider_summary %s", json.dumps(metrics, sort_keys=True))
+        return None
+    logger.info("all_media_search_provider_summary %s", json.dumps(metrics, sort_keys=True))
+    found = []
+    for provider_rank, item in enumerate(data.get("results") or data.get("items") or []):
+        candidate = dict(item)
+        candidate.setdefault("media_type", metrics["media_type"])
+        candidate.setdefault("source", source)
+        found.append((provider_rank, candidate))
+    return found
 
+
+def _ranked_media(query, candidates, *, request, user):
     ranked = music_catalog.canonical_music_payloads(
         rank_mixed_results(query, candidates, limit=settings.PER_PAGE),
     )
-    results = [
+    return [
         media_summary_from_provider(
             item,
             media_type=item["media_type"],
@@ -807,7 +844,9 @@ def search_all_media(*, media_types, query, request=None, user=None):
         )
         for item in ranked
     ]
-    cache_status_counts = Counter(metrics["cache_status"] for metrics in reported_metrics)
+
+
+def _log_all_media_search(search_id, query_hash, started_at, reported_metrics, completed, unavailable):
     logger.info(
         "all_media_search_summary %s",
         json.dumps(
@@ -815,18 +854,13 @@ def search_all_media(*, media_types, query, request=None, user=None):
                 "search_id": search_id,
                 "query_hash": query_hash,
                 "elapsed_ms": int((time.monotonic() - started_at) * 1000),
-                "cache_status_counts": dict(cache_status_counts),
+                "cache_status_counts": dict(Counter(metrics["cache_status"] for metrics in reported_metrics)),
                 "completed_media_types": completed,
                 "unavailable_media_types": unavailable,
             },
             sort_keys=True,
         ),
     )
-    return {
-        "results": results,
-        "completed_media_types": completed,
-        "unavailable_media_types": unavailable,
-    }
 
 
 _made_by_pool = DatabaseThreadPoolExecutor(max_workers=MADE_BY_WORKERS, thread_name_prefix="made-by")
@@ -835,14 +869,15 @@ _made_by_lookups = {}
 _made_by_lookups_lock = threading.RLock()
 
 
-def with_made_by(results):
+def with_made_by(results, *, wait_for_names=True):
     """Name who made each movie and show in search results: directors, or networks.
 
     Each title's names are cached for a month. A search looks up its top titles not
     cached yet, all at once, and waits up to MADE_BY_WAIT_SECONDS; a lookup that
     takes longer still fills the cache for the next search. A row whose lookup fails
     or isn't back in time says only its year, and a failed one isn't tried again for
-    MADE_BY_FAILED_TTL.
+    MADE_BY_FAILED_TTL. Without ``wait_for_names`` the lookups start but nothing waits:
+    only names already known are added.
     """
     rows = {}
     for result in results:
@@ -861,7 +896,7 @@ def with_made_by(results):
         for key in [key for key in rows if key not in found][:MADE_BY_LOOKUPS]
     }
     if lookups:
-        wait(lookups.values(), timeout=MADE_BY_WAIT_SECONDS)
+        wait(lookups.values(), timeout=MADE_BY_WAIT_SECONDS if wait_for_names else 0)
     for key, lookup in lookups.items():
         if lookup.done() and not lookup.cancelled() and lookup.exception() is None:
             found[key] = lookup.result()

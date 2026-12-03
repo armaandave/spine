@@ -628,14 +628,30 @@ extension APIClient {
     /// refreshed and the request sent once more, as `request` does; an answer that isn't a success throws with its body.
     func stream<Body: Encodable>(_ path: String, body: Body) async throws -> URLSession.AsyncBytes {
         let data = try JSONEncoder.api.encode(body)
+        return try await stream(on: Self.streamSession) { token in
+            try makeRequest(path: path, method: "POST", query: [], body: data, accessToken: token, requestTimeout: 60)
+        }
+    }
+
+    /// The same for a GET whose answer comes in pieces but is over in seconds, like a search's.
+    func stream(_ path: String, query: [URLQueryItem], requestTimeout: TimeInterval) async throws -> URLSession.AsyncBytes {
+        try await stream(on: session) { token in
+            try makeRequest(path: path, method: "GET", query: query, body: nil, accessToken: token, requestTimeout: requestTimeout)
+        }
+    }
+
+    private func stream(
+        on session: URLSession,
+        request: (_ accessToken: String?) throws -> URLRequest
+    ) async throws -> URLSession.AsyncBytes {
         let sentToken = tokenProvider.accessToken
-        var (bytes, http) = try await openStream(path: path, body: data, accessToken: sentToken)
+        var (bytes, http) = try await openStream(request(sentToken), on: session)
         if http.statusCode == 401 {
             bytes.task.cancel()
             try await refreshSession(afterRejecting: sentToken)
             guard let token = try tokenProvider.loadAccessToken() else { throw APIError.unauthorized }
             try Self.requireSameUser(rejected: sentToken, replayedWith: token)
-            (bytes, http) = try await openStream(path: path, body: data, accessToken: token)
+            (bytes, http) = try await openStream(request(token), on: session)
         }
         guard (200 ... 299).contains(http.statusCode) else {
             var body = Data()
@@ -648,18 +664,10 @@ extension APIClient {
         return bytes
     }
 
-    private func openStream(path: String, body: Data, accessToken: String?) async throws -> (URLSession.AsyncBytes, HTTPURLResponse) {
-        let request = try makeRequest(
-            path: path,
-            method: "POST",
-            query: [],
-            body: body,
-            accessToken: accessToken,
-            requestTimeout: 60
-        )
+    private func openStream(_ request: URLRequest, on session: URLSession) async throws -> (URLSession.AsyncBytes, HTTPURLResponse) {
         let (bytes, response): (URLSession.AsyncBytes, URLResponse)
         do {
-            (bytes, response) = try await Self.streamSession.bytes(for: request)
+            (bytes, response) = try await session.bytes(for: request)
         } catch is CancellationError {
             throw CancellationError()
         } catch let error as URLError where error.code == .cancelled {

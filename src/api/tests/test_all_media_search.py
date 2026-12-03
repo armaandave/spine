@@ -7,13 +7,32 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
 from api.services import media as media_service
+from app import single_weight
 from app.models import MediaTypes, Sources
 from app.providers import services as provider_services
 from app.tasks import refresh_all_media_search_candidate
+
+STREAM_URL = "/api/v1/media/search/?scope=all&q=dune&stream=1"
+
+
+def read_event(event):
+    """Return one server-sent event's answer."""
+    return json.loads(event.decode().removeprefix("data: "))
+
+
+def search_step(*, completed, pending=()):
+    """Return an empty list as a streamed search's step has it."""
+    return {
+        "results": [],
+        "completed_media_types": list(completed),
+        "unavailable_media_types": [],
+        "pending_media_types": list(pending),
+    }
 
 
 class AllMediaSearchTests(TestCase):
@@ -255,6 +274,113 @@ class AllMediaSearchTests(TestCase):
         self.assertEqual(payload["unavailable_media_types"], [MediaTypes.BOOK.value])
         self.assertIn("media_type=book reason=timeout", logs.output[0])
         self.assertNotIn("dune", logs.output[0])
+
+    @patch("api.services.media.ALL_MEDIA_SEARCH_TIMEOUT", 0.3)
+    @patch("api.services.media.provider_services.search")
+    def test_a_type_that_never_answers_is_unavailable_in_the_last_list(self, provider_search):
+        release = threading.Event()
+
+        def search(media_type, *_args, **_kwargs):
+            if media_type == MediaTypes.BOOK.value:
+                release.wait(timeout=5)
+            return {"results": []}
+
+        provider_search.side_effect = search
+        try:
+            lists = list(
+                media_service.search_all_media_steps(
+                    media_types=[MediaTypes.MOVIE.value, MediaTypes.BOOK.value],
+                    query="dune",
+                    first_wait=0.02,
+                ),
+            )
+        finally:
+            release.set()
+
+        self.assertEqual([payload["pending_media_types"] for payload in lists], [[MediaTypes.BOOK.value], []])
+        self.assertEqual([payload["unavailable_media_types"] for payload in lists], [[], [MediaTypes.BOOK.value]])
+
+    @patch("api.services.media.ALL_MEDIA_FIRST_WAIT", 0.05)
+    @patch("api.services.media.MADE_BY_WAIT_SECONDS", 30)
+    @patch("api.services.media.tmdb.made_by")
+    @patch("api.services.media.provider_services.search")
+    def test_a_streamed_list_fills_as_types_land_and_names_come_last(self, provider_search, made_by):
+        book_lands, names_land = threading.Event(), threading.Event()
+
+        def search(media_type, *_args, **_kwargs):
+            if media_type == MediaTypes.BOOK.value:
+                book_lands.wait(timeout=5)
+            return {"results": [{"media_id": "1", "title": f"Dune the {media_type}"}]}
+
+        def directors(*_args, **_kwargs):
+            names_land.wait(timeout=5)
+            return ["Denis Villeneuve"]
+
+        provider_search.side_effect = search
+        made_by.side_effect = directors
+        self.addCleanup(book_lands.set)
+        self.addCleanup(names_land.set)
+
+        response = self.client.get(STREAM_URL)
+        events = iter(response.streaming_content)
+        first = read_event(next(events))
+        book_lands.set()
+        second = read_event(next(events))
+        names_land.set()
+        last = read_event(next(events))
+
+        self.assertEqual(response["Content-Type"], "text/event-stream")
+        self.assertEqual(response["X-Accel-Buffering"], "no")
+        self.assertEqual([row["title"] for row in first["results"]], ["Dune the movie"])
+        self.assertEqual(first["pending_media_types"], [MediaTypes.BOOK.value])
+        self.assertEqual({row["title"] for row in second["results"]}, {"Dune the movie", "Dune the book"})
+        self.assertEqual(second["pending_media_types"], [])
+        # The rows didn't wait for the director.
+        self.assertEqual([row["made_by"] for row in first["results"] + second["results"]], [[], [], []])
+        names = {row["title"]: row["made_by"] for row in last["results"]}
+        self.assertEqual(names, {"Dune the movie": ["Denis Villeneuve"], "Dune the book": []})
+        self.assertEqual(list(events), [])
+        # One search asks each provider once.
+        self.assertEqual(provider_search.call_count, 2)
+
+    @patch("api.views.media.activity_service.friends_on_results")
+    @patch("api.views.media.media_service.search_all_media_steps")
+    def test_every_streamed_list_is_in_the_apps_time_zone_and_star_scale(self, steps, friends_on_results):
+        made_in = []
+
+        def friends(_viewer, results, **_kwargs):
+            made_in.append((timezone.get_current_timezone_name(), single_weight.REQUEST_STARS.get()))
+            return results
+
+        friends_on_results.side_effect = friends
+        movie, book = MediaTypes.MOVIE.value, MediaTypes.BOOK.value
+        steps.return_value = iter([search_step(completed=[movie], pending=[book]), search_step(completed=[movie, book])])
+
+        response = self.client.get(
+            STREAM_URL,
+            headers={"X-Spine-Timezone": "Asia/Tokyo", "X-Spine-Rating-Scale": "stars"},
+        )
+        list(response.streaming_content)
+
+        self.assertEqual(made_in, [("Asia/Tokyo", True), ("Asia/Tokyo", True)])
+
+    @patch("api.views.media.media_service.search_all_media_steps")
+    def test_a_stream_that_fails_before_its_first_list_is_a_plain_error(self, steps):
+        def replaced():
+            raise provider_services.SearchSuperseded
+            yield
+
+        for made, code in (
+            (iter([search_step(completed=[])]), "provider_unavailable"),
+            (replaced(), "search_replaced"),
+        ):
+            with self.subTest(code=code):
+                steps.return_value = made
+
+                response = self.client.get(STREAM_URL)
+
+                self.assertGreaterEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(response.data["error"]["code"], code)
 
 
 class AllMediaCandidateCacheTests(TestCase):

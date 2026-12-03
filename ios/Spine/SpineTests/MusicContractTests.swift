@@ -808,6 +808,47 @@ final class MusicContractTests: XCTestCase {
         XCTAssertEqual(response.unavailableMediaTypes, ["book", "music"])
     }
 
+    func testAllMediaSearchReadsEachStreamedListAndAWholeAnswerToo() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MusicContractURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let repository = APIMediaRepository(client: APIClient(
+            baseURL: URL(string: "https://example.com")!,
+            session: session
+        ))
+        func lists(for body: String) async throws -> [MediaSearchResponse] {
+            MusicContractURLProtocol.handler = { request in
+                let url = try XCTUnwrap(request.url)
+                let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)
+                return (try XCTUnwrap(response), Data(body.utf8))
+            }
+            var lists: [MediaSearchResponse] = []
+            for try await list in repository.searchAllInSteps(query: "dune") {
+                lists.append(list)
+            }
+            return lists
+        }
+
+        let streamed = try await lists(for: """
+        data: {"results": [], "unavailable_media_types": [], "pending_media_types": ["book", "music"]}
+
+        data: {"results": [], "unavailable_media_types": ["music"], "pending_media_types": []}
+
+
+        """)
+        // A server without streamed searches ignores the request for one.
+        let whole = try await lists(for: #"{"results": [], "unavailable_media_types": ["music"]}"#)
+
+        let url = try XCTUnwrap(MusicContractURLProtocol.lastRequest?.url)
+        XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQuery, "q=dune&scope=all&stream=1")
+        XCTAssertEqual(streamed, [
+            MediaSearchResponse(results: [], pendingMediaTypes: ["book", "music"]),
+            MediaSearchResponse(results: [], unavailableMediaTypes: ["music"]),
+        ])
+        XCTAssertEqual(whole, [MediaSearchResponse(results: [], unavailableMediaTypes: ["music"])])
+    }
+
     func testAllMediaSearchPublishesPartialFailureTypes() async {
         let viewModel = SearchViewModel(mediaRepository: AllSearchMediaRepository(), onUnauthorized: {})
 
@@ -816,6 +857,87 @@ final class MusicContractTests: XCTestCase {
         XCTAssertEqual(viewModel.results.map(\.title), ["Dune"])
         XCTAssertEqual(viewModel.unavailableMediaTypes, ["music"])
         XCTAssertNil(viewModel.errorMessage)
+    }
+
+    func testAllMediaSearchFillsInPlaceUntilEveryTypeIsIn() async {
+        let (lists, source) = AsyncThrowingStream<MediaSearchResponse, Error>.makeStream()
+        let viewModel = streamedSearch(StreamedSearchMediaRepository([lists]))
+        let search = Task { await viewModel.search("dune", mediaType: APIConstants.allMedia) }
+
+        // A type that found nothing is in, and leaves the page as it was.
+        source.yield(MediaSearchResponse(results: [], pendingMediaTypes: ["movie", "book"]))
+        await waitUntil { viewModel.arrivedMediaTypes == ["music"] }
+        XCTAssertEqual(viewModel.resultRevision, 0)
+
+        source.yield(MediaSearchResponse(results: [dune("movie")], pendingMediaTypes: ["book"]))
+        await waitUntil { viewModel.arrivedMediaTypes == ["music", "movie"] }
+        XCTAssertEqual(viewModel.results, [dune("movie")])
+        XCTAssertTrue(viewModel.isLoading)
+
+        source.yield(MediaSearchResponse(results: [dune("book"), dune("movie")]))
+        await waitUntil { viewModel.arrivedMediaTypes == ["music", "movie", "book"] }
+        XCTAssertEqual(viewModel.results, [dune("book"), dune("movie")])
+        XCTAssertEqual(viewModel.resultRevision, 1)
+        // Everything is in, though the stream is still open for who made each title.
+        XCTAssertFalse(viewModel.isLoading)
+
+        source.finish()
+        await search.value
+    }
+
+    func testAnAllMediaSearchCutShortKeepsItsRowsAndNamesTheMissingTypes() async {
+        for error in [nil, URLError(.networkConnectionLost)] {
+            let (lists, source) = AsyncThrowingStream<MediaSearchResponse, Error>.makeStream()
+            let viewModel = streamedSearch(StreamedSearchMediaRepository([lists]))
+            source.yield(MediaSearchResponse(results: [dune("movie")], pendingMediaTypes: ["book", "music"]))
+            source.finish(throwing: error)
+
+            await viewModel.search("dune", mediaType: APIConstants.allMedia)
+
+            XCTAssertEqual(viewModel.results, [dune("movie")])
+            XCTAssertEqual(viewModel.unavailableMediaTypes, ["book", "music"])
+            XCTAssertNil(viewModel.errorMessage)
+            XCTAssertFalse(viewModel.isLoading)
+        }
+    }
+
+    func testSearchingAgainForWhatsOnScreenUpdatesItsRowsInPlace() async {
+        let (first, firstSource) = AsyncThrowingStream<MediaSearchResponse, Error>.makeStream()
+        let (second, secondSource) = AsyncThrowingStream<MediaSearchResponse, Error>.makeStream()
+        let repository = StreamedSearchMediaRepository([first, second])
+        let viewModel = streamedSearch(repository)
+        firstSource.yield(MediaSearchResponse(results: [dune("movie")]))
+        firstSource.finish()
+        await viewModel.search("dune", mediaType: APIConstants.allMedia)
+
+        let again = Task { await viewModel.search("dune", mediaType: APIConstants.allMedia) }
+        await waitUntil { repository.lists.isEmpty }
+        XCTAssertFalse(viewModel.isLoading)
+        XCTAssertEqual(viewModel.arrivedMediaTypes, ["movie", "book", "music"])
+
+        secondSource.yield(MediaSearchResponse(results: [dune("movie"), dune("book")]))
+        secondSource.finish()
+        await again.value
+        XCTAssertEqual(viewModel.results, [dune("movie"), dune("book")])
+        XCTAssertEqual(viewModel.resultRevision, 1)
+    }
+
+    private func streamedSearch(_ repository: StreamedSearchMediaRepository) -> SearchViewModel {
+        SearchViewModel(mediaRepository: repository, rememberedMediaTypes: ["movie", "book", "music"], onUnauthorized: {})
+    }
+
+    private func dune(_ mediaType: String) -> MediaSummary {
+        MediaSummary(
+            ref: MediaRef(itemId: nil, source: "test", mediaType: mediaType, mediaId: "dune", seasonNumber: nil, episodeNumber: nil),
+            title: "Dune"
+        )
+    }
+
+    private func waitUntil(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
+        for _ in 0 ..< 400 where !condition() {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertTrue(condition(), "Timed out waiting", file: file, line: line)
     }
 
     func testMusicArtworkUsesSquareLayoutAndFallback() {
@@ -1392,6 +1514,30 @@ private struct AllSearchMediaRepository: MediaRepository {
             unavailableMediaTypes: ["music"]
         )
     }
+    func detail(ref _: MediaRef) async throws -> MediaDetail { fatalError("Not used") }
+    func reviews(ref _: MediaRef) async throws -> [MediaReview] { fatalError("Not used") }
+    func posters(ref _: MediaRef) async throws -> [PosterOption] { fatalError("Not used") }
+    func savePoster(ref _: MediaRef, posterURL _: String) async throws -> PosterSaveResponse { fatalError("Not used") }
+    func backdrops(ref _: MediaRef) async throws -> [PosterOption] { fatalError("Not used") }
+    func saveBackdrop(ref _: MediaRef, backdropURL _: String) async throws -> BackdropSaveResponse { fatalError("Not used") }
+    func homePicture() async throws -> HomePictureResponse { HomePictureResponse(picture: nil, canChange: false) }
+    func setHomePicture(ref _: MediaRef, backdropURL _: String) async throws -> HomePictureResponse { HomePictureResponse(picture: nil, canChange: false) }
+    func logos(ref _: MediaRef) async throws -> [LogoOption] { fatalError("Not used") }
+    func saveLogo(ref _: MediaRef, logoURL _: String) async throws -> LogoSaveResponse { fatalError("Not used") }
+}
+
+/// Answers each All search with the next of its streams.
+@MainActor
+private final class StreamedSearchMediaRepository: MediaRepository {
+    private(set) var lists: [AsyncThrowingStream<MediaSearchResponse, Error>]
+
+    init(_ lists: [AsyncThrowingStream<MediaSearchResponse, Error>]) {
+        self.lists = lists
+    }
+
+    func searchAllInSteps(query _: String) -> AsyncThrowingStream<MediaSearchResponse, Error> { lists.removeFirst() }
+    func meta() async throws -> MetaResponse { fatalError("Not used") }
+    func search(query _: String, mediaType _: String) async throws -> [MediaSummary] { fatalError("Not used") }
     func detail(ref _: MediaRef) async throws -> MediaDetail { fatalError("Not used") }
     func reviews(ref _: MediaRef) async throws -> [MediaReview] { fatalError("Not used") }
     func posters(ref _: MediaRef) async throws -> [PosterOption] { fatalError("Not used") }

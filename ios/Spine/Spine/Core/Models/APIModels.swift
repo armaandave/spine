@@ -57,21 +57,27 @@ struct PagedResponse<T: Decodable>: Decodable {
 struct MediaSearchResponse: Decodable, Equatable {
     let results: [MediaSummary]
     let unavailableMediaTypes: [String]
+    /// The types still being searched. A streamed search sends the whole list again as they come in; its last list
+    /// has none.
+    let pendingMediaTypes: [String]
 
-    init(results: [MediaSummary], unavailableMediaTypes: [String] = []) {
+    init(results: [MediaSummary], unavailableMediaTypes: [String] = [], pendingMediaTypes: [String] = []) {
         self.results = results
         self.unavailableMediaTypes = unavailableMediaTypes
+        self.pendingMediaTypes = pendingMediaTypes
     }
 
     private enum CodingKeys: String, CodingKey {
         case results
         case unavailableMediaTypes
+        case pendingMediaTypes
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         results = try container.decode([MediaSummary].self, forKey: .results)
         unavailableMediaTypes = try container.decodeIfPresent([String].self, forKey: .unavailableMediaTypes) ?? []
+        pendingMediaTypes = try container.decodeIfPresent([String].self, forKey: .pendingMediaTypes) ?? []
     }
 }
 
