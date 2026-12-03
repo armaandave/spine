@@ -76,15 +76,15 @@ struct FeedCardModel: Identifiable, Equatable {
     let title: String
     /// "S2 E7", "E7", "Season 2", "Planning".
     let tag: String?
-    let headline: FeedHeadline?
+    var headline: FeedHeadline?
     /// Zero, one or two lines under the headline (one when a meter takes the other).
     let details: [FeedDetailRow]
-    let meter: ProgressMeterModel?
+    var meter: ProgressMeterModel?
     /// Likes and comments, read-only. Nil on a Planning card, which has neither.
     let engagement: PostEngagement?
     let art: FeedCardArtSpec
-    let accessibilityLabel: String
-    let accessibilityHint: String
+    var accessibilityLabel: String
+    var accessibilityHint: String
     let destination: ActivityDestination
     /// The card's height: 115, or one review line taller for a log that draws its bar and has a line to show.
     var height: CGFloat = HomeDesign.Metric.cardHeight
