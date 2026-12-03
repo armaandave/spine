@@ -31,6 +31,9 @@ class SetTests(GuideTestCase):
         self.enterContext(patch("app.user_calendar.today", return_value=TODAY))
         for media_id, title, year in (("841", "Dune", 1984), ("438631", "Dune", 2021), ("693134", "Dune: Part Two", 2024)):
             self.movie(media_id, title, year=year)
+        coming = self.movie("1170608", "Dune: Part Three", year=2026)
+        coming.release_date = date(2026, 12, 15)
+        coming.save()
         rows = [
             found("Dune", "438631", 2021),
             found("Dune", "841", 1984),

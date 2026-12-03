@@ -502,17 +502,12 @@ class Exchange:
         search didn't mark clear and their words don't point at, is a question first.
         """
         refused = False
-        today = user_calendar.today(self.user)
         for call in writes:
             arguments = chat_loop.call_arguments(call) or {}
             title = arguments.get("title")
             message = None
             if isinstance(title, str):
-                message = (
-                    toolset.refuse_unreleased(self.memory, call["function"]["name"], title, today)
-                    or toolset.refuse_guess(self.memory, title)
-                    or toolset.refuse_episode_guess(self.memory.said, arguments)
-                )
+                message = toolset.refuse_guess(self.memory, title) or toolset.refuse_episode_guess(self.memory.said, arguments)
             if message and not self.just_shown(title):
                 results[call["id"]] = (message, True)
                 refused = True

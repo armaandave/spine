@@ -189,12 +189,34 @@ def run_calls(calls, *, scene, chat, turn=None, note_was=False):
             turn=turn,
             context=context,
         )
-        outcomes.append(Outcome(call, result, failed, context.summary, context.states, not context.cant_undo, found))
-        if failed:
+        outcome = Outcome(call, result, failed, context.summary, context.states, not context.cant_undo, found)
+        outcomes.append(outcome)
+        if not failed and (message := not_out_yet(outcome, user_calendar.today(scene.user))):
+            outcome.result, outcome.failed = message, True
+        if outcome.failed:
             break
         if call["tool"] == "create_list" and isinstance(result, dict):
             made = result.get("list_id")
     return outcomes
+
+
+# A title that isn't out yet can't have been watched or rated: the model leaves it out.
+NOT_OUT = (
+    "{title} isn't out until {day}, so it can't be {done}. Leave it out of the change, "
+    "and say in your facts that it isn't out yet."
+)
+NOT_OUT_TOOLS = {"log": "logged", "rate": "rated"}
+
+
+def not_out_yet(outcome, today):
+    """Return why a title still to come can't be logged or rated, or "" when it can."""
+    if outcome.tool not in NOT_OUT_TOOLS:
+        return ""
+    item = item_of(outcome)
+    if item is None or item.release_date is None or item.release_date <= today:
+        return ""
+    day = item.release_date
+    return NOT_OUT.format(title=item.title, day=f"{day:%B} {day.day}", done=NOT_OUT_TOOLS[outcome.tool])
 
 
 def dry_run(calls, *, scene, chat):

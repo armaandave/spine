@@ -519,24 +519,6 @@ def refuse_guess(memory, title):
     return None
 
 
-# A title that isn't out yet can't have been watched, rated or played.
-NOT_OUT = (
-    "Not run: {title} isn't out until {day}, so it can't be {done}. Leave it out of the change, "
-    "and say in your facts that it isn't out yet."
-)
-UNRELEASED_TOOLS = {"log": "logged", "rate": "rated"}
-
-
-def refuse_unreleased(memory, tool, title, today):
-    """Return why a log or a rating of a title that isn't out yet can't run, or None."""
-    row = memory.rows.get(title)
-    day = not_out_yet(row, today) if row is not None and tool in UNRELEASED_TOOLS else None
-    if day is None:
-        return None
-    name = row.get("display_title") or row.get("title")
-    return NOT_OUT.format(title=name, day=f"{day:%B} {day.day}", done=UNRELEASED_TOOLS[tool])
-
-
 def refuse_episode_guess(said, call_args):
     """Return why an episode they didn't name is a guess, or None when it isn't one.
 
