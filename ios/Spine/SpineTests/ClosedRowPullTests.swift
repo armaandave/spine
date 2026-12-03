@@ -169,4 +169,31 @@ final class ClosedRowPullTests: XCTestCase {
         XCTAssertEqual(bow(poster(0, 0, 1)), 0, accuracy: 0.001)
         XCTAssertLessThan(bow(poster(0, 0, 0.6)), bow(poster(0, 0, 0.3)))
     }
+
+    func testTheHeadingsLeaveRightBehindTheLastPosterAndAreGoneBeforeTheyReachTheClock() {
+        for layout in [HomeHeaderLayout(width: 375, topInset: 47), HomeHeaderLayout(width: 402, topInset: 62), HomeHeaderLayout(width: 430, topInset: 59)] {
+            let contentWidth = layout.width - 2 * HomeDesign.Metric.pageMargin
+            var last = ClosedRowPull.heading(scroll: 0, layout: layout)
+            XCTAssertEqual(last.lift, 0)
+            XCTAssertEqual(last.opacity, 1)
+            for scroll in stride(from: CGFloat(0), through: ClosedRowPull.span(layout: layout), by: 1) {
+                let heading = ClosedRowPull.heading(scroll: scroll, layout: layout)
+                XCTAssertGreaterThanOrEqual(heading.lift, last.lift)
+                XCTAssertLessThanOrEqual(heading.opacity, last.opacity)
+                last = heading
+                // Where things are below the status bar's bottom, where the clock is.
+                let progress = ClosedRowPull.progress(scroll: scroll, layout: layout)
+                let lowestPoster = (0 ... 1).flatMap { tile in (0 ... 2).map { slot in
+                    let pose = ClosedRowPull.poster(
+                        tile: tile, slot: slot, progress: progress, layout: layout, contentWidth: contentWidth
+                    )
+                    return pose.top.y + HomeDesign.Metric.stripPoster.height * pose.scale - scroll
+                } }.max() ?? 0
+                if lowestPoster > 30 { XCTAssertGreaterThan(heading.opacity, 0.9, "still under its posters at \(scroll)") }
+                let top = layout.rowTop + TileGeometry.titleClosedTop - scroll - heading.lift
+                if top <= 0 { XCTAssertLessThan(heading.opacity, 0.05, "behind the clock at \(scroll)") }
+            }
+            XCTAssertEqual(last.opacity, 0)
+        }
+    }
 }
