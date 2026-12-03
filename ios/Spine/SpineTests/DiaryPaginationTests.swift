@@ -68,7 +68,30 @@ final class DiaryPaginationTests: XCTestCase {
         XCTAssertEqual(viewModel.entries.map(\.id), [1])
         XCTAssertEqual(repository.requestedPages, [nil])
         XCTAssertTrue(viewModel.hasMorePages)
-        XCTAssertFalse(viewModel.hasLoadedAllEntries)
+        XCTAssertTrue(viewModel.canLoadRemainingPages)
+    }
+
+    func testRemainingPagesWaitForTheNextTryAfterAFailure() async throws {
+        let repository = ScriptedDiaryPaginationRepository(results: [
+            .success(PagedResponse(
+                count: 2,
+                next: "https://example.com/api/diary/?page=2",
+                previous: nil,
+                results: [try diaryEntry(id: 1, title: "First")]
+            )),
+            .failure(URLError(.notConnectedToInternet)),
+            .success(PagedResponse(count: 2, next: nil, previous: nil, results: [try diaryEntry(id: 2, title: "Second")])),
+        ])
+        let viewModel = DiaryViewModel(diaryRepository: repository, onUnauthorized: {})
+        await viewModel.load()
+
+        await viewModel.loadRemainingPages()
+        XCTAssertFalse(viewModel.canLoadRemainingPages, "The Diary tab loads the rest whenever it can: a failure must not loop")
+        XCTAssertNotNil(viewModel.nextPageErrorMessage)
+
+        await viewModel.loadRemainingPages()
+        XCTAssertEqual(viewModel.entries.map(\.id), [1, 2])
+        XCTAssertNil(viewModel.nextPageErrorMessage)
     }
 
     func testCollapseLoadsRemainingPagesWithoutReplacingTheDiary() async throws {
@@ -98,7 +121,7 @@ final class DiaryPaginationTests: XCTestCase {
         XCTAssertEqual(viewModel.entries.map(\.id), [1, 2, 3])
         XCTAssertEqual(repository.requestedPages, [nil, "2", "3"])
         XCTAssertFalse(viewModel.hasMorePages)
-        XCTAssertTrue(viewModel.hasLoadedAllEntries)
+        XCTAssertFalse(viewModel.canLoadRemainingPages)
     }
 
     func testMonthSectionsKeepStableIDsAndCombineMatchingMonths() throws {

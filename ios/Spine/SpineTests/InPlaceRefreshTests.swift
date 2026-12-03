@@ -184,6 +184,39 @@ final class InPlaceRefreshTests: XCTestCase {
         XCTAssertFalse(viewModel.isLoading)
     }
 
+    /// The Diary tab has every log loaded, so waiting for all of them would hold a new log back for seconds.
+    func testDiaryRefreshShowsEachPageAsItComes() async throws {
+        let logs = try (1...9).map { try Self.diaryEntry($0) }
+        func pages(_ ids: [Int]) -> [[DiaryEntry]] {
+            stride(from: 0, to: ids.count, by: 3).map { start in ids[start..<min(start + 3, ids.count)].map { logs[$0 - 1] } }
+        }
+        let cases: [(name: String, after: [Int], shown: [[Int]])] = [
+            ("A new log", [9, 1, 2, 3, 4, 5, 6, 7, 8], [[1, 2, 3, 4, 5, 6, 7, 8], [9, 1, 2, 3, 4, 5, 6, 7, 8], [9, 1, 2, 3, 4, 5, 6, 7, 8]]),
+            ("A deleted log", [1, 3, 4, 5, 6, 7, 8], [[1, 2, 3, 4, 5, 6, 7, 8], [1, 3, 4, 5, 6, 7, 8], [1, 3, 4, 5, 6, 7, 8]]),
+            ("A log moved up to a page's end", [1, 2, 8, 3, 4, 5, 6, 7], [[1, 2, 3, 4, 5, 6, 7, 8], [1, 2, 8, 3, 4, 5, 6, 7], [1, 2, 8, 3, 4, 5, 6, 7]]),
+            ("A log moved down", [1, 3, 4, 5, 6, 7, 2, 8], [[1, 2, 3, 4, 5, 6, 7, 8], [1, 3, 4, 5, 6, 7, 8], [1, 3, 4, 5, 6, 7, 8]]),
+        ]
+
+        for change in cases {
+            let diary = PagedDiaryRepository(pages: pages([1, 2, 3, 4, 5, 6, 7, 8]))
+            let viewModel = DiaryViewModel(diaryRepository: diary, onUnauthorized: {})
+            await viewModel.load()
+            await viewModel.loadRemainingPages()
+
+            diary.pages = pages(change.after)
+            var shown: [[Int]] = []
+            diary.onPageRequest = {
+                shown.append(viewModel.entries.map(\.id))
+                XCTAssertFalse(viewModel.canLoadRemainingPages, "Loading more meanwhile would leave a gap")
+            }
+            await viewModel.refreshLoadedEntries()
+
+            XCTAssertEqual(shown, change.shown, change.name)
+            XCTAssertEqual(viewModel.entries.map(\.id), change.after, change.name)
+            XCTAssertFalse(viewModel.hasMorePages, change.name)
+        }
+    }
+
     // MARK: Fixtures
 
     static func ref(_ id: Int) throws -> MediaRef {
@@ -314,7 +347,7 @@ private final class PagedTrackingRepository: TrackingRepository {
 }
 
 private final class PagedDiaryRepository: DiaryRepository {
-    let pages: [[DiaryEntry]]
+    var pages: [[DiaryEntry]]
     var requestedPages: [String?] = []
     var onPageRequest: (() -> Void)?
 

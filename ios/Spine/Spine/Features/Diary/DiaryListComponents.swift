@@ -9,20 +9,17 @@ struct DiaryEntryList<Destination: View>: View {
     let monthSections: [DiaryMonthSection]
     let artworkOverride: DiaryEntryArtworkOverride?
     let onMonthHeaderTap: ((String) -> Void)?
-    let loadingMonthID: String?
     @ViewBuilder let destination: (DiaryEntry) -> Destination
 
     init(
         entries: [DiaryEntry],
         artworkOverride: DiaryEntryArtworkOverride? = nil,
         onMonthHeaderTap: ((String) -> Void)? = nil,
-        loadingMonthID: String? = nil,
         @ViewBuilder destination: @escaping (DiaryEntry) -> Destination
     ) {
         self.monthSections = DiaryMonthSection.sections(from: entries)
         self.artworkOverride = artworkOverride
         self.onMonthHeaderTap = onMonthHeaderTap
-        self.loadingMonthID = loadingMonthID
         self.destination = destination
     }
 
@@ -30,13 +27,11 @@ struct DiaryEntryList<Destination: View>: View {
         monthSections: [DiaryMonthSection],
         artworkOverride: DiaryEntryArtworkOverride? = nil,
         onMonthHeaderTap: ((String) -> Void)? = nil,
-        loadingMonthID: String? = nil,
         @ViewBuilder destination: @escaping (DiaryEntry) -> Destination
     ) {
         self.monthSections = monthSections
         self.artworkOverride = artworkOverride
         self.onMonthHeaderTap = onMonthHeaderTap
-        self.loadingMonthID = loadingMonthID
         self.destination = destination
     }
 
@@ -74,7 +69,6 @@ struct DiaryEntryList<Destination: View>: View {
     private func monthHeader(for section: DiaryMonthSection) -> some View {
         DiaryMonthHeader(
             title: section.title,
-            isLoading: loadingMonthID == section.id,
             action: headerAction(for: section)
         )
     }
@@ -383,6 +377,11 @@ extension DiaryMonthSection {
         var sectionIndexes: [String: Int] = [:]
         return entries.reduce(into: []) { sections, entry in
             let rawDate = entry.consumedAt ?? entry.createdAt
+            // A month already started needs no date parsing, too slow to repeat for a whole diary on every page.
+            if let month = rawDate?.prefix(7), let index = sectionIndexes[String(month)] {
+                sections[index].entries.append(entry)
+                return
+            }
             let id = DiaryDateFormatter.monthID(from: rawDate) ?? "undated"
             let title = DiaryDateFormatter.monthHeader(from: rawDate) ?? "Undated"
             if let index = sectionIndexes[id] {
@@ -417,7 +416,6 @@ struct DiaryMonthSection: Identifiable {
 /// action, a tap opens the month index.
 struct DiaryMonthHeader: View {
     let title: String
-    var isLoading = false
     var action: (() -> Void)? = nil
 
     /// The tab's height. A pinned month's card keeps its top edge this far below where headers pin.
@@ -429,9 +427,8 @@ struct DiaryMonthHeader: View {
                 strip
             }
             .buttonStyle(.plain)
-            .disabled(isLoading)
             .accessibilityLabel(title)
-            .accessibilityValue(isLoading ? "Loading" : "Expanded")
+            .accessibilityValue("Expanded")
             .accessibilityHint("Hides diary entries for all months")
         } else {
             strip
@@ -459,16 +456,10 @@ struct DiaryMonthHeader: View {
                 .minimumScaleFactor(0.7)
 
             if action != nil {
-                if isLoading {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(.white.opacity(0.6))
-                } else {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.45))
-                        .accessibilityHidden(true)
-                }
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .accessibilityHidden(true)
             }
         }
         .font(.system(size: 13, weight: .semibold))
