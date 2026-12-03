@@ -1,3 +1,4 @@
+import json
 from datetime import date
 from unittest.mock import patch
 
@@ -33,6 +34,9 @@ MOVIE_METADATA = {"title": "Arrival", "image": "https://example.com/arrival.jpg"
 class GuideTestCase(TestCase):
     """Talks to the guide over HTTP as someone who turned AI on, the model scripted."""
 
+    # Whether the first search of a plain message runs in code, as it does for real.
+    prefetching = False
+
     def setUp(self):
         self.user = get_user_model().objects.create_user(
             username="guide-user",
@@ -52,6 +56,9 @@ class GuideTestCase(TestCase):
         # No provider page is fetched: a suggestion works from the rows a test makes.
         self.enterContext(patch("ai.guide.picks.detail", return_value=None))
         self.enterContext(patch("ai.guide.picks.warm"))
+        self.enterContext(patch("ai.guide.engine.RETRY_AFTER", 0))
+        if not self.prefetching:
+            self.enterContext(patch("ai.guide.prefetch.plan", return_value=None))
         self.script = None
 
     def movie(self, media_id, title, *, year=None, status=None):
@@ -359,11 +366,22 @@ class AnswerTests(GuideTestCase):
         self.assertEqual(shown, ["3 films this year"], "a wall's line shows whole, once it is right")
         self.assertIn("say the number 3", self.script.notes[1])
 
-    def test_the_tool_model_failing_ends_the_turn_and_leaves_nothing_behind(self):
-        events = self.say("hi", fails("The AI didn't answer."))
+    def test_the_tool_model_failing_twice_ends_the_turn_and_leaves_nothing_behind(self):
+        events = self.say("hi", fails("The AI didn't answer."), fails("The AI didn't answer."))
 
         self.assertEqual(kinds_of(events), ["turn", "error"])
         self.assertFalse(Turn.objects.exists())
+
+    def test_the_tool_model_turning_one_ask_down_is_asked_once_more(self):
+        events = self.say(
+            "hi",
+            fails("The AI didn't answer."),
+            calls(tool_call("answer", hold="nothing", facts="they said hi")),
+            lines=("hey",),
+        )
+
+        self.assertEqual(turn_of(events)["line"], "hey")
+        self.assertEqual(len(self.script.rounds), 2, "the same ask went twice")
 
 
 class SuggestTests(GuideTestCase):
@@ -483,6 +501,62 @@ class DominantMatchTests(GuideTestCase):
         self.assertEqual(labels, ["2021 · Movie", "1984 · Movie", "1989 · Movie"])
 
 
+class PrefetchTests(GuideTestCase):
+    """A plain message has its first search run in code: the model starts a step on."""
+
+    prefetching = True
+
+    def test_a_plain_log_starts_the_model_with_the_search_already_done(self):
+        found = [{"title": "Whiplash", "year": 2014, "ref": {"source": "tmdb", "media_type": "movie", "media_id": "244786"}, "user_state": {}}]
+        with patch("ai.guide.toolset.search_titles", return_value=(found, [], {("tmdb", "movie", "244786"): 15000})):
+            events = self.say("log whiplash 4.5", calls(tool_call("log", title="tmdb/movie/244786", stars=4.5)))
+        turn = turn_of(events)
+
+        self.assertEqual(turn["state"], Turn.WAITING)
+        self.assertEqual(len(self.script.rounds), 1, "one model round, not two")
+        asked, answered = self.script.rounds[0][-2:]
+        self.assertEqual(asked["tool_calls"][0]["function"]["name"], "search")
+        self.assertEqual(json.loads(asked["tool_calls"][0]["function"]["arguments"]), {"query": "whiplash"})
+        self.assertTrue(last_result([answered])["results"][0]["clear"])
+        self.assertEqual(Turn.objects.get(pk=turn["id"]).trace["first"], "search")
+        kept = list(ChatMessage.objects.filter(turn_id=turn["id"]).values_list("data__role", flat=True))
+        self.assertEqual(kept, ["user", "assistant", "tool", "assistant", "tool"], "what was done in code reads back whole")
+
+    def test_a_message_that_is_not_one_plain_title_is_left_to_the_model(self):
+        for text in ("log dune and heat", "log the show severance", "log heat, then arrival", "hi there"):
+            with self.subTest(text):
+                self.say(text, words("ok"))
+                self.assertEqual(self.script.rounds[0][-1]["role"], "user", "no search was done for it")
+
+    def test_a_plain_ask_for_a_suggestion_needs_no_model_before_the_posters(self):
+        year = timezone.now().year
+        for number in range(4):
+            self.movie(f"p{number}", f"Planned {number}", year=year, status=Status.PLANNING.value)
+
+        events = self.say("what should i watch tonight", lines=("try the first",))
+        turn = turn_of(events)
+
+        self.assertEqual(kinds_of(events)[:3], ["turn", "replies", "view"])
+        self.assertTrue(events[1]["steer"])
+        self.assertEqual(turn["view"]["kind"], "suggest")
+        self.assertEqual(turn["line"], "try the first")
+        self.assertEqual(self.script.rounds, [], "the tool model was never asked")
+        self.assertIn("they asked what to watch", self.script.notes[0])
+        self.assertEqual(Turn.objects.get(pk=turn["id"]).trace["first"], "suggest")
+
+    def test_when_nothing_fits_the_model_takes_over_and_says_so(self):
+        events = self.say(
+            "what should i watch tonight",
+            calls(tool_call("suggest", to="watch")),
+            words("nothing new right now"),
+            lines=("nothing new, sorry",),
+        )
+
+        self.assertEqual(turn_of(events)["state"], Turn.ANSWERED)
+        self.assertIsNone(turn_of(events)["view"])
+        self.assertEqual(len(self.script.rounds), 2)
+
+
 def asked_call_id(turn):
     """Return the id of the question the turn asked."""
     row = ChatMessage.objects.filter(turn_id=turn["id"], data__role="assistant").get()
@@ -548,7 +622,7 @@ class QuestionTests(GuideTestCase):
     def test_the_question_stays_open_when_the_turn_that_takes_the_pick_fails(self):
         asked = self.ask_which_dune()
 
-        failed = self.send({"turn": asked["id"], "pick": 0}, Scripted(fails()))
+        failed = self.send({"turn": asked["id"], "pick": 0}, Scripted(fails(), fails()))
         retried = self.send({"turn": asked["id"], "pick": 0}, Scripted(words("ok"), lines=("ok",)))
 
         self.assertEqual(kinds_of(failed), ["turn", "error"])
@@ -733,7 +807,7 @@ class FailureWordsTests(GuideTestCase):
     """Whatever goes wrong reaches the app in his words, from his list of failures."""
 
     def test_a_server_with_no_model_and_a_model_that_goes_quiet_are_two_different_failures(self):
-        quiet = self.say("hi", fails("The AI didn't answer. Try again in a moment."))
+        quiet = self.say("hi", fails("The AI didn't answer."), fails("The AI didn't answer. Try again in a moment."))
         unset = self.say("hi", fails("AI isn't set up on this server."))
 
         self.assertEqual(quiet[-1], {"type": "error", "message": failures.LOST})

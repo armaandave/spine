@@ -393,6 +393,12 @@ class ReactionTests(TestCase):
 
         self.assertEqual(self.write(turn, "heat runs 170 minutes").after, "")
 
+    def test_it_is_cut_to_the_sentences_the_dialogue_box_holds(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.WAITING)
+        long = "oh that one hurts. you rewatched it twice. nobody sleeps after that diner scene."
+
+        self.assertEqual(self.write(turn, long).after, "oh that one hurts. you rewatched it twice.")
+
 
 class OpeningTests(TestCase):
     """The opening line fits the moment: how long they were away, what they just did."""

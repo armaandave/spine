@@ -493,8 +493,9 @@ GUIDE_ONLY = [
         "Answer",
         "End the turn by saying what he holds in his hands, and the plain facts for his line. hold: title (one title, "
         "from search or get_title: pass title), titles (a grid of what an earlier read found: pass result, its "
-        "handle, and a heading that names it), wall (the same, for a how-many answer), list (one of their lists: "
-        "pass list_id), nothing (words only). Never type posters, stars or numbers: he fills them in.",
+        "handle, and a heading that names it: their library, planning or diary is always titles), wall (the same, for a "
+        "how-many answer), list (only a list they made: pass its list_id from my_lists), nothing (words only). "
+        "Never type posters, stars or numbers: he fills them in.",
         {
             "hold": choice(HOLDS, "What he holds."),
             "title": TITLE,

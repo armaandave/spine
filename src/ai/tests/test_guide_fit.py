@@ -9,6 +9,7 @@ from ai.guide import (
     failures,
     notes,
     opening,
+    prefetch,
     presets,
     proposals,
     replies,
@@ -278,3 +279,44 @@ class LineBoxTests(SimpleTestCase):
 
         self.assertEqual(notes.names_on(view), ["Dune: Part Two", "Heat"])
         self.assertEqual(notes.names_on({"kind": "list", "list": {"name": "x"}}), [])
+
+
+class PrefetchPlanTests(SimpleTestCase):
+    """Only a whole, plain message has its first step done in code."""
+
+    def planned(self, text):
+        """Return what would be done first for a message: (tool, arguments) or None."""
+        found = prefetch.plan(text)
+        return None if found is None else (found.tool, found.args)
+
+    def test_a_log_a_question_and_a_shelf_move_search_their_title_first(self):
+        self.assertEqual(self.planned("log whiplash 4.5"), ("search", {"query": "whiplash"}))
+        self.assertEqual(self.planned("log the batman 4"), ("search", {"query": "the batman"}))
+        self.assertEqual(self.planned("log arrival yesterday"), ("search", {"query": "arrival"}))
+        self.assertEqual(self.planned("log blade runner 2049 4"), ("search", {"query": "blade runner 2049"}))
+        self.assertEqual(self.planned("just finished aftersun"), ("search", {"query": "aftersun"}))
+        self.assertEqual(self.planned("have i seen cure?"), ("search", {"query": "cure"}))
+        self.assertEqual(self.planned("what did i give heat"), ("search", {"query": "heat"}))
+        self.assertEqual(self.planned("put hades on pause"), ("search", {"query": "hades"}))
+        self.assertEqual(self.planned("drop elden ring"), ("search", {"query": "elden ring"}))
+        self.assertEqual(self.planned("add heat to my watchlist"), ("search", {"query": "heat"}))
+
+    def test_a_plain_ask_for_something_to_do_is_a_suggestion_in_code(self):
+        self.assertEqual(self.planned("what should i watch tonight"), ("suggest", {"to": "watch"}))
+        self.assertEqual(self.planned("what should i read"), ("suggest", {"to": "read"}))
+        self.assertEqual(self.planned("play something"), ("suggest", {"to": "play"}))
+        self.assertEqual(self.planned("im bored"), ("suggest", {}))
+
+    def test_anything_with_more_in_it_is_left_to_the_model(self):
+        for text in (
+            "log dune and heat",
+            "log heat, then arrival",
+            "log the show severance",
+            "add heat to my best of the 90s list",
+            "something scary to watch",
+            "hi there",
+            "",
+            "log " + "a" * 90,
+        ):
+            with self.subTest(text):
+                self.assertIsNone(self.planned(text))

@@ -10,7 +10,7 @@ works, replies that steer a suggestion are shown at once (steer.py).
 
 import logging
 from concurrent.futures import FIRST_COMPLETED, wait
-from time import monotonic, time
+from time import monotonic, sleep, time
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
@@ -22,6 +22,7 @@ from ai.guide import (
     failures,
     history,
     notes,
+    prefetch,
     presets,
     prompt,
     proposals,
@@ -41,6 +42,8 @@ logger = logging.getLogger(__name__)
 
 # Most rounds of tool calls in one turn; a model stuck in a loop stops here.
 MAX_ROUNDS = 6
+# Seconds before the tool model is asked again after it turned an ask down.
+RETRY_AFTER = 0.3
 TOO_MANY_STEPS = failures.TANGLED
 ONE_QUESTION = "Ask one thing at a time."
 ASK_ALONE = "Not run: ask goes on its own. Wait for their pick, then do this."
@@ -51,6 +54,15 @@ NOT_PROPOSED = "Nothing was proposed, because {tool} failed. Fix that and call e
 PROPOSED = '{"proposed": true, "note": "Shown. It waits for their green check: your turn is over."}'
 # The fields of a turn the engine fills in, saved together when the turn ends.
 TURN_FIELDS = ("said", "line", "after", "view", "held_ids", "held_stars", "replies", "state", "media_type", "calls", "done", "trace")
+# The tool model doesn't think first: its moves are plain, and a round is faster.
+TOOL_REASONING = {"enabled": False}
+# What the voice is told they asked, when a plain ask for a suggestion runs in code.
+ASKED_TO = {
+    "watch": "they asked what to watch.",
+    "read": "they asked what to read.",
+    "play": "they asked what to play.",
+    "listen": "they asked what to listen to.",
+}
 # What he says when his own words can't be written.
 STAND_INS = {"answer": "here", "suggest": "try these", "ask": "which one?", "nothing": "say that again?"}
 
@@ -128,6 +140,12 @@ class Exchange:
         """Yield the turn's events: the tool model's rounds, then how the turn ended."""
         messages = self.start_messages()
         quick = self.steering()
+        first = prefetch.plan(self.text) if self.answer is None else None
+        if first is not None and first.tool == "suggest":
+            if (yield from self.suggest_at_once(first, messages, quick)):
+                return
+        elif first is not None:
+            self.search_at_once(first, messages)
         for _ in range(MAX_ROUNDS):
             future = steer.POOL.submit(self.model_round, messages)
             try:
@@ -149,6 +167,39 @@ class Exchange:
             if ended:
                 return
         yield {"type": "error", "message": TOO_MANY_STEPS}
+
+    def suggest_at_once(self, first, messages, quick):
+        """Answer a plain ask for a suggestion in code; return whether the turn ended.
+
+        The steering replies show first, as they do while the model thinks. When
+        nothing fits, the model takes over, and says so in words.
+        """
+        due = quick.due() if quick is not None else None
+        if due is not None:
+            yield {"type": "replies", "replies": due, "steer": True}
+        args = {**first.args, "facts": ASKED_TO.get(first.args.get("to"), "")}
+        call = prefetch.call_for("suggest", args, self.turn.pk)
+        output, failed = self.run_tool(call)
+        if failed:
+            return False
+        self.save_first(call, output, messages, failed=False)
+        yield from self.end_with_finish(self.memory.finish)
+        return True
+
+    def search_at_once(self, first, messages):
+        """Run the search the model would ask for first, and hand it the result."""
+        call = prefetch.call_for(first.tool, first.args, self.turn.pk)
+        output, failed = self.run_tool(call)
+        self.save_first(call, output, messages, failed=failed)
+
+    def save_first(self, call, output, messages, *, failed):
+        """Keep a call made in code, and its result, as if the model had made it."""
+        asked = {"role": "assistant", "content": None, "tool_calls": [call]}
+        answered = {"role": "tool", "tool_call_id": call["id"], "content": chat_loop.result_text(output, failed)}
+        ChatMessage.objects.create(chat=self.chat, turn=self.turn, data=asked, model="code")
+        ChatMessage.objects.create(chat=self.chat, turn=self.turn, data=answered)
+        messages.extend([asked, answered])
+        self.trace["first"] = call["function"]["name"]
 
     def steering(self):
         """Return the replies that steer a suggestion while he thinks, if it is one."""
@@ -172,13 +223,33 @@ class Exchange:
         return messages
 
     def model_round(self, messages):
-        """Ask the tool model for its next move, beside the turn; return its Reply."""
+        """Ask the tool model for its next move, beside the turn; return its Reply.
+
+        A model that turns the ask down (a limit upstream, a dropped connection) is
+        asked once more: one hiccup shouldn't lose a whole message.
+        """
         started = monotonic()
-        stream = model_api.stream(messages, toolset.definitions(), client=model_api.warm_client(), usage={"include": True})
-        reply = model_api.collect(stream)
+        try:
+            reply = self.ask_tool_model(messages)
+        except model_api.ModelError as error:
+            if str(error) == model_api.NOT_SET_UP:
+                raise
+            sleep(RETRY_AFTER)
+            reply = self.ask_tool_model(messages)
         self.trace["rounds"].append(round((monotonic() - started) * 1000))
         self.trace["usage"].append(reply.usage)
         return reply
+
+    def ask_tool_model(self, messages):
+        """Make one ask of the tool model, and return its whole Reply."""
+        stream = model_api.stream(
+            messages,
+            toolset.definitions(),
+            client=model_api.warm_client(),
+            usage={"include": True},
+            reasoning=TOOL_REASONING,
+        )
+        return model_api.collect(stream)
 
     def wait_for(self, future, quick):
         """Wait for the model's reply, showing the steering replies when due."""

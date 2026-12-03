@@ -327,7 +327,8 @@ def after_in_background(turn_id, recent, said, note):
     It runs beside the turn: nothing on the way to the green check waits for it. The
     check says it when it is there (and waits a moment for it when it isn't), and a
     reaction that comes after a quick tap replaces the stand-in line on the turn. One
-    that says a number the notes never gave is thrown away like any other line.
+    that says a number the notes never gave is thrown away like any other line, and one
+    longer than the dialogue box holds is cut to whole sentences.
     """
     from ai.guide import presets  # noqa: PLC0415
     from ai.models import Turn  # noqa: PLC0415
@@ -337,7 +338,7 @@ def after_in_background(turn_id, recent, said, note):
     def work():
         try:
             reply = write_line(recent, said, note)
-            line = clean(reply.text) if reply else ""
+            line = trim_to_fit(clean(reply.text), said) if reply else ""
             if line and not invented_numbers(line, *given):
                 Turn.objects.filter(pk=turn_id, state__in=(Turn.WAITING, Turn.SAVED)).update(after=line)
                 Turn.objects.filter(pk=turn_id, state=Turn.SAVED, line__in=presets.SAVED).update(line=line)
