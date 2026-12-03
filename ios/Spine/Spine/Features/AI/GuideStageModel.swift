@@ -719,7 +719,7 @@ final class GuideStageModel {
             ride.to.head = layout.head
             ride.to.height = layout.headHeight
         } else {
-            guide.place(head: layout.head, height: layout.headHeight, animated: hasPlaced && !guide.reduceMotion && !isSnapping)
+            guide.place(head: layout.head, height: layout.headHeight, animated: hasPlaced && !guide.reduceMotion)
         }
         hasPlaced = true
     }
@@ -732,8 +732,6 @@ final class GuideStageModel {
         keyboardMoved(compact: isCompact)
         if let ride {
             ride.to.holds = places
-        } else if isSnapping {
-            guide.hold(places.map { var place = $0; place.follows = true; return place })
         } else {
             guide.hold(places)
         }
@@ -752,23 +750,26 @@ final class GuideStageModel {
     @ObservationIgnored private(set) var ride: GuideRide?
     /// How long the keyboard last said it takes to come up and to go down.
     @ObservationIgnored private var keyboardDuration = (up: 0.3833, down: 0.3833)
-    /// The last time the keyboard said it was on its way, and which way.
-    @ObservationIgnored private var announced: (up: Bool, at: CFTimeInterval)?
-    /// A keyboard that takes no time has just changed the layout: he and what he holds take no time either.
-    @ObservationIgnored private var snapUntil: CFTimeInterval = 0
-    private var isSnapping: Bool { CACurrentMediaTime() < snapUntil }
+    /// The last time the keyboard said it was on its way, which way, and for how long.
+    @ObservationIgnored private var announced: (up: Bool, at: CFTimeInterval, duration: TimeInterval)?
 
     /// The keyboard is about to come up or go down, and takes `duration`. It tells this a moment after the layout has changed,
     /// so a ride that has only just begun takes its time from it, and starts counting it now.
     func keyboardWillMove(up: Bool, duration: TimeInterval) {
-        if up { keyboardDuration.up = duration } else { keyboardDuration.down = duration }
-        announced = (up, CACurrentMediaTime())
+        // A keyboard that takes no time is no ride, and is not taken to mean that the next one takes none.
+        if duration > 0 { if up { keyboardDuration.up = duration } else { keyboardDuration.down = duration } }
+        announced = (up, CACurrentMediaTime(), duration)
         guard let ride, ride.isOpening == up, ride.age < 0.2 else { return }
         if duration > 0 {
             ride.duration = duration
             ride.begin()
         } else {
-            ride.finish()
+            // The ride that had begun is let go of, and he and what he holds go to where the layout puts them, the way they
+            // go without a ride.
+            let to = ride.to
+            endRide()
+            guide.place(head: to.head, height: to.height, animated: !guide.reduceMotion)
+            guide.hold(to.holds)
         }
     }
 
@@ -780,16 +781,13 @@ final class GuideStageModel {
         isCompactNow = compact
         let from = ride?.current ?? GuideRide.Pose(head: headCenter, height: headHeight, holds: pullBase)
         endRide()
-        let duration = compact ? keyboardDuration.up : keyboardDuration.down
-        guard hasPlaced, !guide.reduceMotion else { return }
-        guard duration > 0 else {
-            snapUntil = CACurrentMediaTime() + 0.1
-            return
-        }
+        // It may already have said so, a moment before the layout changed.
+        let said = announced.flatMap { $0.up == compact && CACurrentMediaTime() - $0.at < 0.1 ? $0 : nil }
+        let duration = said?.duration ?? (compact ? keyboardDuration.up : keyboardDuration.down)
+        guard hasPlaced, !guide.reduceMotion, duration > 0 else { return }
         let ride = GuideRide(guide: guide, from: from, duration: duration, isOpening: compact) { [weak self] in self?.ride = nil }
         self.ride = ride
-        // It had already said so, a moment before the layout changed.
-        if let announced, announced.up == compact, CACurrentMediaTime() - announced.at < 0.1 { ride.begin() }
+        if said != nil { ride.begin() }
     }
 
     private func endRide() {

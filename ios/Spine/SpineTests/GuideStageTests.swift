@@ -1564,15 +1564,35 @@ final class GuideStageHoldingTests: XCTestCase {
         model.ride?.stop()
     }
 
-    func testAKeyboardThatTakesNoTimeIsNoRideAndHeAndWhatHeHoldsTakeNoTimeEither() async {
+    func testAKeyboardThatTakesNoTimeIsNoRide() async {
         let model = await modelHoldingOnePoster()
         model.keyboardWillMove(up: true, duration: 0)
         model.place(layout(compact: true))
         model.held([place(210)], for: model.currentKey!, isCompact: true)
         XCTAssertNil(model.ride)
+    }
 
-        model.guide.advance(by: 0.02)
-        XCTAssertEqual(model.guide.pose("a").offset.height, 0, accuracy: 0.5, "nothing is sprung back into place")
+    func testTheWordOfNoTimeAfterTheLayoutHasChangedEndsTheRideThatHadBegun() async {
+        let model = await modelHoldingOnePoster()
+        model.place(layout(compact: true))
+        XCTAssertNotNil(model.ride, "the layout has begun a ride")
+
+        model.keyboardWillMove(up: true, duration: 0)
+        XCTAssertNil(model.ride)
+    }
+
+    func testAKeyboardThatTookNoTimeIsNotTakenToMeanTheNextOneTakesNone() async {
+        let model = await modelHoldingOnePoster()
+        model.keyboardWillMove(up: true, duration: 0)
+        model.place(layout(compact: true))
+        model.place(layout(compact: false))
+        model.ride?.stop()
+        try? await Task.sleep(for: .milliseconds(150))
+
+        // The keyboard comes up again, the layout before its word.
+        model.place(layout(compact: true))
+        XCTAssertEqual(model.ride?.duration, 0.3833)
+        model.ride?.stop()
     }
 
     func testTheRideWaitsForTheKeyboardsWordWhicheverComesFirst() async {
