@@ -305,6 +305,15 @@ enum ProfileYearWall {
             case .alone: false
             }
         }
+
+        /// Whether the picture of another size shows, stretched, until the wall's own is drawn. The profile's wall lies
+        /// behind its numbers and a stretched one passes; a wall that stands alone would show its posters squashed.
+        var stretchesWhileRedrawn: Bool {
+            switch self {
+            case .page: true
+            case .alone: false
+            }
+        }
     }
 
     static func cellSize(across: Int, width: CGFloat) -> CGSize {
@@ -360,7 +369,7 @@ struct ProfileYearWallImage: View {
             posters: posters, width: width, height: height, displayScale: displayScale, dissolve: dissolve
         )
         ZStack(alignment: .top) {
-            if let shown = image ?? key.flatMap(ProfileYearWallRenderer.cached) {
+            if let shown = shownImage(for: key) {
                 Image(uiImage: shown)
                     .resizable()
                     .frame(width: width, height: height)
@@ -381,9 +390,20 @@ struct ProfileYearWallImage: View {
             withAnimation(.easeOut(duration: 0.3)) { image = drawn }
         }
     }
+
+    /// The picture to show while `key`'s is drawn: the last one, unless it was made for another size and this wall can't
+    /// show that, else the one kept for `key`.
+    private func shownImage(for key: ProfileYearWallRenderer.Key?) -> UIImage? {
+        var last = image
+        if let made = last?.size, made != CGSize(width: width, height: height), !dissolve.stretchesWhileRedrawn {
+            last = nil
+        }
+        return last ?? key.flatMap(ProfileYearWallRenderer.cached)
+    }
 }
 
-/// Draws the wall into one image, off the main thread, and keeps the last few for the session.
+/// Draws the wall into one image, off the main thread, and keeps the last few of each kind for the session: the walls that
+/// stand alone are drawn at every size their room takes, and never push the profile's out.
 enum ProfileYearWallRenderer {
     struct Key: Hashable {
         let urls: [URL?]
@@ -411,12 +431,29 @@ enum ProfileYearWallRenderer {
         }
     }
 
-    private static var drawn: [Key: UIImage] = [:]
-    private static var order: [Key] = []
+    private struct Kept {
+        var images: [Key: UIImage] = [:]
+        var order: [Key] = []
+
+        mutating func keep(_ image: UIImage, for key: Key) {
+            images[key] = image
+            order.removeAll { $0 == key }
+            order.append(key)
+            if order.count > ProfileYearWallRenderer.keep {
+                images[order.removeFirst()] = nil
+            }
+        }
+    }
+
+    private static var profile = Kept()
+    private static var alone = Kept()
     private static let keep = 2
 
     static func cached(_ key: Key) -> UIImage? {
-        drawn[key]
+        switch key.dissolve {
+        case .page: profile.images[key]
+        case .alone: alone.images[key]
+        }
     }
 
     static func render(_ key: Key) async -> UIImage? {
@@ -466,11 +503,9 @@ enum ProfileYearWallRenderer {
         guard !Task.isCancelled else { return nil }
         // A wall with a poster that didn't load shows, but isn't kept: the next showing draws it again.
         guard posters.allSatisfy({ $0 != nil }) else { return image }
-        drawn[key] = image
-        order.removeAll { $0 == key }
-        order.append(key)
-        if order.count > keep {
-            drawn[order.removeFirst()] = nil
+        switch key.dissolve {
+        case .page: profile.keep(image, for: key)
+        case .alone: alone.keep(image, for: key)
         }
         return image
     }
