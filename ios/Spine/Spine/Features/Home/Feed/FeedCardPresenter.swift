@@ -138,6 +138,11 @@ enum FeedCardPresenter {
                 ?? ""
             return (fallback, nil)
         }
+        return titleAndTag(for: media)
+    }
+
+    /// A title's name and the tag after it: an episode's or a season's number, after its show's name.
+    static func titleAndTag(for media: MediaSummary) -> (title: String, tag: String?) {
         let ref = media.ref
         let isAnime = ref.isAnime || ref.source == "mal"
         switch ref.mediaType {
@@ -275,6 +280,11 @@ enum FeedCardPresenter {
                 posterURL: nil, backgroundURL: nil, accentHex: nil, guessInk: .dark, isSquare: false, planningPosterURLs: []
             )
         }
+        return art(for: media)
+    }
+
+    /// The artwork a title's card draws.
+    static func art(for media: MediaSummary) -> FeedCardArtSpec {
         let url = artURL(for: media)
         return FeedCardArtSpec(
             posterURL: url,

@@ -1,0 +1,63 @@
+import SwiftUI
+
+/// Where a tap on something he holds leads.
+enum GuideDestination: Identifiable {
+    /// A log's or a day's progress page, or a list's: what the app's own pushes open.
+    case route(PushRoute)
+    /// A title's page.
+    case title(MediaRef)
+    /// The full page behind a grid's "+N".
+    case titles(GuideTitlesRoute)
+
+    var id: String {
+        switch self {
+        case let .route(route): "route:\(route)"
+        case let .title(ref): "title:\(ref.id)"
+        case let .titles(route): "titles:\(route.turnID)"
+        }
+    }
+}
+
+/// What the page behind a grid's "+N" needs: whose titles, how many, and how to ask the server for a page of them.
+struct GuideTitlesRoute {
+    let turnID: Int
+    let heading: String?
+    let total: Int
+    /// One page of everything behind the grid, counting from 1.
+    let loadPage: (Int) async throws -> GuideTitlesPage
+}
+
+extension EnvironmentValues {
+    /// Opens the page a tap on something he holds leads to.
+    @Entry var guideOpen: (GuideDestination) -> Void = { _ in }
+}
+
+/// Opens the pages what he holds leads to, through the page's own navigation, so they come up as the same pages Home's
+/// and Stats' taps do.
+private struct GuideOpensPages: ViewModifier {
+    @Environment(\.pushRouteBuilder) private var routes
+    @Environment(\.titlePageBuilder) private var titlePages
+    @State private var opened: GuideDestination?
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.guideOpen, { opened = $0 })
+            .pushDestination(item: $opened) { destination in
+                switch destination {
+                case let .route(route):
+                    if let routes { routes.build(route) }
+                case let .title(ref):
+                    if let titlePages { titlePages.build(ref, nil) }
+                case let .titles(route):
+                    GuideTitlesScreen(route: route)
+                }
+            }
+    }
+}
+
+extension View {
+    /// Lets what he holds open pages. Apply it once, above everything he holds, inside the page the stage draws.
+    func guideOpensPages() -> some View {
+        modifier(GuideOpensPages())
+    }
+}

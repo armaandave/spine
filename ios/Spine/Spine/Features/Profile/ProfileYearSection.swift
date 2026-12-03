@@ -289,9 +289,25 @@ enum ProfileYearWall {
         return nil
     }
 
+    /// How the wall's edges dissolve.
+    enum Dissolve: Hashable {
+        /// The profile's: in from under the menu at the top, out over a long fade at the bottom, and off the page's
+        /// sides.
+        case page
+        /// A wall that stands alone: every edge dissolves, `edge` points in.
+        case alone(edge: CGFloat)
+    }
+
     static func cellSize(across: Int, width: CGFloat) -> CGSize {
         let cellWidth = (width - CGFloat(across - 1) * gap) / CGFloat(across)
         return CGSize(width: cellWidth, height: cellWidth * posterHeightPerWidth)
+    }
+
+    /// A standing wall's opacity along a side `length` long: nothing at either end, full strength `edge` points in.
+    static func edgeFadeStops(length: CGFloat, edge: CGFloat) -> [(location: CGFloat, alpha: CGFloat)] {
+        guard length > 0 else { return [(0, 1), (1, 1)] }
+        let inset = min(max(edge, 0), length / 2) / length
+        return [(0, 0), (inset, 1), (1 - inset, 1), (1, 0)]
     }
 
     /// The wall's opacity down its drawn height, as (location 0...1, alpha): nothing at the top, under the menu; a
@@ -314,16 +330,26 @@ enum ProfileYearWall {
 /// The wall as one picture: the posters drawn once, dimmed, with the fades baked in, so scrolling moves a single
 /// image instead of dozens of filtered, masked layers. It fades in once drawn, and a wall already drawn this session
 /// shows at once.
-private struct ProfileYearWallImage: View {
+struct ProfileYearWallImage: View {
     let posters: [MediaSummary]
     let width: CGFloat
     let height: CGFloat
+    let dissolve: ProfileYearWall.Dissolve
 
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
 
+    init(posters: [MediaSummary], width: CGFloat, height: CGFloat, dissolve: ProfileYearWall.Dissolve = .page) {
+        self.posters = posters
+        self.width = width
+        self.height = height
+        self.dissolve = dissolve
+    }
+
     var body: some View {
-        let key = ProfileYearWallRenderer.Key(posters: posters, width: width, height: height, displayScale: displayScale)
+        let key = ProfileYearWallRenderer.Key(
+            posters: posters, width: width, height: height, displayScale: displayScale, dissolve: dissolve
+        )
         ZStack(alignment: .top) {
             if let shown = image ?? key.flatMap(ProfileYearWallRenderer.cached) {
                 Image(uiImage: shown)
@@ -356,13 +382,18 @@ enum ProfileYearWallRenderer {
         let width: CGFloat
         let height: CGFloat
         let scale: CGFloat
+        let dissolve: ProfileYearWall.Dissolve
 
         var size: CGSize { CGSize(width: width, height: height) }
 
         /// Nil when there's no wall to draw: too few posters, or no size yet.
-        init?(posters: [MediaSummary], width: CGFloat, height: CGFloat, displayScale: CGFloat) {
+        init?(
+            posters: [MediaSummary], width: CGFloat, height: CGFloat, displayScale: CGFloat,
+            dissolve: ProfileYearWall.Dissolve = .page
+        ) {
             guard let grid = ProfileYearWall.grid(posters: posters.count, width: width, height: height) else { return nil }
             self.grid = grid
+            self.dissolve = dissolve
             urls = posters.prefix(grid.count).map { URL(string: $0.displayPosterURL ?? "") }
             self.width = width
             self.height = height
@@ -397,6 +428,16 @@ enum ProfileYearWallRenderer {
             return loaded
         }
         guard !Task.isCancelled else { return nil }
+        let fade: [(location: CGFloat, alpha: CGFloat)]
+        let sideFade: [(location: CGFloat, alpha: CGFloat)]?
+        switch key.dissolve {
+        case .page:
+            fade = ProfileYearWall.fadeStops(height: key.size.height)
+            sideFade = nil
+        case let .alone(edge):
+            fade = ProfileYearWall.edgeFadeStops(length: key.size.height, edge: edge)
+            sideFade = ProfileYearWall.edgeFadeStops(length: key.size.width, edge: edge)
+        }
         let plan = WallPlan(
             size: key.size,
             scale: key.scale,
@@ -408,7 +449,8 @@ enum ProfileYearWallRenderer {
                     height: cell.height
                 )
             },
-            fade: ProfileYearWall.fadeStops(height: key.size.height)
+            fade: fade,
+            sideFade: sideFade
         )
         let image = await Task.detached(priority: .userInitiated) { plan.draw(posters) }.value
         guard !Task.isCancelled else { return nil }
@@ -430,6 +472,8 @@ private nonisolated struct WallPlan: Sendable {
     let scale: CGFloat
     let cells: [CGRect]
     let fade: [(location: CGFloat, alpha: CGFloat)]
+    /// The same along the width, for a wall whose sides dissolve too; nil leaves them whole.
+    let sideFade: [(location: CGFloat, alpha: CGFloat)]?
 
     /// Each poster filling its poster-shaped cell over the tile color, 10% less saturated, darkened 22%, at 62%. Then
     /// the fades applied as the picture's own transparency.
@@ -471,6 +515,16 @@ private nonisolated struct WallPlan: Sendable {
             if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: locations) {
                 cg.setBlendMode(.destinationIn)
                 cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
+            }
+            if let sideFade {
+                let sideColors = sideFade.map { UIColor(red: 0, green: 0, blue: 0, alpha: $0.alpha).cgColor } as CFArray
+                let sideLocations = sideFade.map(\.location)
+                if let gradient = CGGradient(
+                    colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: sideColors, locations: sideLocations
+                ) {
+                    cg.setBlendMode(.destinationIn)
+                    cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: size.width, y: 0), options: [])
+                }
             }
         }
     }

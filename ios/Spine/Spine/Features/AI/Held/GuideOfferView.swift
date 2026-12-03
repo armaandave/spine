@@ -12,6 +12,9 @@ struct GuideOfferContext {
     /// The room between his arms and the dialogue.
     let area: CGSize
     let onPick: (GuideChoice) -> Void
+    /// One page of everything behind a grid's "+N", counting from 1. It tells the app when the session has ended, as
+    /// the rest of the stage's requests do.
+    var loadTitles: (Int) async throws -> GuideTitlesPage = { _ in throw CancellationError() }
 }
 
 /// The one thing he holds, drawn with the app's own pieces and laid out in the room it is given. Each piece is wrapped in
@@ -21,8 +24,20 @@ struct GuideOfferView: View {
     let context: GuideOfferContext
 
     var body: some View {
-        // The held things' own track draws these.
-        Text(offer.signature).font(.footnote).foregroundStyle(.secondary)
+        Group {
+            switch offer {
+            case let .posts(posts):
+                GuideRailsView(kind: "posts", rails: GuideHeldCards.rails(for: posts, state: context.state), context: context)
+            case let .title(held):
+                GuideRailsView(kind: "title", rails: [GuideHeldCards.rail(for: held)], context: context)
+            case let .titles(titles):
+                GuideTitlesView(titles: titles, context: context)
+            case .list, .choice, .suggest:
+                // Drawn in the next round.
+                Text(offer.signature).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .guideOpensPages()
     }
 }
 
