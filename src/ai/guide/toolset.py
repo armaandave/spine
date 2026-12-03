@@ -388,6 +388,7 @@ def answer(context, args):
         if custom_list is None:
             raise ToolError("That isn't one of their lists. Use my_lists.")
         finish.view = scene.list_view(custom_list)
+        finish.replies = read_replies(args, cant=their_lists.cant_do(custom_list))
     memory.finish = finish
     return {"done": "Shown. Your turn is over: write nothing more."}
 
@@ -423,9 +424,9 @@ def held_item(context, title):
     return item
 
 
-def read_replies(args):
+def read_replies(args, *, cant=None):
     """Return the replies he offers with an answer: up to three, each one checked."""
-    texts = replies.clean(args.get("replies"), media_type=tools.locked_type())
+    texts = replies.clean(args.get("replies"), media_type=tools.locked_type(), cant=cant)
     return replies.as_replies(texts)
 
 

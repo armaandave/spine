@@ -52,3 +52,8 @@ def refuse_place_as_stars(lists, said, args):
             why = NOT_STARS.format(place=int(stars), name=one.name, list_id=one.pk)
             return why + (PUT_THERE if one.is_ranked else NO_ORDER)
     return None
+
+
+def cant_do(custom_list):
+    """Return what no reply under a list can ask: stars, or a place if it has none."""
+    return re.compile(r"\bstars?\b" if custom_list.is_ranked else r"\bstars?\b|\bmove\b")

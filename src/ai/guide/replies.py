@@ -299,8 +299,11 @@ def choose(slots):
     return fit_texts(chosen)
 
 
-def clean(options, *, media_type=None, limit=MAX_REPLIES):
-    """Return the options fit to show: lowercase, short, no repeats or filler."""
+def clean(options, *, media_type=None, limit=MAX_REPLIES, cant=None):
+    """Return the options fit to show: lowercase, short, no repeats or filler.
+
+    ``cant`` finds what can't be done with the thing in view, beside what never can.
+    """
     media = media_name(media_type)
     kept = []
     for option in options if isinstance(options, list) else []:
@@ -312,7 +315,7 @@ def clean(options, *, media_type=None, limit=MAX_REPLIES):
             continue
         if len(text) > MAX_LENGTH or any(len(word) > MAX_WORD_LENGTH for word in words) or CANT_DO.search(text):
             continue
-        if VAGUE.search(text) or HIS_VOICE.search(text):
+        if VAGUE.search(text) or HIS_VOICE.search(text) or (cant is not None and cant.search(text)):
             continue
         if media in OTHER_KINDS and re.search(OTHER_KINDS[media], text):
             continue

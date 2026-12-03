@@ -66,12 +66,13 @@ class PlaceOnAListTests(GuideTestCase):
 
         def say_so(messages):
             seen.append(last_result(messages)["error"])
-            return calls(tool_call("answer", hold="list", list_id=self.rainy.pk, facts="it has no order"))(messages)
+            return calls(tool_call("answer", hold="list", list_id=self.rainy.pk, facts="it has no order", replies=["heat to 1 star", "move heat up", "add zodiac"]))(messages)
 
         turn = turn_of(self.say("move heat to 1 on rainy days", calls(tool_call("rate", title=HEAT, stars=1)), say_so))
 
         self.assertIn(f"1 is a place on their list Rainy days (list_id {self.rainy.pk}), not stars", seen[0])
         self.assertEqual((turn["state"], turn["view"]["kind"]), (Turn.ANSWERED, "list"))
+        self.assertEqual(turn["replies"], [{"text": "add zodiac"}], "nor do his replies rate it, or move it where nothing has a place")
 
     def test_stars_in_a_message_that_names_a_list_are_stars(self):
         rated = calls(tool_call("rate", title=HEAT, stars=1), tool_call("remove_from_list", title=HEAT, list_id=self.rainy.pk))
