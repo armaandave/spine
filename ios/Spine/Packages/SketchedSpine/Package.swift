@@ -18,5 +18,6 @@ let package = Package(
             name: "SketchedSpine",
             swiftSettings: [.unsafeFlags(["-O"])]
         ),
+        .testTarget(name: "SketchedSpineTests", dependencies: ["SketchedSpine"]),
     ]
 )
