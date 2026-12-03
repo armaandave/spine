@@ -1,8 +1,9 @@
 import Foundation
 
 protocol AIRepository {
-    /// The latest exchanges (oldest first) and the page the tab opens on; with `before`, the ones before that exchange.
-    func guideThread(before: Int?) async throws -> GuideThread
+    /// The latest exchanges (oldest first) and the page the tab opens on; with `before`, the ones before that exchange. The
+    /// opening is for `mediaType` (nil is every type).
+    func guideThread(before: Int?, mediaType: String?) async throws -> GuideThread
     /// Sends something said, or a pick from what he offered, and returns his answer's events as they arrive.
     func guide(_ request: GuideRequest) -> AsyncThrowingStream<GuideEvent, Error>
     /// Saves the change waiting on an exchange (`yes`), or drops it. An exchange with nothing waiting answers with itself,
@@ -15,8 +16,10 @@ protocol AIRepository {
 struct APIAIRepository: AIRepository {
     let client: APIClient
 
-    func guideThread(before: Int?) async throws -> GuideThread {
-        let query = before.map { [URLQueryItem(name: "before", value: String($0))] } ?? []
+    func guideThread(before: Int?, mediaType: String?) async throws -> GuideThread {
+        var query: [URLQueryItem] = []
+        if let before { query.append(URLQueryItem(name: "before", value: String(before))) }
+        if let mediaType { query.append(URLQueryItem(name: "media_type", value: mediaType)) }
         return try await client.get("/ai/guide/", query: query, authenticated: true)
     }
 
