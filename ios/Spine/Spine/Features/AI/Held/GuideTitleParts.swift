@@ -20,49 +20,6 @@ struct GuidePosterPill: View {
     }
 }
 
-/// A title's poster in the guide's grid: Stats' Top grid cell without its rank. It fills the cell it is given, the title's
-/// pill sits at its foot, and a hold gives the poster's menu. Square art stands on the cell's bottom.
-struct GuideTitleCell: View {
-    let held: GuideTitle
-    let size: CGSize
-    let action: () -> Void
-
-    var body: some View {
-        let media = held.media
-        let isSquare = PosterSlot.usesSquareArtwork(mediaType: media.ref.mediaType, orientation: media.posterOrientation)
-        Button(action: action) {
-            MediaArtwork(
-                url: media.displayPosterURL,
-                title: media.displayTitle,
-                slot: StatsTopGridMetrics.slot,
-                mediaType: media.ref.mediaType,
-                orientation: media.posterOrientation,
-                sizeOverride: CGSize(width: size.width, height: isSquare ? size.width : size.width * 1.5)
-            )
-            .posterHoldMenu(media)
-            // Top-trailing: the pill owns the bottom.
-            .overlay(alignment: .topTrailing) {
-                if let season = StatsRatedPosterCell.seasonTag(for: media.ref) {
-                    StatsPosterSeasonTag(text: season)
-                }
-            }
-            .shadow(color: .black.opacity(0.28), radius: 6, y: 3)
-            .overlay(alignment: .bottom) {
-                GuidePosterPill(held: held, scale: min(1, size.width / PosterSlot.tagGrid.size.width))
-                    .padding(5)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-            .frame(width: size.width, height: size.height, alignment: .bottom)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(GuideHeldCards.spokenWords(for: held))
-        .accessibilityAddTraits(.isButton)
-    }
-}
-
 /// The grid's last cell when there are more titles than fit: "+30", on the poster's own shape, opening the page with all
 /// of them.
 struct GuideMoreCell: View {

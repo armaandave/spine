@@ -185,15 +185,19 @@ struct CustomListRail: View {
     }
 }
 
+/// The rail's strip of posters: a poster is `PosterSlot.listRail` wide, this far from the next, and the first stands this far
+/// in from the card's edge.
+enum CustomListRailMetrics {
+    static let spacing: CGFloat = 6
+    static let inset: CGFloat = 18
+}
+
 /// The rail's posters: a row that scrolls sideways (square art for albums, round photos for people).
 private struct CustomListRailStrip: View {
     let isPeople: Bool
     let items: [MediaSummary]
     let people: [PersonListEntry]
     let marks: CustomListRailMarks
-
-    private static let spacing: CGFloat = 6
-    private static let inset: CGFloat = 18
 
     var body: some View {
         if isPeople {
@@ -210,7 +214,7 @@ private struct CustomListRailStrip: View {
         } else {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: Self.spacing) {
+                    LazyHStack(spacing: CustomListRailMetrics.spacing) {
                         // By index: a featured list can hold the same title more than once.
                         ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                             MediaArtwork(
@@ -226,7 +230,7 @@ private struct CustomListRailStrip: View {
                             ))
                         }
                     }
-                    .padding(.horizontal, Self.inset)
+                    .padding(.horizontal, CustomListRailMetrics.inset)
                 }
                 // A ring stands just outside its poster, so the strip lets it reach past its own edge.
                 .scrollClipDisabled(!marks.ringed.isEmpty)
@@ -243,7 +247,7 @@ private struct CustomListRailStrip: View {
             emptyState("No people yet")
         } else {
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: Self.spacing) {
+                LazyHStack(spacing: CustomListRailMetrics.spacing) {
                     ForEach(people, id: \.entryId) { person in
                         PersonArtwork(
                             urlString: person.profileUrl,
@@ -253,7 +257,7 @@ private struct CustomListRailStrip: View {
                         .accessibilityLabel(person.name)
                     }
                 }
-                .padding(.horizontal, Self.inset)
+                .padding(.horizontal, CustomListRailMetrics.inset)
             }
         }
     }
@@ -262,7 +266,7 @@ private struct CustomListRailStrip: View {
         Text(title)
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(.white.opacity(0.58))
-            .padding(.horizontal, Self.inset)
+            .padding(.horizontal, CustomListRailMetrics.inset)
     }
 }
 

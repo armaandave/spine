@@ -80,6 +80,8 @@ struct TrendingPanel: View {
             })
         }
         .task(id: title.key) {
+            // The colors only tint the rail's Open icon, which a panel without a store doesn't draw.
+            guard store != nil else { return }
             await countPoster()
         }
         .onChange(of: title.key) { old, _ in

@@ -136,6 +136,73 @@ final class GuideContractTests: XCTestCase {
         XCTAssertEqual(thread.opening?.id, 0)
         XCTAssertEqual(thread.opening?.replies.map(\.text), ["one more severance"])
     }
+
+    func testAViewWithNothingInItIsNoViewAndHisWordsStand() throws {
+        let empty = [
+            #"{"kind": "posts", "posts": []}"#,
+            #"{"kind": "titles", "titles": [], "total": 3}"#,
+            #"{"kind": "choice", "choices": []}"#,
+            #"{"kind": "suggest", "suggestions": []}"#,
+            // Every element is one this build can't read.
+            #"{"kind": "choice", "choices": [{"pick": 0}]}"#,
+        ]
+        for view in empty {
+            let turn = try turn(#"{"id": 9, "line": "nothing to see", "view": \#(view)}"#)
+
+            XCTAssertNil(turn.view, view)
+            XCTAssertEqual(turn.line, "nothing to see")
+        }
+    }
+
+    func testAnElementThisBuildCannotReadCostsOnlyItself() throws {
+        let choices = try turn(#"""
+        {"id": 1, "replies": [{"text": "a"}, {"drop": true}, {"text": "b"}],
+         "view": {"kind": "choice", "choices": [
+           {"pick": 0, "media": \#(media("1")), "label": "x"}, {"pick": 1}, {"pick": 2, "media": \#(media("3")), "label": "z"}]}}
+        """#)
+        let titles = try turn(#"{"id": 2, "view": {"kind": "titles", "titles": [\#(held("1")), {"stars": "4"}, \#(held("3"))]}}"#)
+        let suggestions = try turn(#"""
+        {"id": 3, "view": {"kind": "suggest", "suggestions": [{"why": "no title"}, {"media": \#(media("2")), "why": null}]}}
+        """#)
+        let page = try JSONDecoder.api.decode(GuideTitlesPage.self, from: Data(
+            #"{"count": 3, "next": 2, "results": [\#(held("1")), {"nope": 1}, \#(held("3"))]}"#.utf8
+        ))
+
+        XCTAssertEqual(choices.replies.map(\.text), ["a", "b"])
+        guard case let .choice(picks)? = choices.view, case let .titles(grid)? = titles.view,
+              case let .suggest(ideas)? = suggestions.view
+        else { return XCTFail("A view that can be read is kept") }
+        XCTAssertEqual(picks.map(\.pick), [0, 2])
+        XCTAssertEqual(grid.titles.map(\.media.ref.mediaId), ["1", "3"])
+        XCTAssertEqual(ideas.map(\.media.ref.mediaId), ["2"])
+        XCTAssertEqual(page.results.map(\.media.ref.mediaId), ["1", "3"])
+        XCTAssertEqual(page.count, 3)
+    }
+
+    func testAThreadDropsTheTurnsItCannotReadAndHasNoMoreWhenItDoesNotSay() throws {
+        let thread = try JSONDecoder.api.decode(GuideThread.self, from: Data(#"""
+        {"turns": [{"id": 3, "line": "hello"}, {"said": "no id"}, {"id": 5, "line": "again"}]}
+        """#.utf8))
+
+        XCTAssertEqual(thread.turns.map(\.id), [3, 5])
+        XCTAssertFalse(thread.hasMore)
+        XCTAssertNil(thread.opening)
+    }
+
+    func testAChangeWaitsOnlyWhileTheyCanSeeItSoTheCheckNeverSavesWhatTheyCannot() throws {
+        let unseen = [
+            // Posts are read whole: one a check couldn't draw makes the card unreadable.
+            #""view": {"kind": "posts", "posts": [{"standing": null}]}"#,
+            #""view": {"kind": "posts", "posts": []}"#,
+            #""view": {"kind": "hologram"}"#,
+            #""view": null"#,
+        ]
+        for view in unseen {
+            let turn = try turn(#"{"id": 4, "line": "like that?", "state": "waiting", \#(view)}"#)
+
+            XCTAssertEqual(turn.state, .answered, view)
+        }
+    }
 }
 
 // MARK: - The stream of his answer
@@ -145,10 +212,10 @@ final class GuideEventStreamTests: XCTestCase {
         switch event {
         case let .turn(id): "turn \(id)"
         case let .replies(replies, steer): "replies \(replies.map(\.text).joined(separator: "/")) steer=\(steer)"
-        case let .view(offer): "view \(offer?.signature ?? "nil")"
+        case let .view(offer): "view \(offer == nil ? "nil" : "shown")"
         case let .line(text): "line \(text)"
         case let .done(turn): "done \(turn.id) \(turn.state)"
-        case let .error(message): "error \(message)"
+        case .error: "error"
         }
     }
 
@@ -170,18 +237,18 @@ final class GuideEventStreamTests: XCTestCase {
             #"data: {"type": "replies", "replies": [{"text": "a show"}, {"text": "short"}], "steer": true}"#, "",
             #"data: {"type": "view", "view": null}"#, "",
             #"data: {"type": "line", "text": "one battle "}"#, "",
-            #"data: {"type": "turn_done", "turn": {"id": 41, "line": "one battle after another", "state": "waiting"}}"#,
+            #"data: {"type": "turn_done", "turn": {"id": 41, "line": "one battle after another", "state": "saved"}}"#,
         ])
 
         XCTAssertEqual(events, [
-            "turn 41", "replies a show/short steer=true", "view nil", "line one battle ", "done 41 waiting",
+            "turn 41", "replies a show/short steer=true", "view nil", "line one battle ", "done 41 saved",
         ])
     }
 
-    func testAnErrorEventCarriesItsPlainWords() async throws {
+    func testAnErrorEventComesOutAsAnErrorWhateverTheServerSaidInIt() async throws {
         let events = try await read([#"data: {"type": "error", "message": "I lost my train of thought."}"#])
 
-        XCTAssertEqual(events, ["error I lost my train of thought."])
+        XCTAssertEqual(events, ["error"])
     }
 
     func testAKeepAliveAnUnknownEventAndBrokenJSONAreSkippedWithoutEndingTheAnswer() async throws {
@@ -857,7 +924,7 @@ final class GuideStageModelTests: XCTestCase {
     func testAnAnswerThatStopsShortOrSaysErrorShowsHisOwnWordsAndGivesTheirsBack() async {
         let endings: [FakeGuide.Answer] = [
             .events([.turn(id: 9), .line("two ")]),
-            .events([.turn(id: 9), .error("I lost my train of thought.")]),
+            .events([.turn(id: 9), .error]),
         ]
         for ending in endings {
             let repository = FakeGuide()

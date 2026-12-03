@@ -132,19 +132,21 @@ nonisolated struct ProgressMeterModel: Hashable, Sendable {
         }
     }
 
+    /// Where they are, for VoiceOver: "Episode 18 of 28", "71 percent".
+    var spokenPlace: String {
+        switch unit {
+        case .episodes: "Episode \(to) of \(total)"
+        case .chapters: "Chapter \(to) of \(total)"
+        case .issues: "Issue \(to) of \(total)"
+        case .pages: "Page \(to) of \(total)"
+        case .percent: "\(to) percent"
+        case .minutes: "\(to) of \(total) minutes"
+        }
+    }
+
     /// For VoiceOver, e.g. "Episode 18 of 28, 4 today", "71 percent, 13 today".
     var accessibilityLabel: String {
         let today = to - from
-        let todayText = today > 0 ? "\(today) today" : "nothing today"
-        let place: String
-        switch unit {
-        case .episodes: place = "Episode \(to) of \(total)"
-        case .chapters: place = "Chapter \(to) of \(total)"
-        case .issues: place = "Issue \(to) of \(total)"
-        case .pages: place = "Page \(to) of \(total)"
-        case .percent: place = "\(to) percent"
-        case .minutes: place = "\(to) of \(total) minutes"
-        }
-        return "\(place), \(todayText)"
+        return "\(spokenPlace), \(today > 0 ? "\(today) today" : "nothing today")"
     }
 }

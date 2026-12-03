@@ -258,7 +258,7 @@ final class GuideHeldTests: XCTestCase {
     func testUpToFourPostersStandInOneRowAndMoreInTwoOfAsEvenACountAsTheyAllow() {
         let area = CGSize(width: 370, height: 330)
         func rows(_ count: Int) -> [Range<Int>] {
-            GuideChoicePlan.make(count: count, area: area, lineHeight: 16).rows
+            GuideChoicePlan.make(count: count, area: area).rows
         }
 
         XCTAssertEqual(rows(1), [0 ..< 1])
@@ -271,9 +271,10 @@ final class GuideHeldTests: XCTestCase {
         let areas = [CGSize(width: 370, height: 330), CGSize(width: 343, height: 200), CGSize(width: 343, height: 150)]
         for area in areas {
             for count in 1 ... 6 {
-                let plan = GuideChoicePlan.make(count: count, area: area, lineHeight: 20)
+                let plan = GuideChoicePlan.make(count: count, area: area)
                 let rows = CGFloat(plan.rows.count)
-                let height = rows * (plan.size.height + GuideChoicePlan.lineGap + 20) + (rows - 1) * GuideChoicePlan.rowGap
+                let height = rows * (plan.size.height + GuideChoicePlan.lineGap + GuideChoicePlan.lineHeight)
+                    + (rows - 1) * GuideChoicePlan.rowGap
 
                 XCTAssertLessThanOrEqual(height, area.height + 0.001, "\(count) in \(area)")
                 XCTAssertLessThanOrEqual(plan.rowWidth(plan.rows[0]), area.width + 0.001, "\(count) in \(area)")
@@ -284,7 +285,7 @@ final class GuideHeldTests: XCTestCase {
 
     func testThePickedPosterSlidesToTheMiddleOnTheBottomRowWhereverItWasOffered() {
         let area = CGSize(width: 370, height: 330)
-        let one = GuideChoicePlan.make(count: 4, area: area, lineHeight: 16)
+        let one = GuideChoicePlan.make(count: 4, area: area)
 
         // Four in a row: the second and the third are the same distance from the middle, either side of it.
         XCTAssertEqual(one.slide(of: 1, width: area.width).width, -one.slide(of: 2, width: area.width).width, accuracy: 0.001)
@@ -293,7 +294,7 @@ final class GuideHeldTests: XCTestCase {
         XCTAssertEqual(one.slide(of: 2, width: area.width).height, 0, "one row has nowhere lower to go")
 
         // Five make two rows of three and two: the top row comes down a row's height and the gap, the bottom one stays.
-        let two = GuideChoicePlan.make(count: 5, area: area, lineHeight: 16)
+        let two = GuideChoicePlan.make(count: 5, area: area)
         let pitch = two.rowHeight + GuideChoicePlan.rowGap
         XCTAssertEqual(two.slide(of: 1, width: area.width).width, 0, accuracy: 0.001, "the middle of three only comes down")
         XCTAssertEqual(two.slide(of: 1, width: area.width).height, pitch, accuracy: 0.001)
@@ -308,21 +309,28 @@ final class GuideHeldTests: XCTestCase {
         XCTAssertEqual(GuideChoiceFate.make(1, picked: 2), .letGo)
     }
 
-    func testTheLineUnderAPosterIsItsYearAndItsKindOnlyWhenTheChoicesDifferInKind() {
+    func testTheLineUnderAPosterNamesItsKindOnlyWhenTheChoicesDifferInKind() throws {
         func choice(_ pick: Int, _ type: String, _ date: String?) -> GuideChoice {
             let ref = MediaRef(
                 itemId: nil, source: "tmdb", mediaType: type, mediaId: "\(pick)", seasonNumber: nil, episodeNumber: nil
             )
             return GuideChoice(pick: pick, media: MediaSummary(ref: ref, title: "Dune", releaseDate: date), label: "label \(pick)")
         }
+        let movie = try XCTUnwrap(TrendingTileModel.kind(of: "movie"))
+        let game = try XCTUnwrap(TrendingTileModel.kind(of: "game"))
 
-        let versions = [choice(0, "movie", "2021-09-15"), choice(1, "movie", "1984-12-14")]
-        XCTAssertEqual(GuideHeldCards.choiceLines(for: versions), ["2021", "1984"])
+        // Two versions of a movie need no kind under each, only the year that tells them apart.
+        let versions = GuideHeldCards.choiceLines(for: [choice(0, "movie", "2021-09-15"), choice(1, "movie", "1984-12-14")])
+        XCTAssertEqual(versions.count, 2)
+        XCTAssertNotEqual(versions[0], versions[1])
+        XCTAssertFalse(versions.contains { $0.contains(movie) })
 
-        let mixed = [choice(0, "movie", "2021-09-15"), choice(1, "game", "2023-02-01")]
-        XCTAssertEqual(GuideHeldCards.choiceLines(for: mixed), ["Movie · 2021", "Game · 2023"])
+        // A movie and a game are told apart by their kind too.
+        let mixed = GuideHeldCards.choiceLines(for: [choice(0, "movie", "2021-09-15"), choice(1, "game", "2023-02-01")])
+        XCTAssertTrue(mixed[0].contains(movie))
+        XCTAssertTrue(mixed[1].contains(game))
 
-        // Nothing to say but the server's own words.
+        // With nothing of its own to say, a choice says what the server called it.
         XCTAssertEqual(GuideHeldCards.choiceLines(for: [choice(0, "movie", nil)]), ["label 0"])
     }
 
@@ -472,10 +480,64 @@ final class GuideHeldTests: XCTestCase {
         XCTAssertEqual(layouts[0].posterSize.height, 36)
     }
 
+    /// Three logs of one-line titles, each with a review two lines long: 116 pt a rail, 360 pt held together.
+    private func reviewedCards() throws -> [FeedCardModel] {
+        let long = String(repeating: "Rocky is the best character I've met in years. ", count: 4)
+        return try ["Dune", "Heat", "Whiplash"].map { try waitingCard(rating: "4", title: $0, review: long) }
+    }
+
+    func testRailsThatFitAreLeftAsTheyAre() throws {
+        let cards = try reviewedCards()
+        let plan = GuideRailsPlan.make(cards: cards, area: CGSize(width: 370, height: 400))
+
+        XCTAssertEqual(plan.cards, cards)
+        XCTAssertEqual(plan.scale, 1)
+        XCTAssertNil(plan.more)
+    }
+
+    func testRailsShrinkOnlyDownToEightTenthsAndThenGiveUpTheLinesUnderEachTitle() throws {
+        let cards = try reviewedCards()
+        let squeezed = GuideRailsPlan.make(cards: cards, area: CGSize(width: 370, height: 306))
+        // Without their reviews the rails are 77 pt each, 243 pt together: they fit at full size where 360 would be 0.7.
+        let plain = GuideRailsPlan.make(cards: cards, area: CGSize(width: 370, height: 252))
+
+        XCTAssertEqual(squeezed.cards, cards)
+        XCTAssertEqual(squeezed.scale, 0.85, accuracy: 0.001)
+        XCTAssertEqual(plain.cards.count, 3)
+        XCTAssertTrue(plain.cards.allSatisfy { $0.details.isEmpty && $0.meter == nil })
+        XCTAssertEqual(plain.scale, 1)
+    }
+
+    func testWhenEvenPlainRailsWouldShrinkTooFarSomeStandAsideForPlusNMore() throws {
+        // Three plain rails at 160 pt would be 0.66; two and the line (182 pt) are 0.88.
+        let plan = GuideRailsPlan.make(cards: try reviewedCards(), area: CGSize(width: 370, height: 160))
+
+        XCTAssertEqual(plan.cards.count, 2)
+        XCTAssertEqual(plan.layouts.count, 2)
+        XCTAssertEqual(plan.more, 1)
+        XCTAssertGreaterThanOrEqual(plan.scale, GuideRailsPlan.smallestScale)
+        XCTAssertLessThanOrEqual(plan.size.height * plan.scale, 160 + 0.001)
+    }
+
+    func testOneRailIsNeverLeftOutEvenWhereItCannotBeBigEnough() throws {
+        let plan = GuideRailsPlan.make(cards: try reviewedCards(), area: CGSize(width: 370, height: 60))
+
+        XCTAssertEqual(plan.cards.count, 1)
+        XCTAssertEqual(plan.more, 2)
+        XCTAssertLessThan(plan.scale, GuideRailsPlan.smallestScale)
+    }
+
     // MARK: The suggestions' carousel
 
+    /// A closed row that stands on its own, as the suggestions' does: Home's own poster and step unless told otherwise.
+    private func centeredRow(
+        poster: CGSize = HomeDesign.Metric.stripPoster, step: CGFloat = HomeDesign.Metric.stripStep, peeks: Bool = false
+    ) -> TileClosedRow {
+        .centered(top: 97, poster: poster, step: step, peeks: peeks)
+    }
+
     func testACenteredClosedRowStandsItsPostersInTheOrderOfTheListEightPointsApart() {
-        let row = TileClosedRow.centered(top: 97)
+        let row = centeredRow()
         func centers(rest: Int, count: Int) -> [CGFloat] {
             (0 ..< count).compactMap { index in
                 let fan = row.fan(index: index, rest: rest, count: count, side: 1, contentWidth: 370)
@@ -493,7 +555,7 @@ final class GuideHeldTests: XCTestCase {
     }
 
     func testACenteredClosedRowShowsOnlyThreePostersAndDarkensNone() {
-        let row = TileClosedRow.centered(top: 97)
+        let row = centeredRow()
         let fans = (0 ..< 6).map { row.fan(index: $0, rest: 0, count: 6, side: 1, contentWidth: 370) }
 
         XCTAssertEqual(fans.filter { $0.opacity > 0 }.count, 3)
@@ -507,7 +569,7 @@ final class GuideHeldTests: XCTestCase {
 
     func testACenteredClosedRowCanLetTheNextPosterPeekPastTheThree() {
         let poster = CGSize(width: 108, height: 162)
-        let row = TileClosedRow.centered(top: 97, poster: poster, step: 116, peeks: true)
+        let row = centeredRow(poster: poster, step: 116, peeks: true)
         func centers(rest: Int, count: Int, of row: TileClosedRow) -> [Int: CGFloat] {
             Dictionary(uniqueKeysWithValues: (0 ..< count).compactMap { index in
                 let fan = row.fan(index: index, rest: rest, count: count, side: 1, contentWidth: 370)
@@ -522,7 +584,7 @@ final class GuideHeldTests: XCTestCase {
         // Nothing peeks after the last title, or when the row has not been asked to.
         XCTAssertEqual(centers(rest: 5, count: 6, of: row), [3: 69, 4: 185, 5: 301])
         XCTAssertEqual(
-            centers(rest: 0, count: 6, of: .centered(top: 97, poster: poster, step: 116)), [0: 69, 1: 185, 2: 301]
+            centers(rest: 0, count: 6, of: centeredRow(poster: poster, step: 116)), [0: 69, 1: 185, 2: 301]
         )
         // The poster is the size it was given, on the line it was given.
         let fan = row.fan(index: 1, rest: 0, count: 6, side: 1, contentWidth: 370)
