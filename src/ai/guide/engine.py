@@ -230,10 +230,13 @@ class Exchange:
         yield {"type": "error", "message": TOO_MANY_STEPS}
 
     def asked_before(self):
-        """Return whether they said these same words before and were shown something."""
+        """Return whether they said these same words before and were shown something.
+
+        One word alone ("yes", "saturday") answers him: it is no ask of its own.
+        """
         said = alike(self.text)
         shown = Turn.objects.filter(chat=self.chat, view__isnull=False).exclude(pk=self.turn.pk)
-        return bool(said) and any(alike(text) == said for text in shown.order_by("-pk").values_list("said", flat=True)[:ASKED_BACK])
+        return " " in said and any(alike(text) == said for text in shown.order_by("-pk").values_list("said", flat=True)[:ASKED_BACK])
 
     def moves_in_code(self, messages, quick):
         """Make in code the moves a plain message settles; return if the turn ended."""
