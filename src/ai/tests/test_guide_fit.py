@@ -235,6 +235,16 @@ class FailureWordsTests(SimpleTestCase):
                 self.assertEqual(text, text.lower())
                 self.assertLessEqual(len(text), voice.LINE_WIDTH)
 
+    def test_a_grid_that_cant_be_introduced_says_what_it_is_and_how_many(self):
+        def grid(total, heading, *, dense=False):
+            return {"kind": "titles", "total": total, "heading": heading, "dense": dense}
+
+        self.assertEqual(voice.grid_stand_in(grid(7, "Last week")), "last week, 7 in all")
+        self.assertEqual(voice.grid_stand_in(grid(12, None)), "12 titles")
+        self.assertEqual(voice.grid_stand_in(grid(30, "Everything you finished in 2026")), "30 in all")
+        self.assertEqual(voice.grid_stand_in(grid(150, "Films in 2026", dense=True)), "")
+        self.assertEqual(voice.grid_stand_in(grid(1, "Last week")), "")
+
     def test_the_model_failing_is_lost_thoughts_and_a_server_with_no_model_is_not_set_up(self):
         from ai import model_api  # noqa: PLC0415
 
@@ -288,6 +298,7 @@ class LineBoxTests(SimpleTestCase):
         run_on = f"{'word ' * 25}ends here. short one."
 
         self.assertIn("too long", voice.too_long(long_line, "log heat"))
+        self.assertIn(f"{len(long_line)} characters", voice.too_long(long_line, "log heat"))
         self.assertEqual(voice.too_long("yeah fair that animation is so crazy", "log heat"), "")
         self.assertEqual(voice.too_long(long_line, "what is it about"), "")
         self.assertIn("shorter sentences", voice.too_long(run_on, "what is it about"))
@@ -346,6 +357,13 @@ class LineBoxTests(SimpleTestCase):
 
     def test_a_name_too_long_to_say_whole_may_be_said_short(self):
         self.assertEqual(voice.misnamed("i love spider-man", ["Spider-Man: Into the Spider-Verse"]), "")
+        self.assertEqual(voice.misnamed("lion king ii is up there", ["The Lion King II: Simba's Pride"]), "")
+
+    def test_a_half_that_is_the_whole_name_of_another_title_on_screen_is_that_title(self):
+        names = ["Dune", "Dune: Part Two"]
+
+        self.assertEqual(voice.misnamed("dune is better", names), "")
+        self.assertEqual(voice.misnamed("dune is better", ["Dune: Part Two"]), "Dune: Part Two")
 
     def test_the_notes_give_the_names_on_screen_as_written(self):
         view = {"kind": "suggest", "suggestions": [{"media": {"title": "Dune: Part Two"}}, {"media": {"title": "Heat", "display_title": "Heat"}}]}

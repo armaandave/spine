@@ -86,7 +86,7 @@ ASKED_TO = {
     "listen": "they asked what to listen to.",
 }
 # What he says when his own words can't be written.
-STAND_INS = {"answer": "here", "suggest": "try these", "ask": "which one?", "nothing": "say that again?"}
+STAND_INS = {"answer": "here", "suggest": "try these", "ask": "which one?", "nothing": "i'm here."}
 # What he says when he asks which day and his own words can't be written.
 WHICH_DAY_STAND_IN = "which day?"
 
@@ -654,12 +654,17 @@ class Exchange:
                 context=context,
                 registry=toolset.REGISTRY,
             )
-        self.trace["tools"].append({"tool": name, "ms": round((monotonic() - started) * 1000), "failed": failed})
+        self.trace["tools"].append(
+            {"tool": name, "ms": round((monotonic() - started) * 1000), "failed": failed, **({"args": arguments} if name == "search" else {})}
+        )
         return output, failed
 
     def propose(self, changes, results):
         """Dry-run the round's changes together; return the Dry, filling in results."""
         started = monotonic()
+        if self.memory.pages:
+            give_back_connections()
+            self.memory.settle_pages()
         calls = proposals.normalize(changes, self.user, self.text or "", self.chat)
         with tools.type_locked(self.media_type):
             dry = proposals.dry_run(calls, scene=self.scene, chat=self.chat)
@@ -789,7 +794,7 @@ class Exchange:
             count=view["total"] if wall else None,
             heading=view["heading"] if wall else "",
             names=notes.names_on(view),
-            stand_in=finish.stand_in,
+            stand_in=finish.stand_in or (voice.TROUBLE_STAND_IN if trouble else ""),
         )
         self.finish_turn()
         yield {"type": "turn_done", "turn": thread.turn_json(turn)}
@@ -831,6 +836,7 @@ class Exchange:
         line, problem, written = yield from self.speak(note, by=by, stream=required is None, vet=vet, required=required, given=given)
         shown = bool(line) and required is None
         if not line:
+            self.trace["voice_retry"] = problem or "no words"
             line, again, rewritten = yield from self.speak(
                 f"{note} ({problem or 'write a line'})", by=by, stream=False, vet=vet, required=required, given=given
             )
@@ -838,6 +844,8 @@ class Exchange:
                 self.trace["voice_problem"] = again or problem
                 counted = (count, heading)
                 line = self.settled(rewritten, required, given, said, counted) or self.settled(written, required, given, said, counted)
+        if not line:
+            self.trace["stand_in"] = True
         line = line or stand_in or STAND_INS.get(kind, STAND_INS["answer"])
         if not shown:
             yield {"type": "line", "text": line}
@@ -886,6 +894,7 @@ class Exchange:
             yield {"type": "line", "text": words}
         self.trace["voice_ms"] = round((monotonic() - started) * 1000) + self.trace.get("voice_ms", 0)
         self.trace["voice_usage"] = reply.usage if reply else None
+        self.trace.setdefault("voice_models", []).append(reply.model if reply else None)
         self.trace.setdefault("voice_raw", []).append(gate.raw[:300])
         line, problem = gate.line, gate.problem
         if required and line:

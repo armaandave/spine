@@ -149,7 +149,11 @@ def facts_of(plan, row):
     if found.get("hearted"):
         rating += " and a heart"
     asked = "what they gave it" if plan.read == "gave" else "whether they have seen it"
-    return f"They asked {asked}. {name} is {state}; {rating}."
+    if plan.read == "gave":
+        tell = "tell them what they gave it, plainly, though the card shows it" if stars else "tell them they haven't given it stars, plainly"
+    else:
+        tell = "tell them whether they have, plainly"
+    return f"They asked {asked}. {name} is {state}; {rating}. {tell}."
 
 
 def log_call(plan, memory, title, today, turn_id):

@@ -105,6 +105,7 @@ class LineBeforeTheCheckTests(SimpleTestCase):
         paused = outcome("set_status", Was(status="Paused"), title=LIFE, status="in_progress")
         same = outcome("set_status", Was(status="Paused"), title=LIFE, status="paused")
         episode = outcome("update_progress", Was(progress="3/10 episodes"), title=LIFE, episode=4)
+        later = outcome("update_progress", Was(progress="3/10 episodes"), title=LIFE, season=2, episode=4)
         move = outcome("move_in_list", Was(place=4), list_id=1, title=LIFE, position=1)
 
         self.assertEqual(self.line(rate), "you gave it a 4. make it a 4.5?")
@@ -112,6 +113,7 @@ class LineBeforeTheCheckTests(SimpleTestCase):
         self.assertIn(self.line(paused), ("you paused it. start it?", "you paused it. so you're on it now?"))
         self.assertIn(self.line(same), ("pause it?", "take a break from it?"))
         self.assertIn(self.line(episode), ("episode 4?", "episode 4, right?"))
+        self.assertIn(self.line(later), ("s2 e4?", "s2 e4, right?"))
         self.assertEqual(self.line(move), "its number 4 now. put it at 1?")
 
     def test_several_episodes_ticked_together_say_how_many_and_where_they_reach(self):
@@ -121,8 +123,8 @@ class LineBeforeTheCheckTests(SimpleTestCase):
         three = [outcome("update_progress", title=show, season=2, episode=number) for number in (1, 2, 3)]
 
         self.assertEqual(self.line(*ticks), "two more, up to 6?")
-        self.assertEqual(self.line(*across), "two more, up to season 2 episode 1?")
-        self.assertEqual(self.line(*three), "three more, up to 3?")
+        self.assertEqual(self.line(*across), "two more, up to s2 e1?")
+        self.assertEqual(self.line(*three), "three more, up to s2 e3?")
 
     def test_changes_that_are_not_ticks_of_one_title_are_the_batch_line(self):
         other = outcome("update_progress", title="tmdb/tv/60059", season=1, episode=2)

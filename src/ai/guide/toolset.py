@@ -13,7 +13,7 @@ from datetime import date
 from time import monotonic, sleep
 
 from ai import tools
-from ai.guide import counts, discover, fame, picks, proposals, replies
+from ai.guide import counts, discover, fame, picks, proposals, replies, voice
 from ai.guide.scene import shows_of
 from ai.tools import (
     TITLE,
@@ -36,6 +36,10 @@ from lists.models import CustomList
 # The longest an all-kinds search waits for the kinds that decide which title is meant
 # (fame.MUST_ANSWER), then shows what it has. Most answer within a second and a half.
 SEARCH_FIRST_WAIT = 1.7
+# Films and shows get this much longer when they are the ones still out: a list without
+# them is wrong for most titles, where another kind being late is not.
+SEARCH_THEN_WAIT = 1.5
+SEARCH_THEN_WAIT_FOR = ("movie", "tv")
 # A kind that failed outright is asked once more after this long, when it was the one
 # searched: nothing else is waiting on it. A failure that took longer than SEARCH_RETRY_
 # WITHIN seconds was a timeout, and asking again would only wait again.
@@ -80,6 +84,8 @@ class Finish:
     stand_in: str = ""
     # A suggestion for a feeling: what they want, as he would say it ("a good cry").
     feeling: str = ""
+    # They asked what he thinks of the title he holds: his take is the answer.
+    opinion: bool = False
     # How many titles of a suggestion were shown before, when all that is new was shown.
     repeats: int = 0
 
@@ -103,6 +109,13 @@ class Memory:
         self.said = said
         self.offered = set(offered)
         self.finish = None
+        # The provider pages being fetched for a set, which a dry run waits for.
+        self.pages = []
+
+    def settle_pages(self):
+        """Wait for the pages fetched for a set, so the dry run reads them cached."""
+        picks.settle(self.pages)
+        self.pages = []
 
     def alternatives(self, calls):
         """Return how many titles share the name of the one a change picks for them.
@@ -207,9 +220,14 @@ def search(context, args):
     """
     query = tools.read_text(args, "query", required=True)
     media_type = tools.read_type(args)
-    results, not_searched, votes = search_titles(context, query, media_type)
+    whole_set = args.get("whole_set") is True
+    # A set's makers are not looked up: the lookups would queue ahead of its pages.
+    results, not_searched, votes = search_titles(context, query, media_type, names=not whole_set)
     results = results[: tools.SEARCH_LIMIT]
     memory = context.memory
+    if whole_set:
+        # The model is about to write a change for each: their pages come in meanwhile.
+        memory.pages += picks.warm_rows(results, votes)
     for row in results:
         memory.rows[title_id(row.get("ref") or {})] = row
     complete = not [kind for kind in not_searched or () if kind in fame.MUST_ANSWER]
@@ -238,12 +256,13 @@ def not_out_yet(row, today):
     return day if day > today else None
 
 
-def search_titles(context, query, media_type):
+def search_titles(context, query, media_type, *, names=True):
     """Search one kind, or every kind they have on, answering with what is in by then.
 
     A slow provider doesn't hold the answer: a kind that hasn't answered in time is left
     out, and says so. Returns the rows, the kinds not searched, and the providers'
-    rating counts for what was found.
+    rating counts for what was found. With ``names`` each row also gets who made it,
+    when that is known or can be looked up.
     """
     enabled = set(context.user.get_enabled_media_types())
     if media_type and media_type not in enabled:
@@ -257,7 +276,7 @@ def search_titles(context, query, media_type):
         first = first_list(context, query, media_types)
     if first is None:
         return [], None, {}
-    results = media_service.with_made_by(first["results"], wait_for_names=False)
+    results = media_service.with_made_by(first["results"], wait_for_names=False) if names else first["results"]
     votes = media_service.candidate_votes(media_types=first["completed_media_types"], query=query)
     return results, first["pending_media_types"] + first["unavailable_media_types"], votes
 
@@ -269,6 +288,8 @@ def first_list(context, query, media_types):
         query=query,
         first_wait=SEARCH_FIRST_WAIT,
         first_wait_for=fame.MUST_ANSWER,
+        then_wait_for=SEARCH_THEN_WAIT_FOR,
+        then_wait=SEARCH_THEN_WAIT,
         request=context.request,
         user=context.user,
     )
@@ -335,9 +356,10 @@ def answer(context, args):
     scene = memory.scene
     hold = tools.read_choice(args, "hold", HOLDS, required=True)
     talk = args.get("talk") is True and hold == "nothing"
-    facts = tools.read_text(args, "facts", required=not talk) or ""
+    opinion = args.get("opinion") is True and hold == "title"
+    facts = tools.read_text(args, "facts", required=not (talk or opinion)) or ""
     heading = tools.read_text(args, "heading")
-    finish = Finish(kind=hold, facts=facts, replies=read_replies(args), talk=talk)
+    finish = Finish(kind=hold, facts=facts, replies=read_replies(args), talk=talk, opinion=opinion)
     if hold == "title":
         item = held_item(context, tools.read_text(args, "title", required=True))
         finish.view = scene.title_view(item) if item is not None else scene.row_view(memory.rows[title_id_of(args)])
@@ -348,6 +370,7 @@ def answer(context, args):
         if source.newest:
             finish.facts = f"{finish.facts} the days they asked about were empty: say so, then name the newest here, {source.newest}.".strip()
         finish.view = scene.titles_view(source.ids, total=source.total, heading=heading, dense=hold == "wall", stars=source.stars)
+        finish.stand_in = voice.grid_stand_in(finish.view)
         finish.held_ids = source.ids
         finish.stars = source.stars
         finish.counted = source.counted
@@ -734,13 +757,19 @@ GUIDE_ONLY = [
         "Search titles",
         "Find movies, shows, anime, manga, games, books, comics or albums by name. Returns up to 10 matches, "
         "each with the id the other tools take, plus your status and stars when you've tracked one. A match "
-        "marked clear is plainly the title they named: use it without asking.",
+        "marked clear is plainly the title they named: use it without asking. A kind listed in not_searched "
+        "didn't answer in time: when the title could be of it, search again with that type.",
         {
             "query": string(
                 "The title's name as they said it, and nothing else: a year or a maker in it finds nothing. "
                 'For "the new avatar" or "the latest dune", the name alone: avatar, dune.',
             ),
             "type": choice(TYPES, "Only this kind of title. Leave out to search every kind."),
+            "whole_set": {
+                "type": "boolean",
+                "description": 'true when they named a whole set ("all the dune movies", "both", "the trilogy"): the '
+                "titles are made ready while you write the changes, so they come quicker.",
+            },
         },
         ["query"],
         search,
@@ -765,8 +794,8 @@ GUIDE_ONLY = [
         "End the turn by saying what he holds in his hands, and the plain facts for his line. hold: title (one title, "
         "from search or get_title: pass title), titles (a grid of what an earlier read found: pass result, its "
         "handle, and a heading that names it: their library, planning or diary is always titles), wall (the same, for a "
-        "how-many answer), list (only a list they made: pass its list_id from my_lists), nothing (words only: small talk, "
-        "an opinion, or what can't be done here). "
+        "how-many answer), list (only a list they made: pass its list_id from my_lists), nothing (words only: small talk "
+        "or what can't be done here). "
         "Never type posters, stars or numbers: he fills them in.",
         {
             "hold": choice(HOLDS, "What he holds."),
@@ -776,12 +805,19 @@ GUIDE_ONLY = [
             "heading": string('What the full page is called, like "Planning" or "Films in 2026".'),
             "facts": string(
                 "The plain facts his line is made from: what they asked and what the data says, in your words. "
-                "Leave out only when talk is true.",
+                "Leave out only when talk or opinion is true.",
             ),
             "talk": {
                 "type": "boolean",
                 "description": "true when they're just talking to him: hi, thanks, goodnight, a joke, an insult, a question "
                 "about him, a feeling. Hold nothing and leave facts out: his voice answers, as him.",
+            },
+            "opinion": {
+                "type": "boolean",
+                "description": "true only when they ask what HE thinks of the title he holds, or whether it's good or worth "
+                "it (what did you think, do you like it, is it worth it): his own take is the answer, from him and not "
+                "from their data. Never for what they gave it or whether they liked it (did I like it, what did I "
+                "give it): that is about them. Hold the title, leave facts out, and read nothing but the search.",
             },
             "replies": REPLIES,
         },

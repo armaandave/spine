@@ -23,7 +23,7 @@ class SmallTalkTests(GuideTestCase):
 
         note = self.script.notes[0]
         self.assertIn("they're just talking to you", note)
-        self.assertIn("nothing was saved or changed", note)
+        self.assertNotIn("nothing was saved", note, "no report of what the app did for him to repeat")
         self.assertNotIn(notes.ROUGH, note, "no draft of the tool model's is passed on")
         self.assertEqual(turn["state"], Turn.ANSWERED)
         self.assertIsNone(turn["view"])
@@ -114,6 +114,37 @@ class StreamedLineTests(GuideTestCase):
         turn = turn_of(self.talk("who are you", "you have 4711 films.", ModelError("down")))
 
         self.assertEqual(turn["line"], engine.STAND_INS["nothing"])
+        self.assertNotIn("again", turn["line"], "he heard them fine: the stand-in never asks for it again")
+        trace = Turn.objects.get(pk=turn["id"]).trace
+        self.assertTrue(trace["stand_in"])
+        self.assertTrue(trace["voice_retry"], "why the first try was written again is kept")
+
+    def test_a_voice_that_says_nothing_leaves_the_line_to_the_tool_model(self):
+        events = self.say(
+            "who are you",
+            calls(tool_call("answer", hold="nothing", talk=True)),
+            lines=(ModelError("rate limit"),),
+            fallback="i live in here.",
+        )
+
+        self.assertEqual(turn_of(events)["line"], "i live in here.")
+        self.assertEqual(self.streamed(events), "i live in here.")
+        self.assertEqual(len(self.script.fallen_back), 1)
+        self.assertEqual(len(self.script.notes), 1, "the voice was asked once, and the line didn't wait for a second try")
+
+    def test_a_voice_that_wrote_a_wrong_line_is_asked_again_and_not_replaced(self):
+        events = self.talk("who are you", "you have 4711 films.", "i live in here.")
+
+        self.assertEqual(turn_of(events)["line"], "i live in here.")
+        self.assertEqual(self.script.fallen_back, [])
+
+    def test_someone_in_trouble_is_never_left_with_a_shrug(self):
+        turn = turn_of(self.talk("i dont want to be here anymore", ModelError("down"), ModelError("down")))
+
+        self.assertEqual(turn["line"], voice.TROUBLE_STAND_IN)
+        self.assertIn("someone who can help", voice.TROUBLE_STAND_IN)
+        self.assertEqual(turn["replies"], [])
+        self.assertLessEqual(voice.lines_in(voice.TROUBLE_STAND_IN), voice.TROUBLE_LINES)
 
 
 class EmptyHandsTests(GuideTestCase):

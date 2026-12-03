@@ -326,6 +326,36 @@ class AllMediaSearchTests(TestCase):
         self.assertEqual(first["pending_media_types"], [MediaTypes.BOOK.value])
         self.assertLess(waited, 2)
 
+    @patch("api.services.media.provider_services.search")
+    def test_a_type_that_must_answer_gets_a_little_longer_than_the_first_wait(self, provider_search):
+        def search(media_type, *_args, **_kwargs):
+            if media_type == MediaTypes.MOVIE.value:
+                time.sleep(0.3)
+            return {"results": [{"media_id": "1", "title": f"Avatar the {media_type}"}]}
+
+        provider_search.side_effect = search
+        quick = media_service.search_all_media_steps(
+            media_types=[MediaTypes.MOVIE.value, MediaTypes.BOOK.value],
+            query="avatar",
+            first_wait=0.05,
+            first_wait_for=[MediaTypes.MOVIE.value, MediaTypes.BOOK.value],
+        )
+        patient = media_service.search_all_media_steps(
+            media_types=[MediaTypes.MOVIE.value, MediaTypes.BOOK.value],
+            query="avatar",
+            first_wait=0.05,
+            first_wait_for=[MediaTypes.MOVIE.value, MediaTypes.BOOK.value],
+            then_wait_for=[MediaTypes.MOVIE.value],
+            then_wait=3,
+        )
+        without, with_it = next(quick), next(patient)
+        quick.close()
+        patient.close()
+
+        self.assertEqual(without["completed_media_types"], [MediaTypes.BOOK.value])
+        self.assertEqual(with_it["pending_media_types"], [])
+        self.assertEqual(sorted(with_it["completed_media_types"]), [MediaTypes.BOOK.value, MediaTypes.MOVIE.value])
+
     @patch("api.services.media.ALL_MEDIA_FIRST_WAIT", 0.05)
     @patch("api.services.media.MADE_BY_WAIT_SECONDS", 30)
     @patch("api.services.media.tmdb.made_by")
