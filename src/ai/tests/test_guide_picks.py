@@ -181,7 +181,8 @@ class MixTests(PicksTestCase):
         late = datetime(2026, 11, 30, 23, 0, tzinfo=UTC)
         self.movie("Long shelf", minutes=170, status=Status.PLANNING.value, added=90)
         for rank, (title, minutes) in enumerate((("Short big", 95), ("Long big", 175)), 1):
-            self.trend(self.movie(title, days_ago=200, minutes=minutes), rank)
+            # From last year: one he knows, so what fits tonight can lead.
+            self.trend(self.movie(title, days_ago=400, minutes=minutes), rank)
         heat = self.movie("Heat", year=1995, days_ago=11000)
         self.love(heat)
         series = MediaSeries.objects.create(source="tmdb", series_id="3", media_type="movie", name="Heat")

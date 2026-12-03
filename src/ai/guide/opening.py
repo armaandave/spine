@@ -37,11 +37,12 @@ EVENING_FROM = 17
 LATE_FROM = 23
 LATE_UNTIL = 4
 NAME_LIMIT = 28
-FIRST_LINES = ("hey. what are we getting into", "oh hey. whats on your mind")
+FIRST_LINES = ("hey. what are we getting into", "oh hey. what's on your mind")
 AWAY_LINES = ("been a while. what did i miss", "there you are. what have you been into")
-LATE_LINES = ("still up? one more episode?", "its late. one more?")
+LATE_LINES = ("still up? one more episode?", "it's late. one more?")
 EVENING_LINES = ("evening. what are we watching", "hey. watching something tonight")
 RETURN_LINES = ("welcome back. where'd you leave off", "morning. back to it?")
+DONE_LINES = ("{name} is done. what's next", "so {name} is behind you now")
 EPISODIC = (MediaTypes.TV.value, MediaTypes.ANIME.value)
 # What he holds once they choose a kind, and what he says: of one title, then of more.
 IN_THE_MIDDLE, PLANNED, KNOWN, NONE = "middle", "planned", "known", "none"
@@ -49,7 +50,7 @@ KIND_LINES = {
     IN_THE_MIDDLE: (("back to {name}?", "still on {name}?"), ("which one are we {do}ing", "back to one of these?")),
     PLANNED: (("you planned this one. {do} it?",), ("you planned these. {do} one?",)),
     KNOWN: (("you know this one. more like it?",), ("you know these. more like them?",)),
-    NONE: (("no {kind} yet. whats one you love",),) * 2,
+    NONE: (("no {kind} yet. what's one you love",),) * 2,
 }
 READ = (MediaTypes.BOOK.value, MediaTypes.MANGA.value, MediaTypes.COMIC.value)
 PLAYED = (MediaTypes.GAME.value, MediaTypes.MUSIC.value)
@@ -174,7 +175,7 @@ def line_for(*, hour, away, finished, in_progress, seed):
     moments = [
         (not known, FIRST_LINES),
         (gone >= AWAY_AFTER, AWAY_LINES),
-        (bool(finished) and gone >= BACK_AFTER, (f"{finished} is done. whats next", f"so {finished} is behind you now")),
+        (bool(finished) and gone >= BACK_AFTER, [line.format(name=finished) for line in DONE_LINES]),
         (late, LATE_LINES),
         (gone < BACK_AFTER, ("back already? what'd you get to",)),
         (hour >= EVENING_FROM, EVENING_LINES),
@@ -201,6 +202,6 @@ def replies_for(user, items, *, today, media_type=None, why=IN_THE_MIDDLE):
     kinds = TV_TYPES if kind == MediaTypes.TV.value else (kind,)
     this_year = facts.logged_since(user, today.replace(month=1, day=1)).filter(item__media_type__in=kinds).exists()
     # Asking what they planned is only of use when he doesn't hold it, and some may be.
-    planning = ["whats planned", "my planning"] if why == IN_THE_MIDDLE else []
+    planning = ["what's planned", "my planning"] if why == IN_THE_MIDDLE else []
     slots.append([f"{facts.PLURALS[kind]} this year", *planning] if this_year else planning)
     return replies.as_replies(replies.choose([[text for text in slot if text] for slot in slots]))

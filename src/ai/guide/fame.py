@@ -134,26 +134,30 @@ def assess(query, rows, votes, *, complete, whole_set=False):
             standing=standing_of(row),
             whole_set=whole_set,
         )
-    if complete:
-        mark_winner(wanted, rows, signals)
+    mark_winner(wanted, rows, signals, complete=complete)
     return signals
 
 
-def mark_winner(wanted, rows, signals):
-    """Mark the one title that is plainly the one, if there is one."""
+def mark_winner(wanted, rows, signals, *, complete):
+    """Mark the one title that is plainly the one, if there is one.
+
+    A kind that hasn't answered could hold a rival nobody has seen yet, so with one
+    missing only a title they have already (in their library, planning or diary) is
+    the one: their own data says so, and the card is the check.
+    """
     named = [row for row in rows if name_of(row) == wanted]
     if not named:
         return
     ids = [title_id(row["ref"]) for row in named]
     if len(named) == 1:
-        signals[ids[0]].clear = True
+        signals[ids[0]].clear = complete or signals[ids[0]].tracked
         return
     ranked = sorted(zip(ids, named, strict=True), key=lambda pair: -signals[pair[0]].fame)
     (top_id, _), rivals = ranked[0], ranked[1:]
     top = signals[top_id]
-    if top.fame < KNOWN or any(signals[other_id].tracked for other_id, _ in rivals):
+    if not (complete or top.tracked) or any(signals[other_id].tracked for other_id, _ in rivals):
         return
-    if all(top.fame >= DOMINANT * signals[other_id].fame for other_id, _ in rivals):
+    if (top.fame >= KNOWN or top.tracked) and all(top.fame >= DOMINANT * signals[other_id].fame for other_id, _ in rivals):
         top.clear = True
 
 

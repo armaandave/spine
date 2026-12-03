@@ -53,6 +53,9 @@ CLAUSE = frozenset((
     "is", "are", "was", "were", "has", "had", "got", "gets", "looks", "sounds", "might", "will", "comes",
     "came", "s",
 ))
+# They only came across it and want it: "saw silksong on sale, put it on my planning".
+NOTICED = frozenset(("saw", "read", "heard"))
+WANTED = frozenset(("planning", "watchlist", "wishlist", "backlog"))
 SENTENCE_END = re.compile(r"[.;!?\n]+(?:\s+|$)")
 JOINED = re.compile(r",(?=\s)|\s[&+]\s")
 
@@ -89,13 +92,12 @@ def limit(said, name):
     """
     name = normalize_search_text(name).split()
     sentences = [normalize_search_text(JOINED.sub(" and ", part)).split() for part in SENTENCE_END.split(said or "")]
-    (start, size), words = max(((named_in(words, name), words) for words in sentences), key=lambda found: found[0][1])
-    if not size or not CLAUSE.isdisjoint(words[start + size : start + size + 1]):
-        return None
-    verb = verb_before(words, start)
-    if verb is None:
-        return None
     used = {word for sentence in sentences for word in sentence}
+    (start, size), words = max(((named_in(words, name), words) for words in sentences), key=lambda found: found[0][1])
+    after = next((word for word in words[start + size :] if not word.isdigit()), "")
+    verb = verb_before(words, start) if size and after not in CLAUSE else None
+    if verb is None or (verb in NOTICED and used & WANTED):
+        return None
     kinds = {kind for word in used for kind in VERBS.get(word, ())} | {kind for kind, names in KINDS.items() if used & names}
     return Limit(verb, tuple(kind for kind in KINDS if kind in kinds))
 
@@ -118,7 +120,7 @@ def verb_before(words, start):
         word = words[place]
         if word in VERBS and not (place and words[place - 1] in ARTICLES):
             return word
-        if word in ELSE or not (joined or word in JOINS or word in SMALL):
+        if word in ELSE or not (joined or word in JOINS or word in SMALL or word.isdigit()):
             return None
         joined = joined or word in JOINS
     return None

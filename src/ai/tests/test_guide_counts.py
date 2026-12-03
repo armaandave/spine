@@ -385,6 +385,15 @@ class CountTurnTests(GuideTestCase):
         self.assertEqual(len(self.script.rounds), 1)
         self.assertIsNone(turn["view"])
 
+    def test_one_word_said_again_answers_him_and_asks_nothing(self):
+        self.answer("6 films. november alone was 3")
+        Turn.objects.update(said="yes")
+
+        turn = turn_of(self.say("yes", words("good"), lines=("good",)))
+
+        self.assertEqual(len(self.script.rounds), 1)
+        self.assertIsNone(turn["view"])
+
     def test_which_month_is_told_from_the_months_without_asking_the_model(self):
         self.answer("6 films. november alone was 3")
 

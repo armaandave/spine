@@ -106,7 +106,7 @@ class ReplyFitTests(SimpleTestCase):
         self.assertEqual([chip["text"] for chip in replies.fit(chips)], ["yesterday", "never mind"])
 
     def test_the_opening_gives_way_to_a_long_show_name_and_keeps_a_short_one(self):
-        slots = [["pick for me", "pick one"], ["films this year", "whats planned", "my planning"]]
+        slots = [["pick for me", "pick one"], ["films this year", "what's planned", "my planning"]]
 
         long_show = replies.choose([["one more severance", "one more episode", "next episode"], *slots])
         short_show = replies.choose([["one more ozark"], *slots])
@@ -207,7 +207,7 @@ class OpeningRepliesTests(TestCase):
         self.assertEqual(self.texts([self.show("The Last of Us Part II")])[0], "next episode")
 
     def test_with_nothing_in_progress_it_asks_for_a_pick_and_what_is_planned(self):
-        self.assertEqual(self.texts([]), ["pick for me", "whats planned"])
+        self.assertEqual(self.texts([]), ["pick for me", "what's planned"])
 
 
 class FailureWordsTests(SimpleTestCase):

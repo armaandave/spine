@@ -705,6 +705,7 @@ def suggest(context, args):
         raise ToolError(f"genre must be one of: {', '.join(GENRES)}.")
     only = tools.read_choice(args, "only", picks.SOURCES)
     mood = tools.read_choice(args, "mood", tuple(discover.MOODS))
+    occasion = tools.read_text(args, "occasion") or ""
     first_year, last_year = (tools.read_whole(args, key, low=1800) for key in ("from_year", "to_year"))
     like = liked_title(context, args)
     # A genre, a feeling or what just came out is to watch, unless they say otherwise.
@@ -727,6 +728,8 @@ def suggest(context, args):
         only=only,
         like=like,
         leading=picks.LEADING.get(wanting, ()),
+        said=memory.said,
+        occasion=occasion,
     )
     if len(chosen) < picks.SUGGEST_MIN:
         if only:
@@ -907,6 +910,11 @@ GUIDE_ONLY = [
                 tuple(discover.MOODS),
                 "A feeling they want to have: sad for a good cry or something heartbreaking, feel_good, family for "
                 "with their mom, kids or the family, mind_bending.",
+            ),
+            "occasion": string(
+                "What they want it for, or how it should feel, in their words, when they say: cooking, the plane, a "
+                "road trip, a rainy day, with my mom, a weekend. The titles that suit exactly that are found for it "
+                "and come before anything big this week. Leave out for a bare ask and for what just came out.",
             ),
             "new": {"type": "boolean", "description": "true when they ask for what just came out, new releases or the latest."},
             "max_minutes": integer(

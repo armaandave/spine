@@ -1,8 +1,9 @@
 import re
+from itertools import chain
 
 from django.test import SimpleTestCase
 
-from ai.guide import engine, failures, presets, voice
+from ai.guide import engine, failures, opening, presets, voice
 from ai.guide.engine import Exchange
 from ai.guide.was import Was
 from ai.tests.guide_support import Cut, calls, tool_call, turn_of
@@ -200,6 +201,8 @@ class ApostropheTests(SimpleTestCase):
         taught = re.findall(r"<(?:reply|bad|why)>(.*?)</(?:reply|bad|why)>", voice.VOICE, re.DOTALL)
         said = [*presets.SAVED, *presets.DROPPED, *presets.STATUS_WAS.values(), *engine.STAND_INS.values(), voice.TROUBLE_STAND_IN]
         said += [presets.move_line({"position": 1}, Was(place=4)), *failures.ALL]
+        said += [*opening.FIRST_LINES, *opening.AWAY_LINES, *opening.LATE_LINES, *opening.EVENING_LINES, *opening.RETURN_LINES, *opening.DONE_LINES]
+        said += [line for lines in opening.KIND_LINES.values() for line in chain(*lines)]
 
         for line in [*taught, *said]:
             with self.subTest(line=line):
