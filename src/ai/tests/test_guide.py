@@ -25,7 +25,7 @@ from ai.tests.guide_support import (
 )
 from app import user_calendar
 from app.models import Book, DiaryEntry, Game, Item, MediaTypes, Movie, Sources, Status
-from lists.models import CustomList
+from lists.models import CustomList, CustomListItem
 
 URL = "/api/v1/ai/guide/"
 ARRIVAL = "tmdb/movie/329865"
@@ -221,6 +221,21 @@ class ChangeTests(GuideTestCase):
         made = CustomList.objects.get(name="Rainy days")
         self.assertEqual([row.pk for row in made.items.all()], [item.pk])
 
+    def test_adding_a_title_already_on_the_list_is_refused_and_says_to_remove_it(self):
+        item = self.movie("329865", "Arrival", year=2016)
+        favorites = CustomList.objects.create(owner=self.user, name="Favorites")
+        CustomListItem.objects.create(custom_list=favorites, item=item)
+
+        events = self.say(
+            "take arrival off favorites",
+            calls(tool_call("add_to_list", list_id=favorites.pk, title=ARRIVAL)),
+            calls(tool_call("remove_from_list", list_id=favorites.pk, title=ARRIVAL)),
+        )
+
+        self.assertIn("call remove_from_list", str(last_result(self.script.rounds[1])))
+        self.assertEqual(turn_of(events)["state"], Turn.WAITING)
+        self.assertEqual(Turn.objects.get(pk=turn_of(events)["id"]).calls[0]["tool"], "remove_from_list")
+
     def test_a_new_list_named_in_quotes_is_still_the_new_list(self):
         item = self.movie("329865", "Arrival", year=2016)
         make = calls(
@@ -361,7 +376,7 @@ class AnswerTests(GuideTestCase):
         )
 
         self.assertEqual(turn_of(offered)["replies"], [{"text": "log it again"}])
-        self.assertEqual(turn_of(none_fit)["replies"], [{"text": "log it again"}, {"text": "more like arrival"}])
+        self.assertEqual(turn_of(none_fit)["replies"], [{"text": "log it again"}, {"text": "like arrival"}])
 
     def test_a_grid_is_what_the_read_found_and_the_rest_pages_behind_it(self):
         for number in range(30):
@@ -470,7 +485,7 @@ class SuggestTests(GuideTestCase):
 
         events = self.say(
             "what should i watch tonight",
-            calls(tool_call("suggest", facts="something to watch tonight", replies=["something shorter", "scare me"])),
+            calls(tool_call("suggest", facts="something to watch tonight", replies=["shorter ones", "scare me"])),
             lines=("try the first",),
         )
         turn = turn_of(events)
@@ -482,7 +497,7 @@ class SuggestTests(GuideTestCase):
         shown = {row["media"]["title"] for row in turn["view"]["suggestions"]}
         self.assertEqual(shown, {f"Planned {number}" for number in range(4)})
         self.assertTrue(all(row["why"] for row in turn["view"]["suggestions"]))
-        self.assertEqual(turn["replies"], [{"text": "something shorter"}, {"text": "scare me"}])
+        self.assertEqual(turn["replies"], [{"text": "shorter ones"}, {"text": "scare me"}])
         # What he suggested isn't offered again.
         again = turn_of(self.say("something else", calls(tool_call("suggest")), words("nothing new"), lines=("sorry",)))
         self.assertEqual(again["state"], Turn.ANSWERED)

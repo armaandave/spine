@@ -3,9 +3,11 @@
 The first three posters differ on purpose. One is from their own planning (the shelf),
 one is like something they loved lately (named, with the stars they gave it) and one is
 what everyone is on this week; the rest follow the same way, and their words may ask for
-just one of the three. Every title is out and can be watched, played or read now, is no
-sequel to something they haven't seen (unless they put it on their planning), and has a
-reason of its own that is true from their data. Everything comes from the database and
+just one of the three. Every title is out and can be watched, played or read now, is
+recent (a title from their planning may be older, one at most and never first, unless
+they ask for older things or name a period), is no sequel to something they haven't
+seen (unless they put it on their planning), is well rated and has a reason of its own
+that is true from their data. Everything comes from the database and
 the provider pages already cached; a page not cached in time is left out, never guessed.
 """
 
@@ -15,11 +17,12 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from functools import cache
 from time import monotonic
 
 from django.apps import apps
 from django.db import connection
-from django.db.models import Q
+from django.db.models import Count, Q
 
 from ai.guide import facts
 from app import user_calendar
@@ -33,6 +36,8 @@ from app.models import (
 )
 from app.providers import services as provider_services
 from lists import trending
+from lists.featured import registry
+from lists.models import CustomListItem
 from streaming import services as streaming_services
 
 SHELF, LOVED, WORLD = "shelf", "loved", "world"
@@ -44,9 +49,14 @@ SUGGEST_MAX = 6
 LOVED_RATING = 8
 LOVED_DAYS = 120
 LOVED_TITLES = 3
-# The newest releases come first, and what they loved may reach a little further back.
+# The newest releases come first: nothing older than about this many years is offered
+# unless they asked for older things or named a period (one title from their own
+# planning may be older). What everyone is on this week is held to RECENT_YEARS.
 RECENT_YEARS = 4
-LOVED_YEARS = 10
+NEWER_YEARS = {"book": 20, "manga": 15, "comic": 15, "music": 15, "game": 10}
+NEWER_YEARS_DEFAULT = 8
+# How far down a planning title's score an older one goes, so it is never first.
+OLDER_PENALTY = 10.0
 # A film this young with nothing to stream, rent or buy yet is still in cinemas.
 CINEMA_DAYS = 60
 # A film this old is assumed to be watchable at home when no page says otherwise.
@@ -54,6 +64,11 @@ HOME_DAYS = 180
 # How many of what everyone is on, and of one title's recommendations, are looked at.
 WORLD_LOOK = 10
 RECOMMENDED_LOOK = 6
+# Older things they ask for come from the featured lists: a title on this many of them
+# is one of the greats, this many are looked at, and they go ahead of this week's.
+GREATS_LISTS = 2
+GREATS_LOOK = 12
+GREATS_BONUS = 2.0
 # How long a pick waits for a title's provider page, in seconds, all pages together.
 DETAIL_WAIT = 1.2
 # Providers' recommendations come most relevant first: unrated ones only count this far.
@@ -102,6 +117,8 @@ class Pick:
     where: str = ""
     # How well its length fits tonight, which puts the best of the first three first.
     tonight: float = 0.0
+    # A title from their planning that is older than new releases are held to.
+    older: bool = False
 
 
 # The provider pages: cached for a day, fetched beside the turn.
@@ -168,6 +185,15 @@ def warm(user, *, kinds=None):
     threading.Thread(target=work, daemon=True).start()
 
 
+@cache
+def great_lists():
+    """Return the keys of the featured lists that say what is great: all but charts.
+
+    A chart says what is big this week, and a title on it is no great for that.
+    """
+    return frozenset(definition.key for definition in registry.all_definitions() if definition.kind != "chart")
+
+
 # Their own data.
 
 
@@ -220,11 +246,14 @@ def same_work(one, other):
 class Chooser:
     """Everything one suggestion needs about the person and tonight, read once."""
 
-    def __init__(self, user, request, *, kinds, genres=None, max_minutes=None, classic=False, skip=(), now=None):
-        """Read who they are and what they know; ``kinds`` are the kinds to offer."""
+    def __init__(self, user, request, *, kinds, genres=None, max_minutes=None, classic=False, years=None, skip=(), now=None):
+        """Read who they are and what they know; ``kinds`` are the kinds to offer.
+
+        ``years`` is a period they named, (first year, last year), either may be None.
+        """
         self.user, self.request = user, request
         self.kinds = [kind for kind in kinds if kind in user.get_enabled_media_types()]
-        self.genres, self.max_minutes, self.classic = genres, max_minutes, classic
+        self.genres, self.max_minutes, self.classic, self.years = genres, max_minutes, classic, years
         self.skip = set(skip)
         self.today = user_calendar.today(user)
         self.zone = user_calendar.calendar_tz(user)
@@ -317,18 +346,23 @@ class Chooser:
     # Sequels.
 
     def sequel_of_unseen(self, item, page):
-        """Return whether a title follows others they haven't seen anything of."""
+        """Return whether a title follows one they haven't seen: the one just before it.
+
+        Having seen the first of four isn't enough for the fourth: it picks up from the
+        third, so the third has to be known.
+        """
         earlier = self.earlier(item, page)
         if earlier is None:
             return bool(SEQUEL_WORDS.search(item.title or ""))
-        return bool(earlier) and not any(key in self.known for key in earlier)
+        return bool(earlier) and earlier[-1] not in self.known
 
     def earlier(self, item, page):
-        """Return the keys of what comes before a title in its series, or None."""
+        """Return the keys of what comes before a title in its series, oldest first."""
         mine = MediaSeriesItem.objects.filter(item=item).first()
         if mine is not None:
             before = MediaSeriesItem.objects.filter(series_id=mine.series_id).exclude(item=item).select_related("item")
-            return [key_of(row.item) for row in before if (row.position or 0) < (mine.position or 0)]
+            ordered = sorted((row for row in before if (row.position or 0) < (mine.position or 0)), key=lambda row: row.position or 0)
+            return [key_of(row.item) for row in ordered]
         details = (page or {}).get("details") or {}
         if not details.get("series_id"):
             return None if page is None else []
@@ -340,8 +374,8 @@ class Chooser:
             for entry in entries:
                 came = day_of(entry.get("release_date"))
                 if str(entry.get("media_id")) != str(item.media_id) and (day is None or (came and came < day)):
-                    found.append(("tmdb", item.media_type, str(entry.get("media_id"))))
-        return found
+                    found.append((came or date.min, ("tmdb", item.media_type, str(entry.get("media_id")))))
+        return [key for _, key in sorted(found)]
 
     # How well a title fits tonight.
 
@@ -381,7 +415,12 @@ class Chooser:
                 continue
             months = max((self.today - added.astimezone(self.zone).date()).days / 30, 0)
             tonight = self.fit(item)
-            picks.append(Pick(item, SHELF, self.shelf_reasons(item, added, added == oldest), tonight + min(months, 12) * 0.05, tonight=tonight))
+            older = not self.fresh_enough(item)
+            if older and (self.classic or self.years):
+                # They asked for older things, or a period this isn't in.
+                continue
+            score = tonight + min(months, 12) * 0.05 - (OLDER_PENALTY if older else 0)
+            picks.append(Pick(item, SHELF, self.shelf_reasons(item, added, added == oldest), score, tonight=tonight, older=older))
         return picks
 
     def shelf_reasons(self, item, added, oldest):
@@ -411,7 +450,12 @@ class Chooser:
         order = [item for kind in ["all", *self.kinds] for item in lists.get(kind, ())]
         floor = self.today.year - RECENT_YEARS
         picks, seen = [], set()
-        candidates = [item for item in dict.fromkeys(order) if self.allowed(item) and (self.classic or (item.release_year or 0) >= floor)]
+        asked_old = self.classic or self.years
+        candidates = [
+            item
+            for item in dict.fromkeys(order)
+            if self.allowed(item) and self.fresh_enough(item) and (asked_old or (item.release_year or 0) >= floor)
+        ]
         fits = self.fits_genre(candidates)
         self.fetch_together(candidates[:WORLD_LOOK])
         for place, item in enumerate(candidates[:WORLD_LOOK]):
@@ -420,13 +464,58 @@ class Chooser:
             seen.add(item.pk)
             page = self.page(item)
             how = self.watchable(item, page)
-            if not how or self.sequel_of_unseen(item, page):
+            if not how or self.sequel_of_unseen(item, page) or not self.good(item, place):
                 continue
             service = self.service(page) if how == "home" else ""
             where = "in cinemas now" if how == "cinemas" else f"on {service}" if service else ""
             tonight = self.fit(item, page)
             picks.append(Pick(item, WORLD, self.world_reasons(place, where), tonight - place * 0.12 + (0.4 if where else 0), where, tonight))
         return picks
+
+    def greats(self):
+        """Return the greats of the period they asked for, or of all time, as picks.
+
+        Only when they ask for older things. A title is one of the greats when several
+        of the featured lists have it (AFI's 100, the 1001 lists, the awards); each is
+        new to them, can be watched, and says which of those lists it is on.
+        """
+        if not (self.classic or self.years):
+            return []
+        first, last = self.years or (None, None)
+        rows = Item.objects.filter(media_type__in=self.kinds, release_year__isnull=False)
+        rows = rows.filter(**({"release_year__gte": first} if first else {}), **({"release_year__lte": last} if last else {}))
+        great = Q(customlistitem__custom_list__featured_sync__key__in=great_lists())
+        on_lists = Count("customlistitem__custom_list", filter=great, distinct=True)
+        best = rows.annotate(lists=on_lists).filter(lists__gte=GREATS_LISTS).order_by("-lists", "-imdb_rating", "pk")
+        candidates = [item for item in best[: GREATS_LOOK * 4] if self.allowed(item)]
+        fits = self.fits_genre(candidates)
+        candidates = [item for item in candidates if item.pk in fits][: GREATS_LOOK * 2]
+        self.fetch_together(candidates)
+        names = self.list_names(candidates)
+        picks = []
+        for item in candidates:
+            page = self.page(item)
+            how = self.watchable(item, page)
+            if not how or self.sequel_of_unseen(item, page) or not self.good(item, 0):
+                continue
+            where = f"on {self.service(page)}" if how == "home" and self.service(page) else ""
+            tonight = self.fit(item, page)
+            lists = names[item.pk]
+            reasons = [f"on {lists[0]}", f"on {len(lists)} lists of the greats", "one of the greats"]
+            picks.append(Pick(item, WORLD, reasons, GREATS_BONUS + len(lists) * 0.2 + tonight + (0.4 if where else 0), where, tonight))
+        return picks[:GREATS_LOOK]
+
+    @staticmethod
+    def list_names(items):
+        """Return {item id: the featured lists it is on by name}, the smallest first."""
+        rows = CustomListItem.objects.filter(item__in=items, custom_list__featured_sync__key__in=great_lists())
+        rows = rows.annotate(size=Count("custom_list__customlistitem")).order_by("size", "custom_list__name")
+        names = {item.pk: [] for item in items}
+        for item_id, name in rows.values_list("item_id", "custom_list__name"):
+            short = re.sub(r"\s*\([^)]*\)\s*$", "", name).strip()
+            if short not in names[item_id]:
+                names[item_id].append(short)
+        return names
 
     @staticmethod
     def world_reasons(place, where):
@@ -480,7 +569,7 @@ class Chooser:
         if mine is None:
             return []
         later = MediaSeriesItem.objects.filter(series_id=mine.series_id, position__gt=mine.position or 0).select_related("item").order_by("position")
-        return [row.item for row in later if self.allowed(row.item) and self.watchable(row.item, None)][:1]
+        return [row.item for row in later if self.allowed(row.item) and self.fresh_enough(row.item) and self.watchable(row.item, None)][:1]
 
     def same_maker(self, loved):
         """Return (Item, role) of others by whoever made a title, out and new."""
@@ -508,9 +597,10 @@ class Chooser:
         kept = []
         for place, row in enumerate(rows):
             other = found.get(str(row.get("media_id")))
-            if other is None or not self.allowed(other) or same_work(loved, other) or not self.fresh_enough(other) or not self.good(other, place):
+            came = day_of(row.get("release_date"))
+            if other is None or not self.allowed(other) or same_work(loved, other) or not self.fresh_enough(other, day=came) or not self.good(other, place):
                 continue
-            if self.watchable(other, None, day_of(row.get("release_date"))):
+            if self.watchable(other, None, came):
                 kept.append(other)
         fits = self.fits_genre(kept)
         kept = [other for other in kept if other.pk in fits][:RECOMMENDED_LOOK]
@@ -520,9 +610,20 @@ class Chooser:
         pages = {other.pk: self.page(other) for other in kept}
         return [other for other in kept if pages[other.pk] is not None and not self.sequel_of_unseen(other, pages[other.pk])]
 
-    def fresh_enough(self, item):
-        """Return whether a title is recent enough for what they loved to point at."""
-        return self.classic or (item.release_year or self.today.year) >= self.today.year - LOVED_YEARS
+    def fresh_enough(self, item, *, day=None):
+        """Return whether a title's age suits what they asked: new, a period, or any.
+
+        A title whose record has no year is dated by ``day``, the provider's date for
+        it; with none it isn't known to be new, so only older things asked for offer it.
+        """
+        found = item.release_date or day
+        year = item.release_year or (found.year if found else None)
+        if self.years is not None:
+            first, last = self.years
+            return year is not None and (first is None or year >= first) and (last is None or year <= last)
+        if self.classic:
+            return True
+        return year is not None and year >= self.today.year - NEWER_YEARS.get(item.media_type, NEWER_YEARS_DEFAULT)
 
     @staticmethod
     def good(item, place):
@@ -543,14 +644,15 @@ def choose(user, request, *, kinds, only=None, like=None, **asked):
     pools = {
         SHELF: chooser.shelf() if only in (None, SHELF) else [],
         LOVED: chooser.loved(like) if only in (None, LOVED) else [],
-        WORLD: chooser.world() if only in (None, WORLD) else [],
+        WORLD: [*chooser.greats(), *chooser.world()] if only in (None, WORLD) else [],
     }
     taken = set()
     queues = {}
     for source in SOURCES:
         fresh = sorted((pick for pick in pools[source] if pick.item.pk not in taken), key=lambda pick: -pick.score)
         queues[source] = deque(pick for pick in fresh if not (pick.item.pk in taken or taken.add(pick.item.pk)))
-    return assign(blend(queues))
+    queues[SHELF] = deque(one_older(queues[SHELF]))
+    return assign(not_older_first(blend(queues)))
 
 
 def blend(queues, limit=SUGGEST_MAX):
@@ -563,6 +665,19 @@ def blend(queues, limit=SUGGEST_MAX):
         for source in SOURCES:
             if queues[source] and len(picks) < limit:
                 picks.append(queues[source].popleft())
+    return picks
+
+
+def one_older(queue):
+    """Return the queue with at most one older title, after the new ones."""
+    older = [pick for pick in queue if pick.older]
+    return [pick for pick in queue if not pick.older] + older[:1]
+
+
+def not_older_first(picks):
+    """Put an older title from their planning second, never first."""
+    if len(picks) > 1 and picks[0].older:
+        picks[0], picks[1] = picks[1], picks[0]
     return picks
 
 

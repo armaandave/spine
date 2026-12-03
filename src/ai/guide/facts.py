@@ -30,7 +30,11 @@ def stars_of(rating):
 
 def when(moment, today, zone):
     """Say how long ago a moment was, in a few lowercase words."""
-    day = moment.astimezone(zone).date()
+    return since(moment.astimezone(zone).date(), today)
+
+
+def since(day, today):
+    """Say how long ago a day was, in a few lowercase words."""
     days = (today - day).days
     if days < 1:
         return "today"

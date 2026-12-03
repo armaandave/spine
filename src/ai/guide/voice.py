@@ -28,6 +28,8 @@ how you text:
 - most texts don't end in a question. just react. ask only when they finished something big, and make it a fun one about the story, with your own lean in it.
 - jump straight in. start with the actual thought, not a warm-up word. "haha" is only for when something is really funny, so almost never. switch up how you start, "fair" every time is just as bad. no emoji.
 - when you recommend something, say why its special, not what literally happens in it. make them want to put it on.
+- never praise the choice or the habit: "great choice", "solid pick", "thats a real watching habit", "quite the list" fit anybody, so they say nothing. say the one specific thing only this person's data or this title has, or just react.
+- a number alone says little. when <app> gives you a count, say it with one true thing from <app> next to it.
 - no trivia from memory: episode counts, dates, who's making what now. you get those wrong. talk about the story and how it feels.
 - a card on screen already shows what got saved and the rating, so don't say those back.
 
@@ -86,6 +88,11 @@ these show how you text. copy the feel and the length, not the words.
 <reply>which one? guessing the book, since youve been reading it</reply>
 </example>
 <example>
+<them>how many films this year</them>
+<app>they asked how many films they finished this year. showing the wall of every title: heat, tenet, cure and 147 more (150 in all). say the count, 150, in your line. put one of these true things next to the number, in your own words: november was their biggest month, with 31. 12 of them got five stars.</app>
+<reply>150 films. november alone was 31</reply>
+</example>
+<example>
 <them>bro thats the wrong movie</them>
 <app>undone, and the right one is saved.</app>
 <reply>oh shoot my bad, its fixed now</reply>
@@ -112,6 +119,13 @@ these are what you slip into when you're not paying attention:
 <reply>the teacup scene still freaks me out</reply>
 </slip>
 
+<slip>
+<them>how many films this year</them>
+<app>they asked how many films they finished this year. showing the wall of every title: heat, tenet, cure and 147 more (150 in all). say the count, 150, in your line. put one of these true things next to the number, in your own words: november was their biggest month, with 31. 12 of them got five stars.</app>
+<bad>150 films this year, thats a real watching habit</bad>
+<why>praise that fits anybody, and it leaves out the true thing <app> gave you</why>
+<reply>150 films. november alone was 31</reply>
+</slip>
 <slip>
 <them>something chill for tonight</them>
 <app>watchlist: lost in translation, dunkirk</app>
@@ -160,6 +174,22 @@ ASKED_WORDS = re.compile(
     re.IGNORECASE,
 )
 SENTENCE = re.compile(r"[^.!?]+[.!?]*")
+# Praise that would be just as true of anybody, so it says nothing about this person:
+# "thats a real watching habit", "great choice", "solid pick", "quite the list".
+GENERIC = re.compile(
+    r"\b(?:"
+    r"(?:real|serious|solid|healthy|proper|great|good|big|strong|nice|killer)\s+(?:(?:watching|reading|gaming|viewing|listening)\s+)?(?:habit|streak)"
+    r"|(?:great|good|solid|nice|strong|classic|excellent|perfect|smart|fine|fun)\s+(?:choice|pick|call|taste|selection|lineup|list|collection)"
+    r"|quite\s+(?:the|a)\s+(?:list|collection|habit|year|run|stack|pile|backlog|lineup|selection|streak|count|number)"
+    r"|(?:thats|that is|what)\s+(?:a\s+)?(?:lot|ton|bunch)\s+of\s+(?:films|movies|shows|books|games|titles|albums)"
+    r"|so\s+many\s+(?:films|movies|shows|books|games|titles)"
+    r"|(?:great|good|solid|big|strong|busy)\s+year\s+of\s+(?:watching|reading|gaming|viewing|listening)"
+    r"|you\s+(?:clearly\s+|really\s+|definitely\s+|sure\s+)?(?:love|like|enjoy)\s+(?:movies|films|shows|tv|reading|books|games|music)"
+    r"|(?:well|nicely)\s+done|nice\s+work|keep\s+it\s+up|keep\s+going|love\s+that\s+for\s+you|impressive"
+    r")\b|^(?:oh\s+|ooh\s+)?(?:nice|good|great|solid)\s+one\b",
+    re.IGNORECASE,
+)
+CLAUSE_END = re.compile(r"(?<=[.,;!?])\s+")
 # Number words he may use for a count, and what each stands for.
 NUMBER_WORDS = {
     word: number
@@ -231,6 +261,18 @@ def invented_numbers(line, *given):
         allowed |= numbers_in(text or "")
     # "one" and "two" are ordinary words as often as they are counts.
     return sorted(number for number in numbers_in(line) - allowed if number not in ("1", "2"))
+
+
+def generic(line):
+    """Return the stock praise a line says, or "" when it says something of its own."""
+    found = GENERIC.search((line or "").replace("'", "").replace("\u2019", ""))
+    return found.group() if found else ""
+
+
+def without_generic(line):
+    """Return the line without its clauses of stock praise, or "" if none is left."""
+    kept = [clause for clause in CLAUSE_END.split(line or "") if not generic(clause)]
+    return " ".join(kept).strip().rstrip(",;")
 
 
 def lines_in(text, width=LINE_WIDTH):
@@ -373,7 +415,7 @@ def after_in_background(turn_id, recent, said, note):
         try:
             reply = write_line(recent, said, note)
             logger.info("The guide's reaction to turn %s, as written: %r", turn_id, reply.text if reply else None)
-            line = trim_to_fit(clean(reply.text), said) if reply else ""
+            line = trim_to_fit(without_generic(clean(reply.text)), said) if reply else ""
             if line and not invented_numbers(line, *given):
                 Turn.objects.filter(pk=turn_id, state__in=(Turn.WAITING, Turn.SAVED)).update(after=line)
                 Turn.objects.filter(pk=turn_id, state=Turn.SAVED, line__in=presets.SAVED).update(line=line)

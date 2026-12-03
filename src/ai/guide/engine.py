@@ -450,7 +450,7 @@ class Exchange:
                 return None
             calls.append({"tool": call["function"]["name"], "args": arguments, "id": call["id"]})
         started = monotonic()
-        self.calls = proposals.normalize(calls, self.user)
+        self.calls = proposals.normalize(calls, self.user, self.text or "")
         with tools.type_locked(self.media_type):
             dry = proposals.dry_run(self.calls, scene=self.scene, chat=self.chat)
         failed = dry.failed
@@ -490,7 +490,7 @@ class Exchange:
         turn = self.turn
         dry.view = plain(dry.view)
         turn.calls, turn.view, turn.held_ids = self.calls, dry.view, dry.held_ids
-        turn.state, turn.line = Turn.WAITING, presets.waiting_line(dry.outcomes, today, seed=turn.pk)
+        turn.state, turn.line = Turn.WAITING, presets.waiting_line(dry.outcomes, today, seed=turn.pk, said=self.text or "")
         turn.replies = presets.waiting_replies(dry.outcomes, self.text or "", today, others=self.memory.alternatives(self.calls))
         self.trace["reaction_at"] = time()
         voice.after_in_background(turn.pk, self.recent, turn.said, notes.saved_note(dry.outcomes, self.log_facts()))
@@ -524,6 +524,9 @@ class Exchange:
             item_id = view["title"]["media"]["ref"].get("item_id")
             item = Item.objects.filter(pk=item_id).first() if item_id else None
             return facts.for_title(self.user, item, today, zone)
+        if view["kind"] == "titles" and finish.counted is not None:
+            # A count says more than its number: its biggest month, its pace, and so on.
+            return finish.counted.notes
         if view["kind"] == "titles":
             return facts.for_titles(self.user, finish.held_ids, view["total"], today, zone)
         return []
@@ -532,7 +535,10 @@ class Exchange:
         """End the turn with an answer, suggestions or a question: show it, say it."""
         view = finish.view = plain(finish.view)
         chips = replies.fit(finish.replies)
-        if not chips and finish.kind != "ask":
+        if finish.counted is not None and view is not None and view.get("dense"):
+            # What follows a count is known: the best of it, another kind, when.
+            chips = replies.fallback(view, finish.counted)
+        elif not chips and finish.kind != "ask":
             chips = replies.fallback(view)
         about = self.finish_facts(finish)
         if finish.kind == "suggest":
@@ -599,7 +605,7 @@ class Exchange:
             return notes.count_line(*counted)
         if not line or voice.invented_numbers(line, *given):
             return ""
-        return voice.trim_to_fit(line, said)
+        return voice.trim_to_fit(voice.without_generic(line), said)
 
     def speak(self, note, *, stream):
         """Run the voice once; show its pieces if ``stream``. Returns (line, shown)."""
@@ -644,6 +650,9 @@ class Exchange:
         missing = sorted(required - voice.numbers_in(line)) if required else []
         if missing:
             return f"say the number {', '.join(missing)} in the line"
+        stock = voice.generic(line)
+        if stock:
+            return f'"{stock}" would be true of anybody: say one specific thing from the notes instead, or just react'
         long = voice.too_long(line, said)
         if long:
             return long

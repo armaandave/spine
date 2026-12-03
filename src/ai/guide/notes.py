@@ -110,9 +110,16 @@ def about_title(media):
     return ", ".join(parts) + (f". overview: {overview}" if overview else "")
 
 
-def with_facts(note, facts):
-    """Add what the voice may pick from, and the guard, to a note."""
-    picks = f" things you can say, pick one at most and only if it fits: {' '.join(facts)}" if facts else ""
+def with_facts(note, facts, *, say_one=False):
+    """Add what the voice may pick from, and the guard, to a note.
+
+    With ``say_one`` (a count) one of the facts goes with the number: a number alone
+    says little, and praise for it says nothing.
+    """
+    if facts and say_one:
+        picks = f" put one of these true things next to the number, in your own words: {' '.join(facts)}"
+    else:
+        picks = f" things you can say, pick one at most and only if it fits: {' '.join(facts)}" if facts else ""
     return f"{note}{picks} {GUARD}"
 
 
@@ -132,9 +139,10 @@ def answer_note(finish, facts=()):
         note += " nothing was saved or changed: don't say anything was."
     if view and view["kind"] == "title":
         note += f" the title: {about_title(view['title']['media'])}."
-    if view and view["kind"] == "titles" and view.get("dense"):
+    wall = bool(view) and view["kind"] == "titles" and bool(view.get("dense"))
+    if wall:
         note += f" say the count, {view['total']}, in your line."
-    return with_facts(note, facts)
+    return with_facts(note, facts, say_one=wall)
 
 
 def suggest_note(finish, facts=()):
