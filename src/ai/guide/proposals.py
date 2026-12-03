@@ -9,6 +9,7 @@ all in one transaction, so a change either saves whole or not at all.
 import logging
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import timedelta
 from time import sleep, time
 
 from django.db import transaction
@@ -130,31 +131,38 @@ LOG_FIELDS = ("stars", "heart", "review", "tags", "spoilers")
 RELOGGED = tools.SINGLE_TYPES | tools.COMPLETION_TYPES
 
 
-def settle_day(tool, args, said, user, today):
-    """Return the change their words support best: an edit of a day's log, or a new one.
-
-    A day in their words decides it. A log of that title on that day is the one to
-    change; with none on it, they most likely watched it that day, and it is a new log.
-    The model may guess either way, and the other reading is offered as a reply.
-    """
-    day = days.pointed(said, today)
-    if day is None or tool not in ("log", "edit_log"):
-        return tool, args
+def relogged(tool, args, user):
+    """Return the title a log, or an edit of one, is of, if it can be logged again."""
     try:
         if tool == "edit_log":
             entry = DiaryEntry.objects.filter(pk=tools.read_whole(args, "log_id", low=1), user=user).select_related("item").first()
             item = entry.item if entry is not None else None
         else:
-            item = find_item(tools.title_ref(args))
+            item = find_item(tools.title_ref(args)) if tool == "log" else None
     except tools.ToolError:
-        return tool, args
-    if item is None or item.media_type not in RELOGGED:
+        # The call itself will fail the same way, and say why.
+        return None
+    return item if item is not None and item.media_type in RELOGGED else None
+
+
+def settle_day(tool, args, said, user, today):
+    """Return the change their words support best: an edit of a day's log, or a new one.
+
+    A day they said of the title decides it, unless the model read another. A log of it
+    on that day is the one to change; with none on it, they most likely watched it that
+    day, and it is a new log. The model may guess either way, and the other reading is
+    offered as a reply.
+    """
+    item = relogged(tool, args, user) if days.pointed(said, today) is not None else None
+    day = days.pointed(days.about(said, [item.shown_title]), today) if item is not None else None
+    given = tools.read_text(args, "date")
+    if day is None or given not in (None, day.isoformat()):
         return tool, args
     # The days they logged it, as the person's own calendar days.
     with timezone.override(user_calendar.calendar_tz(user)):
         logged = {tools.day_text(moment): pk for pk, moment in DiaryEntry.objects.filter(user=user, item=item).values_list("pk", "consumed_at")}
     changes = {key: args[key] for key in LOG_FIELDS if key in args}
-    if tool == "edit_log" and not tools.read_text(args, "date") and day.isoformat() not in logged and not days.NAMES_A_LOG.search(said):
+    if tool == "edit_log" and not given and day.isoformat() not in logged and not days.NAMES_A_LOG.search(said):
         title = tools.title_id({"source": item.source, "media_type": item.media_type, "media_id": item.media_id})
         return "log", {"title": title, "date": day.isoformat(), "rewatch": True, **changes}
     if tool == "log" and day.isoformat() in logged and changes and not days.ANOTHER_TIME.search(said):
@@ -279,6 +287,8 @@ NOT_OUT = (
     "and say in your facts that it isn't out yet."
 )
 NOT_OUT_TOOLS = {"log": "logged", "rate": "rated"}
+# How long before its day a title can be, as after an early showing.
+EARLY = timedelta(days=2)
 
 
 def not_out_yet(outcome, today):
@@ -286,7 +296,7 @@ def not_out_yet(outcome, today):
     if outcome.tool not in NOT_OUT_TOOLS:
         return ""
     item = was.title_of(outcome.call)
-    if item is None or item.release_date is None or item.release_date <= today:
+    if item is None or item.release_date is None or item.release_date <= today + EARLY:
         return ""
     day = item.release_date
     return NOT_OUT.format(title=item.title, day=f"{day:%B} {day.day}", done=NOT_OUT_TOOLS[outcome.tool])

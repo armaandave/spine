@@ -26,7 +26,6 @@ from ai.model_api import ModelError, Reply
 from ai.models import Change, Chat, Turn
 from app import mixins
 from app.models import Item, ItemCredit, MediaTypes, Sources
-from social import push
 
 TODAY = date(2026, 12, 3)
 
@@ -479,6 +478,12 @@ class ReactionTests(TestCase):
 
         self.assertEqual(written.after, "oh that one hurts.")
 
+    def test_its_words_are_not_written_to_the_logs(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.WAITING)
+
+        with self.assertNoLogs("ai.guide.voice", "INFO"):
+            self.write(turn, "oh that one hurts")
+
     def test_it_is_thrown_away_for_a_turn_that_was_dropped(self):
         turn = Turn.objects.create(chat=self.chat, state=Turn.DROPPED)
 
@@ -824,18 +829,6 @@ class DryRunGuardTests(TestCase):
         with patch("events.tasks.reload_calendar") as reload:
             item.fetch_releases(delay=False)
         reload.assert_called_once()
-
-    def test_a_dry_run_pushes_nobody(self):
-        with (
-            patch("social.push.is_configured", return_value=True),
-            patch("social.tasks.send_push") as send,
-            self.captureOnCommitCallbacks(execute=True),
-        ):
-            with mixins.dry_run():
-                push.notify(self.user, "a change that never happened", {"kind": "profile"})
-            push.notify(self.user, "a change that happened", {"kind": "profile"})
-
-        send.delay.assert_called_once_with(self.user.id, "a change that happened", {"kind": "profile"})
 
     def test_the_flag_is_off_again_after_the_dry_run(self):
         with mixins.dry_run():

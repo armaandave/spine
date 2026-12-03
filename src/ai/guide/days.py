@@ -6,6 +6,9 @@ is the one to change, and with none on it the words more likely mean a new log.
 Some words only point toward a day ("last weekend", "the other night", "in october").
 Those are never a guess: he asks which, with the likeliest days to tap (``vague``), and
 what they tap or type back is read as that day (``answered``).
+
+Only words about the title count (``about``). The rest of a message has days of its own,
+and so do names: "friday the 13th, better than anything last year" says neither.
 """
 
 import re
@@ -61,7 +64,16 @@ OVER_HOLIDAY = re.compile(
     rf"\b(?:over|during|around)\s+(?:the\s+)?(?P<name>{HOLIDAY_NAMES})(?:\s+(?:weekend|break|week))?\b",
     re.IGNORECASE,
 )
-IN_MONTH = re.compile(rf"\bin\s+(?P<month>{'|'.join(f'{name}|{name[:3]}' for name in MONTHS)})\b", re.IGNORECASE)
+MONTH_WORDS = "|".join([*MONTHS, "sept", *(name[:3] for name in MONTHS)])
+IN_MONTH = re.compile(rf"\bin\s+(?P<month>{MONTH_WORDS})\b", re.IGNORECASE)
+# A date in what they said ("nov 3", "3rd of november", "on 11/3", "on the 3rd"), which
+# the model reads. "In november 4" is a month and stars.
+NAMED_DATE = re.compile(
+    rf"(?<!\bin\s)\b(?:{MONTH_WORDS})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?\b(?!\.\d|\s*stars?)"
+    rf"|\b\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:{MONTH_WORDS})\b"
+    r"|\bon\s+(?:\d{1,2}/\d{1,2}|the\s+\d{1,2}(?:st|nd|rd|th))\b",
+    re.IGNORECASE,
+)
 # The most days he offers (they sit in one row of replies), and the fewest worth asking.
 MOST_DAYS = 3
 MIN_DAYS = 2
@@ -79,6 +91,15 @@ class Vague:
     # The days to offer, oldest first, and what each is called on a reply.
     days: list
     labels: list
+
+    def leaves_open(self, day, today):
+        """Return whether the day the model gave a log (None for none) is a guess.
+
+        It is when it's today's or one these words could mean. Any other is a date of
+        theirs that nothing here reads ("the third of last november").
+        """
+        around = max(self.days[1] - self.days[0], timedelta(days=7))
+        return day in (None, today) or self.days[0] - around <= day <= self.days[-1] + around
 
 
 def phrase(said):
@@ -252,11 +273,11 @@ VAGUE = (
 def vague(said, today):
     """Return the Vague their words are, or None when they name a day or point at none.
 
-    A message that also names a day ("yesterday") is that day's: nothing is asked. So is
-    one that points at fewer than two days to choose from.
+    A message that also names a day ("yesterday", "nov 3") is that day's: nothing is
+    asked. So is one that points at fewer than two days to choose from.
     """
     said = said or ""
-    if pointed(said, today) is not None:
+    if pointed(said, today) is not None or NAMED_DATE.search(said):
         return None
     for pattern, offer in VAGUE:
         found = pattern.search(said)
@@ -267,13 +288,64 @@ def vague(said, today):
     return None
 
 
+# Where one part of a message ends: "4.5" and "11/3" are whole.
+PART_END = re.compile(r"[.,;:!?()\n]+(?:\s+|$)")
+# Words that say they watched, read or played it.
+WATCHED = re.compile(
+    r"\b(?:saw|seen|caught|beat|binged|gave|give|read|reread|heard|listened|finished|log(?:ged)?|rated?|(?:re)?(?:watched|played))\b",
+    re.IGNORECASE,
+)
+# What follows one of these is about something else: "better than last year".
+ELSEWHERE = re.compile(r"\b(?:than|since|until|till|when|because|started|began|bought|added|planned|knew|came\s+out)\b", re.IGNORECASE)
+DAY_WORDS = (DAYS_AGO, BEFORE_LAST, ON_HOLIDAY, NAMED_DATE, PHRASE, *(pattern for pattern, _ in VAGUE))
+# Stands where a title's name was, whose words are never theirs.
+NAME = "\ufffc"
+
+
+def about(said, names):
+    """Return what they said about watching these titles, with none of its other words.
+
+    That is each part of the message that names one, says they watched it, or is a day
+    and nothing else ("heat 4.5, last weekend"), as far as it is about that.
+    """
+    for name in names:
+        said = without_name(said or "", name)
+    parts = [ELSEWHERE.split(part)[0] for part in PART_END.split(said)]
+    return ", ".join(part for part in parts if NAME in part or WATCHED.search(part) or only_a_day(part))
+
+
+def without_name(said, name):
+    """Return what they said with a title's name taken out, however much of it is there.
+
+    A name they typed in part ("friday 13th") still has no day of theirs in it.
+    """
+    whole = re.sub(r"^the\s+", "", name, flags=re.IGNORECASE)
+    for form in (whole, re.split(r"\s*[:\u2013\u2014]", whole)[0]):
+        rest, found = re.subn(rf"(?<!\w){re.escape(form)}(?!\w)", NAME, said, count=1, flags=re.IGNORECASE)
+        if found:
+            return rest
+    for word in [found.group(0) for pattern in DAY_WORDS for found in pattern.finditer(name)]:
+        said = re.sub(re.escape(word), NAME, said, flags=re.IGNORECASE)
+    return said
+
+
+def only_a_day(part):
+    """Return whether a part of what they said is a day, and nothing else."""
+    rest = part
+    for pattern in DAY_WORDS:
+        rest = pattern.sub(" ", rest)
+    return rest != part and not FILLER.sub(" ", rest.lower()).strip()
+
+
 def split_off(said, today):
-    """Return what they said without its vague words, and the Vague, or None."""
+    """Return what they said without the vague words that end it, and the Vague or None.
+
+    Before anything else they may be part of a name: "last week tonight".
+    """
     found = vague(said, today)
-    if found is None:
+    if found is None or said[found.span[1] :].strip(" .!?"):
         return said, None
-    start, end = found.span
-    return " ".join(f"{said[:start]} {said[end:]}".split()).strip(" ,"), found
+    return said[: found.span[0]].strip(" ,"), found
 
 
 def label(day, today):
@@ -291,7 +363,7 @@ def label(day, today):
 # Reading what they tap or type for "which day?".
 FILLER = re.compile(
     r"\b(on|the|it|was|i|think|um|uh|maybe|probably|yeah|yes|yep|actually|its|it's|that|day|night|evening|of|last|this"
-    r"|pretty|sure|guess|im|i'm|please|pls)\b",
+    r"|pretty|sure|guess|im|i'm|please|pls|ok|okay|so|no|mean|meant|for|back)\b",
 )
 # The words left in an answer once the filler is out: any other is a message of its own.
 ANSWER_WORDS = {
@@ -323,17 +395,18 @@ DAY_MONTH = re.compile(rf"^(?P<day>\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?(?P<mo
 SLASHED = re.compile(r"^(?P<month>\d{1,2})/(?P<day>\d{1,2})$")
 
 
-def answered(said, offered, today):
+def answered(said, offered, today, asked=None):
     """Return the day their words answer "which day?" with, or None.
 
-    ``offered`` are the days he showed. A short answer is a day: one he offered by its
-    name, a weekday, "the 14th", "oct 5", "11/14", "yesterday". A longer one is a
-    message of its own.
+    ``offered`` are the days he showed, by the names they had on the day he ``asked``:
+    "yesterday" tapped after midnight is the day it said then. A short answer is a day:
+    one he offered by its name, a weekday, "the 14th", "oct 5", "11/14", "yesterday". A
+    longer one is a message of its own.
     """
     words = " ".join((said or "").lower().replace(CURLY, "'").split()).strip(" .!?,")
     if not words or len(words.split()) > LONGEST_ANSWER:
         return None
-    named = {label(day, today): day for day in offered}
+    named = {label(day, asked or today): day for day in offered}
     if words in named:
         return named[words]
     bare = " ".join(FILLER.sub(" ", words).split())

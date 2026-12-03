@@ -1,11 +1,14 @@
 from concurrent.futures import Future
-from datetime import date
+from datetime import date, timedelta
 from unittest.mock import patch
 
-from ai.guide import toolset
+from django.test import SimpleTestCase
+
+from ai.guide import fame, toolset
 from ai.models import Turn
 from ai.tests.guide_support import Scripted, calls, last_result, tool_call, turn_of
 from ai.tests.test_guide import GuideTestCase
+from app.models import Item
 from lists.models import CustomList
 
 TODAY = date(2026, 12, 3)
@@ -35,12 +38,8 @@ class SetTests(GuideTestCase):
         coming = self.movie("1170608", "Dune: Part Three", year=2026)
         coming.release_date = date(2026, 12, 15)
         coming.save()
-        rows = [
-            found("Dune", "438631", 2021),
-            found("Dune", "841", 1984),
-            found("Dune: Part Two", "693134", 2024),
-            found("Dune: Part Three", "1170608", 2026, released="2026-12-15"),
-        ]
+        self.coming = found("Dune: Part Three", "1170608", 2026, released="2026-12-15")
+        rows = [found("Dune", "438631", 2021), found("Dune", "841", 1984), found("Dune: Part Two", "693134", 2024), self.coming]
         votes = {("tmdb", "movie", row["ref"]["media_id"]): 9000 for row in rows}
         self.enterContext(patch("ai.guide.toolset.search_titles", return_value=(rows, [], votes)))
 
@@ -77,6 +76,19 @@ class SetTests(GuideTestCase):
         self.assertIn("Dune: Part Three isn't out until December 15", str(last_result(self.script.rounds[2])))
         self.assertEqual(turn["state"], Turn.WAITING)
         self.assertEqual(turn["line"], "all three, 5 stars?")
+
+    def test_a_film_out_in_two_days_can_be_logged_but_is_no_part_of_a_set(self):
+        soon = TODAY + timedelta(days=2)
+        Item.objects.filter(media_id="1170608").update(release_date=soon)
+        self.coming["release_date"] = soon.isoformat()
+
+        turn = turn_of(self.say("log dune part three, 5 stars", SEARCH_DUNE, self.logs(PART_THREE)))
+        self.assertEqual(turn["state"], Turn.WAITING)
+        self.assertNotIn("unreleased", str(last_result(self.script.rounds[1])))
+
+        self.say("log all the dune movies, 5 stars each", SEARCH_DUNE, calls(tool_call("answer", hold="nothing", facts="x")))
+        results = last_result(self.script.rounds[1])["results"]
+        self.assertEqual([row["id"] for row in results if row.get("unreleased")], [PART_THREE])
 
     def test_a_question_that_asks_them_to_tap_several_is_refused_for_a_set(self):
         options = [{"title": DUNE_1984}, {"title": DUNE_2021}, {"title": PART_TWO}]
@@ -136,6 +148,76 @@ class SetTests(GuideTestCase):
 
         self.assertIn("shares its name", str(last_result(self.script.rounds[2])))
         self.assertEqual(turn["view"]["kind"], "choice")
+
+
+    def test_typing_past_an_open_question_is_no_leave_to_guess(self):
+        others = [self.movie("949", "Heat"), self.movie("1949", "Zodiac")]
+        options = [{"title": f"tmdb/movie/{film.media_id}"} for film in others]
+        self.say("log that crime one", calls(tool_call("ask", question="Which one?", options=options)))
+
+        self.say("log dune 5 stars", SEARCH_DUNE, self.logs(DUNE_2021), calls(tool_call("answer", hold="nothing", facts="x")))
+
+        self.assertIn("shares its name", str(last_result(self.script.rounds[2])))
+
+    def test_both_or_every_said_of_something_else_names_no_set(self):
+        options = [{"title": DUNE_2021}, {"title": DUNE_1984}]
+        turn = turn_of(
+            self.say(
+                "log dune 5 stars, both my kids loved it and i cry every time",
+                SEARCH_DUNE,
+                self.logs(DUNE_2021),
+                calls(tool_call("ask", question="Which Dune?", options=options)),
+            ),
+        )
+
+        self.assertIn("shares its name", str(last_result(self.script.rounds[2])))
+        self.assertEqual(turn["view"]["kind"], "choice")
+
+    def test_a_set_the_model_searched_whole_is_no_question_whatever_they_call_it(self):
+        options = [{"title": DUNE_1984}, {"title": DUNE_2021}]
+        turn = turn_of(
+            self.say(
+                "log the lynch and villeneuve pair, 5 stars",
+                calls(tool_call("search", query="dune", type="movie", whole_set=True)),
+                calls(tool_call("ask", question="Which Dune?", options=options)),
+                self.logs(DUNE_1984, DUNE_2021),
+            ),
+        )
+
+        self.assertIn("They named a whole set", str(last_result(self.script.rounds[2])))
+        self.assertEqual(turn["state"], Turn.WAITING)
+
+
+class NamesThemAllTests(SimpleTestCase):
+    """A set is every title of a name, so its words stand beside that name."""
+
+    def test_the_words_that_name_every_title_of_a_name(self):
+        for said, name in (
+            ("log all the dune movies, 5 stars each", "dune"),
+            ("log both dunes", "dune"),
+            ("heart both dune films", "Dune"),
+            ("give all 8 harry potters a 4", "harry potter"),
+            ("every batman movie is a 5", "batman"),
+            ("log all the matrix movies", "The Matrix"),
+            ("seen both versions of little women", "little women"),
+            ("all three parts of dune 5 stars", "dune"),
+            ("the lord of the rings movies, 5 each", "lord of the rings"),
+            ("log the before trilogy", "before"),
+        ):
+            with self.subTest(said=said):
+                self.assertTrue(fame.names_them_all(name, said))
+
+    def test_one_title_beside_the_same_words_is_not_a_set(self):
+        for said, name in (
+            ("log dune, both my kids loved it", "dune"),
+            ("dune 4 stars, i cry every time", "dune"),
+            ("log dune and arrival, 5 stars each", "dune"),
+            ("watched all of the bear last night", "the bear"),
+            ("saw dune with the whole family", "dune"),
+            ("dune is one of my favorite movies", "dune"),
+        ):
+            with self.subTest(said=said):
+                self.assertFalse(fame.names_them_all(name, said))
 
 
 class WhichListTests(GuideTestCase):

@@ -102,7 +102,7 @@ class ChatView(APIView):
         if chat_id is None:
             chat = Chat.objects.create(user=request.user)
         else:
-            chat = get_object_or_404(Chat, pk=chat_id, user=request.user)
+            chat = get_object_or_404(Chat, pk=chat_id, user=request.user, is_guide=False)
         response = StreamingHttpResponse(chat_events(chat, text, pick, request), content_type="text/event-stream")
         response["Cache-Control"] = "no-cache"
         # Production's nginx holds a response back until it ends, unless told not to.
@@ -120,6 +120,14 @@ def chat_events(chat, text, pick, request):
 def server_sent(event):
     """Return one event in the server-sent events format."""
     return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+
+def typed(value):
+    """Return what they typed, without what no database or model can take.
+
+    That is the NUL character, and half an emoji, which a keyboard can send.
+    """
+    return str(value or "").replace("\0", "").encode(errors="ignore").decode().strip()
 
 
 def chosen_kind(data):
@@ -145,7 +153,7 @@ class GuideView(APIView):
         if not request.user.ai_enabled:
             return Response(TURNED_OFF, status=status.HTTP_403_FORBIDDEN)
         before = request.query_params.get("before")
-        if before is not None and not before.isdigit():
+        if before is not None and not before.isdecimal():
             return Response({"before": [failures.BAD_PAGE]}, status=status.HTTP_400_BAD_REQUEST)
         media_type = chosen_kind(request.query_params)
         if media_type is not None and media_type not in tools.TYPES:
@@ -165,7 +173,7 @@ class GuideView(APIView):
             if any(isinstance(value, bool) or not isinstance(value, int) for value in (pick, asked)):
                 return Response({"pick": [failures.BAD_PICK]}, status=status.HTTP_400_BAD_REQUEST)
         else:
-            text = str(data.get("message") or "").strip()
+            text = typed(data.get("message"))
             if not text or len(text) > MAX_MESSAGE:
                 return Response({"message": [failures.BAD_MESSAGE]}, status=status.HTTP_400_BAD_REQUEST)
         events = engine.converse(
@@ -175,7 +183,7 @@ class GuideView(APIView):
             asked=asked,
             pick=pick,
             media_type=media_type,
-            greeting=str(data.get("greeting") or "")[:MAX_GREETING] or None,
+            greeting=typed(data.get("greeting"))[:MAX_GREETING] or None,
         )
         response = StreamingHttpResponse((server_sent(event) for event in events), content_type="text/event-stream")
         response["Cache-Control"] = "no-cache"
@@ -224,7 +232,7 @@ class GuideTitlesView(APIView):
         if not request.user.ai_enabled:
             return Response(TURNED_OFF, status=status.HTTP_403_FORBIDDEN)
         page = request.query_params.get("page", "1")
-        if not page.isdigit() or int(page) < 1:
+        if not page.isdecimal() or int(page) < 1:
             return Response({"page": [failures.BAD_PAGE]}, status=status.HTTP_400_BAD_REQUEST)
         turn = thread.turn_of(request.user, turn_id)
         if turn is None:

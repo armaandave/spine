@@ -11,6 +11,7 @@ import queue
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from itertools import dropwhile
 from time import monotonic
 
 from django.conf import settings
@@ -348,10 +349,10 @@ NUMBER_WORDS |= {"thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy":
 def clean(text, allowed=None):
     """Return a line as he texts it: lowercase, no markdown, dashes or stray tags.
 
-    With ``allowed`` (see ``marks_in``) a character outside plain ASCII that nobody
-    wrote is dropped too: the host sometimes puts one in front of a word.
+    With ``allowed`` (see ``marks_in``) a mark outside plain ASCII that nobody wrote is
+    dropped too.
     """
-    text = DASHES.sub(", ", MARKUP.sub("", TAGS.sub("", unlabel(text or ""))))
+    text = DASHES.sub(", ", MARKUP.sub("", TAGS.sub("", unlabel(text or "", allowed))))
     line = unlabel(" ".join(without_strays(text, allowed).split()).strip().strip('"').lower())
     # A quote left open, or closed with none opened, is a slip: he doesn't quote.
     return line.replace('"', "") if line.count('"') % 2 else line
@@ -360,25 +361,31 @@ def clean(text, allowed=None):
 def marks_in(*texts):
     """Return the characters outside plain ASCII a line may carry: the ones written.
 
-    His line is plain letters. A name in the notes with an accent in it, or something
-    they typed, has its own marks and he may say them back; any other mark is the
-    host's, not his.
+    What is in the notes, or something they typed, has its own marks and he may say them
+    back; any other mark is the host's, not his.
     """
     return {char for text in texts for char in text or "" if ord(char) > ASCII_END} | TYPOGRAPHY
 
 
 def without_strays(text, allowed):
-    """Return the text without the characters outside ASCII that nobody wrote.
+    """Return the text without the marks outside ASCII that nobody wrote.
 
-    A strange space between two words stays a space; any other stray mark is dropped.
+    Letters are his own ("cliché", "pokémon"), and a strange space between two words
+    stays a space.
     """
     if allowed is None:
         return text
-    return "".join(char if ord(char) <= ASCII_END or char in allowed else " " if char.isspace() else "" for char in text)
+    return "".join(char if ord(char) <= ASCII_END or char.isalpha() or char in allowed else " " if char.isspace() else "" for char in text)
 
 
-def unlabel(text):
-    """Return the start of a line without the odd character or label in front of it."""
+def unlabel(text, allowed=None):
+    """Return the start of a line without the odd character or label in front of it.
+
+    The character the host sometimes puts there can be a letter ("āsame"), so here any
+    that nobody wrote goes.
+    """
+    if allowed is not None:
+        text = "".join(dropwhile(lambda char: ord(char) > ASCII_END and char not in allowed, text))
     return LABEL.sub("", GLITCH.sub("", text)).lstrip()
 
 
@@ -437,7 +444,7 @@ class Gate:
         if not self.opened:
             if len(self.waiting.strip()) < self.OPENING and not last:
                 return ""
-            self.waiting, self.opened = unlabel(self.waiting), True
+            self.waiting, self.opened = unlabel(self.waiting, self.allowed), True
         before, tag, _ = self.waiting.partition("<")
         if tag:
             # A tag ends what he says: nothing after it is the line.
@@ -768,6 +775,8 @@ class Writer:
             self.events.put((self, "done", done.value))
         except model_api.ModelError:
             self.events.put((self, "failed", None))
+        except Exception as error:  # noqa: BLE001 - a bug is the turn's, raised where it reads.
+            self.events.put((self, "crashed", error))
         finally:
             pieces.close()
 
@@ -810,6 +819,8 @@ class Line:
                     return None
                 self.add_spare()
                 continue
+            if kind == "crashed":
+                raise value
             if kind == "piece":
                 for other in self.writers:
                     if other is not writer:
@@ -826,6 +837,8 @@ class Line:
             except queue.Empty:
                 return None
             if writer is chosen:
+                if kind == "crashed":
+                    raise value
                 if kind == "piece":
                     yield value
                 else:
@@ -883,7 +896,7 @@ def after_in_background(turn_id, recent, said, note, names=()):
     def work():
         try:
             reply = write_line(recent, said, note)
-            logger.info("The guide's reaction to turn %s, as written: %r", turn_id, reply.text if reply else None)
+            logger.debug("The guide's reaction to turn %s, as written: %r", turn_id, reply.text if reply else None)
             line = settle(clean(reply.text), said, given, names) if reply and reply.finish != "length" else ""
             if line:
                 Turn.objects.filter(pk=turn_id, state__in=(Turn.WAITING, Turn.SAVED)).update(after=line)
