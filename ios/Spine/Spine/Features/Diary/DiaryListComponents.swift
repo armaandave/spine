@@ -114,6 +114,8 @@ struct DiaryMonthIndex: View {
                     onMonthHeaderTap(section.id)
                 } label: {
                     DiaryMonthIndexRow(section: section, showsSeparator: !isLast)
+                        // Any larger, and the name and the count don't fit on the card.
+                        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
                 }
                 .buttonStyle(DiaryRowButtonStyle())
                 .accessibilityLabel(section.title)

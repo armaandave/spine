@@ -94,6 +94,31 @@ final class DiaryPaginationTests: XCTestCase {
         XCTAssertNil(viewModel.nextPageErrorMessage)
     }
 
+    /// An import finishes, say, while the next page is on its way: that page is dropped, not its place in the diary.
+    func testReloadingDuringANextPageStillLoadsTheRest() async throws {
+        let first = PagedResponse(
+            count: 2,
+            next: "https://example.com/api/diary/?page=2",
+            previous: nil,
+            results: [try diaryEntry(id: 1, title: "First")]
+        )
+        let last = PagedResponse(count: 2, next: nil, previous: nil, results: [try diaryEntry(id: 2, title: "Second")])
+        let repository = ScriptedDiaryPaginationRepository(results: [first, last, first, last].map { .success($0) })
+        let viewModel = DiaryViewModel(diaryRepository: repository, onUnauthorized: {})
+        await viewModel.load()
+
+        repository.beforeAnswer = {
+            repository.beforeAnswer = nil
+            await viewModel.load()
+        }
+        await viewModel.loadNextPage()
+        XCTAssertEqual(viewModel.entries.map(\.id), [1])
+        XCTAssertTrue(viewModel.canLoadRemainingPages)
+
+        await viewModel.loadRemainingPages()
+        XCTAssertEqual(viewModel.entries.map(\.id), [1, 2])
+    }
+
     func testCollapseLoadsRemainingPagesWithoutReplacingTheDiary() async throws {
         let june = try diaryEntry(id: 1, title: "June")
         let may = try diaryEntry(id: 2, title: "May", consumedAt: "2026-05-20T12:00:00Z")
@@ -192,6 +217,7 @@ final class DiaryPaginationTests: XCTestCase {
 private final class ScriptedDiaryPaginationRepository: DiaryRepository {
     private var results: [Result<PagedResponse<DiaryEntry>, Error>]
     private(set) var requestedPages: [String?] = []
+    var beforeAnswer: (() async -> Void)?
 
     init(results: [Result<PagedResponse<DiaryEntry>, Error>]) {
         self.results = results
@@ -199,7 +225,9 @@ private final class ScriptedDiaryPaginationRepository: DiaryRepository {
 
     func page(filter: MediaFilterState, page: String?) async throws -> PagedResponse<DiaryEntry> {
         requestedPages.append(page)
-        return try results.removeFirst().get()
+        let result = results.removeFirst()
+        await beforeAnswer?()
+        return try result.get()
     }
 
     func list(tag: String?) async throws -> [DiaryEntry] { fatalError("Not used") }

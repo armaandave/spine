@@ -112,6 +112,8 @@ final class DiaryViewModel {
             streamingPendingCount = 0
         }
         presentedFilter = requestFilter
+        // Requests this one supersedes can't clear their own flags.
+        isLoadingNextPage = false
         isLoadingAllPages = false
         isRefreshing = false
         isLoading = true
@@ -178,12 +180,13 @@ final class DiaryViewModel {
                 let response = try await diaryRepository.page(filter: requestFilter, page: page)
                 guard isCurrent() else { throw CancellationError() }
                 fresh += response.results.filter { seen.insert($0.id).inserted }
-                entries = fresh + entriesBelow(reloaded: seen)
+                entries = fresh + entriesBelow(fresh, ids: seen)
+                // If a later page fails, the rest of the diary loads again from it: a log moved to an older date is there.
+                nextPage = APIPageCursor.nextPage(from: response.next)
                 return response
             }
-            guard isCurrent(), let first = pages.first, let last = pages.last else { return }
+            guard isCurrent(), let first = pages.first else { return }
             entries = fresh
-            nextPage = APIPageCursor.nextPage(from: last.next)
             streamingPendingCount = first.streaming?.pendingCount ?? 0
         } catch is CancellationError {
             return
@@ -195,11 +198,12 @@ final class DiaryViewModel {
         }
     }
 
-    /// The shown entries whose pages haven't reloaded yet: those below the reloaded ones. A deleted log, or one moved
-    /// to an older date, was among the reloaded ones and goes.
-    private func entriesBelow(reloaded ids: Set<Int>) -> [DiaryEntry] {
-        // The last but one: the last can be a log just moved to a newer date, from far below.
-        let end = entries.indices.filter { ids.contains(entries[$0].id) }.dropLast().last ?? -1
+    /// The shown entries whose pages haven't reloaded yet: those below the last reloaded one still on its old date (one
+    /// on a new date can come from far below). A deleted log, or one moved to an older date, was above it and goes.
+    private func entriesBelow(_ reloaded: [DiaryEntry], ids: Set<Int>) -> [DiaryEntry] {
+        let end = reloaded.reversed().lazy.compactMap { entry in
+            self.entries.firstIndex { $0.id == entry.id && $0.consumedAt == entry.consumedAt }
+        }.first ?? -1
         return entries[(end + 1)...].filter { !ids.contains($0.id) }
     }
 
