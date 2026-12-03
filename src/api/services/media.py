@@ -707,9 +707,10 @@ def search_all_media_steps(*, media_types, query, first_wait, request=None, user
     """Search enabled providers concurrently and yield one ranked list as it fills.
 
     The first list comes after ``first_wait`` seconds with the types that have answered
-    (or as soon as one has), and a new one each time more do. The types still being
-    searched are its ``pending_media_types``. The last list has none: whatever hasn't
-    answered within ``ALL_MEDIA_SEARCH_TIMEOUT`` is unavailable.
+    by then (if none has, it waits for the first one that does), and a new one each time
+    more do. The types still being searched are its ``pending_media_types``. The last
+    list has none: whatever hasn't answered within ``ALL_MEDIA_SEARCH_TIMEOUT`` is
+    unavailable.
     """
     started_at = time.monotonic()
     query_hash = hashlib.sha256(query.strip().lower().encode()).hexdigest()[:24]

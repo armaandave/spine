@@ -1006,7 +1006,7 @@ struct APIMediaRepository: MediaRepository {
                     )
                     // Server-sent events: each list is one "data: {...}" line. A server that doesn't stream yet
                     // answers with one whole list, also on a line of its own.
-                    for try await line in bytes.lines {
+                    for try await line in bytes.lines where !line.isEmpty {
                         let list = line.hasPrefix("data:") ? line.dropFirst("data:".count) : line[...]
                         continuation.yield(try JSONDecoder.api.decode(MediaSearchResponse.self, from: Data(list.utf8)))
                     }
