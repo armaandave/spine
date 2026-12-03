@@ -29,7 +29,7 @@ from app import single_weight, user_calendar
 from app.mixins import in_dry_run
 from app.models import DiaryEntry, MediaLike
 from app.providers.services import ProviderAPIError
-from lists.models import CustomListItem
+from lists.models import CustomList, CustomListItem
 from social.models import ProgressChange
 
 logger = logging.getLogger(__name__)
@@ -1089,9 +1089,15 @@ def my_stats(context, args):
 
 @tool("my_lists", "Your lists", "Your lists, and lists you help edit, with their ids and sizes.")
 def my_lists(context, args):
-    """Read the person's media lists."""
+    """Read the person's media lists, and for the guide how many lists they have."""
     body = context.get("lists/")
-    return {"lists": [list_row(custom_list, context.user) for custom_list in body.get("results", [])]}
+    answer = {"lists": [list_row(custom_list, context.user) for custom_list in body.get("results", [])]}
+    if context.memory:
+        people = context.get("lists/", list_type="people")["results"]
+        answer["how_many"] = CustomList.objects.filter(owner=context.user).count()
+        answer["people_lists"] = [{"name": custom_list["name"], "people": custom_list["people_count"]} for custom_list in people]
+        answer["note"] = "how_many is every list they made, as their profile counts them. A list of people can't be shown or changed here."
+    return answer
 
 
 @tool(
