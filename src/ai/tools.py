@@ -458,6 +458,8 @@ def parse_title(value):
     parts = [part.strip() for part in str(value or "").strip().split("/", 2)]
     if len(parts) != 3 or not all(parts) or parts[1] not in TYPES:
         raise ToolError(f'"{value}" isn\'t a title id. Use an id from search, like "tmdb/movie/603".')
+    if "/" in parts[2]:
+        raise ToolError(f'"{value}" has more after the id. Give the id alone, like "tmdb/tv/1396": a season or episode goes in season and episode.')
     if locked_type() and parts[1] != locked_type():
         raise ToolError(f"They chose {locked_type()}, so only {locked_type()} titles work here. Search again within {locked_type()}.")
     return parts

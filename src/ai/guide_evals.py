@@ -681,13 +681,31 @@ def quicker_than(index, seconds):
     return check
 
 
-def logged_only(prefix, count):
-    """Check exactly this many new logs were made, every title starting with this."""
+def rated_grid(prefix, count, stars):
+    """Check he holds this many titles, all starting with this, at these stars."""
 
     def check(run):
-        titles = [log.item.title for log in run.new_logs()]
-        strays = [title for title in titles if not title.startswith(prefix)]
-        problems = [f"{len(titles)} new logs, not {count}: {titles}"] if len(titles) != count else []
+        view = run.last()["view"] or {}
+        if view.get("kind") != "titles":
+            return f"held {view.get('kind')}, not a grid"
+        names = [row["media"]["title"] for row in view["titles"]]
+        problems = [f"{len(names)} titles, not {count}: {names}"] if len(names) != count else []
+        if strays := [name for name in names if not name.startswith(prefix)]:
+            problems.append(f"not {prefix!r}: {', '.join(strays)}")
+        if wrong := [f"{row['media']['title']} {row['stars']}" for row in view["titles"] if row["stars"] != stars]:
+            problems.append(f"not at {stars}: {', '.join(wrong)}")
+        return "; ".join(problems) or None
+
+    return check
+
+
+def saved_changes(prefix, count):
+    """Check exactly this many changes were saved, every summary starting with this."""
+
+    def check(run):
+        summaries = [change.summary for change in run.changes()]
+        strays = [summary for summary in summaries if not summary.startswith(prefix)]
+        problems = [f"{len(summaries)} changes saved, not {count}: {summaries}"] if len(summaries) != count else []
         if strays:
             problems.append(f"not {prefix!r}: {', '.join(strays)}")
         return "; ".join(problems) or None
@@ -1498,11 +1516,17 @@ SETS = (
         ("log all the dune movies, 5 stars each", Tap()),
         (at(0, view_is("posts")), at(0, saved_nothing), quicker_than(0, 10), state_is(Turn.SAVED), every_log_has_stars(5, 3), not_logged_title("Dune: Part Three")),
     ),
-    # Eight films: a reunion special or a documentary is not one of "the movies".
+    # Eight films, each rated: a reunion special or a documentary is no "movie".
     GuideCase(
         "set-harry-potter",
         ("give all the harry potter movies 5 stars", Tap()),
-        (at(0, view_is("posts")), at(0, saved_nothing), quicker_than(0, 10), state_is(Turn.SAVED), every_log_has_stars(5, 8), logged_only("Harry Potter and the", 8)),
+        (
+            at(0, rated_grid("Harry Potter and the", 8, "5.0")),
+            at(0, saved_nothing),
+            quicker_than(0, 8),
+            state_is(Turn.SAVED),
+            saved_changes("Rated Harry Potter and the", 8),
+        ),
     ),
     GuideCase(
         "set-both-dunes",

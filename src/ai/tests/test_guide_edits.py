@@ -4,6 +4,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase
 
+from ai.api_calls import ApiError
 from ai.guide import days, presets, proposals, voice, was
 from ai.guide.was import Was
 from ai.models import Turn
@@ -279,3 +280,16 @@ class NothingThereTests(TestCase):
         self.assertIsNone(was.read({"tool": "edit_log", "args": {"log_id": "nope"}}, user, None, None))
         self.assertIsNone(was.read({"tool": "log", "args": {"title": "not a title id"}}, user, None, None))
         self.assertIsNone(was.read({"tool": "create_list", "args": {"name": "x"}}, user, None, None))
+
+    def test_a_title_id_with_a_season_in_it_finds_nothing_instead_of_failing_the_turn(self):
+        user = get_user_model().objects.create_user(username="was-user", password="strong-password-123")
+        call = {"tool": "update_progress", "args": {"title": "tmdb/tv/1396/season/1/episode/5"}}
+
+        self.assertIsNone(was.read(call, user, None, None))
+
+    def test_an_api_that_says_no_finds_nothing_too(self):
+        user = get_user_model().objects.create_user(username="was-user", password="strong-password-123")
+        call = {"tool": "update_progress", "args": {"title": "tmdb/tv/1396"}}
+
+        with patch("ai.tools.tracking_state", side_effect=ApiError(404, "No such title.")):
+            self.assertIsNone(was.read(call, user, None, None))

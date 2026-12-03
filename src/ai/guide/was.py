@@ -11,7 +11,7 @@ before anything is saved.
 from dataclasses import dataclass, field, replace
 from datetime import date
 
-from ai import tools
+from ai import api_calls, tools
 from ai.guide.scene import titles_on
 from ai.models import Change
 from api.serializers.common import find_item
@@ -59,7 +59,7 @@ def read(call, user, request, chat):
         return None
     try:
         return reader(call["args"], tools.Context(user=user, request=request, chat=chat))
-    except tools.ToolError:
+    except (tools.ToolError, api_calls.ApiError):
         # The call itself will fail the same way and say why: there is nothing to read.
         return None
 
