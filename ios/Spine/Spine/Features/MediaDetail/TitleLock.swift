@@ -32,7 +32,8 @@ enum TitleLockLayout {
     /// The page's buttons: 44 pt circles, 6 under the status bar, one on the left and two on the right.
     private static let buttonsTop: CGFloat = 6
     private static let buttonSize: CGFloat = 44
-    private static let buttonsWidth: CGFloat = 112
+    private static let leftButtonsWidth: CGFloat = 60
+    private static let rightButtonsWidth: CGFloat = 112
     private static let height: CGFloat = 38
 
     /// The title locks as its top reaches the buttons.
@@ -40,11 +41,11 @@ enum TitleLockLayout {
         topInset + buttonsTop + buttonSize + 4
     }
 
-    /// Where it's held: the middle of the screen, level with the buttons and clear of them.
+    /// Where it's held: halfway between the back button and Share, level with them.
     static func dock(width: CGFloat, topInset: CGFloat) -> CGRect {
-        let dockWidth = max(0, width - 2 * (buttonsWidth + 10))
+        let dockWidth = max(0, width - 2 * (rightButtonsWidth + 10))
         return CGRect(
-            x: (width - dockWidth) / 2,
+            x: (leftButtonsWidth + width - rightButtonsWidth - dockWidth) / 2,
             y: topInset + buttonsTop + (buttonSize - height) / 2,
             width: dockWidth,
             height: height
@@ -94,7 +95,7 @@ private struct TitleLockSlotOpacity: ViewModifier, Animatable {
     }
 }
 
-/// The locked title and the blur behind it, drawn over the page and under its buttons.
+/// The locked title and the glass behind it, drawn over the page and under its buttons.
 struct TitleLockLayer: View {
     let lock: TitleLock
     let title: String
@@ -140,7 +141,7 @@ private struct TitleLockFlight: View, Animatable {
 
     var body: some View {
         ZStack(alignment: .top) {
-            TitleLockBlur(solidHeight: dock.maxY)
+            TitleLockGlass(solidHeight: dock.maxY)
                 .opacity(progress)
 
             TitleLockMark(title: title, logoURL: logoURL)
@@ -193,23 +194,31 @@ private struct TitleLockMark: View {
     }
 }
 
-/// The blur Home and Library have under the clock, taken down past the locked title so the page can't run through it.
-private struct TitleLockBlur: View {
+/// The glass behind the locked title: the page shows through it, softly enough that its words don't compete with the
+/// title. Clear glass alone leaves them readable, and the material alone is a gray band.
+private struct TitleLockGlass: View {
     private static let fade: CGFloat = 30
 
     let solidHeight: CGFloat
 
     var body: some View {
-        Rectangle()
-            .fill(.ultraThinMaterial)
-            .mask {
-                VStack(spacing: 0) {
-                    Color.black
-                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                        .frame(height: Self.fade)
-                }
+        ZStack {
+            Color.clear
+                .glassEffect(.clear, in: .rect)
+                // Glass bends what's at its edges, so those stay off the screen.
+                .padding([.horizontal, .top], -60)
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .opacity(0.75)
+        }
+        .mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: Self.fade)
             }
-            .frame(height: solidHeight + Self.fade)
-            .environment(\.colorScheme, .dark)
+        }
+        .frame(height: solidHeight + Self.fade)
+        .environment(\.colorScheme, .dark)
     }
 }
