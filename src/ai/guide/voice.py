@@ -717,7 +717,7 @@ def after_in_background(turn_id, recent, said, note):
     def work():
         try:
             reply = write_line(recent, said, note)
-            logger.info("The guide's reaction to turn %s, as written: %r", turn_id, reply.text if reply else None)
+            logger.debug("The guide's reaction to turn %s, as written: %r", turn_id, reply.text if reply else None)
             line = settle(clean(reply.text), said, given) if reply and reply.finish != "length" else ""
             if line:
                 Turn.objects.filter(pk=turn_id, state__in=(Turn.WAITING, Turn.SAVED)).update(after=line)

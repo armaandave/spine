@@ -463,6 +463,12 @@ class ReactionTests(TestCase):
 
         self.assertEqual(written.after, "oh that one hurts.")
 
+    def test_its_words_are_not_written_to_the_logs(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.WAITING)
+
+        with self.assertNoLogs("ai.guide.voice", "INFO"):
+            self.write(turn, "oh that one hurts")
+
     def test_it_is_thrown_away_for_a_turn_that_was_dropped(self):
         turn = Turn.objects.create(chat=self.chat, state=Turn.DROPPED)
 
