@@ -9,7 +9,6 @@ struct GuideChoiceView: View {
     let context: GuideOfferContext
 
     @Environment(\.guideOpen) private var open
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The poster tapped on this page, so the others let go at once, before the stage says which was picked.
     @State private var tapped: Int?
     /// The line under a poster grows with the text size, so the rows are laid out with it.
@@ -39,7 +38,6 @@ struct GuideChoiceView: View {
             }
         }
         .frame(width: context.area.width, height: context.area.height, alignment: .bottom)
-        .animation(HomeDesign.Motion.transform(reduceMotion: reduceMotion), value: picked)
         .sensoryFeedback(.impact(weight: .light), trigger: tapped)
     }
 
@@ -83,6 +81,8 @@ private struct GuideChoicePoster: View {
     let isCurrent: Bool
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         GuideHeld(guide: guide, id: holdID) {
             Button(action: action) {
@@ -103,14 +103,16 @@ private struct GuideChoicePoster: View {
             .scaleEffect(fate == .picked ? 0.9 : fate == .letGo ? 0.92 : 1, anchor: .top)
             .offset(y: fate == .letGo ? 12 : 0)
             .opacity(fate == .letGo ? 0 : 1)
+            .animation(HomeDesign.Motion.transform(reduceMotion: reduceMotion), value: fate)
         }
         .guideHold(holdID, isHeld: fate != .letGo)
-        // After the hold, so his hands are told the new place and take the poster there.
+        // After the hold, so his hands are told the new place and take the poster there. It is not animated: the place
+        // changes at once and his hands carry the poster to it.
         .offset(slide)
         .allowsHitTesting(fate == .offered)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(choice.media.displayTitle), \(line)")
-        .accessibilityHint(isCurrent ? "Picks this one" : "Opens the title")
+        .accessibilityHint(fate != .offered ? "" : isCurrent ? "Picks this one" : "Opens the title")
         .accessibilityAddTraits(.isButton)
         .accessibilityHidden(fate == .letGo)
         .accessibilityAction { action() }
