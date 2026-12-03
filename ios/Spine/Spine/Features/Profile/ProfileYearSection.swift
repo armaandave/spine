@@ -356,6 +356,8 @@ struct ProfileYearWallImage: View {
 
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
+    /// The wall `image` was drawn for.
+    @State private var imageKey: ProfileYearWallRenderer.Key?
 
     init(posters: [MediaSummary], width: CGFloat, height: CGFloat, dissolve: ProfileYearWall.Dissolve = .page) {
         self.posters = posters
@@ -382,22 +384,26 @@ struct ProfileYearWallImage: View {
                 image = nil
                 return
             }
+            func show(_ drawn: UIImage) {
+                image = drawn
+                imageKey = key
+            }
             if let cached = ProfileYearWallRenderer.cached(key) {
-                image = cached
+                show(cached)
                 return
             }
-            guard let drawn = await ProfileYearWallRenderer.render(key) else { return }
-            withAnimation(.easeOut(duration: 0.3)) { image = drawn }
+            let drawn = await ProfileYearWallRenderer.render(key) { unfinished in
+                withAnimation(.easeOut(duration: 0.3)) { show(unfinished) }
+            }
+            guard let drawn else { return }
+            withAnimation(.easeOut(duration: 0.3)) { show(drawn) }
         }
     }
 
     /// The picture to show while `key`'s is drawn: the last one, unless it was made for another size and this wall can't
     /// show that, else the one kept for `key`.
     private func shownImage(for key: ProfileYearWallRenderer.Key?) -> UIImage? {
-        var last = image
-        if let made = last?.size, made != CGSize(width: width, height: height), !dissolve.stretchesWhileRedrawn {
-            last = nil
-        }
+        let last = dissolve.stretchesWhileRedrawn || imageKey?.size == key?.size ? image : nil
         return last ?? key.flatMap(ProfileYearWallRenderer.cached)
     }
 }
@@ -456,24 +462,13 @@ enum ProfileYearWallRenderer {
         }
     }
 
-    static func render(_ key: Key) async -> UIImage? {
+    /// How long a wall that stands alone waits for all its posters before it shows the ones it has.
+    private static let patience = Duration.seconds(1)
+
+    /// A wall that stands alone is handed to `showUnfinished` once if a poster keeps it waiting.
+    static func render(_ key: Key, showUnfinished: @escaping (UIImage) -> Void) async -> UIImage? {
         let cell = ProfileYearWall.cellSize(across: key.grid.across, width: key.width)
         let requests = key.urls.map { SpineImagePipeline.request(url: $0, thumbnailSize: cell) }
-        // Every poster at its cell's size, all at once, through the app's image caches.
-        let posters = await withTaskGroup(of: (Int, UIImage?).self) { group in
-            for (index, request) in requests.enumerated() {
-                group.addTask {
-                    guard let request else { return (index, nil) }
-                    return (index, try? await ImagePipeline.shared.image(for: request))
-                }
-            }
-            var loaded = [UIImage?](repeating: nil, count: requests.count)
-            for await (index, image) in group {
-                loaded[index] = image
-            }
-            return loaded
-        }
-        guard !Task.isCancelled else { return nil }
         let fade: [(location: CGFloat, alpha: CGFloat)]
         let sideFade: [(location: CGFloat, alpha: CGFloat)]?
         switch key.dissolve {
@@ -499,6 +494,36 @@ enum ProfileYearWallRenderer {
             sideFade: sideFade,
             dimmed: key.dissolve.dimsPosters
         )
+        // Every poster at its cell's size, all at once, through the app's image caches.
+        let posters = await withTaskGroup(of: (Int, UIImage?)?.self) { group in
+            for (index, request) in requests.enumerated() {
+                group.addTask {
+                    guard let request else { return (index, nil) }
+                    return (index, try? await ImagePipeline.shared.image(for: request))
+                }
+            }
+            if key.dissolve != .page {
+                group.addTask {
+                    try? await Task.sleep(for: patience)
+                    return nil
+                }
+            }
+            var loaded = [UIImage?](repeating: nil, count: requests.count)
+            var waiting = requests.count
+            for await arrived in group {
+                if let (index, image) = arrived {
+                    loaded[index] = image
+                    waiting -= 1
+                    if waiting == 0 { break }
+                } else if !Task.isCancelled {
+                    let soFar = loaded
+                    showUnfinished(await Task.detached(priority: .userInitiated) { plan.draw(soFar) }.value)
+                }
+            }
+            group.cancelAll()
+            return loaded
+        }
+        guard !Task.isCancelled else { return nil }
         let image = await Task.detached(priority: .userInitiated) { plan.draw(posters) }.value
         guard !Task.isCancelled else { return nil }
         // A wall with a poster that didn't load shows, but isn't kept: the next showing draws it again.

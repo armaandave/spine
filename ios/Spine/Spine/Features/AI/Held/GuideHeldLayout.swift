@@ -119,32 +119,26 @@ nonisolated enum GuideTitlesMode: Equatable {
     }
 }
 
-/// The plate a grid of titles stands on: how many posters sit in a row, how many rows the room allows, which posters are
-/// drawn and what the last cell says when there are more than fit.
+/// The plate a grid of titles stands on: five posters to a row, all one size, and as many rows as the room holds.
 ///
-/// When every title is drawn the plate is balanced: as wide as its posters, which are made slightly smaller when that lets
-/// them all stand in the room (eleven are six and five in two rows), with a short last row centered under the others. When
-/// some are left out the plate fills the width: five columns, or six when five would leave the posters bigger than
-/// `tallestFillingPoster`, as many rows as the room holds, and "+N" in the last cell for four titles or more.
+/// A poster is 60 x 90 on a 402 pt phone whatever the count, and on other widths the five share the room as Stats' grids
+/// share their row: a point more or less of room is a fifth of a point of poster. Fewer than five titles, and a last row
+/// that isn't full, stand centered at that same size. When some titles have no cell, the last cell is "+N" for the rest
+/// (four at least) and never stands alone in a row.
 nonisolated struct GuideGridPlan: Equatable {
     /// Between the plate's edge and its posters, as a post's rail has between its edge and its poster.
     static let inset: CGFloat = HomeFeedSpec.railPadding
     static let columnGap = StatsTopGridMetrics.columnGap
     static let rowGap = StatsTopGridMetrics.rowGap
-    /// The widest a poster stands in a balanced plate.
-    static let posterWidth: CGFloat = 60
-    /// The narrowest a poster is made so that every title stands in the room: six columns on the narrowest phone.
-    static let narrowestPosterWidth: CGFloat = 48
-    static let columnRange = 3 ... 6
-    /// How much of a row the last one has to fill, or it reads as left over: three under six stand centered, one never does.
-    static let shortestLastRow = 0.5
+    /// The posters in a full row.
+    static let perRow = 5
+    /// A poster's width in the room a 402 pt phone gives the plate, which is `standardRoom` wide.
+    static let standardPoster: CGFloat = 60
+    static let standardRoom: CGFloat = 370
     /// The fewest titles "+N" stands for: "+2" is a cell spent on a number, so it leaves out a few more.
     static let fewestLeftOut = 4
-    /// The columns of a plate that leaves titles out, and the poster width above which it takes one more.
-    static let fillingColumns = 5
-    static let tallestFillingPoster: CGFloat = 62
 
-    /// How many posters stand in a row. A plate of one row is only as wide as its posters.
+    /// How many posters stand in the widest row, which is every row but a short last one.
     let columns: Int
     /// A portrait poster's cell: 2:3. An album's cover is as wide and as tall as its width, on the cell's bottom edge.
     let cell: CGSize
@@ -159,9 +153,9 @@ nonisolated struct GuideGridPlan: Equatable {
     /// The plate's size round the rows.
     let plate: CGSize
 
-    /// How much of its row the last row fills.
-    var lastRowFill: Double {
-        rows == 1 || lastRow == 0 ? 1 : Double(lastRow) / Double(columns)
+    /// A poster's width in a room `width` wide.
+    static func cellWidth(room width: CGFloat) -> CGFloat {
+        max(standardPoster + (width - standardRoom) / CGFloat(perRow), 0)
     }
 
     /// - Parameters:
@@ -170,56 +164,18 @@ nonisolated struct GuideGridPlan: Equatable {
     ///   - total: how many titles there are in all.
     ///   - allSquare: every title is an album, so the cells are squares and more rows fit.
     static func make(area: CGSize, loaded: Int, total: Int, allSquare: Bool) -> GuideGridPlan {
-        let inner = max(area.width - 2 * inset, 0)
-        let room = max(area.height - 2 * inset, 0)
+        let width = cellWidth(room: area.width)
+        let cell = CGSize(width: width, height: allSquare ? width : width * 1.5)
+        let capacity = perRow * rowsFitting(room: max(area.height - 2 * inset, 0), cellHeight: cell.height)
         let loaded = max(loaded, 0)
         let total = max(total, loaded)
 
-        if total <= loaded, let plate = balanced(inner: inner, room: room, count: loaded, allSquare: allSquare) {
-            return plate
-        }
-        return filling(inner: inner, room: room, loaded: loaded, total: total, allSquare: allSquare)
-    }
-
-    /// The plate for every title: the columns and the poster size that fit them in the room with a last row that doesn't
-    /// read as left over, or nil when no such plate fits them all.
-    private static func balanced(inner: CGFloat, room: CGFloat, count: Int, allSquare: Bool) -> GuideGridPlan? {
-        let tall: CGFloat = allSquare ? 1 : 1.5
-        var plates: [GuideGridPlan] = []
-        for columns in columnRange {
-            let widest = min(posterWidth, (inner - columnGap * CGFloat(columns - 1)) / CGFloat(columns))
-            guard widest >= narrowestPosterWidth else { continue }
-            var widths = [widest]
-            // When the rows the titles need don't fit at that size, the same columns at the size they do fit at.
-            let rows = CGFloat((count + columns - 1) / columns)
-            let fits = (room - (rows - 1) * rowGap) / (rows * tall)
-            if count > 0, fits >= narrowestPosterWidth, fits < widest { widths.append(fits) }
-            for width in widths {
-                let cell = CGSize(width: width, height: width * tall)
-                guard count <= columns * rowsFitting(room: room, cellHeight: cell.height) else { continue }
-                let plate = laidOut(columns: columns, cell: cell, posters: count, more: nil)
-                if plate.lastRowFill >= shortestLastRow { plates.append(plate) }
-            }
-        }
-        return plates.max { $0.rank.lexicographicallyPrecedes($1.rank) }
-    }
-
-    /// The plate that leaves titles out: it fills the width in five columns, or six when five would leave the posters
-    /// bigger than `tallestFillingPoster`, takes as many rows as the room holds and ends in "+N". It draws every title the
-    /// answer carries that has a cell, and "+N" never stands alone in a row.
-    private static func filling(inner: CGFloat, room: CGFloat, loaded: Int, total: Int, allSquare: Bool) -> GuideGridPlan {
-        func poster(_ columns: Int) -> CGFloat { (inner - columnGap * CGFloat(columns - 1)) / CGFloat(columns) }
-        var columns = poster(fillingColumns) > tallestFillingPoster ? fillingColumns + 1 : fillingColumns
-        // A room too narrow for posters of the narrowest width has fewer columns.
-        while columns > columnRange.lowerBound, poster(columns) < narrowestPosterWidth { columns -= 1 }
-        let width = max(poster(columns), 0)
-        let cell = CGSize(width: width, height: allSquare ? width : width * 1.5)
-        let capacity = columns * rowsFitting(room: room, cellHeight: cell.height)
-        // "+N" stands for `fewestLeftOut` titles at least, so a few posters give up their cells to it when fewer would be
-        // left out.
+        if total == loaded, total <= capacity { return laidOut(cell: cell, posters: total, more: nil) }
+        // "+N" has a cell of its own, and stands for `fewestLeftOut` titles at least, so a few posters give up their cells
+        // to it when fewer would be left out.
         var posters = max(min(loaded, capacity - 1, total - fewestLeftOut), 0)
-        if posters > 0, posters % columns == 0 { posters -= 1 }
-        return laidOut(columns: columns, cell: cell, posters: posters, more: total - posters)
+        if posters > 0, posters % perRow == 0 { posters -= 1 }
+        return laidOut(cell: cell, posters: posters, more: total - posters)
     }
 
     /// How many rows of `cellHeight` the room holds, at least one.
@@ -228,10 +184,10 @@ nonisolated struct GuideGridPlan: Equatable {
         max(Int(((room + rowGap) / (cellHeight + rowGap) + 0.0001).rounded(.down)), 1)
     }
 
-    /// The plate for `posters` posters and, when there are more, "+N" after them, `columns` to a row.
-    private static func laidOut(columns: Int, cell: CGSize, posters: Int, more: Int?) -> GuideGridPlan {
+    /// The plate for `posters` posters and, when there are more, "+N" after them, five to a row.
+    private static func laidOut(cell: CGSize, posters: Int, more: Int?) -> GuideGridPlan {
         let cells = posters + (more == nil ? 0 : 1)
-        let across = max(min(columns, cells), 1)
+        let across = max(min(perRow, cells), 1)
         let rows = max((cells + across - 1) / across, 1)
         let width = 2 * inset + CGFloat(across) * cell.width + CGFloat(across - 1) * columnGap
         let height = 2 * inset + CGFloat(rows) * cell.height + CGFloat(rows - 1) * rowGap
@@ -239,12 +195,6 @@ nonisolated struct GuideGridPlan: Equatable {
             columns: across, cell: cell, rows: rows, posters: posters, more: more,
             lastRow: cells - (rows - 1) * across, plate: CGSize(width: width, height: height)
         )
-    }
-
-    /// What decides between two balanced plates, most important first: the bigger poster (to the point: a fraction of one
-    /// is no size), the fewer rows, the fuller last row.
-    private var rank: [Double] {
-        [Double(cell.width.rounded()), -Double(rows), lastRowFill]
     }
 
     /// Where cell `index` starts, in the plate. A short last row is centered.
@@ -468,12 +418,54 @@ nonisolated struct GuideSuggestPlan: Equatable {
         return CGRect(x: row.minX, y: middle.minY, width: row.width, height: middle.height)
     }
 
-    /// Where his strands take hold of the closed row (the top of each poster, as a share of the row's width) and of the
-    /// open carousel (the top of the middle poster).
-    func grips(open: Bool) -> [CGPoint] {
-        guard !open, rowWidth > 0 else { return [CGPoint(x: 0.5, y: 0)] }
-        return (0 ..< shown).map { place in
-            CGPoint(x: (CGFloat(place) * step + poster.width / 2) / rowWidth, y: 0)
+    /// A poster is held once it is this much there. One still fading in or out passes through the room on its way (the next
+    /// poster, folded away behind the row, or one leaving for the far end of the carousel) and his strands would reach for it
+    /// for a few frames and let go.
+    static let heldOpacity = 0.75
+
+    /// The top centre of each poster his strands hold, in the tile's coordinates (the tile as it is drawn, before it is scaled),
+    /// left to right, at open progress `p` with the carousel `position` places along the list (`HomeTilesState.scrollPosition`).
+    /// They are the places `PosterOpenPose` draws the posters at, so a strand stays on its own poster as the tile opens, closes
+    /// and is swiped, as the strands of Home's carousel do. A poster is held while it shows in the room.
+    /// - Parameters:
+    ///   - rest: the title the closed row stands on.
+    ///   - lifts: how far each poster's art sits below the top of its 120 x 180 frame (a square cover is in the middle of it).
+    ///   - swipeOpened: a swipe on the closed row opened the tile, so the row follows the finger as the posters leave it.
+    func strandTops(
+        p: CGFloat, position: CGFloat, rest: Int, lifts: [CGFloat], swipeOpened: Bool, layout: HomeHeaderLayout
+    ) -> [CGPoint] {
+        let row = TileClosedRow.centered(top: Self.closedTop, poster: poster, step: step, peeks: peeks)
+        let shift = Self.headerTerm(p: p, layout: layout)
+        var tops: [CGPoint] = []
+        for (index, lift) in lifts.enumerated() {
+            let fan = row.fan(index: index, rest: rest, count: lifts.count, side: 1, contentWidth: width)
+            let closed = OpenPose.Closed(
+                top: CGPoint(x: HomeDesign.Metric.pageMargin + fan.x + fan.width / 2, y: layout.rowTop + fan.y),
+                scale: fan.width / TileGeometry.posterSize.width, opacity: fan.opacity, dim: 1 - fan.brightness
+            )
+            let d = CGFloat(index) - position
+            let spec = PosterOpenPose.Spec(
+                tile: .trending, fallback: d, active: true, contentWidth: width, layout: layout, closed: closed, lift: lift,
+                followFrom: swipeOpened ? CGFloat(index - rest) : nil
+            )
+            let (placed, local) = spec.pose(p: p, d: d)
+            guard placed.opacity > Self.heldOpacity, local.x >= 0, local.x <= width else { continue }
+            // Once the tile is open a square cover sits in the middle of its frame: the strand ties to the cover's top.
+            tops.append(CGPoint(x: local.x, y: local.y + shift + lift * placed.scale * placed.along))
+        }
+        return tops.sorted { $0.x < $1.x }
+    }
+
+    /// Where his strands take hold of what he holds at open progress `p`: `tops` (`strandTops`) as unit points of the hold's
+    /// rest, which is the row while it hangs closed and the middle poster's row once it hangs open. The tile is scaled about
+    /// its anchor, at the scale it has at `p`, and the middle of that line is the top middle of the rest in both.
+    func grips(tops: [CGPoint], p: CGFloat, hangsOpen: Bool) -> [CGPoint] {
+        let rest = rest(open: hangsOpen)
+        guard !tops.isEmpty, rest.width > 0, rest.height > 0 else { return [CGPoint(x: 0.5, y: 0)] }
+        let closed = scale(open: false)
+        let drawn = closed + (scale(open: true) - closed) * p
+        return tops.map {
+            CGPoint(x: 0.5 + ($0.x - anchor.x) * drawn / rest.width, y: ($0.y - anchor.y) * drawn / rest.height)
         }
     }
 

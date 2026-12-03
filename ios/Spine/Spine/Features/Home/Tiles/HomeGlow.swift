@@ -109,7 +109,7 @@ struct GlowPlacement: ViewModifier {
 /// when it appears and tells its owner when it has finished; a lower layer is simply there. The view is keyed by its
 /// layer's token, so a layer that moves from upper to lower stays the same view and the hand-over has no frame where
 /// it is redrawn.
-private struct GlowImageLayer: View {
+struct GlowImageLayer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown: Bool
 

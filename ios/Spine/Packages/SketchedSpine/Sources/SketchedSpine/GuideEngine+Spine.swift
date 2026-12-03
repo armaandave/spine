@@ -1,6 +1,28 @@
 import CoreGraphics
 import Foundation
 
+/// A light on the spine. Thinking's come down toward his head, faster as they near it; a typed letter's (`heard`) come down
+/// faster still, along a strand of their own; a deleted one's go the other way, from his eye up and off the top.
+struct Signal {
+    /// How far above the neck it is (below 0: on its way through his head, to the eye).
+    var d: Double
+    var strength: Double
+    /// How fast it goes, as a multiple of a thinking light's.
+    var speed = 1.0
+    /// Which of the nine fibres it runs along (-1: the spine's centre line).
+    var strand = -1
+    var heard = false
+    var up = false
+}
+
+struct SignalKin {
+    var d: Double
+    var strength: Double
+    var strand: Int
+    var heard: Bool
+    var up: Bool
+}
+
 /// The spine as a long taut string, hung from far above the top of the screen to the neck: a damped wave medium whose two
 /// ends are held (the neck follows the head, the top follows the head's x slowly), so a push at the head runs up the
 /// spine, comes back, and dies; the wind along it keeps idle from ever being still. The coil is added on top when the
@@ -45,7 +67,7 @@ extension GuideEngine {
             let escalate = ramp(thinkT, 3.0, 9.0)
             // The first ones start in the clear, below the fade, so the first of them is seen at once.
             let reach = max(60, pivotOut.y - 4)
-            signals.append((d: reach * (thinkT < 1 ? rng.range(0.45, 0.65) : rng.range(0.5, 1)), strength: rng.range(0.7, 1)))
+            signals.append(Signal(d: reach * (thinkT < 1 ? rng.range(0.45, 0.65) : rng.range(0.5, 1)), strength: rng.range(0.7, 1)))
             nextSignal = time + rng.range(0.3, 0.62) / (1 + 0.7 * escalate)
         }
         guard !signals.isEmpty else { return }
@@ -54,14 +76,49 @@ extension GuideEngine {
         var i = 0
         while i < signals.count {
             let near = 1 - clamp01(signals[i].d / reach)
-            signals[i].d -= (120 + 170 * near) * dt
+            if signals[i].up {
+                // A deleted letter's light leaves the eye fast, slows as it climbs, and is gone off the top.
+                signals[i].d += (170 + 130 * near) * signals[i].speed * dt
+                if signals[i].d > reach * 1.05 { signals.remove(at: i) } else { i += 1 }
+                continue
+            }
+            signals[i].d -= (120 + 170 * near) * signals[i].speed * dt
             if signals[i].d <= -carry {
-                pulseLevel = max(pulseLevel, 0.5 * signals[i].strength)
+                // A letter's is a small thing to the eye: it only stirs it.
+                pulseLevel = max(pulseLevel, (signals[i].heard ? 0.14 : 0.5) * signals[i].strength)
                 signals.remove(at: i)
             } else {
                 i += 1
             }
         }
+    }
+
+    /// How many typed lights may be alive at once, and how much brighter he is for words coming.
+    static let hearCap = 6
+    static let hearBrightness = 0.1
+
+    /// He hears a letter typed (or deleted): a little brighter, and, unless Reduce Motion is on, a small light on one of the
+    /// spine's strands. The rain of fast typing is as many as `hearCap` of them at once, started from different heights at
+    /// different speeds so that they arrive one after another and never together.
+    func hear(deleted: Bool) {
+        guard placed, hasAppeared, appearT < 0 else { return }
+        hearGlow = min(1, hearGlow + (deleted ? 0.12 : 0.2))
+        guard !reduceMotion, signals.filter(\.heard).count < Self.hearCap else { return }
+        let strand = Int(rng.next() * Double(HomeSpine.fibres.count)) % max(HomeSpine.fibres.count, 1)
+        if deleted {
+            signals.append(Signal(
+                d: -signalCarry(), strength: rng.range(0.55, 0.8), speed: rng.range(0.85, 1.2), strand: strand, heard: true, up: true
+            ))
+            return
+        }
+        let reach = max(60, pivotOut.y - 4)
+        // Not on top of one that is already on its way: the new one starts where its arrival will not be at the same moment.
+        var d = reach * rng.range(0.5, 1.0)
+        for _ in 0 ..< 4 {
+            if signals.allSatisfy({ $0.up || abs($0.d - d) > 0.1 * reach }) { break }
+            d = reach * rng.range(0.5, 1.0)
+        }
+        signals.append(Signal(d: d, strength: rng.range(0.6, 0.95), speed: rng.range(1.7, 2.5), strand: strand, heard: true))
     }
 
     func stepSpine(_ dt: Double) {

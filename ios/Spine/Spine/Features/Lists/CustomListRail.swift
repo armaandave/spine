@@ -197,10 +197,11 @@ struct CustomListRail: View {
             artOpacity: 0.55,
             baseOpacity: 0
         )
-        .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-        .padding(.horizontal, 6)
-        .padding(.top, 8)
-        .padding(.bottom, -2)
+        .clipShape(RoundedRectangle(cornerRadius: marks.isHeld ? HomeFeedSpec.railRadius : 30, style: .continuous))
+        // Live glass bends the art out to its edges; under a drawn plate it has to reach them itself.
+        .padding(.horizontal, marks.isHeld ? 0 : 6)
+        .padding(.top, marks.isHeld ? 0 : 8)
+        .padding(.bottom, marks.isHeld ? 0 : -2)
     }
 
     private var artURL: URL? {
