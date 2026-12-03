@@ -192,26 +192,85 @@ class Scene:
             "results": self.held_items(items, stars=stars),
         }
 
-    def list_view(self, custom_list, ringed=()):
-        """Return the list as the app shows it, titles just added or moved ringed."""
+    def list_view(self, custom_list, ringed=(), gone=()):
+        """Return the list as the app shows it, with what the change does to it marked.
+
+        Titles just added or moved are ``ringed``. Titles the change takes off are
+        ``removed``: each is drawn where it stands now until the check, so ``gone`` is
+        the item id of each and what was there before it went (was.Was).
+        """
         data = list_payload(custom_list, self.request, include_preview_items=True)
         ringed = [pk for pk in ringed if pk is not None]
         shown = {row["ref"]["item_id"] for row in data["preview_items"]}
-        missing = [pk for pk in ringed if pk not in shown]
-        if missing:
-            # A title put at the end of a long list is past the preview: show it anyway.
-            rows = custom_list.customlistitem_set.select_related("item").filter(item_id__in=missing)
-            prime_viewer_state([row.item for row in rows], self.user)
-            extra = [
-                {
-                    **media_summary_from_item(row.item, request=self.request, user=self.user, include_user_state=False),
-                    "position": row.position,
-                }
-                for row in rows
-            ]
-            head = data["preview_items"][: max(LIST_PREVIEW_ITEM_LIMIT - len(extra), 0)]
-            data["preview_items"] = sorted([*head, *extra], key=lambda row: (row["position"] is None, row["position"] or 0))
-        return {"kind": "list", "list": data, "ringed": ringed}
+        # A title put at the end of a long list is past the preview: show it anyway.
+        extra = self.listed_rows(custom_list, [pk for pk in ringed if pk not in shown])
+        leaving = self.leaving_rows(custom_list, [pair for pair in gone if pair[0] not in ringed], ranked=data["is_ranked"])
+        if extra or leaving:
+            if data["is_ranked"]:
+                # Titles below one that left moved up a place: back where they are now.
+                for row in sorted((row for row in leaving if row["position"] is not None), key=lambda row: row["position"]):
+                    for other in (*data["preview_items"], *extra):
+                        if other["position"] is not None and other["position"] >= row["position"]:
+                            other["position"] += 1
+            head = data["preview_items"][: max(LIST_PREVIEW_ITEM_LIMIT - len(extra) - len(leaving), 0)]
+            data["preview_items"] = sorted([*head, *extra, *leaving], key=lambda row: (row["position"] is None, row["position"] or 0))
+        removed = [row["ref"]["item_id"] for row in leaving]
+        return {"kind": "list", "list": data, "ringed": ringed, "removed": removed}
+
+    def listed_rows(self, custom_list, item_ids):
+        """Return the rows of titles that are on the list, as its preview rows read."""
+        rows = custom_list.customlistitem_set.select_related("item").filter(item_id__in=item_ids)
+        prime_viewer_state([row.item for row in rows], self.user)
+        return [
+            {
+                **media_summary_from_item(row.item, request=self.request, user=self.user, include_user_state=False),
+                "position": row.position,
+            }
+            for row in rows
+        ]
+
+    def leaving_rows(self, custom_list, gone, *, ranked):
+        """Return the rows of the titles a change takes off the list, as they stand now.
+
+        The list is as it is after the change by now, so a title that left has its
+        place from what was read before: ``gone`` is (item id, was.Was) pairs, in the
+        order the calls ran.
+        """
+        still_on = set(custom_list.customlistitem_set.filter(item_id__in=[pk for pk, _ in gone]).values_list("item_id", flat=True))
+        leaving = {pk: found for pk, found in gone if pk not in still_on}
+        items = Item.objects.in_bulk(list(leaving))
+        prime_viewer_state(list(items.values()), self.user)
+        positions = self.first_positions([found.position if found is not None else None for found in leaving.values()], ranked=ranked)
+        return [
+            {
+                **media_summary_from_item(items[pk], request=self.request, user=self.user, include_user_state=False),
+                "position": position,
+            }
+            for (pk, _), position in zip(leaving.items(), positions, strict=True)
+            if pk in items
+        ]
+
+    @staticmethod
+    def first_positions(positions, *, ranked):
+        """Return the positions titles had before any left, in the order they left.
+
+        Each was read just before its own removal: on a ranked list a title below one
+        that left already moved up a place, so it is moved back down.
+        """
+        if not ranked:
+            return positions
+        first = []
+        for position in positions:
+            first.append(None if position is None else Scene.before_any_left(position, first))
+        return first
+
+    @staticmethod
+    def before_any_left(position, first):
+        """Return a position as it was before the titles at ``first`` left the list."""
+        for earlier in sorted(found for found in first if found is not None):
+            if earlier <= position:
+                position += 1
+        return position
 
     def choice_view(self, summaries):
         """Return two to six titles to pick from, each with what tells them apart."""

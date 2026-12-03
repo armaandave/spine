@@ -315,8 +315,11 @@ def build_view(outcomes, scene, *, draft):
         return scene.posts_view(posts), []
     if kind == "list":
         custom_list = same[0][1][0]
-        ringed = [pk for _, (other, rings) in same if other.pk == custom_list.pk for pk in rings]
-        return scene.list_view(custom_list, ringed), []
+        mine = [subject for _, subject in same if subject[0].pk == custom_list.pk]
+        ringed = [pk for _, rings, _ in mine for pk in rings]
+        # What a change takes off is drawn where it stands until the check, never after.
+        gone = [pair for _, _, leaving in mine for pair in leaving] if draft else []
+        return scene.list_view(custom_list, ringed, gone), []
     if kind == "title":
         return scene.title_view(same[0][1]), []
     return None, []
@@ -326,17 +329,15 @@ def subject_of(outcome, scene):
     """Return what a call is about, as (kind, subject): posts, a list or a title."""
     tool, args = outcome.tool, outcome.args
     if tool == "undo":
-        # What comes back is shown as it stands once it's undone.
-        original = undone(outcome)
-        if original.tool in LIST_TOOLS:
-            return subject_of(original, scene) if original.tool != "create_list" else ("none", None)
-        return "title", whole_title(item_of(original))
+        return undone_subject(outcome, scene)
     if tool in LIST_TOOLS:
         list_id = outcome.result.get("list_id") if tool == "create_list" else args.get("list_id")
-        ringed = []
+        ringed, gone = [], []
         if tool in ("add_to_list", "move_in_list"):
             ringed = [item_of(outcome).pk]
-        return "list", (CustomList.objects.get(pk=list_id), ringed)
+        elif tool == "remove_from_list":
+            gone = [(item_of(outcome).pk, outcome.was)]
+        return "list", (CustomList.objects.get(pk=list_id), ringed, gone)
     item = whole_title(item_of(outcome))
     if tool in ("log", "edit_log"):
         return "posts", ("log", item, outcome.result["log_id"])
@@ -345,6 +346,20 @@ def subject_of(outcome, scene):
         if row is not None:
             return "posts", ("day", item, row)
     return "title", item
+
+
+def undone_subject(outcome, scene):
+    """Return what an undo is about, as it stands once it's undone."""
+    original = undone(outcome)
+    if original.tool == "create_list":
+        return "none", None
+    if original.tool not in LIST_TOOLS:
+        return "title", whole_title(item_of(original))
+    # Undoing an add takes the title off again, and undoing a removal brings it back.
+    kind, (custom_list, ringed, gone) = subject_of(original, scene)
+    if original.tool == "add_to_list":
+        return kind, (custom_list, [], [(pk, outcome.was) for pk in ringed])
+    return kind, (custom_list, [*ringed, *(pk for pk, _ in gone)], [])
 
 
 def item_of(outcome):

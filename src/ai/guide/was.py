@@ -6,12 +6,18 @@ for them: it changes what is there, and his line says so ("you logged it tuesday
 call really starts from, including what an earlier call of the same round did.
 """
 
+import re
 from dataclasses import dataclass, replace
 from datetime import date
 
 from ai import tools
+from ai.models import Change
 from api.serializers.common import find_item
 from app.models import DiaryEntry
+from lists.models import CustomListItem
+
+# The path of the call that takes a title off a list, as an undo of an add keeps it.
+TAKES_OFF = re.compile(r"^lists/(?P<list_id>\d+)/items/(?P<item_id>\d+)/$")
 
 
 @dataclass
@@ -28,6 +34,8 @@ class Was:
     status: str | None = None
     progress: str | None = None
     place: int | None = None
+    # The number a list stores for a title taken off it, to draw it where it was.
+    position: int | None = None
 
 
 def read(call, user, request, chat):
@@ -85,6 +93,32 @@ def listed(args, context):
     return Was(place=order.index(item.pk) + 1)
 
 
+def where(list_id, item_id):
+    """Return the position a list stores for a title, or None when it isn't on it."""
+    row = CustomListItem.objects.filter(custom_list_id=list_id, item_id=item_id).first()
+    return None if row is None else Was(position=row.position)
+
+
+def taken_off(args, context):
+    """Return where a title stands on the list a call takes it off."""
+    item = find_item(tools.title_ref(args))
+    list_id = tools.read_whole(args, "list_id", required=True, low=1)
+    return None if item is None else where(list_id, item.pk)
+
+
+def undoing(args, context):
+    """Return where a title stands on the list an undo takes it off, if it takes one.
+
+    Undoing an add is a removal: the change keeps the call that does it.
+    """
+    change = Change.objects.filter(pk=tools.read_whole(args, "change_id", low=1), user=context.user).first()
+    for call in change.undo if change is not None else []:
+        found = TAKES_OFF.match(call.get("path") or "")
+        if found and call.get("method") == "DELETE":
+            return where(int(found["list_id"]), int(found["item_id"]))
+    return None
+
+
 READERS = {
     "edit_log": edited,
     "log": logged,
@@ -92,4 +126,6 @@ READERS = {
     "set_status": standing,
     "update_progress": standing,
     "move_in_list": listed,
+    "remove_from_list": taken_off,
+    "undo": undoing,
 }
