@@ -294,16 +294,20 @@ private struct GuideDialogueContent: View {
         }
     }
 
+    /// Until he says something their words stand where his line will be, so the box is never empty; then they make way.
     private var theirWords: some View {
-        Text(page.said)
+        let isWaiting = page.isPending && page.line.isEmpty
+        return Text(page.said)
             .font(HomePlastinate.Text.label)
-            .foregroundStyle(HomePlastinate.Ink.ink3)
+            .foregroundStyle(isWaiting ? HomePlastinate.Ink.ink2 : HomePlastinate.Ink.ink3)
             .multilineTextAlignment(.center)
             .lineLimit(wordsLines)
             .truncationMode(.tail)
             .frame(height: wordsRoom)
             .opacity(page.said.isEmpty || !showsWords ? 0 : 1)
             .animation(.easeOut(duration: 0.3), value: showsWords)
+            .offset(y: isWaiting ? (wordsRoom + lineRoom) / 2 + GuideDialogueBox.wordsToLine : 0)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: isWaiting)
             .accessibilityLabel(page.said.isEmpty ? "" : "You said, \(page.said)")
             .accessibilityHidden(page.said.isEmpty || !showsWords)
             .accessibilitySortPriority(4)
