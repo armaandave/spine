@@ -342,9 +342,12 @@ DIFFERENT_ONE = {"text": "a different one"}
 EDIT_OLD = {"text": "edit the old one"}
 
 
-def new_log_words(said):
-    """Say that it is a new log, with the day they named when it fits one chip."""
-    words = days.phrase(said)
+def new_log_words(said, title):
+    """Say that it is a new log, with the day they named when it fits one chip.
+
+    A day in the title's own name ("freaky friday") isn't one they named.
+    """
+    words = days.phrase(days.without_name(said, title))
     options = [f"new log, {words}", f"log {words}"] if words else []
     return next(text for text in [*options, "new log"] if len(text) <= replies.MAX_LENGTH)
 
@@ -361,7 +364,7 @@ def waiting_replies(outcomes, said, today, others=0):
     reading, rest = [], []
     first = outcomes[0]
     if first.tool == "edit_log" and len(outcomes) == 1 and first.was is not None:
-        reading.append({"text": new_log_words(said)})
+        reading.append({"text": new_log_words(said, first.was.name)})
     if first.tool == "log" and len(outcomes) == 1:
         if first.was is not None and first.was.logs and not days.ANOTHER_TIME.search(said):
             reading.append(EDIT_OLD)

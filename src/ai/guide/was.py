@@ -37,7 +37,8 @@ class Was:
     # The titles a list held, in order, and its card when an undo may take it away.
     titles: list = field(default_factory=list)
     card: dict | None = None
-    # What an undo takes back, by name: the title it was about, or the list it made.
+    # The title of the log an edit changes, or what an undo takes back, by name: the
+    # title it was about, or the list it made.
     name: str = ""
 
 
@@ -76,8 +77,8 @@ def of_log(entry):
 
 def edited(args, context):
     """Return the log an edit starts from."""
-    entry = DiaryEntry.objects.filter(pk=tools.read_whole(args, "log_id", low=1), user=context.user).first()
-    return None if entry is None else of_log(entry)
+    entry = DiaryEntry.objects.filter(pk=tools.read_whole(args, "log_id", low=1), user=context.user).select_related("item").first()
+    return None if entry is None else replace(of_log(entry), name=entry.item.shown_title)
 
 
 def logged(args, context):

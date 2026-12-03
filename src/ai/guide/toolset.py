@@ -243,14 +243,17 @@ def search(context, args):
     for row in results:
         memory.rows[title_id(row.get("ref") or {})] = row
     complete = not [kind for kind in not_searched or () if kind in fame.MUST_ANSWER]
-    memory.signals.update(fame.assess(query, results, votes, complete=complete))
+    all_of_them = whole_set or fame.names_them_all(query, memory.said)
+    memory.signals.update(fame.assess(query, results, votes, complete=complete, whole_set=all_of_them))
     rows = []
     today = user_calendar.today(context.user)
+    # A set is what is out; one title of its own can be logged a little early.
+    out_by = today if all_of_them else today + proposals.EARLY
     for row in results:
         found = brief(row)
         if memory.signals[found["id"]].clear:
             found["clear"] = True
-        if not_out_yet(row, today):
+        if not_out_yet(row, out_by):
             found["unreleased"] = True
         rows.append(found)
     found = {"results": rows}
@@ -259,13 +262,13 @@ def search(context, args):
     return found
 
 
-def not_out_yet(row, today):
-    """Return the day a title comes out when that is still ahead of today, else None."""
+def not_out_yet(row, by):
+    """Return the day a title comes out when that is after the day ``by``, else None."""
     try:
         day = date.fromisoformat(str(row.get("release_date") or "")[:10])
     except ValueError:
         return None
-    return day if day > today else None
+    return day if day > by else None
 
 
 def search_titles(context, query, media_type, *, names=True):
@@ -481,17 +484,17 @@ def ask(context, args):
 LIST_NAMED = re.compile(r"\b(?:to|on|in|into|onto)\s+(?:my|the|a)\s+(?P<name>[\w'\u2019&-]+(?:\s+[\w'\u2019&-]+){0,4}?)\s+list\b", re.IGNORECASE)
 NEW_LIST = "new list"
 A_SET_ASKED = (
-    "They named a whole set ({words}): a question takes one pick, so never ask them to tap several. Search "
-    "the name, then call the change once for every title that is plainly in the set, all in one round, "
-    "each with what they said (the stars, the day). Leave out any that isn't out yet."
+    "They named a whole set: a question takes one pick, so never ask them to tap several. Call the change "
+    "once for every title that is plainly in the set, all in one round, each with what they said (the "
+    "stars, the day). Leave out any that isn't out yet."
 )
 
 
 def refuse_a_set(memory, options):
     """Refuse a question about which of several titles when they named all of them."""
-    found = fame.A_SET.search(memory.said or "")
-    if found is not None and len(options) > 1:
-        raise ToolError(A_SET_ASKED.format(words=found.group(0).lower()))
+    signals = [memory.signals.get(option["title"]) for option in options]
+    if all(signal is not None and signal.whole_set for signal in signals):
+        raise ToolError(A_SET_ASKED)
 
 
 def named_list(said):
@@ -552,13 +555,14 @@ def refuse_guess(memory, title):
 
     A title that shares its exact name with another well known or tracked one, and
     that the search didn't mark clear, is chosen by them: with a question. Their own
-    words still win: a year, a kind or a maker pointing at it, or "the other one".
+    words still win: all of them, a year, a kind or a maker pointing at it, or "the
+    other one".
     """
     signal, row = memory.signals.get(title), memory.rows.get(title)
-    if signal is None or row is None or signal.clear or signal.same < 2:
+    if signal is None or row is None or signal.clear or signal.whole_set or signal.same < 2:
         return None
     said = memory.said or ""
-    if fame.OTHER.search(said) or fame.A_SET.search(said) or fame.points_at(row, said):
+    if fame.OTHER.search(said) or fame.points_at(row, said):
         return None
     name = fame.name_of(row)
     for key, other in memory.rows.items():
