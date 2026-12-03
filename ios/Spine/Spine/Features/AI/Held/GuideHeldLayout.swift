@@ -209,6 +209,8 @@ nonisolated struct GuideChoicePlan: Equatable {
 
     let posterWidth: CGFloat
     let rows: [Range<Int>]
+    /// A row's height: the poster and the line under it.
+    let rowHeight: CGFloat
 
     var size: CGSize { CGSize(width: posterWidth, height: posterWidth * 1.5) }
 
@@ -232,12 +234,25 @@ nonisolated struct GuideChoicePlan: Equatable {
         // Every row is a poster and its line; the posters are 2:3.
         let tall = (max(area.height, 0) - CGFloat(rowCount - 1) * rowGap - CGFloat(rowCount) * (lineGap + lineHeight))
             / (1.5 * CGFloat(rowCount))
-        return GuideChoicePlan(posterWidth: max(min(widest, shared, tall), 0), rows: rows)
+        let posterWidth = max(min(widest, shared, tall), 0)
+        return GuideChoicePlan(posterWidth: posterWidth, rows: rows, rowHeight: posterWidth * 1.5 + lineGap + lineHeight)
     }
 
     /// A row's width, so it can be centered.
     func rowWidth(_ row: Range<Int>) -> CGFloat {
         posterWidth * CGFloat(row.count) + Self.gap * CGFloat(max(row.count - 1, 0))
+    }
+
+    /// How far the poster at `index` moves, in a room `width` wide, to hang where a poster alone does: in the middle, on
+    /// the bottom row.
+    func slide(of index: Int, width: CGFloat) -> CGSize {
+        guard let rowIndex = rows.firstIndex(where: { $0.contains(index) }) else { return .zero }
+        let row = rows[rowIndex]
+        let left = (width - rowWidth(row)) / 2 + CGFloat(index - row.lowerBound) * (posterWidth + Self.gap)
+        return CGSize(
+            width: width / 2 - (left + posterWidth / 2),
+            height: CGFloat(rows.count - 1 - rowIndex) * (rowHeight + Self.rowGap)
+        )
     }
 }
 

@@ -24,6 +24,17 @@ struct GuideSceneLayout: Equatable {
     static let closeShare: CGFloat = 0.2
     static let closeRange: ClosedRange<CGFloat> = 80 ... 120
 
+    /// The logo's width against its height.
+    private static let markAspect: CGFloat = 710.0 / 803.0
+    /// The narrowest he is to a finger.
+    private static let narrowestTouch: CGFloat = 44
+
+    /// A touch at `point` is on him: his head, or the spine from the top of the screen down to it.
+    func touchesHim(at point: CGPoint) -> Bool {
+        let halfWidth = max(headHeight * Self.markAspect, Self.narrowestTouch) / 2
+        return abs(point.x - head.x) <= halfWidth && point.y <= head.y + headHeight / 2
+    }
+
     /// Where the top of what he holds is taken to be until it has said: about the height of a row of posters.
     static func typicalHeldTop(for size: CGSize) -> CGFloat {
         size.height - boxGap - 150

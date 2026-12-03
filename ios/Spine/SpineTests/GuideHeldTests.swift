@@ -189,6 +189,26 @@ final class GuideHeldTests: XCTestCase {
         }
     }
 
+    func testThePickedPosterSlidesToTheMiddleOnTheBottomRowWhereverItWasOffered() {
+        let area = CGSize(width: 370, height: 330)
+        let one = GuideChoicePlan.make(count: 4, area: area, lineHeight: 16)
+
+        // Four in a row: the second and the third are the same distance from the middle, either side of it.
+        XCTAssertEqual(one.slide(of: 1, width: area.width).width, -one.slide(of: 2, width: area.width).width, accuracy: 0.001)
+        XCTAssertGreaterThan(one.slide(of: 0, width: area.width).width, 0, "the first moves right")
+        XCTAssertLessThan(one.slide(of: 3, width: area.width).width, 0, "the last moves left")
+        XCTAssertEqual(one.slide(of: 2, width: area.width).height, 0, "one row has nowhere lower to go")
+
+        // Five make two rows of three and two: the top row comes down a row's height and the gap, the bottom one stays.
+        let two = GuideChoicePlan.make(count: 5, area: area, lineHeight: 16)
+        let pitch = two.rowHeight + GuideChoicePlan.rowGap
+        XCTAssertEqual(two.slide(of: 1, width: area.width).width, 0, accuracy: 0.001, "the middle of three only comes down")
+        XCTAssertEqual(two.slide(of: 1, width: area.width).height, pitch, accuracy: 0.001)
+        XCTAssertEqual(two.slide(of: 4, width: area.width).height, 0)
+        // The two in the short row are centered under the three, so they are the same distance from the middle too.
+        XCTAssertEqual(two.slide(of: 3, width: area.width).width, -two.slide(of: 4, width: area.width).width, accuracy: 0.001)
+    }
+
     func testOnlyThePickedPosterStaysInHisGrip() {
         XCTAssertEqual(GuideChoiceFate.make(2, picked: nil), .offered)
         XCTAssertEqual(GuideChoiceFate.make(2, picked: 2), .picked)

@@ -474,10 +474,60 @@ final class GuideSceneLayoutTests: XCTestCase {
         }
     }
 
+    func testAFingerOnHisHeadOrTheSpineAboveItIsOnHimAndNowhereElseIs() {
+        let him = layout(heldTop: 380)
+        let top = CGPoint(x: him.head.x, y: 0)
+        let head = him.head
+        let bottom = head.y + him.headHeight / 2
+
+        XCTAssertTrue(him.touchesHim(at: head))
+        XCTAssertTrue(him.touchesHim(at: top), "the spine runs up to the top of the screen")
+        XCTAssertTrue(him.touchesHim(at: CGPoint(x: head.x + 20, y: bottom - 4)))
+        XCTAssertFalse(him.touchesHim(at: CGPoint(x: head.x, y: bottom + 12)), "his arms and what he holds are not him")
+        XCTAssertFalse(him.touchesHim(at: CGPoint(x: head.x + 80, y: head.y)), "the empty stage beside him is not him")
+        XCTAssertFalse(him.touchesHim(at: CGPoint(x: 20, y: head.y)))
+        // He is never narrower than a finger, even small and high with something tall in his hands.
+        let small = layout(heldTop: 270)
+        XCTAssertTrue(small.touchesHim(at: CGPoint(x: small.head.x + 21, y: small.head.y)))
+    }
+
     func testWithTheKeyboardUpHisArmsAreShorter() {
         let compact = layout(heldTop: 330, compact: true)
         XCTAssertLessThanOrEqual(arm(compact, heldTop: 330), 72)
         XCTAssertGreaterThanOrEqual(arm(compact, heldTop: 330), 55)
+    }
+}
+
+// MARK: - The light behind what he holds
+
+final class GuideGlowTests: XCTestCase {
+    func testEveryTitleGetsTheSameBrightnessAndNeverMoreColourThanTheCap() {
+        // A loud red, the Severance blue, a near black, a near white, a pale yellow and two greys.
+        for hex in ["#e50914", "#0a2536", "#050505", "#fafafa", "#f5e50a", "808080", "#1c1c1c"] {
+            let light = GuideGlow.tint(accentHex: hex).hsb
+            XCTAssertEqual(light.brightness, GuideGlow.brightness, accuracy: 0.0001, hex)
+            XCTAssertLessThanOrEqual(light.saturation, GuideGlow.saturationCap + 0.0001, hex)
+        }
+    }
+
+    func testItKeepsTheTitlesColourAndNeverAddsToIt() {
+        let teal = MeterTint.RGB(hex: "#0a2536")!.hsb
+        let light = GuideGlow.tint(accentHex: "#0a2536").hsb
+        XCTAssertEqual(light.hue, teal.hue, accuracy: 0.001)
+        XCTAssertEqual(light.saturation, GuideGlow.saturationCap, accuracy: 0.001, "a loud colour is brought down to the cap")
+
+        let dusty = MeterTint.RGB(hex: "#806060")!.hsb
+        let soft = GuideGlow.tint(accentHex: "#806060").hsb
+        XCTAssertEqual(soft.hue, dusty.hue, accuracy: 0.001)
+        XCTAssertEqual(soft.saturation, dusty.saturation, accuracy: 0.001, "a quiet one stays quiet")
+    }
+
+    func testATitleWithNoColourOrOneThatCannotBeReadGetsPlainGreyOfTheSameStrength() {
+        for hex in [nil, "", "not a colour", "#12345"] {
+            let light = GuideGlow.tint(accentHex: hex).hsb
+            XCTAssertEqual(light.saturation, 0, accuracy: 0.0001, "\(hex ?? "nil")")
+            XCTAssertEqual(light.brightness, GuideGlow.brightness, accuracy: 0.0001)
+        }
     }
 }
 
@@ -954,6 +1004,167 @@ final class GuideStageModelTests: XCTestCase {
         XCTAssertEqual(model.pages.filter(\.isOpening).count, 1, "an opening nobody answered is replaced")
     }
 
+    /// A turn that asks "which one?", with a poster for each of the picks.
+    private func choiceTurn(_ id: Int = 20, picks: [Int] = [0, 1, 2, 3]) -> GuideTurn {
+        let choices = picks.map {
+            #"{"pick": \#($0), "media": {"ref": {"source": "tmdb", "media_type": "movie", "media_id": "\#($0 + 1)"}, "title": "Dune \#($0)"}, "label": "label \#($0)"}"#
+        }.joined(separator: ",")
+        let json = #"{"id": \#(id), "said": "log dune", "line": "which one?", "view": {"kind": "choice", "choices": [\#(choices)]}}"#
+        return try! JSONDecoder.api.decode(GuideTurn.self, from: Data(json.utf8))
+    }
+
+    /// A model that has asked "log dune" and been shown four posters, the way the stage has drawn them.
+    private func modelOfferingAChoice(_ repository: FakeGuide) async -> GuideStageModel {
+        repository.answers = [answer(choiceTurn()), .open]
+        let model = makeModel(repository)
+        await model.start()
+        model.draft = "log dune"
+        model.send()
+        await settle { isAnswered(model, 20) }
+        let places = (0 ..< 4).map { Guide.Hold(id: "a\($0)", rest: CGRect(x: 20 + 80 * $0, y: 400, width: 60, height: 90)) }
+        model.held(places, for: model.currentKey!)
+        return model
+    }
+
+    func testAPickedPosterStaysInHisHandWhileHeThinksAndLetsGoWhenTheCardComes() async {
+        let repository = FakeGuide()
+        let model = await modelOfferingAChoice(repository)
+        let offered = model.currentKey!
+        let top = model.heldTop
+
+        model.tap(GuideReply(text: "the 2021 one", pick: 2))
+
+        XCTAssertEqual(model.kept, GuideKeptChoice(key: offered, pick: 2))
+        XCTAssertEqual(model.picked(on: model.keptPage!), 2)
+        XCTAssertNotEqual(model.currentKey, offered, "the page that waits for the answer is a new one")
+        XCTAssertNil(model.leaving, "nothing lets go yet")
+        XCTAssertFalse(model.guide.pose("a2").isLeaving, "his hands are not emptied")
+        XCTAssertEqual(model.heldTop, top, "he stays where he reaches")
+        XCTAssertEqual(model.glowMedia?.ref.mediaId, "3", "the light stays on the one in his hand")
+        XCTAssertEqual(model.mood, .thinking)
+
+        await settle { !repository.open.isEmpty }
+        repository.open[0].yield(.turn(id: 21))
+        await settle { model.current?.turnID == 21 }
+        XCTAssertNotNil(model.kept, "an answer that has said nothing yet does not let go")
+
+        repository.open[0].yield(.view(choiceTurn(21, picks: [9]).view))
+        await settle { model.kept == nil }
+        XCTAssertEqual(model.leaving?.key, offered, "the poster goes the way a page's things do")
+        XCTAssertEqual(model.picked(on: model.leaving!), 2, "and the others do not come back as it goes")
+    }
+
+    func testAPickedPosterIsLetGoOfWhenTheAnswerIsWordsOrBreaksOrTheyMoveOn() async {
+        func keptPoster(_ repository: FakeGuide) async -> GuideStageModel {
+            let model = await modelOfferingAChoice(repository)
+            model.tap(GuideReply(text: "the 1984 one", pick: 1))
+            XCTAssertEqual(model.kept?.pick, 1)
+            return model
+        }
+
+        let said = FakeGuide()
+        let spoken = await keptPoster(said)
+        await settle { !said.open.isEmpty }
+        said.open[0].yield(.line("hmm "))
+        await settle { spoken.kept == nil }
+        XCTAssertNil(spoken.kept, "his first words let go")
+
+        let broken = FakeGuide()
+        let failed = await keptPoster(broken)
+        await settle { !broken.open.isEmpty }
+        broken.open[0].finish(throwing: URLError(.notConnectedToInternet))
+        await settle { failed.current?.isFailed == true }
+        XCTAssertNil(failed.kept)
+
+        let paged = await keptPoster(FakeGuide())
+        paged.goBack()
+        XCTAssertNil(paged.kept)
+    }
+
+    func testNothingIsKeptForWordsTheyTypeOrAPickNobodyOffered() async {
+        let repository = FakeGuide()
+        let model = await modelOfferingAChoice(repository)
+        repository.answers = [.open]
+
+        model.draft = "the 2021 one"
+        model.send()
+
+        XCTAssertNil(model.kept, "what they typed is answered by the card, which takes the place of them all")
+        XCTAssertEqual(model.leaving?.turnID, 20)
+        XCTAssertNil(model.leavingPick)
+
+        let other = FakeGuide()
+        let again = await modelOfferingAChoice(other)
+        again.tap(GuideReply(text: "the fifth", pick: 7))
+        XCTAssertNil(again.kept)
+    }
+
+    func testTheCheckStaysUntilTheyTypeSomethingAndComesBackWhenTheyClearIt() async {
+        let repository = FakeGuide()
+        let model = await modelWithAWaitingChange(repository)
+        XCTAssertTrue(model.showsCheck)
+
+        model.draft = "   "
+        XCTAssertTrue(model.showsCheck, "spaces are not something typed")
+        XCTAssertFalse(model.canSend)
+
+        model.draft = "ye"
+        XCTAssertFalse(model.showsCheck, "the button is the arrow again")
+        XCTAssertTrue(model.canSend)
+
+        model.draft = ""
+        XCTAssertTrue(model.showsCheck)
+        XCTAssertEqual(model.mood, .waiting)
+    }
+
+    func testComingBackAfterALongTimeShowsNothingOfTheOldPageUntilTheNewOpeningIsIn() async {
+        let repository = FakeGuide()
+        repository.thread = GuideThread(turns: [], hasMore: false, opening: choiceTurn(0))
+        let model = makeModel(repository)
+        var clock = Date(timeIntervalSince1970: 1_000_000)
+        model.now = { clock }
+        await model.start()
+        repository.threadDelay = .milliseconds(150)
+        let old = model.current?.key
+        model.held([Guide.Hold(id: "a", rest: CGRect(x: 20, y: 400, width: 60, height: 90))], for: old!)
+        let top = model.heldTop
+
+        model.leave()
+        clock.addTimeInterval(31 * 60)
+        let coming = Task { await model.returned() }
+        await settle { model.isRefreshing }
+
+        XCTAssertNil(model.current, "no flash of the page they left")
+        XCTAssertNil(model.leaving, "and nothing of it is let go of in front of them")
+        XCTAssertEqual(model.heldTop, top, "he does not swing to the middle and back")
+        XCTAssertTrue(model.replies.isEmpty)
+        XCTAssertFalse(model.showsCheck)
+
+        await coming.value
+        XCTAssertFalse(model.isRefreshing)
+        XCTAssertNotEqual(model.current?.key, old)
+        XCTAssertEqual(model.current?.isOpening, true)
+        XCTAssertNil(model.leaving)
+    }
+
+    func testAnOpeningThatIsLateLeavesThePageTheyLeftWhereItWas() async {
+        let repository = FakeGuide()
+        let model = makeModel(repository)
+        model.refreshPatience = 0.05
+        var clock = Date(timeIntervalSince1970: 1_000_000)
+        model.now = { clock }
+        await model.start()
+        let old = model.current?.key
+        repository.threadDelay = .seconds(30)
+
+        model.leave()
+        clock.addTimeInterval(31 * 60)
+        await model.returned()
+
+        XCTAssertFalse(model.isRefreshing)
+        XCTAssertEqual(model.current?.key, old, "an empty stage is no answer to a slow connection")
+    }
+
     func testASavedChangeTellsTheRestOfTheAppWhichTitleChanged() async throws {
         let repository = FakeGuide()
         let model = await modelWithAWaitingChange(repository)
@@ -1374,6 +1585,8 @@ final class FakeGuide: AIRepository {
     var thread = GuideThread(turns: [], hasMore: false, opening: GuideTurn(id: 0, line: "back already?"))
     /// When set, the next ask for the thread fails with it.
     var threadFailure: Error?
+    /// How long the thread takes to come; the ask is cancelled by waiting no longer.
+    var threadDelay: Duration?
     var answers: [Answer] = []
     var checkAnswer: GuideTurn?
     private(set) var requests: [GuideRequest] = []
@@ -1387,6 +1600,7 @@ final class FakeGuide: AIRepository {
 
     func guideThread(before: Int?) async throws -> GuideThread {
         threadRequests.append(before)
+        if let threadDelay { try await Task.sleep(for: threadDelay) }
         if let failure = threadFailure {
             threadFailure = nil
             throw failure

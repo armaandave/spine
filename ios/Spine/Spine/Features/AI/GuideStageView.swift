@@ -17,9 +17,11 @@ struct GuideStageView: View {
     @FocusState private var fieldFocused: Bool
     @State private var hasPlaced = false
     @GestureState private var isDragging = false
-    /// The art the light behind what he holds is made of, kept while it fades out so it never cuts away.
+    /// The title the light behind what he holds is made from, kept while it fades out so it never cuts away.
     @State private var glow: MediaSummary?
     @State private var glowVisible = false
+    /// The title the suggestions' carousel is on, which lights the stage while it is up.
+    @State private var carouselGlow: MediaSummary?
     /// The title his line named, opened from its gold word.
     @State private var openedTitle: MediaRef?
 
@@ -62,7 +64,7 @@ struct GuideStageView: View {
                 // that did lift say so first.
                 if !dragging { Task { await Task.yield(); model.cancelPull() } }
             }
-            .onChange(of: model.glowMedia?.id, initial: true) { updateGlow() }
+            .onChange(of: carouselGlow?.id ?? model.glowMedia?.id, initial: true) { updateGlow() }
             .onChange(of: fieldFocused) { _, focused in
                 model.isKeyboardUp = focused
                 // Tapping the field is a way back down to the newest page.
@@ -95,12 +97,16 @@ struct GuideStageView: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
             .contentShape(Rectangle())
-            .onTapGesture { fieldFocused = false }
+            // A tap on him pokes him; on the empty stage it only puts the keyboard down.
+            .onTapGesture { point in
+                if layout.touchesHim(at: point) { model.poke() } else { fieldFocused = false }
+            }
             .simultaneousGesture(paging)
             .onChange(of: layout, initial: true) { _, layout in place(layout) }
             .onPreferenceChange(GuideHoldsKey.self) { places in
                 if let key = model.currentKey { model.held(places, for: key) }
             }
+            .onPreferenceChange(GuideGlowKey.self) { carouselGlow = $0 }
         }
     }
 
@@ -118,11 +124,13 @@ struct GuideStageView: View {
         hasPlaced = true
     }
 
-    /// The things drawn in his hands: the page on screen's, once he has come down and the page before has let go, and
-    /// that page's while it goes. A page keeps its place in this list from one to the other, so nothing is made again.
+    /// The things drawn in his hands: the page on screen's, once he has come down and the page before has let go, that
+    /// page's while it goes, and the choice a poster of which he kept in his hand while he works on the answer. A page keeps
+    /// its place in this list from one to the other, so nothing is made again.
     private var drawnPages: [GuidePage] {
         var drawn: [GuidePage] = []
         if let leaving = model.leaving, leaving.key != model.currentKey, leaving.offer != nil { drawn.append(leaving) }
+        if let kept = model.keptPage { drawn.append(kept) }
         if model.hasArrived, model.leaving == nil, let page = model.current, page.offer != nil { drawn.append(page) }
         return drawn
     }
@@ -131,13 +139,13 @@ struct GuideStageView: View {
     private func heldThings(_ layout: GuideSceneLayout) -> some View {
         ForEach(drawnPages) { page in
             if let offer = page.offer {
-                let isLeaving = page.key != model.currentKey
+                let isLeaving = page.key != model.currentKey && page.key != model.kept?.key
                 GuideOfferView(
                     offer: offer,
                     context: GuideOfferContext(
                         guide: model.guide, turnID: page.key, state: page.state,
                         isCurrent: page.key == model.pages.last?.key, area: layout.held.size,
-                        onPick: { model.pick($0) },
+                        onPick: { model.pick($0) }, picked: model.picked(on: page),
                         loadTitles: { try await model.titles(turn: page.turnID ?? 0, page: $0) }
                     )
                 )
@@ -161,16 +169,13 @@ struct GuideStageView: View {
         ZStack {
             HomeDesign.Palette.pageBackground
             if let media = glow {
-                BlurredArtBackground(
-                    url: media.displayPosterURL.flatMap(URL.init(string:)), accentHex: media.posterAccentColor,
-                    style: .glow, artOpacity: 0.45, baseOpacity: 0
-                )
-                .frame(height: 520)
-                .mask(LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom))
-                .frame(maxHeight: .infinity, alignment: .top)
-                .opacity(glowVisible ? 1 : 0)
-                .id(media.id)
-                .transition(.opacity)
+                let tint = GuideGlow.tint(accentHex: media.posterAccentColor).color
+                LinearGradient(colors: [tint, tint.opacity(0)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: GuideGlow.height)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .opacity(glowVisible ? 1 : 0)
+                    .id(media.id)
+                    .transition(.opacity)
             }
         }
         .ignoresSafeArea()
@@ -178,9 +183,9 @@ struct GuideStageView: View {
         .accessibilityHidden(true)
     }
 
-    /// The light follows the page on screen: new art fades in over the old, and a page with none lets it fade out.
+    /// The light follows the page on screen: a new title's colour fades in over the old, and a page with none lets it fade out.
     private func updateGlow() {
-        let next = model.glowMedia
+        let next = carouselGlow ?? model.glowMedia
         withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .easeInOut(duration: 0.5)) {
             if let next {
                 glow = next
@@ -353,17 +358,5 @@ private struct GuideLeaving: ViewModifier {
                 guard !Task.isCancelled else { return }
                 withAnimation(.easeIn(duration: GuideStageModel.leaveDuration - 0.1)) { opacity = 0 }
             }
-    }
-}
-
-/// The repository the stage reads, for the pages behind what he holds: the held things' "+N" page asks it for the rest.
-private struct GuideRepositoryKey: EnvironmentKey {
-    static let defaultValue: AIRepository? = nil
-}
-
-extension EnvironmentValues {
-    var guideRepository: AIRepository? {
-        get { self[GuideRepositoryKey.self] }
-        set { self[GuideRepositoryKey.self] = newValue }
     }
 }

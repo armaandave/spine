@@ -118,14 +118,13 @@ enum GuideHaptics {
     private static let notify = UINotificationFeedbackGenerator()
     private static let select = UISelectionFeedbackGenerator()
 
-    /// Ready before he starts speaking, so the first tick is on time.
-    static func prepareToSpeak() { tick.prepare() }
     static func word() { tick.impactOccurred(intensity: 0.34) }
     static func sent() { beat.impactOccurred(intensity: 0.7) }
     static func arrived() { beat.impactOccurred(intensity: 0.45) }
     static func saved() { notify.notificationOccurred(.success) }
     static func failed() { notify.notificationOccurred(.error) }
     static func changedPage() { select.selectionChanged() }
+    static func poked() { beat.impactOccurred(intensity: 0.5) }
 }
 
 /// Their words, from where they were typed to his opening.
@@ -134,6 +133,14 @@ struct GuideWordsFlight: Equatable {
     /// The field they were typed in, and the head they go to, in the stage's space.
     let from: CGRect
     let to: CGPoint
+}
+
+/// The poster picked from a choice, which stays in his hand while he works on the answer.
+struct GuideKeptChoice: Equatable {
+    /// The page that offered the choice.
+    let key: Int
+    /// Which poster of it was picked.
+    let pick: Int
 }
 
 /// The AI tab's one screen: what is on it, what he is doing, and every rule about what gets saved. The views only draw
@@ -191,6 +198,12 @@ final class GuideStageModel {
 
     /// The page he has just let go of, kept a moment so its things can be seen going.
     private(set) var leaving: GuidePage?
+    /// Which poster of `leaving` was picked, so the ones that were let go of earlier don't come back as it goes.
+    private(set) var leavingPick: Int?
+    /// A poster he picked from a choice, still in his hand while the answer is worked out: the others have let go.
+    private(set) var kept: GuideKeptChoice?
+    /// Coming back after a long time away: nothing of the old page shows while the new opening is fetched.
+    private(set) var isRefreshing = false
 
     /// The top of what he holds on the page on screen, in the stage's space: he comes down to meet it. Nil while the page
     /// holds nothing; while a page that holds something has not drawn it yet, the last one stands, so he doesn't swing
@@ -204,6 +217,8 @@ final class GuideStageModel {
 
     /// The clock, so a long time away can be tried without waiting for it.
     var now: () -> Date = { Date() }
+    /// How long an empty stage waits for the new opening before the old page comes back.
+    var refreshPatience: TimeInterval = 2.5
 
     private let repository: AIRepository
     private let onUnauthorized: () -> Void
@@ -257,8 +272,20 @@ final class GuideStageModel {
 
     // MARK: Reading the state
 
+    /// The page on screen: none while a new opening is being fetched.
     var current: GuidePage? {
-        pages.first { $0.key == currentKey }
+        isRefreshing ? nil : pages.first { $0.key == currentKey }
+    }
+
+    /// The page whose posters he picked from, while the poster he picked is still in his hand.
+    var keptPage: GuidePage? {
+        kept.flatMap { kept in pages.first { $0.key == kept.key } }
+    }
+
+    /// Which poster of `page`'s choice was picked and is still in his hand, or was as it let go.
+    func picked(on page: GuidePage) -> Int? {
+        if kept?.key == page.key { return kept?.pick }
+        return leaving?.key == page.key ? leavingPick : nil
     }
 
     var currentIndex: Int? {
@@ -370,16 +397,29 @@ final class GuideStageModel {
         }
     }
 
-    /// The tab is back. After a long time away he opens the way he does on a first visit; before that, it is where they
-    /// left it.
+    /// The tab is back. After a long time away he opens the way he does on a first visit: the old page is gone the moment
+    /// they are back, and the new opening takes its place when it is in. Before that, it is where they left it.
     func returned() async {
-        defer { awaySince = nil }
-        guard let since = awaySince, now().timeIntervalSince(since) >= Self.longAway, !pages.isEmpty,
-              let thread = try? await repository.guideThread(before: nil) else { return }
+        guard let since = awaySince else { return }
+        awaySince = nil
+        guard now().timeIntervalSince(since) >= Self.longAway, !pages.isEmpty else { return }
+        isRefreshing = true
+        // A fetch that takes longer than this gives the old page back: an empty stage is no answer to being offline.
+        let fetch = Task { try? await repository.guideThread(before: nil) }
+        let patience = Task {
+            try? await Task.sleep(for: .seconds(refreshPatience))
+            fetch.cancel()
+        }
+        let thread = await fetch.value
+        patience.cancel()
+        isRefreshing = false
+        guard let thread else { return }
         // An opening nobody answered is out of date by now: the new one takes its place.
         if let last = pages.last, last.isOpening { pages.removeLast() }
         let page = opening(thread.opening)
         pages.append(page)
+        // The page that was on screen has been gone since they came back: nothing of it is let go of now.
+        currentKey = nil
         show(page.key)
     }
 
@@ -388,6 +428,7 @@ final class GuideStageModel {
     /// Shows the page with `key`. His hands let go of what he held, and take hold of what this page has once it is drawn.
     func show(_ key: Int) {
         guard key != currentKey, pages.contains(where: { $0.key == key }) else { return }
+        releaseKept()
         letGo(of: currentKey)
         finishSpeaking(of: currentKey)
         currentKey = key
@@ -537,9 +578,9 @@ final class GuideStageModel {
         }
     }
 
-    /// A page that holds nothing leaves him with only words.
+    /// A page that holds nothing leaves him with only words; a poster he kept, or a page on its way back, leaves him as he is.
     private func refreshHeldTop() {
-        if current?.offer == nil { heldTop = nil }
+        if current?.offer == nil, kept == nil, !isRefreshing { heldTop = nil }
     }
 
     /// The titles he holds on the page on screen, by the names his line may use for them.
@@ -628,7 +669,10 @@ final class GuideStageModel {
         stream?.cancel()
         generation += 1
         sends += 1
-        letGo(of: currentKey)
+        // A pick keeps its poster in his hand while he works on it; anything else lets go of what he holds.
+        let keeping = keptChoice(for: request)
+        releaseKept()
+        if keeping == nil { letGo(of: currentKey) }
         // The running exchange ends here: what has come of it stays, and a page with nothing in it goes.
         retireRunningPage()
         // A change that was waiting is dropped by the next thing said, as the server does it.
@@ -645,11 +689,12 @@ final class GuideStageModel {
         pages.append(page)
         finishSpeaking(of: currentKey)
         currentKey = page.key
+        kept = keeping
         refreshHeldTop()
         isSpeaking = false
         isTalking = false
         pullBase = []
-        guide.hold([])
+        if keeping == nil { guide.hold([]) }
         climb(to: 0)
         if typed, headCenter != .zero, fieldFrame != .zero {
             flight = GuideWordsFlight(text: said, from: fieldFrame, to: headCenter)
@@ -704,8 +749,12 @@ final class GuideStageModel {
             update(key) { $0.replies = replies; $0.repliesSteer = steer }
         case let .view(offer):
             update(key) { $0.offer = offer; if $0.phase == .thinking { $0.phase = .arriving } }
-            if offer != nil { markOffering() }
+            if offer != nil {
+                releaseKept()
+                markOffering()
+            }
         case let .line(piece):
+            releaseKept()
             update(key) { $0.line += piece; $0.spoken = false; if $0.phase == .thinking { $0.phase = .arriving } }
         case let .done(turn):
             finish(key, with: turn)
@@ -720,6 +769,7 @@ final class GuideStageModel {
 
     /// The exchange as the server saved it wins over the pieces.
     private func finish(_ key: Int, with turn: GuideTurn) {
+        releaseKept()
         update(key) { page in
             let streamed = page.line
             page.turnID = turn.id
@@ -740,6 +790,7 @@ final class GuideStageModel {
 
     /// He couldn't answer: what he says instead, and their words back in the field.
     private func fail(_ key: Int, with message: String, giveBack said: String) {
+        releaseKept()
         update(key) { page in
             page.phase = .failed(message)
             page.line = message
@@ -810,9 +861,12 @@ final class GuideStageModel {
         }
     }
 
-    /// The first title on the page on screen: the art that lights the stage behind what he holds.
+    /// The title that lights the stage behind what he holds: the poster he kept, else the first on the page on screen.
     var glowMedia: MediaSummary? {
-        switch current?.offer {
+        if let kept, case let .choice(choices)? = keptPage?.offer {
+            return choices.first { $0.pick == kept.pick }?.media
+        }
+        return switch current?.offer {
         case let .posts(posts)?: posts.first?.item.media
         case let .title(held)?: held.media
         case let .titles(group)?: group.titles.first?.media
@@ -899,6 +953,12 @@ final class GuideStageModel {
         refreshMood()
     }
 
+    /// A tap on him: the light looks up at them and he settles.
+    func poke() {
+        guide.poke()
+        GuideHaptics.poked()
+    }
+
     // MARK: Small things
 
     private func update(_ key: Int, _ change: (inout GuidePage) -> Void) {
@@ -911,12 +971,29 @@ final class GuideStageModel {
     private func letGo(of key: Int?) {
         guard let key, let page = pages.first(where: { $0.key == key }), page.offer != nil else { return }
         leaving = page
+        leavingPick = nil
         leavingTask?.cancel()
         leavingTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.leaveDuration))
             guard !Task.isCancelled else { return }
             self?.leaving = nil
+            self?.leavingPick = nil
         }
+    }
+
+    /// The poster `request` picks from the choice on the page on screen, if it picks one.
+    private func keptChoice(for request: GuideRequest) -> GuideKeptChoice? {
+        guard let pick = request.pick, let page = current, page.turnID == request.turn,
+              case let .choice(choices)? = page.offer, choices.contains(where: { $0.pick == pick }) else { return nil }
+        return GuideKeptChoice(key: page.key, pick: pick)
+    }
+
+    /// The poster he kept lets go, the way the things of a page do.
+    private func releaseKept() {
+        guard let kept else { return }
+        self.kept = nil
+        letGo(of: kept.key)
+        if leaving?.key == kept.key { leavingPick = kept.pick }
     }
 
     private func finishSpeaking(of key: Int?) {

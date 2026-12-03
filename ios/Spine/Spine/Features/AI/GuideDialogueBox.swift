@@ -28,7 +28,8 @@ enum GuideInk {
 
 /// The box his line is said in, low over the type bar, as a game draws its dialogue: what they said small at the top,
 /// his line in the middle, and what they can answer along the bottom, all on one surface. Its height is steady, with room
-/// for their words, two lines of his and the replies; a third line makes it taller and nothing else does.
+/// for their words, two lines of his and the replies; a third line of his, or a second of theirs, makes it taller (upward,
+/// so his line stays where it is) and nothing else does.
 struct GuideDialogueBox: View {
     let page: GuidePage?
     /// He may begin: he has come down and this is the page on screen.
@@ -67,7 +68,9 @@ struct GuideDialogueBox: View {
     /// The answers reach closer to the box's edge than its words do: they are shapes of their own.
     fileprivate static let repliesInset: CGFloat = 10
     fileprivate static let topInset: CGFloat = 12
-    fileprivate static let wordsHeight: CGFloat = 16
+    /// Their words are set in the label type, as the box draws them; a long message takes two lines and its end is cut.
+    fileprivate static let wordsFont = UIFont.systemFont(ofSize: 13, weight: .semibold)
+    fileprivate static let maxWordsLines = 2
     fileprivate static let wordsToLine: CGFloat = 6
     fileprivate static let lineToReplies: CGFloat = 4
     fileprivate static let repliesHeight: CGFloat = 44
@@ -87,9 +90,20 @@ struct GuideDialogueBox: View {
         CGFloat(lines) * uiFont.lineHeight.rounded(.up) + CGFloat(lines - 1) * Self.lineSpacing
     }
 
+    /// Lines their words take: one, and a second when they need it. A page of his own (the opening) keeps the one.
+    private var wordsLines: Int {
+        guard let page, textWidth > 0 else { return 1 }
+        let needed = GuideLinePager.lineCount(of: page.said, font: Self.wordsFont, width: textWidth)
+        return min(max(needed, 1), Self.maxWordsLines)
+    }
+
+    private var wordsRoom: CGFloat {
+        (CGFloat(wordsLines) * Self.wordsFont.lineHeight).rounded(.up)
+    }
+
     private var height: CGFloat {
         let replies = showsReplies ? Self.lineToReplies + Self.repliesHeight + 4 : 14
-        return Self.topInset + Self.wordsHeight + Self.wordsToLine + lineRoom + replies
+        return Self.topInset + wordsRoom + Self.wordsToLine + lineRoom + replies
     }
 
     var body: some View {
@@ -98,8 +112,9 @@ struct GuideDialogueBox: View {
                 GuideDialogueContent(
                     page: page, canSpeak: canSpeak && isActive, showsWords: showsWords, replies: replies,
                     showsReplies: showsReplies, showsLatest: showsLatest, titles: titles, size: size, uiFont: uiFont,
-                    textWidth: textWidth, lineRoom: lineRoom, onTalking: onTalking, onOpen: onOpen, onSpoke: onSpoke,
-                    onReply: onReply, onLatest: onLatest, onOpenTitle: onOpenTitle
+                    textWidth: textWidth, lineRoom: lineRoom, wordsLines: wordsLines, wordsRoom: wordsRoom,
+                    onTalking: onTalking, onOpen: onOpen, onSpoke: onSpoke, onReply: onReply, onLatest: onLatest,
+                    onOpenTitle: onOpenTitle
                 )
                 .id(page.key)
                 .offset(y: pull)
@@ -176,6 +191,8 @@ private struct GuideDialogueContent: View {
     let uiFont: UIFont
     let textWidth: CGFloat
     let lineRoom: CGFloat
+    let wordsLines: Int
+    let wordsRoom: CGFloat
     var onTalking: (_ key: Int, _ talking: Bool) -> Void
     var onOpen: (_ key: Int, _ open: Bool) -> Void
     var onSpoke: (_ key: Int) -> Void
@@ -216,7 +233,7 @@ private struct GuideDialogueContent: View {
                 typist: typist, size: size, titles: titles,
                 matches: GuideTitleNames.matches(in: page.line, titles: titles), onOpenTitle: onOpenTitle
             )
-            .frame(height: lineRoom + (hasWords ? 0 : GuideDialogueBox.wordsHeight + GuideDialogueBox.wordsToLine))
+            .frame(height: lineRoom + (hasWords ? 0 : wordsRoom + GuideDialogueBox.wordsToLine))
             .padding(.horizontal, GuideDialogueBox.sideInset)
             .padding(.top, hasWords ? GuideDialogueBox.wordsToLine : GuideDialogueBox.topInset)
             .accessibilityLabel(page.line)
@@ -258,9 +275,10 @@ private struct GuideDialogueContent: View {
         Text(page.said)
             .font(HomePlastinate.Text.label)
             .foregroundStyle(HomePlastinate.Ink.ink3)
-            .lineLimit(1)
+            .multilineTextAlignment(.center)
+            .lineLimit(wordsLines)
             .truncationMode(.tail)
-            .frame(height: GuideDialogueBox.wordsHeight)
+            .frame(height: wordsRoom)
             .opacity(page.said.isEmpty || !showsWords ? 0 : 1)
             .animation(.easeOut(duration: 0.3), value: showsWords)
             .accessibilityLabel(page.said.isEmpty ? "" : "You said, \(page.said)")
@@ -339,7 +357,8 @@ private struct GuideMoreMark: View {
 // MARK: - Replies
 
 /// What they can answer, along the bottom of the box: up to three quiet pills that hug their words, centred as a group and
-/// never stretched, each with a 44 pt hit area. On an older page the way back down takes their place.
+/// never stretched, each with a 44 pt hit area. When three don't fit side by side the first two show, and when two don't,
+/// the first: a pill is never cut. On an older page the way back down takes their place.
 private struct GuideBoxReplies: View {
     let replies: [GuideReply]
     /// This is an older page: show the way back down instead.
@@ -357,16 +376,14 @@ private struct GuideBoxReplies: View {
     var body: some View {
         ZStack {
             if showsLatest {
-                row {
-                    GuideReplyButton(text: "latest", systemImage: "chevron.down", index: 0, action: onLatest)
-                }
-                .id(signature)
-                .transition(.opacity)
+                GuideReplyButton(text: "latest", systemImage: "chevron.down", index: 0, action: onLatest)
+                    .id(signature)
+                    .transition(.opacity)
             } else if !replies.isEmpty {
-                row {
-                    ForEach(Array(replies.enumerated()), id: \.offset) { index, reply in
-                        GuideReplyButton(text: reply.text, systemImage: nil, index: index) { onReply(reply) }
-                    }
+                ViewThatFits(in: .horizontal) {
+                    row(3)
+                    row(2)
+                    row(1)
                 }
                 .id(signature)
                 .transition(.opacity)
@@ -377,46 +394,13 @@ private struct GuideBoxReplies: View {
         .animation(.easeOut(duration: 0.2), value: signature)
     }
 
-    /// Side by side when they fit in the box, sideways in a fade when they don't.
-    private func row<Content: View>(@ViewBuilder _ buttons: () -> Content) -> some View {
-        let content = buttons()
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: Self.spacing) { content }
-            GuideScrollingReplies { HStack(spacing: Self.spacing) { content } }
-        }
-    }
-}
-
-/// Answers too long to sit side by side in the box: they scroll sideways, and the edge that has more behind it fades out
-/// instead of cutting one in half.
-private struct GuideScrollingReplies<Content: View>: View {
-    @ViewBuilder var content: Content
-
-    @State private var hiddenBefore = false
-    @State private var hiddenAfter = false
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            content.padding(.horizontal, 8)
-        }
-        .onScrollGeometryChange(for: [Bool].self) { geometry in
-            let offset = geometry.contentOffset.x + geometry.contentInsets.leading
-            return [offset > 1, offset + geometry.containerSize.width < geometry.contentSize.width - 1]
-        } action: { _, edges in
-            hiddenBefore = edges[0]
-            hiddenAfter = edges[1]
-        }
-        .mask {
-            HStack(spacing: 0) {
-                LinearGradient(colors: [hiddenBefore ? .clear : .black, .black], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: 24)
-                Rectangle()
-                LinearGradient(colors: [.black, hiddenAfter ? .clear : .black], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: 40)
+    /// The first `count` answers side by side.
+    private func row(_ count: Int) -> some View {
+        HStack(spacing: Self.spacing) {
+            ForEach(Array(replies.prefix(count).enumerated()), id: \.offset) { index, reply in
+                GuideReplyButton(text: reply.text, systemImage: nil, index: index) { onReply(reply) }
             }
         }
-        .animation(.easeOut(duration: 0.15), value: hiddenBefore)
-        .animation(.easeOut(duration: 0.15), value: hiddenAfter)
     }
 }
 

@@ -4,7 +4,6 @@ import SwiftUI
 /// at most one thing in his hands, made of pieces of the app you already know; nothing is saved until you tap the check.
 struct AIChatView: View {
     @State private var model: GuideStageModel
-    private let repository: AIRepository
     private let enabledMediaTypes: [String]?
     private let selectedTab: AppTab
 
@@ -14,7 +13,6 @@ struct AIChatView: View {
         selectedTab: AppTab = .ai,
         onUnauthorized: @escaping () -> Void
     ) {
-        self.repository = repository
         self.enabledMediaTypes = enabledMediaTypes
         self.selectedTab = selectedTab
         _model = State(initialValue: GuideStageModel(repository: repository, onUnauthorized: onUnauthorized))
@@ -37,6 +35,5 @@ struct AIChatView: View {
         // takes most of a second to notice the black behind it. Only while this tab is the one on screen: the page stays
         // loaded once opened, and the other tabs are not dark.
         .preferredColorScheme(selectedTab == .ai ? .dark : nil)
-        .environment(\.guideRepository, repository)
     }
 }
