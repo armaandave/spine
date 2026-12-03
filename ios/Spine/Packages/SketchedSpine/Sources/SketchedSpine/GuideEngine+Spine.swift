@@ -107,7 +107,7 @@ extension GuideEngine {
         let strand = Int(rng.next() * Double(HomeSpine.fibres.count)) % max(HomeSpine.fibres.count, 1)
         if deleted {
             signals.append(Signal(
-                d: -signalCarry(), strength: rng.range(0.4, 0.6), speed: rng.range(0.85, 1.2), strand: strand, heard: true, up: true
+                d: -signalCarry(), strength: rng.range(0.55, 0.8), speed: rng.range(0.85, 1.2), strand: strand, heard: true, up: true
             ))
             return
         }
@@ -118,7 +118,7 @@ extension GuideEngine {
             if signals.allSatisfy({ $0.up || abs($0.d - d) > 0.1 * reach }) { break }
             d = reach * rng.range(0.5, 1.0)
         }
-        signals.append(Signal(d: d, strength: rng.range(0.45, 0.8), speed: rng.range(1.7, 2.5), strand: strand, heard: true))
+        signals.append(Signal(d: d, strength: rng.range(0.6, 0.95), speed: rng.range(1.7, 2.5), strand: strand, heard: true))
     }
 
     func stepSpine(_ dt: Double) {
