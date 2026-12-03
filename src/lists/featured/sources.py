@@ -158,7 +158,10 @@ def name_without_source(name, source_name):
     "Mercury Prize Winners").
     """
     patterns = [r".+ Award for (.+)"]
-    for source in sorted({source_name, shown(source_name)[0]} - {""}, key=len, reverse=True):
+    names = {source_name}
+    if not name.startswith(source_name):  # "1001 Movies" would cut "1001 Movies You Must See Before You Die" short
+        names.add(shown(source_name)[0])
+    for source in sorted(names - {""}, key=len, reverse=True):
         whole = re.escape(source)
         patterns += [
             rf"{whole}(?: \d{{4}})?: (.+)",  # Sight and Sound 2022: Critics' Poll
