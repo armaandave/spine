@@ -13,6 +13,13 @@ extension GuideEngine {
     static let waveDamp = 1.1
     /// Where the bones rest along the spine: a little toward the head, so the nearest one comes out from behind the crown.
     static let restSlide = 0.3
+    /// The spine is heavy: in the upper half of what shows it never leans more than `leanSlope` (rise over run), it stays within
+    /// a cone of `coneSlope` about straight above the neck, and at the screen's top edge it is never more than `topReach`
+    /// points to the side of it.
+    static let leanReach = 0.1
+    static let leanSlope = 0.21
+    static let coneSlope = 0.3
+    static let topReach = 14.0
 
     func spineTop() -> Double { min(-60, pivotOut.y - 140) }
 
@@ -28,8 +35,11 @@ extension GuideEngine {
         }
     }
 
+    /// How far a light has to go on from the top of his head to reach his eye (it carries on through the bone, as warmth).
+    func signalCarry() -> Double { (0.5 - HeadFrame.inset + Double(mark.openingCenter.y)) * height.x }
+
     /// Lights come down the spine toward his head while he thinks (never with Reduce Motion), faster as they near it; each one
-    /// that arrives makes the eye flicker.
+    /// is carried on through his head to the eye, and where it arrives the eye flickers.
     func stepSignals(_ dt: Double) {
         if mood == .thinking, !reduceMotion, thinkDial.x > 0.04, time >= nextSignal, appearT < 0 {
             let escalate = ramp(thinkT, 3.0, 9.0)
@@ -40,11 +50,12 @@ extension GuideEngine {
         }
         guard !signals.isEmpty else { return }
         let reach = max(60, pivotOut.y - 4)
+        let carry = signalCarry()
         var i = 0
         while i < signals.count {
             let near = 1 - clamp01(signals[i].d / reach)
             signals[i].d -= (120 + 170 * near) * dt
-            if signals[i].d <= 0 {
+            if signals[i].d <= -carry {
                 pulseLevel = max(pulseLevel, 0.5 * signals[i].strength)
                 signals.remove(at: i)
             } else {
@@ -93,6 +104,6 @@ extension GuideEngine {
     func stepFarBody(_ dt: Double) {
         let wanted = showsFarBody && (appearT < 0 || appearT > 0.9)
         farGain.step(to: wanted ? 1 : 0, omega: 1.1, dt: dt)
-        if !reduceMotion { farSlide += GuideFarBody.idleRate * (1 + 3.5 * thinkDial.x) * dt }
+        if !reduceMotion { farSlide += farBody.idleRate * (1 + 3.5 * thinkDial.x) * dt }
     }
 }

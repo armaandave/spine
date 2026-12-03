@@ -82,6 +82,8 @@ struct Kin {
     var coilPhase = 0.0
     var coilWave = 3.2
     var slide = 0.0
+    /// How far (points, down) the head has dipped from where the spine hangs it: the bones up the spine take less of it.
+    var dipShift = 0.0
     var flow = 0.0
     var think = 0.0
     /// The far body: how far its strip has slid, and how much of it shows.
@@ -93,7 +95,8 @@ struct Kin {
     var nodes: [V2] = []
     var arms: [ArmKin] = []
     var holds: [HoldKin] = []
-    var trail: [V3Trail] = []
+    /// How fast the light is moving in the opening (opening units a second), which stretches it along its way.
+    var sweep = V2.zero
     /// The lights running down the spine: arc above the neck, and strength.
     var signals: [V2] = []
 
@@ -114,10 +117,12 @@ struct Kin {
         k.tint = a.tint + (b.tint - a.tint) * t
         k.flare = lerp(a.flare, b.flare, t)
         k.ripple = b.ripple
+        k.sweep = lerp(a.sweep, b.sweep, t)
         k.coil = lerp(a.coil, b.coil, t)
         k.coilPhase = lerp(a.coilPhase, b.coilPhase, t)
         k.coilWave = lerp(a.coilWave, b.coilWave, t)
         k.slide = lerp(a.slide, b.slide, t)
+        k.dipShift = lerp(a.dipShift, b.dipShift, t)
         k.flow = lerp(a.flow, b.flow, t)
         k.think = lerp(a.think, b.think, t)
         k.far = lerp(a.far, b.far, t)
@@ -284,6 +289,20 @@ final class GuideEngine {
     /// How far (in heads) and which way the head leans after what it looks at while it waits.
     var gazeLean = 0.0
     var nextWaitingStep = 0.0
+    /// What he looks at between orders: how many glances since one at what he holds, and since one at the person; when he last
+    /// looked at each thing he holds, and what the last look of the wait was.
+    var glancesSinceHeld = 0
+    var glancesSincePerson = 0
+    var heldLooks: [String: Double] = [:]
+    var lastWaitingLook = 0
+    /// Being touched: the light keeps its look at the person until then; the times of the last few pokes (three quick ones
+    /// get a longer look and a slow blink); which way the last one went; how fast a blink runs (a slow one is slower).
+    var pokeLookUntil = -1.0
+    var pokeGaze = V2.zero
+    var pokeTimes: [Double] = []
+    var lastPokeKind = -1
+    var slowBlinkAt = -1.0
+    var blinkSpeed = 1.0
     var flare = 0.0
     var rippleT = -1.0
     var sparkTint = V3(0.5, 1, 0.6)
@@ -295,8 +314,6 @@ final class GuideEngine {
     var scanAngle = 0.0
     var scanRadius = 0.7
     var nextScan = 0.0
-    var trail: [(at: V2, time: Double)] = []
-    var trailClock = 0.0
     /// Thinking's lights: they come down the spine into his head, and each one that arrives flickers the eye.
     var signals: [(d: Double, strength: Double)] = []
     var nextSignal = 0.0
@@ -313,7 +330,7 @@ final class GuideEngine {
     var flowPhase = 0.0
 
     // The rest of his body, far behind.
-    let farBody = GuideFarBody()
+    var farBody = GuideFarBody()
     var farSlide = 0.0
     var farGain = Dial(0)
 
@@ -351,13 +368,23 @@ final class GuideEngine {
             resetArms()
             return
         }
-        if !animated || reduceMotion {
+        // Before anything has been seen (the first step, or the first tenth of a second of the light) a new place is just
+        // where he is going to be: the stage's first layouts settle in the first moments, and he must not slide there.
+        let unseen = !hasAppeared || (appearT >= 0 && appearT < 0.1)
+        if !animated || reduceMotion || unseen {
             pivot.set(rest)
             height.set(h)
             pivotYLag.set(rest.y)
             anchorX.set(rest.x)
             pivotOut = rest
             resetSpine()
+            if hasAppeared, appearT >= 0, !reduceMotion {
+                let travel = entranceTravel(entrance)
+                if appearT < entrance.delay {
+                    entranceY.set(-travel)
+                    entranceLag.set(-travel)
+                }
+            }
         }
     }
 
@@ -431,6 +458,7 @@ final class GuideEngine {
 
     private func moodChanged(from old: Guide.Mood) {
         spec = MoodSpec.of(mood)
+        gazeLean = 0
         switch mood {
         case .pleased:
             sparkTint = V3(0.5, 1.0, 0.62)
@@ -447,6 +475,7 @@ final class GuideEngine {
             nextSignal = time + 0.08
         case .waiting:
             waitingStep = 0
+            lastWaitingLook = 0
             nextWaitingStep = time + 0.2
         default:
             break
@@ -526,7 +555,8 @@ final class GuideEngine {
     }
 
     var isCalm: Bool {
-        guard appearT < 0, shakeT < 0, holds.allSatisfy(\.settled), flare < 0.02, pulseLevel < 0.02, rippleT < 0, greetT < 0
+        guard appearT < 0, shakeT < 0, holds.allSatisfy(\.settled), flare < 0.02, pulseLevel < 0.02, rippleT < 0, greetT < 0,
+            time >= pokeLookUntil
         else { return false }
         switch mood {
         case .resting, .waiting, .puzzled, .listening: return true
@@ -562,8 +592,7 @@ final class GuideEngine {
         guard !reduceMotion else { return }
         // The full one starts wholly above the top edge, so he is lowered in past it with his spine after him; the short one
         // only a little above his place.
-        let rest = restPivot()
-        let travel = kind == .full ? rest.y + 0.97 * targetHeight + 12 : 0.8 * targetHeight
+        let travel = entranceTravel(kind)
         entranceY.set(-travel)
         entranceLag.set(-travel)
         openDial.x = kind == .full ? 0 : 0.4
@@ -574,30 +603,35 @@ final class GuideEngine {
         for r in ropes.indices { ropes[r].weight = 0 }
     }
 
+    /// How far above his place he starts: the full one wholly above the top edge, the short one a little.
+    private func entranceTravel(_ kind: Entrance) -> Double {
+        kind == .full ? restPivot().y + 0.97 * targetHeight + 12 : 0.8 * targetHeight
+    }
+
     private func stepBehaviour(_ dt: Double) {
         // Blinks, now and then, never on a beat.
         if blinkT >= 0 {
-            blinkT += dt
-            if blinkT > 0.22 { blinkT = -1 }
+            blinkT += dt * blinkSpeed
+            if blinkT > 0.22 {
+                blinkT = -1
+                blinkSpeed = 1
+            }
+        } else if slowBlinkAt >= 0, time >= slowBlinkAt {
+            slowBlinkAt = -1
+            blinkT = 0
+            blinkSpeed = 0.3
+            nextBlink = time + rng.range(3, 5)
         } else if time >= nextBlink, appearT < 0 || appearT > 0.6 {
             blinkT = 0
             nextBlink = time + (rng.chance(0.22) ? 0.34 : rng.range(2.4, 6.8))
         }
 
-        if let point = lookPoint {
+        if time < pokeLookUntil {
+            gazeTarget = pokeGaze
+        } else if let point = lookPoint {
             gazeTarget = gazeToward(point)
         } else if mood == .waiting {
-            if time >= nextWaitingStep {
-                waitingStep += 1
-                nextWaitingStep = time + (waitingStep % 2 == 0 ? rng.range(1.3, 2.0) : rng.range(0.9, 1.4))
-            }
-            // The card, then the send button: the light goes to the near side of the opening and the head leans after it, so
-            // that a glance across a few points reads from arm's length.
-            let send = sendPoint ?? V2(stage.width - 42, stage.height - 120)
-            let onSend = waitingStep % 2 == 1
-            let across = clamp((send.x - pivot.x.x) / (0.45 * stage.width), -1, 1)
-            gazeTarget = onSend ? V2(0.85 * across, 0.5) : V2(-0.1, 0.78)
-            gazeLean = onSend ? 0.04 * across : -0.012
+            if time >= nextWaitingStep { waitingGlance() }
         } else if mood == .thinking {
             // The light darts about the opening as if reading, and dwells longer the longer he works.
             let escalate = ramp(thinkT, 3.0, 9.0)
@@ -629,7 +663,7 @@ final class GuideEngine {
         if !kicks.isEmpty, let i = kicks.firstIndex(where: { time >= $0.at }) {
             dip.v += kicks[i].dv
             kicks.remove(at: i)
-            if kicks.isEmpty, mood == .offering { gazeTarget = V2(gaze.x.x * 0.3, 0.55) }
+            if kicks.isEmpty, mood == .offering, time >= pokeLookUntil { gazeTarget = V2(gaze.x.x * 0.3, 0.55) }
         }
         pulseLevel *= exp(-dt / 0.11)
         flare *= exp(-dt / 0.3)
@@ -670,20 +704,6 @@ final class GuideEngine {
                 if t > entrance.span { appearT = -1 }
             }
         }
-    }
-
-    private func glance(_ rate: Double) {
-        let r = rng.next()
-        if r < 0.36 {
-            gazeTarget = V2(rng.range(-0.35, 0.35), rng.range(-0.2, 0.3))
-        } else if r < 0.58 {
-            gazeTarget = V2(rng.range(-0.1, 0.1), rng.range(0.25, 0.45))
-        } else if r < 0.84 {
-            gazeTarget = V2((rng.chance(0.5) ? -1 : 1) * rng.range(0.55, 1), rng.range(-0.25, 0.45))
-        } else {
-            gazeTarget = V2(rng.range(-0.5, 0.5), rng.range(-0.7, -0.3))
-        }
-        nextGlance = time + rng.range(1.2, 4.6) / max(rate, 0.1)
     }
 
     /// Where in the opening the light sits to look at `point` (stage space).
@@ -740,6 +760,13 @@ final class GuideEngine {
         }
         pivotYLag.step(to: pivot.x.y, omega: 3.2, zeta: 0.9, dt: dt)
         anchorX.step(to: pivot.x.x, omega: 2.0, zeta: 0.85, dt: dt)
+        // Heavy: the top never lets the spine lean far from straight above his neck, however far or fast he moves.
+        let reach = Self.leanReach * max(pivot.x.y - spineTop(), 120)
+        let held = clamp(anchorX.x, pivot.x.x - reach, pivot.x.x + reach)
+        if held != anchorX.x {
+            anchorX.x = held
+            anchorX.v = pivot.v.x
+        }
         if reduceMotion {
             leanX.set(0)
             dip.set(0)
@@ -779,7 +806,7 @@ final class GuideEngine {
     }
 
     private func lookLean() -> Double {
-        guard let p = lookPoint else { return mood == .waiting ? gazeLean : 0 }
+        guard let p = lookPoint else { return gazeLean }
         return clamp((p.x - pivot.x.x) / 500, -1, 1) * 0.02
     }
 
@@ -791,15 +818,6 @@ final class GuideEngine {
         target = V2(clamp(target.x, -1, 1), clamp(target.y, -1, 1))
         gaze.step(to: target, omega: 36, zeta: 0.85, dt: dt)
         gaze.x = V2(clamp(gaze.x.x, -1.15, 1.15), clamp(gaze.x.y, -1.15, 1.15))
-        trailClock += dt
-        if trailClock >= 1.0 / 60 {
-            trailClock = 0
-            if thinkDial.x > 0.2 {
-                trail.insert((gaze.x, time), at: 0)
-                if trail.count > 14 { trail.removeLast() }
-            }
-            while let last = trail.last, time - last.time > 0.3 { trail.removeLast() }
-        }
     }
 
     // MARK: Kinematics out
@@ -874,6 +892,7 @@ final class GuideEngine {
         let climbed = climb.isFinite ? clamp(climb, -1e6, 1e6) : 0
         k.slide = slide.x + climbed / 22 + (pivotYLag.x - pivot.x.y) / (17 * max(height.x / 90, 0.3)) * 0.85
             + 0.5 * (entranceLag.x - entranceY.x) / (17 * max(height.x / 90, 0.3))
+        k.dipShift = dip.x * height.x
         k.flow = flowPhase
         k.think = thinkDial.x
         k.far = farSlide
@@ -897,7 +916,7 @@ final class GuideEngine {
                 leaving: h.leaving
             )
         }
-        k.trail = trail.map { V3Trail(at: $0.at, strength: exp(-(time - $0.time) / 0.12)) }
+        k.sweep = gaze.v
         k.signals = signals.map { V2($0.d, $0.strength) }
         return k
     }
