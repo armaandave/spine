@@ -2374,6 +2374,7 @@ private struct MediaDetailPageView: View {
     @State private var isQuickActionAlertPresented = false
     @State private var isLikeAlertPresented = false
     @State private var showsTitleLogo = true
+    @State private var titleLock = TitleLock()
     @State private var topSafeAreaInset: CGFloat = 0
     @State private var ratingPicker = MediaRatingPickerState()
     @State private var albumBackdropTint: Color?
@@ -2480,6 +2481,8 @@ private struct MediaDetailPageView: View {
             .scrollContentBackground(.hidden)
             .ignoresSafeArea(edges: .top)
 
+            titleLockLayer
+
             topButtons
                 .padding(.horizontal, 16)
                 .padding(.top, resolvedTopSafeAreaInset + 6)
@@ -2504,6 +2507,7 @@ private struct MediaDetailPageView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
         }
+        .coordinateSpace(.named(TitleLock.space))
         .navigationBarBackButtonHidden()
         .background {
             GeometryReader { proxy in
@@ -3050,6 +3054,20 @@ private struct MediaDetailPageView: View {
                 makeLinkRequest: { card in
                     try await mediaRepository.share(ref: detail.ref, card: card)
                 }
+            )
+        }
+    }
+
+    /// The logo once it's locked between the top buttons. An episode's page shows its title in words.
+    @ViewBuilder
+    private var titleLockLayer: some View {
+        if let detail = viewModel.detail {
+            let isEpisode = detail.ref.mediaType == "episode"
+            TitleLockLayer(
+                lock: titleLock,
+                title: isEpisode ? detail.title : detail.displayTitle,
+                logoURL: !isEpisode && showsTitleLogo ? detail.displayLogoURL.flatMap(URL.init(string:)) : nil,
+                topInset: resolvedTopSafeAreaInset
             )
         }
     }
@@ -3998,6 +4016,7 @@ private struct MediaDetailPageView: View {
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
                 .minimumScaleFactor(0.72)
                 .accessibilityAddTraits(.isHeader)
+                .titleLockSlot(titleLock, isLogo: false, topInset: resolvedTopSafeAreaInset)
 
             if let context = episodeParentContext(detail) {
                 Group {
@@ -4136,6 +4155,7 @@ private struct MediaDetailPageView: View {
                 ? { openLogoPicker(for: detail) }
                 : nil
         )
+        .titleLockSlot(titleLock, isLogo: isShowingTitleLogo(detail), topInset: resolvedTopSafeAreaInset)
     }
 
     @ViewBuilder
