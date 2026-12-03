@@ -10,7 +10,6 @@ works, replies that steer a suggestion are shown at once (steer.py).
 
 import json
 import logging
-import re
 from concurrent.futures import FIRST_COMPLETED, wait
 from datetime import date
 from time import monotonic, sleep, time
@@ -47,7 +46,6 @@ from lists.models import CustomList
 logger = logging.getLogger(__name__)
 
 # What stands between the words of a name and of a message when they are compared.
-WORDS = re.compile(r"[^a-z0-9]+")
 
 # Most rounds of tool calls in one turn; a model stuck in a loop stops here.
 MAX_ROUNDS = 6
@@ -438,16 +436,7 @@ class Exchange:
 
     def title_named(self):
         """Return the id of the one searched title their words name, or None."""
-        said = f" {WORDS.sub(' ', (self.text or '').lower()).strip()} "
-        named = {}
-        for key, row in self.memory.rows.items():
-            name = WORDS.sub(" ", (row.get("display_title") or row.get("title") or "").lower()).strip()
-            if name and f" {name} " in said:
-                named[key] = len(name)
-        longest = [key for key, size in named.items() if size == max(named.values(), default=0)]
-        if len(longest) > 1:
-            longest = [key for key in longest if (signal := self.memory.signals.get(key)) is not None and signal.clear]
-        return longest[0] if len(longest) == 1 else None
+        return self.memory.title_named()
 
     def pointing_toward_a_day(self, writes):
         """Return the Vague they said, when a log here has only a pointer to a day."""
@@ -513,12 +502,17 @@ class Exchange:
         search didn't mark clear and their words don't point at, is a question first.
         """
         refused = False
+        today = user_calendar.today(self.user)
         for call in writes:
             arguments = chat_loop.call_arguments(call) or {}
             title = arguments.get("title")
             message = None
             if isinstance(title, str):
-                message = toolset.refuse_guess(self.memory, title) or toolset.refuse_episode_guess(self.memory.said, arguments)
+                message = (
+                    toolset.refuse_unreleased(self.memory, call["function"]["name"], title, today)
+                    or toolset.refuse_guess(self.memory, title)
+                    or toolset.refuse_episode_guess(self.memory.said, arguments)
+                )
             if message and not self.just_shown(title):
                 results[call["id"]] = (message, True)
                 refused = True

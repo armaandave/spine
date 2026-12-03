@@ -291,7 +291,19 @@ class PresetsTests(TestCase):
 
         self.assertIn("today", assumed)
         self.assertTrue(yesterday.startswith("yesterday"))
-        self.assertIn("2", several)
+        self.assertRegex(several, "both|two of them")
+
+    def test_logs_that_wait_together_say_the_stars_they_share(self):
+        def logs(count, day="2026-12-03", **args):
+            return presets.log_line([outcome("log", date=day, **args) for _ in range(count)], TODAY, seed=1)
+
+        self.assertEqual(logs(3, stars=5), "all three, 5 stars?")
+        self.assertEqual(logs(3, day="2026-12-02", stars=4.5), "all three, 4.5 stars, yesterday?")
+        self.assertEqual(logs(12, stars=5), "all 12, 5 stars?")
+        self.assertIn(logs(3), ("all three, today?", "three of them, today?"))
+        mixed = presets.log_line([outcome("log", date="2026-12-03", stars=5), outcome("log", date="2026-12-03", stars=4)], TODAY, seed=1)
+        self.assertRegex(mixed, "both|two of them")
+        self.assertNotIn("stars", mixed)
 
     def test_a_line_is_the_same_for_the_same_turn_and_varies_across_turns(self):
         first = [presets.pick(presets.SAVED, seed) for seed in range(40)]
