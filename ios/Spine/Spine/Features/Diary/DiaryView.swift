@@ -519,8 +519,16 @@ private final class DiaryPlace {
     var pageHeight: CGFloat = 0
     /// The title's and the media bar's.
     var headerHeight: CGFloat = 0
+    /// Where each month's first row was last drawn, from where month tabs pin.
+    var firstRows: [String: CGFloat] = [:]
+    var isJumping = false
 
     var showsHeader: Bool { offset < headerHeight }
+
+    /// The month starts right under its tab, at the top of the page.
+    func isAtTop(_ sectionID: String) -> Bool {
+        firstRows[sectionID].map { abs($0 - DiaryMonthHeader.height) < 0.5 } ?? false
+    }
 }
 
 struct DiaryView: View {
@@ -729,7 +737,8 @@ struct DiaryView: View {
             streamingPendingNote
             DiaryEntryList(
                 monthSections: viewModel.monthSections,
-                onMonthHeaderTap: { showMonthIndex($0, proxy: monthProxy) }
+                onMonthHeaderTap: { showMonthIndex($0, proxy: monthProxy) },
+                onFirstRowMove: { diaryPlace.firstRows[$0] = $1 }
             ) { entry in
                 DiaryLogDetailView(
                     entryId: entry.id,
@@ -796,14 +805,35 @@ struct DiaryView: View {
     }
 
     private func showDiary(_ sectionID: String, proxy: ScrollViewProxy) {
-        // The newest month is right under the media bar: with that still showing, the diary is already there.
-        if !diaryPlace.showsHeader || sectionID != viewModel.monthSections.first?.id {
-            scrollWithoutAnimation(proxy, to: sectionID)
-        }
-        withAnimation(monthTransitionAnimation) {
-            monthDisplayMode = .expanded
-        }
+        guard !diaryPlace.isJumping else { return }
+        diaryPlace.isJumping = true
         monthSwitchCount += 1
+        Task {
+            // The newest month is right under the media bar: with that still showing, the diary is already there.
+            if !diaryPlace.showsHeader || sectionID != viewModel.monthSections.first?.id {
+                await jump(to: sectionID, proxy: proxy)
+            }
+            withAnimation(monthTransitionAnimation) {
+                monthDisplayMode = .expanded
+            }
+            diaryPlace.isJumping = false
+        }
+    }
+
+    /// The diary only guesses the heights of the months it hasn't drawn, so a far jump can land months away. It goes
+    /// again from where it landed, still behind the month list, until the month is at the top (usually twice) or the
+    /// end of the diary keeps it lower.
+    private func jump(to sectionID: String, proxy: ScrollViewProxy) async {
+        diaryPlace.firstRows[sectionID] = nil
+        var framesStill = 0
+        for _ in 0..<10 {
+            let offset = diaryPlace.offset
+            scrollWithoutAnimation(proxy, to: sectionID)
+            // A frame, for the list to draw where it landed.
+            try? await Task.sleep(for: .milliseconds(16))
+            framesStill = diaryPlace.offset == offset ? framesStill + 1 : 0
+            if diaryPlace.isAtTop(sectionID) || framesStill == 3 { return }
+        }
     }
 
     private func scrollWithoutAnimation(_ proxy: ScrollViewProxy, to id: String) {

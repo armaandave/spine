@@ -9,6 +9,8 @@ struct DiaryEntryList<Destination: View>: View {
     let monthSections: [DiaryMonthSection]
     let artworkOverride: DiaryEntryArtworkOverride?
     let onMonthHeaderTap: ((String) -> Void)?
+    /// Where a month's first row is in the scroll view, as it moves.
+    let onFirstRowMove: ((String, CGFloat) -> Void)?
     @ViewBuilder let destination: (DiaryEntry) -> Destination
 
     init(
@@ -20,6 +22,7 @@ struct DiaryEntryList<Destination: View>: View {
         self.monthSections = DiaryMonthSection.sections(from: entries)
         self.artworkOverride = artworkOverride
         self.onMonthHeaderTap = onMonthHeaderTap
+        self.onFirstRowMove = nil
         self.destination = destination
     }
 
@@ -27,11 +30,13 @@ struct DiaryEntryList<Destination: View>: View {
         monthSections: [DiaryMonthSection],
         artworkOverride: DiaryEntryArtworkOverride? = nil,
         onMonthHeaderTap: ((String) -> Void)? = nil,
+        onFirstRowMove: ((String, CGFloat) -> Void)? = nil,
         @ViewBuilder destination: @escaping (DiaryEntry) -> Destination
     ) {
         self.monthSections = monthSections
         self.artworkOverride = artworkOverride
         self.onMonthHeaderTap = onMonthHeaderTap
+        self.onFirstRowMove = onFirstRowMove
         self.destination = destination
     }
 
@@ -57,6 +62,14 @@ struct DiaryEntryList<Destination: View>: View {
                 }
                 .buttonStyle(DiaryRowButtonStyle())
                 .diaryCard(roundsTop: isFirst, roundsBottom: isLast, underTab: true)
+                .background {
+                    if isFirst, let onFirstRowMove {
+                        Color.clear
+                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).minY } action: {
+                                onFirstRowMove(section.id, $0)
+                            }
+                    }
+                }
             }
         } header: {
             monthHeader(for: section)
