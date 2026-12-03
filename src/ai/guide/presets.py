@@ -8,7 +8,8 @@ real reaction is written at the same time by the voice model and said once it's 
 import zlib
 from datetime import date, timedelta
 
-from ai.guide import days, replies, voice
+from ai import tools
+from ai.guide import days, replies, steps, voice
 from ai.guide.replies import MAX_REPLIES, as_replies, fit
 from lists.models import CustomList
 
@@ -206,7 +207,7 @@ def told(outcomes, today, seed, said, *, was):
     if tool in FIXED_LINES:
         return pick(FIXED_LINES[tool], seed)
     says = {
-        "update_progress": lambda: progress_line(args, seed, there),
+        "update_progress": lambda: progress_line(first, seed),
         "set_status": lambda: status_line(args, seed, there),
         "rate": lambda: rating_line(args, there),
         "create_list": lambda: f"new list, {tidy(args.get('name'))}?",
@@ -245,8 +246,13 @@ def edit_line(args, was, today):
     return line if fits else f"{there}. change it?"
 
 
-# How far along a save says it is: the argument, and how it reads.
-PROGRESS_LINES = (("pages", "page {}?"), ("chapter", "chapter {}?"), ("percent", "{}%?"), ("hours", "{} hours in?"))
+# How far along a save says it is: the argument, how it reads, and how going back does.
+PROGRESS_LINES = {
+    "pages": ("page {}?", "back to page {}?"),
+    "chapter": ("chapter {}?", "back to chapter {}?"),
+    "percent": ("{}%?", "back to {}%?"),
+    "hours": ("{} hours in?", "back to {} hours?"),
+}
 
 
 def episode_words(args):
@@ -260,11 +266,13 @@ def episode_words(args):
     return f"episode {args['episode']}"
 
 
-def progress_line(args, seed, was=None):
-    """Say the progress that waits: the episode, the page, the chapter, the percent.
+def progress_line(outcome, seed):
+    """Say the progress that waits: the episode, the page, the issue, the percent.
 
-    An episode is just the episode: where they are is the bar's to show, not "4/62".
+    Only what they said: where they were is on the card, and only a save that takes them
+    back says that it does.
     """
+    args = outcome.args
     episode = args.get("episode")
     if episode is not None:
         if args.get("catch_up"):
@@ -272,11 +280,13 @@ def progress_line(args, seed, was=None):
             return f"everything up to {f'season {season}, ' if season and season > 1 else ''}episode {episode}?"
         at = episode_words(args)
         return pick((f"{at}?", f"{at}, right?"), seed)
-    now = f"you're at {was.progress}. " if was is not None and was.progress else ""
-    for key, text in PROGRESS_LINES:
-        if args.get(key) is not None:
-            return now + text.format(number(args[key]) if key in ("percent", "hours") else args[key])
-    return f"{now}up to there?"
+    key = next((key for key in PROGRESS_LINES if args.get(key) is not None), None)
+    if key is None:
+        return "up to there?"
+    on, back = PROGRESS_LINES[key]
+    line = (back if steps.moved(outcome.steps)[0] < 0 else on).format(number(args[key]))
+    is_comic = key == "chapter" and tools.parse_title(args["title"])[1] == "comic"
+    return line.replace("chapter", "issue") if is_comic else line
 
 
 def ticks_line(outcomes):

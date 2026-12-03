@@ -55,6 +55,12 @@ class ThisChangeTests(GuideTestCase):
             self.assertEqual((dune["item"]["object"]["label"], dune["item"]["object"]["amount"]), ("8.33%", 50))
             self.assertEqual(dune["standing"], {"unit": "percent", "from": 17, "to": 25, "total": 100, "where": "total 25%"})
 
+    def test_he_says_the_issue_or_page_they_said_and_when_it_is_back(self):
+        on = turn_of(self.say("two more batmans", calls(tool_call("update_progress", title=BATMAN, chapter=7))))
+        back = turn_of(self.say("no, page 90 of dune", calls(tool_call("update_progress", title=DUNE, pages=90))))
+
+        self.assertEqual((on["line"], back["line"]), ("issue 7?", "back to page 90?"))
+
     def test_a_pause_on_a_day_they_read_says_only_that(self):
         for view in self.before_and_after("pause batman", tool_call("set_status", title=BATMAN, status="paused")):
             paused = view["posts"][0]["item"]["object"]
