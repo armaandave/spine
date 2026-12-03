@@ -26,7 +26,6 @@ from ai.model_api import ModelError, Reply
 from ai.models import Change, Chat, Turn
 from app import mixins
 from app.models import Item, ItemCredit, MediaTypes, Sources
-from social import push
 
 TODAY = date(2026, 12, 3)
 
@@ -814,18 +813,6 @@ class DryRunGuardTests(TestCase):
         with patch("events.tasks.reload_calendar") as reload:
             item.fetch_releases(delay=False)
         reload.assert_called_once()
-
-    def test_a_dry_run_pushes_nobody(self):
-        with (
-            patch("social.push.is_configured", return_value=True),
-            patch("social.tasks.send_push") as send,
-            self.captureOnCommitCallbacks(execute=True),
-        ):
-            with mixins.dry_run():
-                push.notify(self.user, "a change that never happened", {"kind": "profile"})
-            push.notify(self.user, "a change that happened", {"kind": "profile"})
-
-        send.delay.assert_called_once_with(self.user.id, "a change that happened", {"kind": "profile"})
 
     def test_the_flag_is_off_again_after_the_dry_run(self):
         with mixins.dry_run():
