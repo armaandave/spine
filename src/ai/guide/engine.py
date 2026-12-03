@@ -173,6 +173,8 @@ class Exchange:
         self.lists_named = []
         # The lists their own words name.
         self.lists_said = their_lists.named(user, text)
+        # The replies that steered a suggestion while he thought, if any were shown.
+        self.steered = []
         self.trace = {"rounds": [], "tools": [], "usage": []}
 
     def run(self):
@@ -291,6 +293,7 @@ class Exchange:
         """
         due = quick.due() if quick is not None else None
         if due is not None:
+            self.steered = due
             yield {"type": "replies", "replies": due, "steer": True}
         args = {**first.args, "facts": ASKED_TO.get(first.args.get("to"), "")}
         call = prefetch.call_for("suggest", args, self.turn.pk)
@@ -406,6 +409,7 @@ class Exchange:
         while True:
             due = quick.due() if quick is not None else None
             if due is not None:
+                self.steered = due
                 yield {"type": "replies", "replies": due, "steer": True}
             if future.done():
                 break
@@ -772,6 +776,9 @@ class Exchange:
         if finish.counted is not None and view is not None and view.get("dense"):
             # What follows a count is known: the best of it, another kind, when.
             return replies.fallback(view, finish.counted)
+        if finish.kind == "suggest" and self.steered:
+            # What was shown while he thought stays, so nothing changes under a thumb.
+            return self.steered
         chips = replies.fit(finish.replies)
         if not chips and finish.kind != "ask":
             chips = replies.fallback(view)

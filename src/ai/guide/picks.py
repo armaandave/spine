@@ -83,6 +83,8 @@ DETAIL_WAIT = 1.2
 # How much longer the providers' own finds wait for their pages, to see what they
 # follow, and how many more are read than wanted, for those that follow something.
 SEQUEL_WAIT = 1.0
+# How long a title with no year waits for its page to say one.
+YEAR_WAIT = 1.0
 SPARE_ROWS = 3
 # Providers' recommendations come most relevant first: unrated ones only count this far.
 UNRATED_TOP = 3
@@ -253,6 +255,22 @@ def release_of(page):
         day = day_of(value)
         if day is not None:
             return day
+    return None
+
+
+YEAR = re.compile(r"\b(1[5-9]\d\d|20\d\d)\b")
+
+
+def year_of(page):
+    """Return the year a provider's page says a title came out, or None."""
+    day = release_of(page)
+    if day is not None:
+        return day.year
+    details = (page or {}).get("details") or {}
+    for key in (*DATE_KEYS, "original_release_date"):
+        found = YEAR.search(str(details.get(key) or ""))
+        if found:
+            return int(found.group(1))
     return None
 
 
@@ -934,7 +952,30 @@ def offer(chooser, only, like, *, wide=False):
         else:
             more = chooser.discovered(want, wide=wide)
         chosen = fill(chosen, sorted((pick for pick in more if pick.item.pk not in taken), key=chooser.rank), most)
-    return assign(describe(not_older_first(chosen)))
+    return assign(describe(not_older_first(dated(chooser, chosen))))
+
+
+def dated(chooser, picks):
+    """Give every title offered a year, from its page when its record has none.
+
+    The year is kept on the record, so the next look needn't ask. A title no page can
+    date is left out while the others are enough.
+    """
+    undated = [pick for pick in picks if not (pick.item.release_year or pick.item.release_date)]
+    if not undated:
+        return picks
+    chooser.deadline = max(chooser.deadline, monotonic() + YEAR_WAIT)
+    chooser.fetch_together([pick.item for pick in undated])
+    unknown = []
+    for pick in undated:
+        year = year_of(chooser.page(pick.item))
+        if year is None:
+            unknown.append(pick)
+            continue
+        pick.item.release_year = year
+        Item.objects.filter(pk=pick.item.pk, release_year__isnull=True).update(release_year=year)
+    kept = [pick for pick in picks if pick not in unknown]
+    return kept if len(kept) >= SUGGEST_MIN else picks
 
 
 def genres_of_like(like):

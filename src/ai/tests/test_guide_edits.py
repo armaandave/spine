@@ -127,6 +127,13 @@ class LineBeforeTheCheckTests(SimpleTestCase):
         self.assertEqual(self.line(*across), "two more, up to s2 e1?")
         self.assertEqual(self.line(*three), "three more, up to s2 e3?")
 
+    def test_several_issues_or_chapters_ticked_together_say_how_many_and_where_they_reach(self):
+        issues = [outcome("update_progress", title="comicvine/comic/4050", chapter=number) for number in (8, 9)]
+        chapters = [outcome("update_progress", title="mal/manga/2", chapter=number) for number in (11, 12, 13)]
+
+        self.assertEqual(self.line(*issues), "two more, up to issue 9?")
+        self.assertEqual(self.line(*chapters), "three more, up to chapter 13?")
+
     def test_changes_that_are_not_ticks_of_one_title_are_the_batch_line(self):
         other = outcome("update_progress", title="tmdb/tv/60059", season=1, episode=2)
         ticks = outcome("update_progress", title="tmdb/tv/1396", season=1, episode=5)

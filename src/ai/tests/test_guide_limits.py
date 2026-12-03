@@ -60,8 +60,8 @@ class TurnLimitTests(GuideTestCase):
         with patch("ai.guide.engine.TURN_LIMIT", 1):
             self.send({"message": "hi"}, Timed(words("yo"), lines=[model_api.ModelError("down")], fallback="hey"))
 
-        # The voice has half of it: one that never answers leaves the other writer time.
-        limits = [engine.TURN_LIMIT, voice.LINE_TIME / 2, 1, engine.LINE_LEAST / 2, engine.LINE_LEAST]
+        # The voice and the tool model that writes beside it have the line's whole time.
+        limits = [engine.TURN_LIMIT, voice.LINE_TIME, 1, engine.LINE_LEAST, engine.LINE_LEAST]
         self.assertEqual([limit for limit, left in zip(limits, asked, strict=True) if not limit - 1 < left <= limit], [])
 
     def test_a_turn_a_newer_message_overtook_asks_nothing_more(self):

@@ -293,18 +293,24 @@ def progress_line(outcome, seed, *, was=True):
 
 
 def ticks_line(outcomes):
-    """Say several episodes of one title ticked together, or "" when it is none.
+    """Say several episodes, chapters or issues of one title ticked together, or "".
 
     "two more, up to 6?": how many, and the one they reach, with its season ("up to
-    s2 e3?") whenever that isn't the first.
+    s2 e3?") whenever that isn't the first; a book's parts say what they are ("up to
+    issue 9?").
     """
     args = [outcome.args for outcome in outcomes]
-    if not all(outcome.tool == "update_progress" and not call.get("catch_up") and call.get("episode") is not None for outcome, call in zip(outcomes, args, strict=True)):
+    if not all(outcome.tool == "update_progress" and not call.get("catch_up") for outcome, call in zip(outcomes, args, strict=True)):
         return ""
     if len({call.get("title") for call in args}) != 1:
         return ""
     last = args[-1]
-    where = episode_words(last).removeprefix("episode ")
+    if all(call.get("episode") is not None for call in args):
+        where = episode_words(last).removeprefix("episode ")
+    elif all(call.get("chapter") is not None for call in args):
+        where = f"{'issue' if tools.parse_title(last['title'])[1] == 'comic' else 'chapter'} {number(last['chapter'])}"
+    else:
+        return ""
     return f"{count_words(len(args))} more, up to {where}?"
 
 

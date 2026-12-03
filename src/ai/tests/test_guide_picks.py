@@ -91,6 +91,55 @@ class PicksTestCase(TestCase):
         return [source for _, source, _ in self.choose(**asked)]
 
 
+class YearTests(PicksTestCase):
+    """Every title offered has a year."""
+
+    def bare(self, title, **page):
+        """Put a title on their planning whose record has no year, and its page."""
+        item = self.movie(title, status=Status.PLANNING.value, added=60)
+        Item.objects.filter(pk=item.pk).update(release_year=None, release_date=None)
+        self.pages[item.media_id] = {"providers": {"US": {"flatrate": [NETFLIX]}}, "details": page}
+        return item
+
+    def planned(self, *names):
+        """Put dated titles on their planning."""
+        for name in names:
+            self.movie(name, status=Status.PLANNING.value, added=60)
+
+    def test_a_title_with_no_year_is_given_the_one_its_page_says_and_keeps_it(self):
+        self.planned("Plan A", "Plan B", "Plan C")
+        bare = self.bare("Plan D", release_date="2022-08-21")
+
+        found = self.titles()
+
+        self.assertIn("Plan D", found)
+        bare.refresh_from_db()
+        self.assertEqual(bare.release_year, 2022)
+
+    def test_a_year_alone_on_a_page_is_enough(self):
+        page = {"details": {"release_date": "July 29, 2014", "publish_date": "July 29, 2014"}}
+
+        self.assertEqual(picks.year_of(page), 2014)
+        self.assertIsNone(picks.year_of({"details": {}}))
+
+    def test_a_title_no_page_can_date_is_left_out_while_the_others_are_enough(self):
+        self.planned("Plan A", "Plan B", "Plan C")
+        self.bare("Plan D", release_date="2022-08-21")
+        with patch.object(picks, "year_of", return_value=None):
+            found = self.titles()
+
+        self.assertEqual(sorted(found), ["Plan A", "Plan B", "Plan C"])
+
+    def test_a_title_no_page_can_date_stays_when_it_is_what_makes_the_set(self):
+        self.planned("Plan A", "Plan B")
+        self.bare("Plan C", release_date="2022-08-21")
+
+        with patch.object(picks, "year_of", return_value=None):
+            found = self.titles()
+
+        self.assertEqual(len(found), 3)
+
+
 class MixTests(PicksTestCase):
     """The first three: one from their planning, one like what they loved, one big."""
 

@@ -7,8 +7,10 @@ on screen are added), and it answers with just the line.
 """
 
 import logging
+import queue
 import re
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from time import monotonic
 
 from django.conf import settings
@@ -645,46 +647,133 @@ def messages_for(recent, said, note):
     return messages
 
 
-def stream_line(recent, said, note, *, model=None, deadline=None):
-    """Write his line, yielding each piece as it comes; return the Reply or None.
+# Seconds the voice has to begin a line before the tool model writes one beside it: the
+# voice answers in under a second unless it stops to think first, which takes three.
+HEDGE_AFTER = 0.5
+# What the tool model is reminded of: it writes longer lines than the box holds.
+SHORT_REMINDER = " one line, under 60 characters."
+# The writers' calls wait on a model API and nothing else.
+WRITERS = ThreadPoolExecutor(max_workers=6, thread_name_prefix="guide-line")
 
-    A voice that says nothing at all (its rate limit, an outage, a reply with no words)
-    leaves the line to the tool model, so a line isn't lost to the host. A voice that
-    stops partway is not replaced: what it said stands as it is. The line has until
-    ``deadline``, whoever writes it.
-    """
-    messages = messages_for(recent, said, note)
-    writers = [(model, EFFORT)] if model else [(settings.AI_VOICE_MODEL, EFFORT), (settings.AI_MODEL, FALLBACK_EFFORT)]
-    deadline = deadline or monotonic() + LINE_TIME
-    for number, (writer, effort) in enumerate(writers, 1):
-        # A voice that never answers leaves the one after it time to.
-        left = (deadline - monotonic()) / (len(writers) - number + 1)
+
+class Writer:
+    """One model writing the line in a thread: its pieces, then how it ended."""
+
+    def __init__(self, events, messages, model, effort, deadline):
+        """Start writing; each event is put in ``events`` as (writer, kind, value)."""
+        self.events, self.model = events, model
+        self.stop = threading.Event()
+        self.dead = False
+        WRITERS.submit(self.run, messages, effort, deadline)
+
+    def run(self, messages, effort, deadline):
+        """Stream the line into the events, until it ends or is stopped."""
         pieces = model_api.stream(
             messages,
             None,
-            model=writer,
+            model=self.model,
             client=model_api.warm_client(),
-            deadline=monotonic() + left,
+            deadline=deadline,
             max_tokens=LINE_TOKENS,
             reasoning=effort,
             usage={"include": True},
         )
-        spoke, last = False, number == len(writers)
         try:
-            while True:
-                piece = next(pieces)
-                spoke = True
-                yield piece
+            while not self.stop.is_set():
+                self.events.put((self, "piece", next(pieces)))
         except StopIteration as done:
-            if spoke or last:
-                return done.value
+            self.events.put((self, "done", done.value))
         except model_api.ModelError:
-            if spoke or last:
-                return None
+            self.events.put((self, "failed", None))
         finally:
             pieces.close()
-        logger.warning("The voice %s said nothing: %s writes the line", writer, writers[number][0])
-    return None
+
+
+class Line:
+    """The writers of one line: the voice, and the tool model if it is late."""
+
+    def __init__(self, messages, model, deadline):
+        """Start the voice (or ``model``) writing; the tool model waits as a spare."""
+        self.messages, self.deadline = messages, deadline
+        self.started = monotonic()
+        self.events = queue.Queue()
+        self.spare = None if model else (settings.AI_MODEL, FALLBACK_EFFORT)
+        self.writers = []
+        self.start(model or settings.AI_VOICE_MODEL, EFFORT)
+
+    def start(self, model, effort):
+        """Have this model write the line too."""
+        self.writers.append(Writer(self.events, self.messages, model, effort, self.deadline))
+
+    def add_spare(self):
+        """Have the tool model write the line too, told to keep it short."""
+        spare, self.spare = self.spare, None
+        last = self.messages[-1]
+        reminded = [*self.messages[:-1], {**last, "content": last["content"].replace("</app>", f"{SHORT_REMINDER}</app>")}]
+        self.writers.append(Writer(self.events, reminded, *spare, self.deadline))
+
+    def first(self):
+        """Wait for the line's first piece: return (its writer, the piece) or None."""
+        while True:
+            if all(writer.dead for writer in self.writers):
+                if self.spare is None:
+                    return None
+                self.add_spare()
+            until = min(self.started + HEDGE_AFTER if self.spare else self.deadline, self.deadline)
+            try:
+                writer, kind, value = self.events.get(timeout=max(until - monotonic(), 0.001))
+            except queue.Empty:
+                if monotonic() >= self.deadline:
+                    return None
+                self.add_spare()
+                continue
+            if kind == "piece":
+                for other in self.writers:
+                    if other is not writer:
+                        other.stop.set()
+                return writer, value
+            writer.dead = True
+            logger.warning("The model %s wrote no line", writer.model)
+
+    def rest(self, chosen):
+        """Yield the rest of the chosen writer's line; return its Reply, or None."""
+        while True:
+            try:
+                writer, kind, value = self.events.get(timeout=max(self.deadline - monotonic(), 0.001))
+            except queue.Empty:
+                return None
+            if writer is chosen:
+                if kind == "piece":
+                    yield value
+                else:
+                    return value if kind == "done" else None
+
+    def stop(self):
+        """Stop every writer: the line is written, or no longer wanted."""
+        for writer in self.writers:
+            writer.stop.set()
+
+
+def stream_line(recent, said, note, *, model=None, deadline=None):
+    """Write his line, yielding each piece as it comes; return the Reply or None.
+
+    The voice writes it. When it hasn't begun in ``HEDGE_AFTER`` seconds (it is thinking
+    first), or says nothing at all (its rate limit, an outage, a reply with no words),
+    the tool model writes one beside it, which doesn't think first. Whichever begins
+    first is the line, so it isn't lost to a host, nor made to wait three seconds. A
+    writer that stops partway is not replaced: what it said stands as it is. The line
+    has until ``deadline``, whoever writes it.
+    """
+    line = Line(messages_for(recent, said, note), model, deadline or monotonic() + LINE_TIME)
+    try:
+        found = line.first()
+        if found is None:
+            return None
+        chosen, piece = found
+        yield piece
+        return (yield from line.rest(chosen))
+    finally:
+        line.stop()
 
 
 def write_line(recent, said, note, *, model=None):

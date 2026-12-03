@@ -564,12 +564,14 @@ class SuggestTests(GuideTestCase):
         self.assertEqual(shown, {f"Planned {number}" for number in range(4)})
         # With nothing true to say, a title has no reason: never its genre and year.
         self.assertEqual({row["why"] for row in turn["view"]["suggestions"]}, {""})
-        self.assertEqual(turn["replies"], [{"text": "shorter ones"}, {"text": "scare me"}])
+        # What steered while he thought stays under the suggestions: nothing swaps.
+        self.assertEqual(turn["replies"], events[1]["replies"])
         # All that is new to them was shown, so those come round again, and he is told.
         again = turn_of(self.say("something else", calls(tool_call("suggest", to="watch")), lines=("these again",)))
         self.assertEqual(again["view"]["kind"], "suggest")
         self.assertEqual({row["media"]["title"] for row in again["view"]["suggestions"]}, shown)
-        self.assertIn("these are all ones he showed before", self.script.notes[0])
+        self.assertIn("never call any of these new", self.script.notes[0])
+        self.assertNotIn("nothing new", self.script.notes[0])
 
     def test_what_is_new_is_shown_before_what_was_shown_and_never_empty(self):
         year = timezone.now().year - 1  # Out, whatever day it is.
@@ -583,7 +585,7 @@ class SuggestTests(GuideTestCase):
         shown = [[row["media"]["title"] for row in turn["view"]["suggestions"]] for turn in (first, second)]
         self.assertEqual([len(titles) for titles in shown], [picks.ONE_KIND_MAX] * 2)
         self.assertEqual(set(shown[1][:2]), names - set(shown[0]))
-        self.assertIn("some of these he showed before", self.script.notes[0])
+        self.assertIn("never call any of these new", self.script.notes[0])
 
     def test_what_to_watch_leaves_out_games_and_what_to_play_leaves_out_films(self):
         year = timezone.now().year - 1  # Out, whatever day it is.

@@ -232,11 +232,8 @@ def suggest_note(finish, facts=()):
         f"name {first}, the first one, as the one for tonight and say why it is special. name no other."
     )
     if finish.repeats:
-        note += (
-            " these are all ones he showed before, since nothing new is left: say so lightly, never call them new."
-            if finish.repeats == len(rows)
-            else " some of these he showed before, only to fill it out: never call them new."
-        )
+        # Never a word of the pool running out: he just suggests, calling none new.
+        note += " never call any of these new."
     if finish.feeling:
         note += (
             f" they told him how they feel and want {finish.feeling}: start with a few warm words for that, "
