@@ -18,11 +18,11 @@ from api.serializers.common import (
     prime_viewer_state,
     user_summary,
 )
-from api.services import activity, activity_rows
+from api.services import activity, activity_rows, diary
 from api.services import media as media_service
 from api.views.lists import LIST_PREVIEW_ITEM_LIMIT, list_payload
 from app import exposure
-from app.models import Item, MediaTypes
+from app.models import DiaryEntry, Item, MediaTypes
 from lists.models import CustomListItem
 
 # Most titles a grid sends: the rest open behind "+N" a page at a time.
@@ -264,9 +264,19 @@ class Scene:
         return calculation.rows
 
     def feed_items(self, rows):
-        """Return the feed's items for these rows, as GET /feed/ sends them."""
+        """Return the feed's items for these rows, as GET /feed/ sends them.
+
+        A log of an episode or a season also has its show's name, as the Diary's has.
+        """
         with tools.stars_on_the_wire():
-            return activity.page_response(self.request, rows).data["results"]
+            results = activity.page_response(self.request, rows).data["results"]
+        logs = DiaryEntry.objects.select_related("item").in_bulk([row.log_id for row in rows if row.log_id])
+        diary.prime_show_titles(logs.values())
+        for item in results:
+            # A day of progress has a negative id, and no log.
+            if (log := logs.get(item["id"])) is not None:
+                item["media"] |= {"show_title": log.tv_show_title, "episode_title": log.tv_episode_title}
+        return results
 
     def post(self, item, *, draft=None, standing=None):
         """Return a post: the feed's item and, for a progress day, where its bar goes.

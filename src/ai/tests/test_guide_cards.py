@@ -44,6 +44,15 @@ class StarsTests(GuideTestCase):
         self.assertEqual([turn["state"], saved["state"]], [Turn.WAITING, Turn.SAVED])
         self.assertEqual([one["view"]["posts"][0]["item"]["object"]["rating"] for one in (turn, saved)], ["4.5", "4.5"])
 
+    def test_a_log_of_an_episode_names_its_show(self):
+        with FakeTVProvider() as fake:
+            show = make_show(fake, seasons={1: 3}, title="Severance")
+            turn = turn_of(self.say("watched s1e2", calls(tool_call("log", title=f"tmdb/tv/{show.media_id}", season=1, episode=2))))
+            saved = self.tap(turn).json()["turn"]
+
+        for media in (one["view"]["posts"][0]["item"]["media"] for one in (turn, saved)):
+            self.assertEqual((media["ref"]["episode_number"], media["show_title"]), (2, "Severance"))
+
 
 class EveryChangeShownTests(UndoTestCase):
     """The check saves every change of a turn, so every one of them is on the card."""
