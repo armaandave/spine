@@ -27,11 +27,25 @@ public final class Guide {
         public var rest: CGRect
         /// Unit points on it his strands hold (default: top centre; a wide card: two, near the top corners).
         public var grips: [CGPoint]
+        /// The id of the thing this one hangs from (nil: his strands hold it, as it has always been). It is not held by him;
+        /// two short, quiet strands run from the bottom of that thing to its own top edge, at its grips, and follow both as
+        /// they move. A stack of cards he can only grip the top one of shows the rest this way. A thing whose `hangsFrom`
+        /// is not held (any more) is held by him like any other.
+        public var hangsFrom: String?
+        /// Its place is moved by something else (a carousel under a finger) and what it carries is already there: when this
+        /// is set on the new `Hold` of one he already holds, his strands take hold at the new `rest` and `grips` at once, and
+        /// the thing is not displaced from where it is drawn and sprung back (which is what a change of place is for a thing
+        /// that is not moved by anything else). Entering and leaving are as they are.
+        public var follows: Bool
 
-        public init(id: String, rest: CGRect, grips: [CGPoint] = [CGPoint(x: 0.5, y: 0)]) {
+        public init(
+            id: String, rest: CGRect, grips: [CGPoint] = [CGPoint(x: 0.5, y: 0)], hangsFrom: String? = nil, follows: Bool = false
+        ) {
             self.id = id
             self.rest = rest
             self.grips = grips.isEmpty ? [CGPoint(x: 0.5, y: 0)] : grips
+            self.hangsFrom = hangsFrom
+            self.follows = follows
         }
     }
 
@@ -80,6 +94,10 @@ public final class Guide {
     /// The things he holds or is letting go of, in the order they were given.
     public internal(set) var heldIDs: [String] = []
 
+    /// A green check is being taken (`accept(from:)` to the end of `acceptEnded(saved:)`): the front layer shows the light's
+    /// flight even when he holds nothing.
+    public internal(set) var isAccepting = false
+
     /// The stage's size, as `GuideBack` measures it: how wide it is sets how big the spine's bones may grow (nothing of
     /// the spine goes past a fifth of the width from his centre line).
     @ObservationIgnored var stageSize = CGSize(width: 402, height: 874)
@@ -101,7 +119,17 @@ public final class Guide {
     /// he stands.
     public func place(head: CGPoint, height: CGFloat, animated: Bool) {
         sync()
+        if !engine.manual { GuideWarmup.begin(mark: engine.mark) }
         engine.place(centre: V2(head), height: Double(height), animated: animated)
+    }
+
+    /// Draw every kind of thing he is made of once, small and off screen, in slices a frame apart, so that none of them costs
+    /// a hitch when it first shows during his arrival (the spine, the arms and the fingertips each come in at a different
+    /// moment). Ask early (as the app starts, or the tab is prepared): the work is then done before the tab is ever opened.
+    /// A `Guide` that is placed asks for itself if nobody has, and its entrance waits for it, a second at most. Once per
+    /// process; asking again does nothing.
+    public static func prewarm(mark: @escaping @Sendable (CGRect) -> Path) {
+        GuideWarmup.begin(mark: GuideMark(shape: mark))
     }
 
     /// The things he holds from now on: new ones he reaches for, brings out and lets settle; gone ones he lets go of and
@@ -138,8 +166,40 @@ public final class Guide {
 
     /// A quick shake of the head: no.
     public func shake() { engine.shake() }
-    /// A burst of `color` in the eye (something was saved).
+    /// A burst of `color` in the eye (something was saved). While a green check is being taken, and for a moment after it was
+    /// saved, the check's own light is that burst, so this one stays quiet rather than doubling it.
     public func spark(_ color: Color) { engine.spark(color) }
+
+    /// How long a check takes to go all the way in: the light's flight (0.25 s) and its run down his arms (0.3 s). The stage
+    /// can hold what follows (the answer's own reaction) until then; `acceptEnded` waits for it by itself.
+    public nonisolated static let acceptDuration: TimeInterval = 0.55
+
+    /// The green check was tapped at `point` (the stage's space): a light leaves it, flies to his eye the way the person's
+    /// words do, the eye takes it, and it runs down every arm that holds something as a thread of green light in the strands
+    /// and stays in his fingertips, gently alive, until `acceptEnded`. With Reduce Motion there is no flight: the hands glow.
+    public func accept(from point: CGPoint) {
+        sync()
+        engine.accept(from: V2(point))
+        publishNow()
+    }
+
+    /// How the save the check asked for went. Saved: the light goes into what he holds, which lifts a little and settles.
+    /// Not saved: the light goes out and he shakes his head. Called before the light has arrived, it waits for it; called
+    /// seconds later (a slow save), the light has been breathing in his hands until now.
+    public func acceptEnded(saved: Bool) {
+        sync()
+        engine.acceptEnded(saved: saved)
+        publishNow()
+    }
+
+    /// He hears a letter typed: one small light runs down his spine into his eye (a delete sends one back up) and he is a
+    /// little brighter for as long as words keep coming; that brightness is what flares when they arrive (`take`). Fast
+    /// typing is rain, not a strobe: only so many lights are alive at once, each a little different. With Reduce Motion
+    /// only the brightening.
+    public func hear(deleted: Bool) {
+        sync()
+        engine.hear(deleted: deleted)
+    }
 
     // MARK: The clock
 
@@ -173,6 +233,13 @@ public final class Guide {
         return engine.pose(id)
     }
 
+    /// The observed state, now: for the orders that change what is on screen at once.
+    private func publishNow() {
+        if isAccepting != engine.isAccepting { isAccepting = engine.isAccepting }
+        if movingIDs != engine.movingIDs { movingIDs = engine.movingIDs }
+        if isCalm != engine.isCalm { isCalm = engine.isCalm }
+    }
+
     private func sync() {
         engine.mood = mood
         engine.reduceMotion = reduceMotion
@@ -184,14 +251,17 @@ public final class Guide {
 
     /// Hand what changed to the observed properties, after the view update that asked for it is done.
     private func publish() {
-        guard engine.isCalm != isCalm || engine.movingIDs != movingIDs || engine.heldIDs != heldIDs else { return }
+        guard engine.isCalm != isCalm || engine.movingIDs != movingIDs || engine.heldIDs != heldIDs
+            || engine.isAccepting != isAccepting
+        else { return }
         // What the engine is by then, not what it was when this was asked: an order in between must not be undone.
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let calm = engine.isCalm, moving = engine.movingIDs, held = engine.heldIDs
+            let calm = engine.isCalm, moving = engine.movingIDs, held = engine.heldIDs, accepting = engine.isAccepting
             if isCalm != calm { isCalm = calm }
             if movingIDs != moving { movingIDs = moving }
             if heldIDs != held { heldIDs = held }
+            if isAccepting != accepting { isAccepting = accepting }
         }
     }
 }

@@ -29,7 +29,8 @@ public struct GuideBack: View {
     }
 }
 
-/// Only the fingertips that lap over the top edge of what he holds: put it over the things (above their views).
+/// Only what laps over what he holds: his fingertips on its top edge, and the light flying from a tapped check to his eye.
+/// Put it over the things (above their views).
 public struct GuideFront: View {
     private let guide: Guide
 
@@ -38,8 +39,8 @@ public struct GuideFront: View {
     }
 
     public var body: some View {
-        // Nothing to lay over while he holds nothing: no canvas, no timeline.
-        if !guide.heldIDs.isEmpty {
+        // Nothing to lay over while he holds nothing and no check is being taken: no canvas, no timeline.
+        if !guide.heldIDs.isEmpty || guide.isAccepting {
             TimelineView(.animation(minimumInterval: guide.isCalm ? 1.0 / 30 : nil, paused: !guide.isActive)) { context in
                 let frame = guide.tick(context.date)
                 Canvas(rendersAsynchronously: false) { ctx, _ in

@@ -97,8 +97,12 @@ struct Kin {
     var holds: [HoldKin] = []
     /// How fast the light is moving in the opening (opening units a second), which stretches it along its way.
     var sweep = V2.zero
-    /// The lights running down the spine: arc above the neck, and strength.
-    var signals: [V2] = []
+    /// The lights running along the spine.
+    var signals: [SignalKin] = []
+    /// The green check's light: its flight, its thread down the arms and the glow in his fingertips.
+    var accept = AcceptKin()
+    /// The short strands that hang one held thing from another.
+    var hangers: [HangerKin] = []
 
     /// Move the thing held as `id` by `shift`.
     mutating func shiftHold(_ id: String, by shift: V2) {
@@ -134,6 +138,15 @@ struct Kin {
         k.farStrength = lerp(a.farStrength, b.farStrength, t)
         k.lift = lerp(a.lift, b.lift, t)
         k.light = lerp(a.light, b.light, t)
+        k.accept = AcceptKin.blend(a.accept, b.accept, t)
+        if a.hangers.count == b.hangers.count {
+            for h in k.hangers.indices {
+                let x = a.hangers[h], y = b.hangers[h]
+                guard x.nodes.count == y.nodes.count else { continue }
+                for i in k.hangers[h].nodes.indices { k.hangers[h].nodes[i] = lerp(x.nodes[i], y.nodes[i], t) }
+                k.hangers[h].alpha = lerp(x.alpha, y.alpha, t)
+            }
+        }
         if a.nodes.count == b.nodes.count {
             for i in k.nodes.indices { k.nodes[i] = lerp(a.nodes[i], b.nodes[i], t) }
         }
@@ -195,6 +208,9 @@ final class GuideEngine {
     static let dt = 1.0 / 240
     /// The longest stretch one call may catch up on.
     static let longest = 0.1
+    /// And while he is arriving (or something is coming out into his hands): a late frame must not make him skip, so after a
+    /// hitch he carries on from where he was, by about a frame and a half at 60 Hz, never by the length of the hitch.
+    static let longestWhileArriving = 0.04
     static let nodeCount = 40
     static let armNodes = 16
 
@@ -246,6 +262,8 @@ final class GuideEngine {
     var pivotVelocity = V2.zero
     var shakeT = -1.0
     var hasAppeared = false
+    /// How long his entrance has waited for the warm-up (`GuideWarmup`), in his own seconds.
+    var waitedForWarmup = 0.0
     var appearT = -1.0
     var greetT = -1.0
     /// How he comes in: the first time in a process, the light and then he is lowered into it; after that, quickly.
@@ -318,9 +336,17 @@ final class GuideEngine {
     var scanAngle = 0.0
     var scanRadius = 0.7
     var nextScan = 0.0
-    /// Thinking's lights: they come down the spine into his head, and each one that arrives flickers the eye.
-    var signals: [(d: Double, strength: Double)] = []
+    /// The lights on the spine: thinking's come down it into his head, and each one that arrives flickers the eye; a typed
+    /// letter's come down faster, and a deleted one's go back up.
+    var signals: [Signal] = []
     var nextSignal = 0.0
+    /// How much he has heard of what is being typed (0...1), and fades: a little brighter while words come.
+    var hearGlow = 0.0
+    /// The green check being taken, and until when what it did for a save stays quiet about any other green (`spark`, `.pleased`).
+    var accept: AcceptState?
+    var acceptQuietUntil = -1.0
+    /// The short strands that hang one held thing from another.
+    var hangers: [Hanger] = []
 
     // The spine.
     var spineX: [Double] = []
@@ -419,6 +445,8 @@ final class GuideEngine {
     }
 
     func spark(_ color: Color) {
+        // A check being taken has its own green: that is the burst, and another one on top of it would be two.
+        guard !isQuietAboutGreen else { return }
         let c = Self.rgb(color)
         sparkTint = V3(c.0, c.1, c.2)
         sparkAmount = 1
@@ -447,6 +475,8 @@ final class GuideEngine {
         gazeLean = 0
         switch mood {
         case .pleased:
+            // The face only, if a check's light has just done the burst.
+            guard !isQuietAboutGreen else { break }
             sparkTint = V3(0.5, 1.0, 0.62)
             sparkAmount = 1
             flare = max(flare, 0.7)
@@ -480,7 +510,15 @@ final class GuideEngine {
     func advance(by seconds: Double) {
         guard seconds.isFinite, seconds > 0 else { return }
         accumulator += min(seconds, 5)
-        if placed, !hasAppeared { startEntrance(Self.sessionHasEntered ? .short : .full) }
+        if placed, !hasAppeared {
+            // What he is drawn with is drawn once, off screen, before he appears, so no part of his arrival pays for the first
+            // time it is drawn; his entrance waits for that, never for long. With the clock in hand there is nothing to wait for.
+            if !manual, !GuideWarmup.isWarm, waitedForWarmup < GuideWarmup.longestWait {
+                waitedForWarmup += seconds
+            } else {
+                startEntrance(Self.sessionHasEntered ? .short : .full)
+            }
+        }
         var stepsLeft = 1300
         while accumulator >= Self.dt, stepsLeft > 0 {
             accumulator -= Self.dt
@@ -519,7 +557,8 @@ final class GuideEngine {
             }
             gap = 1.0 / 60
         }
-        advance(by: min(gap, Self.longest))
+        let arriving = appearT >= 0 || holds.contains { $0.phase == .entering }
+        advance(by: min(gap, arriving ? Self.longestWhileArriving : Self.longest))
         lastDate = date
     }
 
@@ -545,7 +584,7 @@ final class GuideEngine {
 
     var isCalm: Bool {
         guard appearT < 0, shakeT < 0, holds.allSatisfy(\.settled), flare < 0.02, pulseLevel < 0.02, rippleT < 0, greetT < 0,
-            time >= pokeLookUntil
+            time >= pokeLookUntil, accept == nil, signals.isEmpty, hearGlow < 0.02
         else { return false }
         switch mood {
         case .resting, .waiting, .puzzled, .listening: return true
@@ -568,7 +607,9 @@ final class GuideEngine {
         stepSpine(dt)
         stepFarBody(dt)
         stepHolds(dt)
+        stepAccept(dt)
         stepArms(dt)
+        stepHangers(dt)
     }
 
     // MARK: Behaviour: what he does between orders
@@ -655,6 +696,7 @@ final class GuideEngine {
             if kicks.isEmpty, mood == .offering, time >= pokeLookUntil { gazeTarget = V2(gaze.x.x * 0.3, 0.55) }
         }
         pulseLevel *= exp(-dt / 0.11)
+        hearGlow *= exp(-dt / 1.1)
         flare *= exp(-dt / 0.3)
         if rippleT >= 0 {
             rippleT += dt / 0.6
@@ -854,7 +896,7 @@ final class GuideEngine {
         k.gaze = gaze.x
         let blink = eyeBlink()
         var open = openDial.x * (1 - 0.97 * blink)
-        var intensity = intensityDial.x * (1 + 0.05 * breath) + 0.4 * pulseLevel
+        var intensity = intensityDial.x * (1 + 0.05 * breath) + 0.4 * pulseLevel + Self.hearBrightness * smooth(hearGlow)
         if appearT >= 0, !reduceMotion {
             let t = appearT
             let on = entrance == .full ? smooth((t - 0.03) / 0.27) : smooth(t / 0.1)
@@ -906,7 +948,9 @@ final class GuideEngine {
             )
         }
         k.sweep = gaze.v
-        k.signals = signals.map { V2($0.d, $0.strength) }
+        k.signals = signals.map { SignalKin(d: $0.d, strength: $0.strength, strand: $0.strand, heard: $0.heard, up: $0.up) }
+        k.accept = acceptKin()
+        k.hangers = hangerKins()
         return k
     }
 }

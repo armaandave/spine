@@ -90,7 +90,7 @@ extension GuideEngine {
             ripple: k.ripple, sweep: k.sweep
         )
         let carry = max(signalCarry(), 1)
-        f.eye.carried = k.signals.filter { $0.x <= 0 }.map { V2(clamp01(-$0.x / carry), $0.y) }
+        f.eye.carried = k.signals.filter { $0.d <= 0 }.map { V2(clamp01(-$0.d / carry), $0.strength * ($0.heard ? 0.6 : 1)) }
 
         // The spine, with its coil wound on, and held to what something heavy would do.
         let curve = GuideCurve(nodes: spineNodes(k))
@@ -116,23 +116,54 @@ extension GuideEngine {
             f.far = farBody.place(slide: k.far, time: k.time, strength: k.farStrength * (1 + 0.3 * k.think), around: k.pivot - V2(0, 0.6 * H))
         }
         for signal in k.signals {
-            let length = 30 * u
+            guard signal.d > 0 else { continue }
+            // A typed letter's light is a smaller one. Its head is the end that leads: the lowest point going down, the highest
+            // going up.
+            let length = (signal.heard ? 20 : 30) * u
             var pts: [CGPoint] = []
-            for j in 0 ... 6 { pts.append(curve.point(signal.x + length * Double(6 - j) / 6).cg) }
-            // The head end is the lowest point; the light dims with the spine toward the top edge.
+            for j in 0 ... 6 {
+                let behind = length * Double(6 - j) / 6
+                pts.append(spinePoint(signal.up ? signal.d - behind : signal.d + behind, strand: signal.strand, on: f.spine, curve: curve))
+            }
+            // The light dims with the spine toward the top edge.
             let fade = GuideSpineLayout.strength(at: pts[3].y, top: 0, crown: f.spine.crown)
-            guard signal.x > 0 else { continue }
             var path = Path()
             path.move(to: pts[0])
             for p in pts.dropFirst() { path.addLine(to: p) }
-            f.spine.pulses.append(PulseDraw(path: path, from: pts[0], to: pts[6], strength: signal.y * fade))
+            f.spine.pulses.append(PulseDraw(
+                path: path, from: pts[0], to: pts[6], strength: signal.strength * fade, scale: signal.heard ? 0.85 : 1
+            ))
+        }
+
+        // A check's light on its way from the button to his eye.
+        let accept = k.accept
+        if accept.flightStrength > 0.004 {
+            var trail = Path()
+            trail.move(to: accept.trail.cg)
+            trail.addLine(to: accept.flight.cg)
+            f.flight = FlightDraw(
+                trail: trail, from: accept.trail.cg, to: accept.flight.cg, strength: accept.flightStrength, size: accept.flightSize,
+                tint: Self.acceptGreen
+            )
         }
 
         // The arms, with their fingertips on top.
         for arm in k.arms where arm.weight > 0.01 && arm.nodes.count > 3 {
             addArm(arm, u: u, k: k, into: &f)
         }
+        for hanger in k.hangers { addHanger(hanger, u: u, time: k.time, into: &f) }
         return f
+    }
+
+    /// Where a light at arc `arc` above the neck is, running along fibre `strand` (or the centre line, for a negative one).
+    private func spinePoint(_ arc: Double, strand: Int, on spine: SpineDraw, curve: GuideCurve) -> CGPoint {
+        guard strand >= 0, strand < spine.fibreLines.count else { return curve.point(arc).cg }
+        let line = spine.fibreLines[strand]
+        let at = (spine.fibreTop - arc) / spine.fibreStep
+        guard line.count > 1, at >= 0, at <= Double(line.count - 1) else { return curve.point(arc).cg }
+        let i = min(Int(at), line.count - 2)
+        let t = at - Double(i)
+        return CGPoint(x: line[i].x + (line[i + 1].x - line[i].x) * t, y: line[i].y + (line[i + 1].y - line[i].y) * t)
     }
 
     private func hash(_ seed: UInt64, _ i: Int) -> Double {
@@ -160,6 +191,7 @@ extension GuideEngine {
         let rootHalf = (arm.port == .tail ? 0.7 : 3.0) * u
         let widthBase = 1.05 * (0.7 + 0.3 * u)
         var ends: [(point: V2, direction: V2, j: Int, kappa: Double, width: Double, alpha: Double)] = []
+        var lines: [[V2]] = []
         // Where the strands end the grip is on or off (not a switch), so a strand never changes its end's brightness in a step.
         let grip = smooth((held - 0.35) / 0.3)
         for j in 0 ..< M {
@@ -194,6 +226,34 @@ extension GuideEngine {
                 path: path, width: width, from: line[0].cg, to: line[count - 1].cg, startAlpha: 0.72 * alpha, endAlpha: endAlpha, halo: 0
             ))
             ends.append((line[count - 1], curve.tangent[count - 1], j, kappa, width, endAlpha))
+            lines.append(line)
+        }
+
+        // A check's light runs down the strands of an arm that holds something, and stays in the fingertips.
+        let accept = k.accept
+        if held > 0.3, accept.thread > 0.01, accept.head > 0.001 {
+            let green = Self.acceptGreen
+            let a = accept.thread * weight
+            for j in 0 ..< M {
+                let part = slice(lines[j], along: curve.s, from: accept.tail, to: accept.head)
+                guard part.count > 1 else { continue }
+                var path = Path()
+                path.move(to: part[0].cg)
+                for i in 1 ..< (part.count - 1) {
+                    path.addQuadCurve(to: ((part[i] + part[i + 1]) / 2).cg, control: part[i].cg)
+                }
+                path.addLine(to: part[part.count - 1].cg)
+                f.strands.append(StrandDraw(
+                    path: path, width: ends[j].width * 1.5 + 0.3 * u, from: part[0].cg, to: part[part.count - 1].cg,
+                    startAlpha: 0, endAlpha: min(1, 0.95 * a), halo: 0, tint: green, bloom: 0.3 * a
+                ))
+            }
+            if accept.head < 0.999 {
+                let lead = slice(lines[M / 2], along: curve.s, from: accept.head, to: accept.head)
+                if let point = lead.last {
+                    f.glints.append(GlintDraw(point: point.cg, radius: 7 * u, strength: a, tint: green))
+                }
+            }
         }
 
         // The fingertips: each strand carries on past the grip, fanned over the thing's face, in front of it.
@@ -225,16 +285,46 @@ extension GuideEngine {
             }
             let fade = smooth(lap / 0.25)
             let end = widthBase * 0.25
+            let shape = taper(along, from: e.width, to: end)
             f.tips.append(StrandDraw(
-                path: taper(along, from: e.width, to: end), width: 0, from: start.cg, to: tipPoint.cg,
+                path: shape, width: 0, from: start.cg, to: tipPoint.cg,
                 startAlpha: e.alpha * fade, endAlpha: 0.58 * e.alpha * fade, halo: 0.3 * lap * weight, filled: true,
                 shade: taper(Array(along.dropFirst(2)), from: lerp(e.width, end, 2.0 / 7), to: end)
             ))
+            // A check's light stays in them, and sinks into the thing when it is saved.
+            let glow = accept.glow * fade
+            if glow > 0.01 {
+                let sunk = V2(0, 1) * (accept.sink * 5 * u)
+                var lit = shape
+                if accept.sink > 0 { lit = lit.applying(CGAffineTransform(translationX: sunk.x, y: sunk.y)) }
+                f.tips.append(StrandDraw(
+                    path: lit, width: 0, from: (start + sunk).cg, to: (tipPoint + sunk).cg, startAlpha: min(1, glow), endAlpha: min(1, 0.7 * glow),
+                    halo: 0, filled: true, tint: Self.acceptGreen
+                ))
+                f.tipGlints.append(GlintDraw(
+                    point: (start + (tipPoint - start) * 0.3 + sunk).cg, radius: (4.5 + 3 * glow) * u, strength: 0.7 * glow,
+                    tint: Self.acceptGreen
+                ))
+            }
         }
     }
 }
 
 private let tau = 2 * Double.pi
+
+/// The part of a polyline whose points lie at `along` (0...1, rising) between `a` and `b`, ends cut exactly.
+private func slice(_ line: [V2], along s: [Double], from a: Double, to b: Double) -> [V2] {
+    func at(_ x: Double) -> V2 {
+        guard let hi = s.firstIndex(where: { $0 >= x }) else { return line[line.count - 1] }
+        guard hi > 0 else { return line[0] }
+        let span = max(s[hi] - s[hi - 1], 1e-9)
+        return lerp(line[hi - 1], line[hi], (x - s[hi - 1]) / span)
+    }
+    var out = [at(a)]
+    for i in line.indices where s[i] > a && s[i] < b { out.append(line[i]) }
+    out.append(at(b))
+    return out
+}
 
 /// A polygon around `points` whose width runs from `w0` at the first to `w1` at the last.
 private func taper(_ points: [V2], from w0: Double, to w1: Double) -> Path {

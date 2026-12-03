@@ -20,6 +20,7 @@ enum GuideDraw {
         if let far = f.far { farBody(far, size: size, &ctx) }
         spine(f.spine, &ctx)
         strands(f.strands, &ctx)
+        glints(f.glints, &ctx)
         head(f, mark: mark, &ctx)
         if let light = f.light { Self.light(light, eye: f.eye, mark: mark, &ctx) }
     }
@@ -27,6 +28,57 @@ enum GuideDraw {
     static func front(_ f: GuideFrame, _ ctx: inout GraphicsContext) {
         guard f.head.alpha > 0.003 else { return }
         strands(f.tips, &ctx)
+        glints(f.tipGlints, &ctx)
+        if let flight = f.flight { Self.flight(flight, &ctx) }
+    }
+
+    // MARK: Lights
+
+    /// Soft lights: a glow with a bright centre, in the light's own colour.
+    static func glints(_ list: [GlintDraw], _ ctx: inout GraphicsContext) {
+        for g in list where g.strength > 0.004 {
+            let colour = colours(g.tint)
+            let glow = Gradient(stops: [
+                .init(color: colour(1.2, 0.75 * min(1, g.strength)), location: 0),
+                .init(color: colour(1.0, 0.3 * min(1, g.strength)), location: 0.4),
+                .init(color: colour(0.9, 0), location: 1),
+            ])
+            ctx.fill(
+                Path(ellipseIn: CGRect(x: g.point.x - g.radius, y: g.point.y - g.radius, width: 2 * g.radius, height: 2 * g.radius)),
+                with: .radialGradient(glow, center: g.point, startRadius: 0, endRadius: g.radius)
+            )
+        }
+    }
+
+    /// A light flying: a short trail with a soft body, and a bright head with a white core.
+    static func flight(_ l: FlightDraw, _ ctx: inout GraphicsContext) {
+        let colour = colours(l.tint)
+        let a = l.strength
+        let soft = Gradient(colors: [colour(1, 0), colour(1, 0.34 * a)])
+        ctx.stroke(
+            l.trail, with: .linearGradient(soft, startPoint: l.from, endPoint: l.to),
+            style: StrokeStyle(lineWidth: 7 * l.size, lineCap: .round)
+        )
+        let thread = Gradient(colors: [colour(1.1, 0), Color(red: 0.92, green: 1, blue: 0.95, opacity: min(1, a))])
+        ctx.stroke(
+            l.trail, with: .linearGradient(thread, startPoint: l.from, endPoint: l.to),
+            style: StrokeStyle(lineWidth: 2.2 * l.size, lineCap: .round)
+        )
+        let r = 13 * l.size
+        let glow = Gradient(stops: [
+            .init(color: colour(1.2, 0.85 * a), location: 0),
+            .init(color: colour(1.0, 0.32 * a), location: 0.4),
+            .init(color: colour(0.9, 0), location: 1),
+        ])
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: l.to.x - r, y: l.to.y - r, width: 2 * r, height: 2 * r)),
+            with: .radialGradient(glow, center: l.to, startRadius: 0, endRadius: r)
+        )
+        let core = 2.6 * l.size
+        ctx.fill(
+            Path(ellipseIn: CGRect(x: l.to.x - core, y: l.to.y - core, width: 2 * core, height: 2 * core)),
+            with: .color(Color(red: 0.94, green: 1, blue: 0.96, opacity: min(1, a)))
+        )
     }
 
     // MARK: The far body
@@ -76,17 +128,18 @@ enum GuideDraw {
             let soft = Gradient(colors: [colour(1, 0), colour(1, 0.34 * a)])
             ctx.stroke(
                 p.path, with: .linearGradient(soft, startPoint: p.from, endPoint: p.to),
-                style: StrokeStyle(lineWidth: 4.2, lineCap: .round, lineJoin: .round)
+                style: StrokeStyle(lineWidth: 4.2 * p.scale, lineCap: .round, lineJoin: .round)
             )
             let thread = Gradient(colors: [colour(1.1, 0), colour(1.1, 0.7 * a), Color(red: 1, green: 0.97, blue: 0.9, opacity: min(1, a))])
             ctx.stroke(
                 p.path, with: .linearGradient(thread, startPoint: p.from, endPoint: p.to),
-                style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round)
+                style: StrokeStyle(lineWidth: 1.3 * p.scale, lineCap: .round, lineJoin: .round)
             )
             let glint = Gradient(colors: [colour(1.15, 0.8 * a), colour(1, 0)])
+            let r = 5 * p.scale
             ctx.fill(
-                Path(ellipseIn: CGRect(x: p.to.x - 5, y: p.to.y - 5, width: 10, height: 10)),
-                with: .radialGradient(glint, center: p.to, startRadius: 0, endRadius: 5)
+                Path(ellipseIn: CGRect(x: p.to.x - r, y: p.to.y - r, width: 2 * r, height: 2 * r)),
+                with: .radialGradient(glint, center: p.to, startRadius: 0, endRadius: r)
             )
         }
     }
@@ -108,6 +161,28 @@ enum GuideDraw {
 
     static func strands(_ list: [StrandDraw], _ ctx: inout GraphicsContext) {
         for s in list {
+            if let tint = s.tint {
+                // A light, not ivory: the strand in its colour, with a soft body round it.
+                let colour = colours(tint)
+                if s.filled {
+                    let gradient = Gradient(colors: [colour(1.15, s.startAlpha), colour(1.05, s.endAlpha)])
+                    ctx.fill(s.path, with: .linearGradient(gradient, startPoint: s.from, endPoint: s.to))
+                    continue
+                }
+                if s.bloom > 0 {
+                    let soft = Gradient(colors: [colour(1, 0), colour(1, s.bloom)])
+                    ctx.stroke(
+                        s.path, with: .linearGradient(soft, startPoint: s.from, endPoint: s.to),
+                        style: StrokeStyle(lineWidth: s.width * 2.6 + 2.5, lineCap: .round, lineJoin: .round)
+                    )
+                }
+                let gradient = Gradient(colors: [colour(1.1, s.startAlpha), Color(red: 0.9, green: 1, blue: 0.94, opacity: min(1, s.endAlpha))])
+                ctx.stroke(
+                    s.path, with: .linearGradient(gradient, startPoint: s.from, endPoint: s.to),
+                    style: StrokeStyle(lineWidth: s.width, lineCap: .round, lineJoin: .round)
+                )
+                continue
+            }
             if s.filled {
                 if s.halo > 0 {
                     let under = s.shade ?? s.path
