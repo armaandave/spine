@@ -277,7 +277,8 @@ extension View {
 
     /// The diary's glassy card, the same even translucent fill as the log sheet's cards.
     /// A row in the middle of a card rounds neither end. Under a month's tab (`underTab`), the card's top-leading
-    /// corner is the tab's, and while the month is pinned its rows slide under the card's top edge.
+    /// corner is square, since the tab rises out of it, and while the month is pinned its rows slide under the card's
+    /// top edge.
     func diaryCard(roundsTop: Bool = true, roundsBottom: Bool = true, underTab: Bool = false) -> some View {
         modifier(DiaryCard(roundsTop: roundsTop, roundsBottom: roundsBottom, underTab: underTab))
     }
@@ -293,7 +294,17 @@ private struct DiaryCard: ViewModifier {
     static let radius: CGFloat = 22
 
     func body(content: Content) -> some View {
-        let shape = DiaryCardShape(roundsTop: roundsTop, roundsBottom: roundsBottom, underTab: underTab)
+        let top: CGFloat = roundsTop ? Self.radius : 0
+        let bottom: CGFloat = roundsBottom ? Self.radius : 0
+        let shape = UnevenRoundedRectangle(
+            cornerRadii: RectangleCornerRadii(
+                topLeading: underTab ? 0 : top,
+                bottomLeading: bottom,
+                bottomTrailing: bottom,
+                topTrailing: top
+            ),
+            style: .continuous
+        )
         Group {
             if underTab, pinnedTop != nil {
                 // A pinned month's card keeps its top edge at its tab's base: the rows' content fades out over the
@@ -316,39 +327,8 @@ private struct DiaryCard: ViewModifier {
     }
 }
 
-/// A slice of a card, rounding the corners at the card's ends. Under a month's tab, the top-leading corner is the foot
-/// of the tab's own (`DiaryMonthTabShape`).
-private struct DiaryCardShape: Shape {
-    let roundsTop: Bool
-    let roundsBottom: Bool
-    let underTab: Bool
-
-    func path(in rect: CGRect) -> Path {
-        let top: CGFloat = roundsTop ? DiaryCard.radius : 0
-        let bottom: CGFloat = roundsBottom ? DiaryCard.radius : 0
-        let card = UnevenRoundedRectangle(
-            cornerRadii: RectangleCornerRadii(
-                topLeading: underTab ? 0 : top,
-                bottomLeading: bottom,
-                bottomTrailing: bottom,
-                topTrailing: top
-            ),
-            style: .continuous
-        )
-        .path(in: rect)
-        guard roundsTop, underTab else { return card }
-        let tabTop = rect.minY - DiaryMonthHeader.height
-        var underCorner = DiaryMonthTabShape.corner(tabOrigin: CGPoint(x: rect.minX, y: tabTop))
-        underCorner.addLine(to: CGPoint(x: rect.maxX, y: tabTop))
-        underCorner.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        underCorner.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-        underCorner.closeSubpath()
-        return card.intersection(underCorner)
-    }
-}
-
-/// A row's mask while months pin: clear above the pinned card edge, opaque below it, with the card's two top corners.
-/// Every row reads the same edge, so a corner that spans two rows lines up.
+/// A row's mask while months pin: clear above the pinned card edge, opaque below it, rounding the trailing corner
+/// the way the card's top corner rounds. Every row reads the same edge, so a corner that spans two rows lines up.
 /// Moved straight from the row's position (no state), and overdrawn below so a raised mask still covers the row.
 private struct DiaryPinnedEdgeCut: View {
     let edge: CGFloat
@@ -357,13 +337,16 @@ private struct DiaryPinnedEdgeCut: View {
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        DiaryCardShape(roundsTop: true, roundsBottom: false, underTab: true)
-            .padding(.bottom, -DiaryPinnedEdge.overdraw)
-            .visualEffect { [edge, endsCard, displayScale] content, proxy in
-                content.offset(y: DiaryPinnedEdge.cut(
-                    edge: edge, row: proxy.frame(in: .scrollView), endsCard: endsCard, displayScale: displayScale
-                ))
-            }
+        UnevenRoundedRectangle(
+            cornerRadii: RectangleCornerRadii(topLeading: 0, bottomLeading: 0, bottomTrailing: 0, topTrailing: DiaryCard.radius),
+            style: .continuous
+        )
+        .padding(.bottom, -DiaryPinnedEdge.overdraw)
+        .visualEffect { [edge, endsCard, displayScale] content, proxy in
+            content.offset(y: DiaryPinnedEdge.cut(
+                edge: edge, row: proxy.frame(in: .scrollView), endsCard: endsCard, displayScale: displayScale
+            ))
+        }
     }
 }
 
@@ -488,15 +471,15 @@ struct DiaryMonthSection: Identifiable {
     }
 }
 
-/// A month's title on a small tab that rises out of the top-leading corner of the month's card, in the card's fill:
-/// the tab and the card share one soft outline (`DiaryMonthTabShape`). It stays pinned while that month scrolls under
-/// it, with the card's top edge under it (`diaryCard(underTab:)`); with an action, a tap opens the month index.
+/// A month's title on a small tab that rises out of the top-leading corner of the month's card, in the card's fill.
+/// It stays pinned while that month scrolls under it, with the card's top edge under it (`diaryCard(underTab:)`);
+/// with an action, a tap opens the month index.
 struct DiaryMonthHeader: View {
     let title: String
     var action: (() -> Void)? = nil
 
     /// The tab's height. A pinned month's card keeps its top edge this far below where headers pin.
-    static let height: CGFloat = 30
+    static let height: CGFloat = 36
 
     var body: some View {
         if let action {
@@ -534,53 +517,46 @@ struct DiaryMonthHeader: View {
 
             if action != nil {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(.white.opacity(0.45))
                     .accessibilityHidden(true)
             }
         }
-        .font(.system(size: 15, weight: .semibold))
+        .font(.system(size: 16, weight: .semibold))
         .foregroundStyle(.white)
-        // Clear of the corner, and a little low under the curve.
-        .padding(.leading, 26)
-        .padding(.top, 2)
+        .padding(.horizontal, 16)
         .frame(height: Self.height)
     }
 }
 
-/// The month's tab, drawn from the frame of its words, in one soft outline with the card: the card's side rounds up in a
-/// big corner, over the words, then slopes gently down to the card's top edge, well past them.
+/// The month's tab, drawn in the frame of its words: a rectangle with the same round corner on each side, then a small
+/// inside curve past the frame into the card's top edge.
 struct DiaryMonthTabShape: Shape {
+    static let radius: CGFloat = 16
+    static let joinRadius: CGFloat = 10
+
     func path(in rect: CGRect) -> Path {
-        let slopeStart = max(rect.minX + 50, rect.maxX - 46)
-        let slopeEnd = rect.maxX + 88
-        let slopeMiddle = (slopeStart + slopeEnd) / 2
-        var path = Self.corner(tabOrigin: rect.origin)
-        path.addLine(to: CGPoint(x: slopeStart, y: rect.minY))
-        path.addCurve(
-            to: CGPoint(x: slopeEnd, y: rect.maxY),
-            control1: CGPoint(x: slopeMiddle, y: rect.minY),
-            control2: CGPoint(x: slopeMiddle, y: rect.maxY)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + Self.radius))
+        path.addArc(
+            tangent1End: CGPoint(x: rect.minX, y: rect.minY),
+            tangent2End: CGPoint(x: rect.minX + Self.radius, y: rect.minY),
+            radius: Self.radius
+        )
+        path.addLine(to: CGPoint(x: rect.maxX - Self.radius, y: rect.minY))
+        path.addArc(
+            tangent1End: CGPoint(x: rect.maxX, y: rect.minY),
+            tangent2End: CGPoint(x: rect.maxX, y: rect.minY + Self.radius),
+            radius: Self.radius
+        )
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - Self.joinRadius))
+        path.addArc(
+            tangent1End: CGPoint(x: rect.maxX, y: rect.maxY),
+            tangent2End: CGPoint(x: rect.maxX + Self.joinRadius, y: rect.maxY),
+            radius: Self.joinRadius
         )
         path.closeSubpath()
-        // The foot of the corner, below the tab, is the card's to draw.
-        return path.intersection(Path(CGRect(
-            x: rect.minX,
-            y: rect.minY,
-            width: slopeEnd - rect.minX,
-            height: rect.height
-        )))
-    }
-
-    /// The corner's curve, from the card's side, 22 pt under the tab, up to the tab's top: 50 x 52.
-    static func corner(tabOrigin: CGPoint) -> Path {
-        var path = Path()
-        path.move(to: CGPoint(x: tabOrigin.x, y: tabOrigin.y + 52))
-        path.addCurve(
-            to: CGPoint(x: tabOrigin.x + 50, y: tabOrigin.y),
-            control1: CGPoint(x: tabOrigin.x, y: tabOrigin.y + 20),
-            control2: CGPoint(x: tabOrigin.x + 18, y: tabOrigin.y)
-        )
         return path
     }
 }
