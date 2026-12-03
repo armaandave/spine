@@ -364,6 +364,32 @@ class AnswerTests(GuideTestCase):
         self.assertIn("they finished it", self.script.notes[0])
         self.assertIn("the card for Arrival", self.script.notes[0])
 
+    def test_an_opinion_holds_the_card_with_no_facts_and_his_voice_gives_his_take(self):
+        self.movie("329865", "Arrival", year=2016, status=Status.COMPLETED.value)
+
+        events = self.say(
+            "what did you think of arrival",
+            calls(tool_call("answer", hold="title", title=ARRIVAL, opinion=True)),
+            lines=("the ending wrecked me",),
+        )
+        turn = turn_of(events)
+
+        self.assertEqual(turn["view"]["kind"], "title")
+        self.assertEqual(turn["line"], "the ending wrecked me")
+        self.assertIn("your own take on the title itself", self.script.notes[0])
+        self.assertNotIn("pick one at most", self.script.notes[0])
+
+    def test_an_opinion_with_nothing_held_still_needs_its_facts(self):
+        events = self.say(
+            "what did you think of it",
+            calls(tool_call("answer", hold="nothing", opinion=True)),
+            calls(tool_call("answer", hold="nothing", facts="he can't say without a title")),
+            lines=("which one?",),
+        )
+
+        self.assertIn("facts is required", str(last_result(self.script.rounds[1])))
+        self.assertEqual(turn_of(events)["state"], Turn.ANSWERED)
+
     def test_a_label_in_front_of_his_line_is_never_shown(self):
         self.movie("329865", "Arrival", year=2016, status=Status.COMPLETED.value)
 
@@ -509,7 +535,8 @@ class SuggestTests(GuideTestCase):
         self.assertEqual(turn["view"]["kind"], "suggest")
         shown = {row["media"]["title"] for row in turn["view"]["suggestions"]}
         self.assertEqual(shown, {f"Planned {number}" for number in range(4)})
-        self.assertTrue(all(row["why"] for row in turn["view"]["suggestions"]))
+        # With nothing true to say, a title has no reason: never its genre and year.
+        self.assertEqual({row["why"] for row in turn["view"]["suggestions"]}, {""})
         self.assertEqual(turn["replies"], [{"text": "shorter ones"}, {"text": "scare me"}])
         # All that is new to them was shown, so those come round again, and he is told.
         again = turn_of(self.say("something else", calls(tool_call("suggest")), lines=("these again",)))

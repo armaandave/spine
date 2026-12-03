@@ -633,13 +633,13 @@ class ReasonTests(PicksTestCase):
         self.assertTrue(said["Old"].startswith("waiting since "))
         self.assertNotIn("waiting", said["Fresh"])
 
-    def test_one_that_is_nothing_in_particular_is_told_in_a_few_words(self):
+    def test_one_with_nothing_true_to_say_has_no_reason_never_its_genre_and_year(self):
         film = self.movie("Plain", status=Status.PLANNING.value, added=20, minutes=None, year=2025)
         self.genres(film, "History", language="Korean")
 
         found = self.choose(only=picks.SHELF)
 
-        self.assertEqual(found, [("Plain", picks.SHELF, "a korean history film from 2025")])
+        self.assertEqual(found, [("Plain", picks.SHELF, "")])
 
     def test_a_set_says_each_kind_of_reason_once(self):
         for number, (days, name) in enumerate(((200, "A"), (150, "B"), (20, "C"))):
@@ -651,7 +651,6 @@ class ReasonTests(PicksTestCase):
         self.assertEqual(len(set(why)), len(why))
         self.assertEqual(sum(text.startswith("waiting since") for text in why), 1, "only one says how long it waited")
         self.assertEqual(sum("minutes" in text for text in why), 1, "only one says its mood for tonight")
-        self.assertEqual(sum(text.startswith("a ") for text in why), 1, "only one says what it is")
 
     def test_every_reason_fits_under_a_poster(self):
         long = self.movie("The Extraordinarily Long Title of a Film That Goes On", year=1995, days_ago=11000)
