@@ -695,6 +695,28 @@ def settle(line, said, given=(), names=()):
     return trim_to_fit(" ".join(kept), said)
 
 
+# A question about a save that is done: which one it was, its day, or whether to save
+# it. They said yes to all three with the green check, and what follows such a question
+# rests on it too ("which batman? either way, dark knight is the one to beat").
+A_KIND = r"(?:(?:19|20)\d\d|(?:comic|movie|film|show|book|novel|manga|anime|game|album)s?)"
+REOPENS = re.compile(
+    r"\bwhich\b[^.!?]*\?|(?:^|[.!?]\s*|\b(?:wait|hold on|hang on|not sure|so|ok),? )which\b|\byou mean(?:t\b|\b(?! to\b))"
+    rf"|\b{A_KIND}(?: ones?)?,? or (?:(?:the|a|an|one of the) )?{A_KIND}\b[^.!?]*\?"
+    r"|\b(?:want me to|should i|shall i) (?:log|save|add|mark|put|count|track)\b"
+    r"|(?:^|[.!?,]\s*|\bso )(?:log|sav(?:e|ing)|add|mark|put|count|track)\w* (?:it|this|that|them|both|all)\b[^.!?]*\?"
+    r"|(?:^|[.!?]\s*)(?:this one,? |watched it |so,? )?(?:today|yesterday)(?:,? right)?\?",
+)
+
+
+def reaction(reply, said, given=(), names=()):
+    """Return what he may say of a save from what the voice wrote, or "" for nothing.
+
+    Nothing of a line that asks about the save itself, or that was cut off, is right.
+    """
+    line = clean(reply.text) if reply is not None and reply.finish != "length" else ""
+    return "" if REOPENS.search(line) else settle(line, said, given, names)
+
+
 def grid_stand_in(view):
     """Return what he says over a grid when his words can't be written: from its data.
 
@@ -886,6 +908,10 @@ def write_line(recent, said, note, *, model=None):
     return model_api.collect(stream_line(recent, said, note, model=model))
 
 
+# Told with the second try at a reaction, when the first said nothing he may say.
+REACT = " (it's saved and settled: just say what you feel about it, and ask nothing.)"
+
+
 def after_in_background(turn_id, recent, said, note, names=()):
     """Write his reaction to a save while the card waits, and keep it on the turn.
 
@@ -893,9 +919,10 @@ def after_in_background(turn_id, recent, said, note, names=()):
     check says it when it is there (and waits a moment for it when it isn't), and a
     reaction that comes after a quick tap replaces the stand-in line on the turn. One
     that says a number the notes never gave, talks about the task or his own slip,
-    opens with a label, is only a title's name (``names``, the titles on the card), or
-    was cut off is thrown away like any other line, and one longer than the dialogue
-    box holds is cut to whole sentences, never in the middle of one.
+    opens with a label, is only a title's name (``names``, the titles on the card),
+    asks about the save, or was cut off is thrown away like any other line and written
+    once more, and one longer than the dialogue box holds is cut to whole sentences,
+    never in the middle of one.
     """
     from ai.guide import presets  # noqa: PLC0415
     from ai.models import Turn  # noqa: PLC0415
@@ -904,9 +931,12 @@ def after_in_background(turn_id, recent, said, note, names=()):
 
     def work():
         try:
-            reply = write_line(recent, said, note)
-            logger.debug("The guide's reaction to turn %s, as written: %r", turn_id, reply.text if reply else None)
-            line = settle(clean(reply.text), said, given, names) if reply and reply.finish != "length" else ""
+            for reminder in ("", REACT):
+                reply = write_line(recent, said, f"{note}{reminder}")
+                logger.debug("The guide's reaction to turn %s, as written: %r", turn_id, reply.text if reply else None)
+                line = reaction(reply, said, given, names)
+                if line or reply is None:
+                    break
             if line:
                 Turn.objects.filter(pk=turn_id, state__in=(Turn.WAITING, Turn.SAVED)).update(after=line)
                 Turn.objects.filter(pk=turn_id, state=Turn.SAVED, line__in=presets.SAVED).update(line=line)

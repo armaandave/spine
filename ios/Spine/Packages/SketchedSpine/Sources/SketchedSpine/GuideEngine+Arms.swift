@@ -23,6 +23,9 @@ struct Rope {
     var bias = 0.0
     var holdID: String?
     var gripIndex = 0
+    /// While it is drawn back into him after letting go of what was handed over (`Guide.Hold.handsOver`): the arm as it was at
+    /// that moment, each node taken from its port. Empty at every other time.
+    var letGoFrom: [V2] = []
 
     init(port: ArmPort, seed: UInt64, isBase: Bool, count: Int) {
         self.port = port
@@ -41,6 +44,19 @@ struct Rope {
         let c2 = tip - land * (0.42 * chord)
         for i in 0 ..< n {
             nodes[i] = bezier(p0, c1, c2, tip, Double(i) / Double(n - 1))
+            velocities[i] = .zero
+        }
+    }
+
+    /// Lays the arm along the first `part` (0...1) of the way it had when it let go, from where its port is now. Its end goes
+    /// back along the arm's own way, so nothing swings, curls, or sweeps across what is in front of it.
+    mutating func draw(back part: Double, from p0: V2) {
+        let n = nodes.count
+        for i in 0 ..< n {
+            let at = Double(i) * part
+            let j = min(Int(at), n - 2)
+            let f = at - Double(j)
+            nodes[i] = p0 + letGoFrom[j] + (letGoFrom[j + 1] - letGoFrom[j]) * f
             velocities[i] = .zero
         }
     }
@@ -128,6 +144,12 @@ struct HoldState {
     var followUntil = 0.0
     /// Where on the thing (unit) it hangs from: the middle of its grips.
     var anchorUnit: V2
+    /// It was let go of because it has been handed over (`Guide.Hold.handsOver`): it stays where it is drawn, and the strand
+    /// that held it is drawn back into him over `drawnBack` seconds, which is also about how long it is kept.
+    var handedOver = false
+
+    /// How long the strand of a thing handed over takes to be drawn back into him.
+    static let drawnBack = 0.25
 
     var leaving: Bool { phase == .leaving }
 
@@ -185,11 +207,12 @@ struct HoldState {
         if phase != .leaving { opacity = max(opacity, phase == .held ? 1 : opacity) }
     }
 
-    mutating func beginLeaving(tuckAngle: Double) {
+    mutating func beginLeaving(tuckAngle: Double, handedOver: Bool = false) {
         guard phase != .leaving else { return }
         phase = .leaving
         leaveClock = 0
         self.tuckAngle = tuckAngle
+        self.handedOver = handedOver
         settled = false
     }
 
@@ -210,6 +233,7 @@ struct HoldState {
         offset.x += shift
         if phase == .leaving {
             phase = .held
+            handedOver = false
             settled = false
         }
         return shift
@@ -255,6 +279,18 @@ struct HoldState {
                 offset.set(.zero); angle.set(0); scale.set(1)
                 settled = true
             }
+        case .leaving where handedOver:
+            // Its place is where another thing takes over: it does not tuck, turn or fade, it carries on to the place it was
+            // being carried to, and it is gone once the strand that held it is back in him.
+            leaveClock += dt
+            if reduce {
+                offset.set(.zero); angle.set(0); scale.set(1)
+            } else {
+                offset.step(to: .zero, omega: 12, zeta: 0.66, dt: dt)
+                scale.step(to: 1, omega: 11, zeta: 0.7, dt: dt)
+                swing(to: 0, ax: (offset.v.x - velocityBefore.x) / dt, dt: dt)
+            }
+            if leaveClock > Self.drawnBack + 0.05 { gone = true }
         case .leaving:
             leaveClock += dt
             if reduce {
@@ -367,7 +403,15 @@ extension GuideEngine {
             var land = V2(0, 1)
             var pinned = false
             var flying = false
-            if let id = ropes[r].holdID, let hi = holds.firstIndex(where: { $0.hold.id == id }) {
+            let holdIndex = ropes[r].holdID.flatMap { id in holds.firstIndex { $0.hold.id == id } }
+            if let hi = holdIndex, holds[hi].handedOver, !ropes[r].isBase {
+                // What it held has been handed over: it lets go and is drawn back up into him. (A wing that was left with
+                // nothing goes to where it hangs, as it does for anything else it lets go of.)
+                drawBack(r, from: p0, clock: holds[hi].leaveClock, dt: dt)
+                continue
+            }
+            if !ropes[r].letGoFrom.isEmpty { ropes[r].letGoFrom = [] }
+            if let hi = holdIndex, !holds[hi].handedOver {
                 let hs = holds[hi]
                 tip = hs.gripStage(ropes[r].gripIndex)
                 tip.x += ropes[r].bias * 3.2 * u
@@ -402,14 +446,38 @@ extension GuideEngine {
         ropes.removeAll { !$0.isBase && $0.holdID == nil && $0.weight < 0.01 }
     }
 
+    /// A spare arm whose thing has been handed over (`Guide.Hold.handsOver`) lets go: its fingers open (it holds nothing),
+    /// and, `clock` seconds after, it is drawn straight back up into him along the way it had, the last of it fading as it
+    /// goes in. Nothing moves it but this: no tuck, no swing, nothing to curl it. With Reduce Motion it stays where it is and
+    /// fades.
+    private func drawBack(_ r: Int, from p0: V2, clock: Double, dt: Double) {
+        if ropes[r].letGoFrom.isEmpty { ropes[r].letGoFrom = ropes[r].nodes.map { $0 - p0 } }
+        let done = clamp01(clock / HoldState.drawnBack)
+        let fadeFrom = reduceMotion ? 0.0 : 0.6
+        ropes[r].draw(back: reduceMotion ? 1 : 1 - smooth(done), from: p0)
+        ropes[r].weight = min(ropes[r].weight, 1 - smooth((done - fadeFrom) / (1 - fadeFrom)))
+        ropes[r].held += (0 - ropes[r].held) * min(1, dt * 12)
+        // The fingertips lift off with the fingers, not at the step where they stop being drawn.
+        ropes[r].item = max(0, ropes[r].item - dt / 0.08)
+        if done >= 1 {
+            ropes[r].holdID = nil
+            ropes[r].letGoFrom = []
+            ropes[r].weight = 0
+        }
+    }
+
     // MARK: What he holds
 
-    func hold(_ list: [Guide.Hold]) {
-        if list == activeHolds { return }
-        activeHolds = list
+    func hold(_ given: [Guide.Hold]) {
+        if given == activeHolds { return }
+        activeHolds = given
+        // A thing that has been handed over is let go of the moment it says so, though the stage may list it for a moment
+        // longer (its view is still there, under what took its place). It is never taken for something new.
+        let list = given.filter { !$0.handsOver }
+        let handedOver = Set(given.filter(\.handsOver).map(\.id))
         let ids = Set(list.map(\.id))
         for i in holds.indices where !ids.contains(holds[i].hold.id) && !holds[i].leaving {
-            holds[i].beginLeaving(tuckAngle: rng.range(-0.3, 0.3))
+            holds[i].beginLeaving(tuckAngle: rng.range(-0.3, 0.3), handedOver: handedOver.contains(holds[i].hold.id))
         }
         var order: [String] = []
         var fresh = 0

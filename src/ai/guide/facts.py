@@ -69,6 +69,27 @@ def name_of(item):
     return (item.display_title or item.title).lower()
 
 
+def how_far(standing):
+    """Say how far a title's bar is in words: "11 of 13 issues", "40%", "14h"."""
+    unit, to, total = standing["unit"], standing["to"], standing["total"]
+    if unit == "percent":
+        return f"{to}%"
+    if unit == "minutes":
+        return standing["where"]
+    return f"{to} of {total} {unit}" if total else f"{to} {unit}"
+
+
+def which(item, standing=None, season=None):
+    """Say which title of its name this is, and how far into it they are now.
+
+    A name alone can be a film, a show and a comic at once, and he would ask which. A
+    show's bar is of the season they are in.
+    """
+    kind = PLURALS.get(item.media_type, "titles").removesuffix("s")
+    said = f"{name_of(item)} is the {f'{item.release_year} ' if item.release_year else ''}{kind}"
+    return f"{said}, and they're {how_far(standing)} {f'into season {season}' if season else 'in'} now." if standing else f"{said}."
+
+
 def logged_since(user, day):
     """Return their logs from a day on, by the log's own day; all of them for None."""
     return DiaryEntry.objects.filter(filters.log_day_range_q(user, day), user=user)

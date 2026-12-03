@@ -71,12 +71,13 @@ class Dry:
     """A dry run's answer: the calls on the card, what each did, and the card.
 
     ``later`` are the calls that the card can't show with them, and ``instead_of`` names
-    what is taken back for what is on it.
+    what is taken back for what is on it. ``about`` says which titles it is about.
     """
 
     calls: list
     outcomes: list
     view: dict | None = None
+    about: list = field(default_factory=list)
     later: list = field(default_factory=list)
     instead_of: str = ""
 
@@ -349,7 +350,7 @@ def rehearse(calls, *, scene, chat):
             card = cards.fit(dry.outcomes, scene)
             dry.calls = [call for call, outcome in zip(calls, dry.outcomes, strict=True) if outcome in card.shown]
             if len(dry.calls) == len(calls):
-                dry.view, dry.instead_of = card.draw(scene, draft=True), card.instead_of
+                dry.view, dry.about, dry.instead_of = card.draw(scene, draft=True), card.about(), card.instead_of
         transaction.set_rollback(True)
     return dry
 

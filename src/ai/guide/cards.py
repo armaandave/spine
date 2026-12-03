@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from ai import tools
-from ai.guide import steps, was
+from ai.guide import facts, steps, was
 from ai.guide.scene import GRID_LIMIT, show_of
 from app.models import MediaTypes
 from lists.models import CustomList
@@ -57,6 +57,16 @@ class Card:
         if self.kind == "titles":
             return titles_view(self.subjects, scene)
         return list_view(self.subjects, scene, draft=draft)
+
+    def about(self):
+        """Say which titles and list it is about, and how far into each they are now."""
+        left = {}
+        for subject in self.subjects:
+            if subject.item is not None:
+                left.setdefault(show_of(subject.item), []).extend(subject.outcome.steps)
+        titles = [facts.which(item, steps.standing(found), steps.season_of(found)) for item, found in left.items()]
+        lists = CustomList.objects.filter(pk__in={subject.list_id for subject in self.subjects} - {None})
+        return titles + [f"the list is {name.lower()}." for name in lists.values_list("name", flat=True)]
 
 
 def fit(outcomes, scene):

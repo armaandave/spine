@@ -750,20 +750,26 @@ final class GuideStageModel {
     @ObservationIgnored private(set) var ride: GuideRide?
     /// How long the keyboard last said it takes to come up and to go down.
     @ObservationIgnored private var keyboardDuration = (up: 0.3833, down: 0.3833)
-    /// The last time the keyboard said it was on its way, and which way.
-    @ObservationIgnored private var announced: (up: Bool, at: CFTimeInterval)?
+    /// The last time the keyboard said it was on its way, which way, and for how long.
+    @ObservationIgnored private var announced: (up: Bool, at: CFTimeInterval, duration: TimeInterval)?
 
     /// The keyboard is about to come up or go down, and takes `duration`. It tells this a moment after the layout has changed,
     /// so a ride that has only just begun takes its time from it, and starts counting it now.
     func keyboardWillMove(up: Bool, duration: TimeInterval) {
-        if up { keyboardDuration.up = duration } else { keyboardDuration.down = duration }
-        announced = (up, CACurrentMediaTime())
+        // A keyboard that takes no time is no ride, and is not taken to mean that the next one takes none.
+        if duration > 0 { if up { keyboardDuration.up = duration } else { keyboardDuration.down = duration } }
+        announced = (up, CACurrentMediaTime(), duration)
         guard let ride, ride.isOpening == up, ride.age < 0.2 else { return }
         if duration > 0 {
             ride.duration = duration
             ride.begin()
         } else {
-            ride.finish()
+            // The ride that had begun is let go of, and he and what he holds go to where the layout puts them, the way they
+            // go without a ride.
+            let to = ride.to
+            endRide()
+            guide.place(head: to.head, height: to.height, animated: !guide.reduceMotion)
+            guide.hold(to.holds)
         }
     }
 
@@ -775,12 +781,13 @@ final class GuideStageModel {
         isCompactNow = compact
         let from = ride?.current ?? GuideRide.Pose(head: headCenter, height: headHeight, holds: pullBase)
         endRide()
-        let duration = compact ? keyboardDuration.up : keyboardDuration.down
+        // It may already have said so, a moment before the layout changed.
+        let said = announced.flatMap { $0.up == compact && CACurrentMediaTime() - $0.at < 0.1 ? $0 : nil }
+        let duration = said?.duration ?? (compact ? keyboardDuration.up : keyboardDuration.down)
         guard hasPlaced, !guide.reduceMotion, duration > 0 else { return }
         let ride = GuideRide(guide: guide, from: from, duration: duration, isOpening: compact) { [weak self] in self?.ride = nil }
         self.ride = ride
-        // It had already said so, a moment before the layout changed.
-        if let announced, announced.up == compact, CACurrentMediaTime() - announced.at < 0.1 { ride.begin() }
+        if said != nil { ride.begin() }
     }
 
     private func endRide() {
@@ -982,7 +989,7 @@ final class GuideStageModel {
         case let .replies(replies, steer):
             update(key) { $0.replies = replies; $0.repliesSteer = steer }
         case let .view(offer):
-            update(key) { $0.offer = offer; if $0.phase == .thinking { $0.phase = .arriving } }
+            update(key) { $0.offer = Self.merged(offer, into: $0.offer); if $0.phase == .thinking { $0.phase = .arriving } }
             if let offer {
                 startLanding(for: offer)
                 markOffering()
@@ -1003,6 +1010,15 @@ final class GuideStageModel {
         }
         refreshMood()
         return false
+    }
+
+    /// Suggestions that come again are the same suggestions, now with his reasons: only what he says about each changes, matched
+    /// by title, so the carousel that is drawn from them is not made again.
+    private static func merged(_ new: GuideOffer?, into old: GuideOffer?) -> GuideOffer? {
+        guard case let .suggest(fresh)? = new, case let .suggest(before)? = old, before.count == fresh.count else { return new }
+        let reasons = Dictionary(fresh.map { ($0.media.ref, $0.why) }, uniquingKeysWith: { first, _ in first })
+        guard before.allSatisfy({ reasons[$0.media.ref] != nil }) else { return new }
+        return .suggest(before.map { GuideSuggestion(media: $0.media, why: reasons[$0.media.ref] ?? nil) })
     }
 
     /// The exchange as the server saved it wins over the pieces.
@@ -1162,6 +1178,9 @@ final class GuideStageModel {
             pleasedUntil = Date().addingTimeInterval(1.6)
             GuideHaptics.saved()
             for ref in Self.refs(in: turn.view) { MediaStateChange.post(ref: ref) }
+            if case let .list(held)? = turn.view {
+                CustomListChange.post(listId: held.list.id, listType: held.list.listType)
+            }
         case .waiting:
             // The server could not save it either: the change waits on.
             GuideHaptics.failed()
@@ -1191,6 +1210,7 @@ final class GuideStageModel {
         switch offer {
         case let .posts(posts)?: posts.compactMap { $0.item.media?.ref }
         case let .title(held)?: [held.media.ref]
+        case let .titles(group)?: group.titles.map(\.media.ref)
         default: []
         }
     }
@@ -1350,6 +1370,12 @@ final class GuideStageModel {
     /// A picked poster is being handed to the card: it is let go of by the hand-over, not before.
     private var isHandingOver: Bool {
         isLanding || handoff != nil
+    }
+
+    /// The poster he picked has reached the card's place and the card's own poster is fading in over it: he lets go of it now,
+    /// his strand drawn back up into him, while the poster itself stays until the fade is done.
+    var hasLanded: Bool {
+        handoff != nil && !isLanding
     }
 
     private func endLanding() {

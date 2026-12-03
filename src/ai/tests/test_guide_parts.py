@@ -432,6 +432,43 @@ class ReactionTests(TestCase):
 
         self.assertEqual((written.after, written.line), ("the diner scene still gets me", "the diner scene still gets me"))
 
+    def test_one_that_asks_about_the_save_is_written_once_more_or_not_said(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line=presets.SAVED[0])
+        asking = "which batman? either way, dark knight is the one to beat"
+        notes_given = []
+
+        def writes(*lines):
+            replies = iter(lines)
+            return lambda _recent, _said, note: notes_given.append(note) or Reply(model="fake", text=next(replies), finish="stop")
+
+        with patch("ai.guide.voice.write_line", side_effect=writes(asking, "log it?")):
+            voice.after_in_background(turn.pk, [], "two more batmans", "saved.", ["Batman"])
+        turn.refresh_from_db()
+        self.assertEqual((turn.after, turn.line), ("", presets.SAVED[0]))
+
+        with patch("ai.guide.voice.write_line", side_effect=writes(asking, "bane breaks everyone in the end")):
+            voice.after_in_background(turn.pk, [], "two more batmans", "saved.", ["Batman"])
+        turn.refresh_from_db()
+        self.assertEqual((turn.after, turn.line), ("bane breaks everyone in the end", "bane breaks everyone in the end"))
+        self.assertEqual(notes_given, ["saved.", f"saved.{voice.REACT}"] * 2)
+
+    def test_a_reaction_never_asks_which_one_or_whether_to_save_it_but_may_ask_about_the_story(self):
+        for line, kept in (
+            ("wait, which batman", False),
+            ("the comic or one of the films?", False),
+            ("you mean the tom king run? it gets dark", False),
+            ("want me to log it?", False),
+            ("nice. add it to your diary?", False),
+            ("today, right?", False),
+            ("finally, you think walt got what he deserved?", True),
+            ("the ending, which still hurts, hits harder the second time", True),
+            ("you mean to tell me that took two days?", True),
+            ("was it better than the book?", True),
+        ):
+            with self.subTest(line=line):
+                turn = Turn.objects.create(chat=self.chat, state=Turn.WAITING)
+                self.assertEqual(self.write(turn, line).after, line if kept else "")
+
     def test_it_is_kept_on_a_turn_that_waits(self):
         turn = Turn.objects.create(chat=self.chat, state=Turn.WAITING)
 

@@ -171,6 +171,7 @@ struct GuideStageView: View {
                             handoff: model.kept?.key == page.key ? model.handoff : nil,
                             handoffPale: model.current?.waits == true,
                             landing: model.isLanding && page.key == model.currentKey,
+                            landed: model.kept?.key == page.key && model.hasLanded,
                             loadTitles: { try await model.titles(turn: page.turnID ?? 0, page: $0) }
                         )
                     )
@@ -257,8 +258,10 @@ struct GuideStageView: View {
             // The box holds what he says and what you can answer; the type and the field are a group of their own. Once the
             // keyboard is going down the field passes over where the bar is, so the bar waits for it to have passed.
             typeBar
-                .opacity(isCompact ? 0 : 1)
-                .animation(isCompact ? .easeOut(duration: 0.1) : .easeOut(duration: 0.2).delay(0.25), value: isCompact)
+                // Only the fade waits: the bar's place moves with the box.
+                .animation(isCompact ? .easeOut(duration: 0.1) : .easeOut(duration: 0.2).delay(0.25)) {
+                    $0.opacity(isCompact ? 0 : 1)
+                }
                 .frame(height: isCompact ? 0 : nil)
                 .padding(.top, isCompact ? 0 : 10)
                 .allowsHitTesting(!isCompact)
