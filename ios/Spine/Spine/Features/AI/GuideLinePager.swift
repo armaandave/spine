@@ -4,6 +4,26 @@ import UIKit
 /// Splits a long line into the pages of a game's dialogue box: as many whole lines as fit, broken at words, the way
 /// the text itself will wrap in that width.
 enum GuideLinePager {
+    /// Where each line of `text` starts, in UTF-16 units, wrapped the way the text itself wraps in `width`.
+    private static func lineStarts(of text: NSAttributedString, width: CGFloat) -> [Int] {
+        let typesetter = CTTypesetterCreateWithAttributedString(text)
+        var starts: [Int] = []
+        var start = 0
+        while start < text.length {
+            starts.append(start)
+            let count = CTTypesetterSuggestLineBreak(typesetter, start, Double(width))
+            start += max(count, 1)
+        }
+        return starts
+    }
+
+    /// How many lines `text` takes in `width`: none for no words.
+    static func lineCount(of text: String, font: UIFont, width: CGFloat) -> Int {
+        guard !text.isEmpty else { return 0 }
+        guard width > 0 else { return 1 }
+        return lineStarts(of: NSAttributedString(string: text, attributes: [.font: font]), width: width).count
+    }
+
     /// The characters each page covers, in order. A line that fits in `maxLines` is one page.
     static func pages(of text: String, font: UIFont, width: CGFloat, maxLines: Int) -> [Range<Int>] {
         let characters = Array(text)
@@ -11,17 +31,8 @@ enum GuideLinePager {
         guard maxLines > 0, width > 0 else { return [0 ..< characters.count] }
 
         let attributed = NSAttributedString(string: text, attributes: [.font: font])
-        let typesetter = CTTypesetterCreateWithAttributedString(attributed)
         let length = attributed.length
-
-        // Where each line starts, in UTF-16 units.
-        var starts: [Int] = []
-        var start = 0
-        while start < length {
-            starts.append(start)
-            let count = CTTypesetterSuggestLineBreak(typesetter, start, Double(width))
-            start += max(count, 1)
-        }
+        let starts = lineStarts(of: attributed, width: width)
 
         // A page is `maxLines` lines. Map each page's start back to a character count.
         let utf16 = text.utf16

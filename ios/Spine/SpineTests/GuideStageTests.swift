@@ -266,13 +266,167 @@ final class GuideLinePagerTests: XCTestCase {
     }
 }
 
+final class GuideLineCountTests: XCTestCase {
+    private let font = UIFont.systemFont(ofSize: 20, weight: .medium)
+
+    func testLinesAreCountedTheWayThePagerCutsThem() {
+        let text = "ok so. heat is two men who are exactly the same person and only one of them knows it. "
+            + "the coffee scene is the whole movie, everything before it is them circling and everything after is the bill."
+
+        let count = GuideLinePager.lineCount(of: text, font: font, width: 280)
+
+        XCTAssertEqual(GuideLinePager.lineCount(of: "", font: font, width: 280), 0)
+        XCTAssertEqual(GuideLinePager.lineCount(of: "back already?", font: font, width: 280), 1)
+        XCTAssertGreaterThan(count, 3)
+        XCTAssertEqual(GuideLinePager.pages(of: text, font: font, width: 280, maxLines: 3).count, (count + 2) / 3)
+    }
+}
+
 final class GuideCopyTests: XCTestCase {
+    func testEveryFailureIsInHisVoiceAndSaysWhatToDo() {
+        let failures = [GuideCopy.offline, GuideCopy.broke, GuideCopy.cutOff, GuideCopy.notSaved, GuideCopy.aiOff]
+        for text in failures {
+            XCTAssertEqual(text, text.lowercased(), "he speaks in lowercase")
+            // He is "i", never "he", and a failure is never the app's or the server's report.
+            let words = Set(text.split { !$0.isLetter && $0 != "'" }.map(String.init))
+            XCTAssertTrue(words.isDisjoint(with: ["he", "his", "him", "server", "error", "failed", "failure"]), "'\(text)'")
+            XCTAssertTrue(text.contains("?") || text.hasSuffix("."), "'\(text)' ends like a sentence")
+        }
+    }
+
+    func testWhatTheServerSaysAboutAnErrorIsNeverShown() {
+        XCTAssertEqual(GuideCopy.message(for: APIError.httpStatus(400, #"{"detail": "Request was bad."}"#)), GuideCopy.broke)
+    }
+
     func testAnErrorBecomesPlainWordsInHisVoice() {
         XCTAssertEqual(GuideCopy.message(for: APIError.network(URLError(.notConnectedToInternet))), GuideCopy.offline)
         XCTAssertEqual(GuideCopy.message(for: URLError(.timedOut)), GuideCopy.offline)
         XCTAssertEqual(GuideCopy.message(for: APIError.httpStatus(503, nil)), GuideCopy.broke)
         XCTAssertEqual(GuideCopy.message(for: APIError.httpStatus(403, #"{"detail": "Turn on AI in Settings first."}"#)), GuideCopy.aiOff)
         XCTAssertEqual(GuideCopy.message(for: APIError.decoding(URLError(.cannotParseResponse))), GuideCopy.broke)
+    }
+}
+
+// MARK: - Title names in his line
+
+final class GuideTitleNamesTests: XCTestCase {
+    private func title(_ name: String, _ id: String = "1") -> GuideNamedTitle {
+        GuideNamedTitle(
+            name: name,
+            ref: MediaRef(itemId: nil, source: "tmdb", mediaType: "movie", mediaId: id, seasonNumber: nil, episodeNumber: nil)
+        )
+    }
+
+    /// The words of `line` each match covers, in order.
+    private func found(_ line: String, _ titles: [GuideNamedTitle]) -> [String] {
+        let characters = Array(line)
+        return GuideTitleNames.matches(in: line, titles: titles).map { String(characters[$0.range]) }
+    }
+
+    func testANameIsFoundWhateverItsCaseOrAccents() {
+        XCTAssertEqual(found("whiplash, today?", [title("Whiplash")]), ["whiplash"])
+        XCTAssertEqual(found("i keep thinking about amelie", [title("Amélie")]), ["amelie"])
+    }
+
+    func testALeadingTheIsOptional() {
+        let titles = [title("The Dark Knight")]
+        XCTAssertEqual(found("the dark knight, again?", titles), ["the dark knight"])
+        XCTAssertEqual(found("dark knight is the one", titles), ["dark knight"])
+    }
+
+    func testTheLongestNameWinsWhereTwoOverlap() {
+        let titles = [title("The Dark Knight", "1"), title("The Dark Knight Rises", "2")]
+        let matches = GuideTitleNames.matches(in: "the dark knight rises, today?", titles: titles)
+        XCTAssertEqual(matches.map(\.title), [1])
+        XCTAssertEqual(matches.first?.range, 0 ..< 21)
+    }
+
+    func testANameInsideAnotherWordIsNotAName() {
+        XCTAssertEqual(found("i heard it was a heated one", [title("Heat")]), [])
+        XCTAssertEqual(found("heat's the one", [title("Heat")]), ["heat"])
+        XCTAssertEqual(found("(heat) again", [title("Heat")]), ["heat"])
+    }
+
+    func testEveryTimeAWordIsNamedItIsFoundAndTwoTitlesWithOneNameBelongToTheFirst() {
+        let titles = [title("Dune", "1"), title("Dune", "2")]
+        let matches = GuideTitleNames.matches(in: "dune, then dune again", titles: titles)
+        XCTAssertEqual(matches.map(\.title), [0, 0])
+        XCTAssertEqual(matches.map(\.range), [0 ..< 4, 11 ..< 15])
+    }
+
+    func testNothingIsFoundWithoutTitlesOrWords() {
+        XCTAssertEqual(found("", [title("Heat")]), [])
+        XCTAssertEqual(found("heat", []), [])
+        XCTAssertEqual(found("a b", [title("A")]), [], "a one-letter name is a word, not a title")
+    }
+}
+
+// MARK: - Where he stands
+
+final class GuideSceneLayoutTests: XCTestCase {
+    private let phone = CGSize(width: 402, height: 587)
+
+    private func layout(heldTop: CGFloat?, size: CGSize? = nil, safeTop: CGFloat = 62, compact: Bool = false) -> GuideSceneLayout {
+        GuideSceneLayout(size: size ?? phone, safeTop: safeTop, isCompact: compact, heldTop: heldTop)
+    }
+
+    private func arm(_ layout: GuideSceneLayout, heldTop: CGFloat) -> CGFloat {
+        heldTop - (layout.head.y + layout.headHeight / 2)
+    }
+
+    func testHisArmsAreNeverStretchedWhereThereIsRoomForThem() {
+        let area = layout(heldTop: nil).held
+        for top in stride(from: area.minY, through: phone.height - GuideSceneLayout.boxGap - 70, by: 10) {
+            let arm = arm(layout(heldTop: top), heldTop: top)
+            XCTAssertGreaterThanOrEqual(arm, 80 - 0.5, "arm \(arm) for a thing that starts at \(top)")
+            XCTAssertLessThanOrEqual(arm, 130, "arm \(arm) for a thing that starts at \(top)")
+        }
+    }
+
+    func testATallThingLeavesHimHighAndSmallAndALowOneLetsHimComeDownAndGrow() {
+        let tall = layout(heldTop: 270)
+        let low = layout(heldTop: 430)
+        XCTAssertLessThan(tall.headHeight, low.headHeight)
+        XCTAssertLessThan(tall.head.y, low.head.y)
+        XCTAssertLessThanOrEqual(low.headHeight, 104)
+        XCTAssertGreaterThanOrEqual(low.head.y - low.headHeight / 2, 62, "more spine shows above him, never less than none")
+    }
+
+    func testWithOnlyWordsHeIsBiggerAndInTheMiddleOfTheRoomOverTheBox() {
+        let words = layout(heldTop: nil)
+        let held = layout(heldTop: 380)
+        XCTAssertGreaterThan(words.headHeight, held.headHeight)
+        XCTAssertEqual(words.headHeight, 120, accuracy: 4)
+        XCTAssertEqual(words.head.y, (62 + phone.height) / 2, accuracy: 24)
+        XCTAssertEqual(words.head.x, phone.width / 2)
+    }
+
+    func testWhatHeHoldsEndsAShortWayAboveTheBoxAndStartsBelowHisSmallestArrangement() {
+        let room = layout(heldTop: nil).held
+        XCTAssertEqual(room.maxY, phone.height - GuideSceneLayout.boxGap)
+        XCTAssertGreaterThan(room.minY, 62 + 60 + 80)
+        XCTAssertEqual(room.width, phone.width)
+    }
+
+    func testHeNeverCoversWhatHeHoldsOrLeavesTheStageOnAnyPhone() {
+        let sizes = [CGSize(width: 375, height: 414), phone, CGSize(width: 440, height: 669), CGSize(width: 402, height: 379)]
+        for size in sizes {
+            for compact in [false, true] {
+                let room = layout(heldTop: nil, size: size, safeTop: size.height < 420 ? 20 : 62, compact: compact).held
+                for top in [room.minY, (room.minY + room.maxY) / 2, room.maxY - 60] {
+                    let l = layout(heldTop: top, size: size, safeTop: size.height < 420 ? 20 : 62, compact: compact)
+                    XCTAssertLessThan(l.head.y + l.headHeight / 2, top, "\(size) \(compact) \(top)")
+                    XCTAssertGreaterThanOrEqual(l.head.y - l.headHeight / 2, size.height < 420 ? 20 : 62)
+                    XCTAssertGreaterThanOrEqual(l.headHeight, 60)
+                }
+            }
+        }
+    }
+
+    func testWithTheKeyboardUpHisArmsAreShorter() {
+        let compact = layout(heldTop: 330, compact: true)
+        XCTAssertLessThanOrEqual(arm(compact, heldTop: 330), 72)
+        XCTAssertGreaterThanOrEqual(arm(compact, heldTop: 330), 55)
     }
 }
 
@@ -507,7 +661,7 @@ final class GuideStageModelTests: XCTestCase {
         model.send()
         await settle { model.current?.isFailed == true }
 
-        XCTAssertEqual(model.current?.line, "I lost my train of thought.")
+        XCTAssertEqual(model.current?.line, GuideCopy.cutOff, "his own words, not the server's")
         XCTAssertEqual(model.draft, "error")
     }
 
@@ -663,6 +817,115 @@ final class GuideStageModelTests: XCTestCase {
         await settle { model.current?.state == .saved }
 
         XCTAssertEqual(heard.refs.map(\.mediaId), ["244786"])
+    }
+}
+
+// MARK: - What he holds, and where
+
+@MainActor
+final class GuideStageHoldingTests: XCTestCase {
+    private func makeModel(_ repository: FakeGuide) -> GuideStageModel {
+        GuideStageModel(repository: repository, onUnauthorized: {}, guide: Guide(mark: { _ in Path() }))
+    }
+
+    /// A turn that holds the titles named, one poster each.
+    private func turn(holding titles: [String], id: Int = 0, line: String = "here") -> GuideTurn {
+        let held = titles.enumerated().map { index, name in
+            #"{"media": {"ref": {"source": "tmdb", "media_type": "movie", "media_id": "\#(index + 1)"}, "title": "\#(name)"}, "liked": false}"#
+        }.joined(separator: ",")
+        let json = #"{"id": \#(id), "line": "\#(line)", "view": {"kind": "titles", "titles": [\#(held)], "total": \#(titles.count), "dense": false}}"#
+        return try! JSONDecoder.api.decode(GuideTurn.self, from: Data(json.utf8))
+    }
+
+    private func place(_ top: CGFloat, id: String = "a") -> Guide.Hold {
+        Guide.Hold(id: id, rest: CGRect(x: 20, y: top, width: 60, height: 90))
+    }
+
+    private func modelHolding(_ titles: [String]) async -> GuideStageModel {
+        let repository = FakeGuide()
+        repository.thread = GuideThread(turns: [], hasMore: false, opening: turn(holding: titles))
+        let model = makeModel(repository)
+        await model.start()
+        return model
+    }
+
+    func testHeReachesForTheHighestThingHeHoldsAndIgnoresAFewPointsOfDifference() async {
+        let model = await modelHolding(["Whiplash", "Heat"])
+        let key = model.currentKey!
+        XCTAssertNil(model.heldTop, "nothing is drawn yet")
+
+        model.held([place(440, id: "a"), place(420, id: "b")], for: key)
+        XCTAssertEqual(model.heldTop, 420)
+
+        model.held([place(424, id: "a")], for: key)
+        XCTAssertEqual(model.heldTop, 420, "four points is no move")
+
+        model.held([place(380, id: "a")], for: key)
+        XCTAssertEqual(model.heldTop, 380)
+    }
+
+    func testAnotherPagesThingsDoNotMoveHim() async {
+        let model = await modelHolding(["Whiplash"])
+        model.held([place(400)], for: model.currentKey! + 99)
+        XCTAssertNil(model.heldTop)
+    }
+
+    func testAPageThatHoldsNothingLeavesHimWithOnlyWords() async {
+        let repository = FakeGuide()
+        repository.thread = GuideThread(turns: [], hasMore: false, opening: turn(holding: ["Whiplash"]))
+        repository.answers = [.events([.turn(id: 5), .line("hey"), .done(GuideTurn(id: 5, said: "hi", line: "hey"))])]
+        let model = makeModel(repository)
+        await model.start()
+        model.held([place(400)], for: model.currentKey!)
+        XCTAssertEqual(model.heldTop, 400)
+
+        model.draft = "hi"
+        model.send()
+
+        XCTAssertNil(model.heldTop)
+    }
+
+    func testAPageThatHoldsSomethingKeepsHisReachUntilItsThingsAreDrawn() async {
+        let repository = FakeGuide()
+        repository.thread = GuideThread(
+            turns: [turn(holding: ["Heat"], id: 5)], hasMore: false, opening: turn(holding: ["Whiplash"])
+        )
+        let model = makeModel(repository)
+        await model.start()
+        model.held([place(400)], for: model.currentKey!)
+
+        model.goBack()
+
+        XCTAssertEqual(model.heldTop, 400, "he doesn't swing back to the middle and out again")
+    }
+
+    func testTheNamesOfWhatHeHoldsAreWhatHisLineMayNameAndWhatTheCheckSaves() async {
+        let model = await modelHolding(["Whiplash", "Heat"])
+        XCTAssertEqual(model.heldTitles.map(\.name), ["Whiplash", "Heat"])
+        XCTAssertEqual(model.saveLabel, "Save Whiplash and Heat")
+
+        let many = await modelHolding(["A1", "B2", "C3", "D4"])
+        XCTAssertEqual(many.saveLabel, "Save A1, B2 and 2 more")
+
+        let one = await modelHolding(["Whiplash"])
+        XCTAssertEqual(one.saveLabel, "Save Whiplash")
+    }
+
+    func testWhatHeLetsGoOfIsDrawnForTheTimeItTakesToGoThenGone() async {
+        let repository = FakeGuide()
+        repository.thread = GuideThread(turns: [], hasMore: false, opening: turn(holding: ["Whiplash"]))
+        repository.answers = [.open]
+        let model = makeModel(repository)
+        await model.start()
+        let held = model.currentKey
+
+        model.draft = "hi"
+        model.send()
+
+        XCTAssertEqual(model.leaving?.key, held)
+        XCTAssertNotEqual(model.currentKey, held)
+        try? await Task.sleep(for: .seconds(GuideStageModel.leaveDuration + 0.25))
+        XCTAssertNil(model.leaving)
     }
 }
 

@@ -39,11 +39,15 @@ final class GuideTypist {
     @ObservationIgnored private var lastTick: CFTimeInterval = 0
     @ObservationIgnored private var hasFinished = false
 
+    /// Which characters of the line the page that shows now covers.
+    var pageRange: Range<Int> {
+        guard pages.indices.contains(pageIndex), !characters.isEmpty else { return 0 ..< 0 }
+        return pages[pageIndex].clamped(to: 0 ..< characters.count)
+    }
+
     /// The words on the page that shows now.
     var pageText: String {
-        guard pages.indices.contains(pageIndex), !characters.isEmpty else { return "" }
-        let range = pages[pageIndex].clamped(to: 0 ..< characters.count)
-        return String(characters[range])
+        String(characters[pageRange])
     }
 
     /// Sets the type the pages are cut for; a change cuts them again.

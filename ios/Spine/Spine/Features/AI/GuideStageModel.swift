@@ -72,13 +72,14 @@ struct GuidePage: Identifiable {
     }
 }
 
-/// The words he says when something goes wrong: plain, and short, like everything he says.
+/// The words he says when something goes wrong: in the first person, lowercase and short like everything he says, and
+/// each one says plainly what to do.
 enum GuideCopy {
-    static let offline = "can't reach the server. check your connection, then say it again."
-    static let broke = "something broke on my end. say it again in a moment."
-    static let cutOff = "i lost my train of thought. say it again."
-    static let notSaved = "that didn't save. try the check again."
-    static let aiOff = "turn on ai in settings first."
+    static let offline = "can't get through. check your connection and say that again?"
+    static let broke = "oh shoot, i dropped that. say it again in a sec?"
+    static let cutOff = "lost my train of thought. say that again?"
+    static let notSaved = "couldn't save that. tap the check again?"
+    static let aiOff = "i'm off right now. turn me on in settings."
     static let retry = "try again"
     /// Shown when the server has no opening to send.
     static let fallbackOpening = "i'm here. say anything."
@@ -86,21 +87,17 @@ enum GuideCopy {
     /// What the field says while it is empty: in his voice, and it follows what he waits for.
     static let placeholder = "i'm listening"
     static let placeholderWaiting = "or say what's different"
-    static let placeholderFailed = "say it again"
+    static let placeholderFailed = "say that again"
 
-    /// What he says for an error: the server's own words when it sent a plain reason, else his.
+    /// What he says for an error. Only his own words are used, never the server's: a status line is not how he talks.
     static func message(for error: Error) -> String {
         if let error = error as? APIError {
             switch error {
             case .network:
                 return offline
-            case let .httpStatus(code, _) where code >= 500:
-                return broke
             case .httpStatus(403, _):
                 return aiOff
-            case .httpStatus:
-                return error.errorDescription ?? broke
-            case .decoding, .invalidResponse, .invalidURL, .unauthorized:
+            case .httpStatus, .decoding, .invalidResponse, .invalidURL, .unauthorized:
                 return broke
             }
         }
@@ -185,6 +182,11 @@ final class GuideStageModel {
     /// The page he has just let go of, kept a moment so its things can be seen going.
     private(set) var leaving: GuidePage?
 
+    /// The top of what he holds on the page on screen, in the stage's space: he comes down to meet it. Nil while the page
+    /// holds nothing; while a page that holds something has not drawn it yet, the last one stands, so he doesn't swing
+    /// back and forth.
+    private(set) var heldTop: CGFloat?
+
     /// Made when first used, so a screen that builds this model again and keeps the first one pays nothing for the rest.
     @ObservationIgnored lazy var guide = Guide(mark: { HomeMarkShape().path(in: $0) })
 
@@ -207,6 +209,8 @@ final class GuideStageModel {
     static let longAway: TimeInterval = 30 * 60
     /// Earlier pages are asked for when this few are left behind the one on screen.
     private static let earlierMargin = 4
+    /// How long the things he lets go of take to go: the box changes and the next thing arrives after it.
+    static let leaveDuration: TimeInterval = 0.34
     /// Points of spine he climbs for each page that is scrolled back.
     static let climbStep: CGFloat = 96
 
@@ -284,6 +288,7 @@ final class GuideStageModel {
             loaded.append(opening(thread.opening))
             pages = loaded
             currentKey = loaded.last?.key
+            refreshHeldTop()
         } catch {
             if case APIError.unauthorized = error {
                 onUnauthorized()
@@ -296,6 +301,7 @@ final class GuideStageModel {
             page.retry = .load
             pages = [page]
             currentKey = page.key
+            refreshHeldTop()
         }
         guide.climb = 0
         refreshMood()
@@ -349,6 +355,7 @@ final class GuideStageModel {
         letGo(of: currentKey)
         finishSpeaking(of: currentKey)
         currentKey = key
+        refreshHeldTop()
         isSpeaking = false
         isTalking = false
         guide.hold([])
@@ -392,7 +399,48 @@ final class GuideStageModel {
 
     /// What the page with `key` has drawn and where. His hands take hold of them when it is the page on screen.
     func held(_ places: [Guide.Hold], for key: Int) {
-        if key == currentKey { guide.hold(places) }
+        guard key == currentKey else { return }
+        guide.hold(places)
+        // His reach follows the highest thing; a few points of difference is not worth a move.
+        if let top = places.map(\.rest.minY).min(), heldTop.map({ abs($0 - top) > 6 }) ?? true {
+            heldTop = top
+        }
+    }
+
+    /// A page that holds nothing leaves him with only words.
+    private func refreshHeldTop() {
+        if current?.offer == nil { heldTop = nil }
+    }
+
+    /// The titles he holds on the page on screen, by the names his line may use for them.
+    var heldTitles: [GuideNamedTitle] {
+        Self.titles(in: current?.offer)
+    }
+
+    static func titles(in offer: GuideOffer?) -> [GuideNamedTitle] {
+        let media: [MediaSummary]
+        switch offer {
+        case let .posts(posts)?: media = posts.compactMap { $0.item.media }
+        case let .title(held)?: media = [held.media]
+        case let .titles(group)?: media = group.titles.map(\.media)
+        case let .list(list)?: media = list.list.previewItems ?? []
+        case let .choice(choices)?: media = choices.map(\.media)
+        case let .suggest(suggestions)?: media = suggestions.map(\.media)
+        case nil: media = []
+        }
+        return media.map { GuideNamedTitle(name: $0.displayTitle, ref: $0.ref) }
+    }
+
+    /// What the check will save, for the one who can't see it: "Save Dune", "Save Dune and Arrival".
+    var saveLabel: String {
+        var names: [String] = []
+        for title in heldTitles where !names.contains(title.name) { names.append(title.name) }
+        switch names.count {
+        case 0: return "Save"
+        case 1: return "Save \(names[0])"
+        case 2: return "Save \(names[0]) and \(names[1])"
+        default: return "Save \(names[0]), \(names[1]) and \(names.count - 2) more"
+        }
     }
 
     // MARK: Saying something
@@ -432,6 +480,7 @@ final class GuideStageModel {
         case .load:
             pages = []
             currentKey = nil
+            heldTop = nil
             Task { await load() }
         case let .send(request):
             // Their words were put back in the field to be changed; sending them again empties it.
@@ -466,6 +515,7 @@ final class GuideStageModel {
         pages.append(page)
         finishSpeaking(of: currentKey)
         currentKey = page.key
+        refreshHeldTop()
         isSpeaking = false
         isTalking = false
         guide.hold([])
@@ -529,8 +579,8 @@ final class GuideStageModel {
         case let .done(turn):
             finish(key, with: turn)
             return true
-        case let .error(message):
-            fail(key, with: message, giveBack: said)
+        case .error:
+            fail(key, with: GuideCopy.cutOff, giveBack: said)
             return true
         }
         refreshMood()
@@ -710,6 +760,7 @@ final class GuideStageModel {
     private func update(_ key: Int, _ change: (inout GuidePage) -> Void) {
         guard let index = pages.firstIndex(where: { $0.key == key }) else { return }
         change(&pages[index])
+        if key == currentKey { refreshHeldTop() }
     }
 
     /// Keeps the page he is leaving drawn for the moment its things take to be let go and reeled in.
@@ -718,7 +769,7 @@ final class GuideStageModel {
         leaving = page
         leavingTask?.cancel()
         leavingTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(0.5))
+            try? await Task.sleep(for: .seconds(Self.leaveDuration))
             guard !Task.isCancelled else { return }
             self?.leaving = nil
         }
