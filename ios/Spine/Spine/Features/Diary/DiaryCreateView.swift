@@ -111,7 +111,7 @@ final class DiaryCreateViewModel {
         do {
             let response: MediaSearchResponse
             if mediaType == APIConstants.allMedia {
-                response = try await mediaRepository.searchAll(query: trimmed, quick: false)
+                response = try await mediaRepository.searchAll(query: trimmed)
             } else {
                 response = MediaSearchResponse(
                     results: try await mediaRepository.search(query: trimmed, mediaType: mediaType)

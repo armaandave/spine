@@ -796,7 +796,7 @@ final class MusicContractTests: XCTestCase {
             """.utf8))
         }
 
-        let response = try await repository.searchAll(query: "deathly hallows", quick: false)
+        let response = try await repository.searchAll(query: "deathly hallows")
         let url = try XCTUnwrap(MusicContractURLProtocol.lastRequest?.url)
         let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
         let query = Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value) })
@@ -815,26 +815,6 @@ final class MusicContractTests: XCTestCase {
 
         XCTAssertEqual(viewModel.results.map(\.title), ["Dune"])
         XCTAssertEqual(viewModel.unavailableMediaTypes, ["music"])
-        XCTAssertNil(viewModel.errorMessage)
-    }
-
-    func testAllMediaSearchSwapsInTheFullPassAfterTheQuickOne() async {
-        let viewModel = SearchViewModel(mediaRepository: TwoPassSearchMediaRepository(fullFails: false), onUnauthorized: {})
-
-        await viewModel.search("dune", mediaType: APIConstants.allMedia)
-
-        XCTAssertEqual(viewModel.results.map(\.ref.mediaType), ["book", "movie"])
-        XCTAssertEqual(viewModel.unavailableMediaTypes, [])
-        XCTAssertFalse(viewModel.isLoading)
-    }
-
-    func testAllMediaSearchKeepsQuickRowsWhenTheFullPassFails() async {
-        let viewModel = SearchViewModel(mediaRepository: TwoPassSearchMediaRepository(fullFails: true), onUnauthorized: {})
-
-        await viewModel.search("dune", mediaType: APIConstants.allMedia)
-
-        XCTAssertEqual(viewModel.results.map(\.ref.mediaType), ["movie"])
-        XCTAssertEqual(viewModel.unavailableMediaTypes, ["book"])
         XCTAssertNil(viewModel.errorMessage)
     }
 
@@ -1396,7 +1376,7 @@ struct MetaOnlyMediaRepository: MediaRepository {
 private struct AllSearchMediaRepository: MediaRepository {
     func meta() async throws -> MetaResponse { fatalError("Not used") }
     func search(query _: String, mediaType _: String) async throws -> [MediaSummary] { fatalError("Not used") }
-    func searchAll(query _: String, quick _: Bool) async throws -> MediaSearchResponse {
+    func searchAll(query _: String) async throws -> MediaSearchResponse {
         MediaSearchResponse(
             results: [MediaSummary(
                 ref: MediaRef(
@@ -1424,40 +1404,6 @@ private struct AllSearchMediaRepository: MediaRepository {
     func saveLogo(ref _: MediaRef, logoURL _: String) async throws -> LogoSaveResponse { fatalError("Not used") }
 }
 
-/// A quick pass with films only and books still loading, then a full pass with both (or a failure).
-private struct TwoPassSearchMediaRepository: MediaRepository {
-    let fullFails: Bool
-
-    func meta() async throws -> MetaResponse { fatalError("Not used") }
-    func search(query _: String, mediaType _: String) async throws -> [MediaSummary] { fatalError("Not used") }
-    func searchAll(query _: String, quick: Bool) async throws -> MediaSearchResponse {
-        if quick {
-            return MediaSearchResponse(results: [Self.dune("movie")], pendingMediaTypes: ["book"])
-        }
-        if fullFails {
-            throw APIError.invalidResponse
-        }
-        return MediaSearchResponse(results: [Self.dune("book"), Self.dune("movie")])
-    }
-    func detail(ref _: MediaRef) async throws -> MediaDetail { fatalError("Not used") }
-    func reviews(ref _: MediaRef) async throws -> [MediaReview] { fatalError("Not used") }
-    func posters(ref _: MediaRef) async throws -> [PosterOption] { fatalError("Not used") }
-    func savePoster(ref _: MediaRef, posterURL _: String) async throws -> PosterSaveResponse { fatalError("Not used") }
-    func backdrops(ref _: MediaRef) async throws -> [PosterOption] { fatalError("Not used") }
-    func saveBackdrop(ref _: MediaRef, backdropURL _: String) async throws -> BackdropSaveResponse { fatalError("Not used") }
-    func homePicture() async throws -> HomePictureResponse { HomePictureResponse(picture: nil, canChange: false) }
-    func setHomePicture(ref _: MediaRef, backdropURL _: String) async throws -> HomePictureResponse { HomePictureResponse(picture: nil, canChange: false) }
-    func logos(ref _: MediaRef) async throws -> [LogoOption] { fatalError("Not used") }
-    func saveLogo(ref _: MediaRef, logoURL _: String) async throws -> LogoSaveResponse { fatalError("Not used") }
-
-    private static func dune(_ mediaType: String) -> MediaSummary {
-        MediaSummary(
-            ref: MediaRef(itemId: nil, source: "tmdb", mediaType: mediaType, mediaId: "dune", seasonNumber: nil, episodeNumber: nil),
-            title: "Dune"
-        )
-    }
-}
-
 @MainActor
 private struct DelayedSearchMediaRepository: MediaRepository {
     func meta() async throws -> MetaResponse { fatalError("Not used") }
@@ -1477,7 +1423,7 @@ private struct DelayedSearchMediaRepository: MediaRepository {
         )]
     }
 
-    func searchAll(query: String, quick _: Bool) async throws -> MediaSearchResponse {
+    func searchAll(query: String) async throws -> MediaSearchResponse {
         MediaSearchResponse(
             results: try await search(query: query, mediaType: APIConstants.allMedia),
             unavailableMediaTypes: query == "slow" ? ["music"] : []
