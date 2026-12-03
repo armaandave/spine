@@ -565,7 +565,10 @@ private nonisolated struct WallPlan: Sendable {
             let locations = fade.map(\.location)
             if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: locations) {
                 cg.setBlendMode(.destinationIn)
-                cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
+                // Past its end too: a size that isn't whole pixels leaves one more row, which would show at full strength.
+                cg.drawLinearGradient(
+                    gradient, start: .zero, end: CGPoint(x: 0, y: size.height), options: .drawsAfterEndLocation
+                )
             }
             if let sideFade {
                 let sideColors = sideFade.map { UIColor(red: 0, green: 0, blue: 0, alpha: $0.alpha).cgColor } as CFArray
@@ -574,7 +577,9 @@ private nonisolated struct WallPlan: Sendable {
                     colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: sideColors, locations: sideLocations
                 ) {
                     cg.setBlendMode(.destinationIn)
-                    cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: size.width, y: 0), options: [])
+                    cg.drawLinearGradient(
+                        gradient, start: .zero, end: CGPoint(x: size.width, y: 0), options: .drawsAfterEndLocation
+                    )
                 }
             }
         }
