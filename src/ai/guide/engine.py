@@ -789,18 +789,13 @@ class Exchange:
     def settled(line, required, given, said, counted):
         """Return the line once he has been asked twice: the data's, or what's right.
 
-        The clauses that say a number nobody gave him, praise for anybody, or something
-        about the task are cut, and so is whatever runs past the box: a short true line,
-        never a wrong one.
+        A sentence that says a number nobody gave him, praise for anybody, or something
+        about the task or his own slip is dropped, and so is what runs past the box: a
+        short true line made of whole sentences, never a wrong one and never a cut one.
         """
         if required:
             return notes.count_line(*counted)
-        clauses = [
-            clause
-            for clause in voice.CLAUSE_END.split(line or "")
-            if not voice.invented_numbers(clause, *given) and not voice.about_the_task(clause, said)
-        ]
-        return voice.trim_to_fit(voice.without_generic(" ".join(clauses)), said)
+        return voice.settle(line, said, given)
 
     def speak(self, note, *, stream, vet, required=None, given=()):
         """Run the voice once; show its sentences if ``stream``, each once it is right.
@@ -826,7 +821,9 @@ class Exchange:
         else:
             # A line that went wrong ends here: no reason to wait for the rest of it.
             pieces.close()
-        words = gate.finish()
+        # A voice cut off (connection dropped, no room left) left its last sentence.
+        cut = reply is None or reply.finish == "length"
+        words = gate.finish(cut=cut)
         if words and stream:
             yield {"type": "line", "text": words}
         self.trace["voice_ms"] = round((monotonic() - started) * 1000) + self.trace.get("voice_ms", 0)
@@ -844,7 +841,7 @@ class Exchange:
         invented = voice.invented_numbers(line, *given)
         if invented:
             written = ", ".join(voice.written_as(line, invented))
-            return f"leave out these numbers, they are not in the notes: {written}. say it without a number"
+            return f"leave out {written}, which you don't know: say it without a number"
         missing = sorted(required - voice.numbers_in(line)) if required else []
         return f"say the number {', '.join(missing)} in the line" if missing else ""
 
@@ -858,7 +855,7 @@ class Exchange:
             return numbers
         task = voice.about_the_task(line, said)
         if task:
-            return f'"{task}" is about this note, not something you would text them: write only what you say to them'
+            return f'write only what you would text them, with no "{task}" in it'
         stock = voice.generic(line)
         if stock:
             return f'"{stock}" would be true of anybody: say one specific thing from the notes instead, or just react'

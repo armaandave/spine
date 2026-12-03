@@ -34,6 +34,8 @@ class Reply:
     tool_calls: list = field(default_factory=list)
     reasoning_details: list = field(default_factory=list)
     usage: dict | None = None
+    # Why it stopped, as the provider says: "stop", or "length" when it ran out of room.
+    finish: str = ""
 
     def message(self):
         """Return the reply as the assistant message the API takes back."""
@@ -112,6 +114,7 @@ def read_stream(lines, model):
         if chunk.get("usage"):
             reply.usage = chunk["usage"]
         for choice in chunk.get("choices") or []:
+            reply.finish = choice.get("finish_reason") or reply.finish
             delta = choice.get("delta") or {}
             if delta.get("content"):
                 reply.text += delta["content"]

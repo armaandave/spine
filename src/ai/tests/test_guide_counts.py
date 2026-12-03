@@ -301,11 +301,14 @@ class StockPraiseTests(SimpleTestCase):
             with self.subTest(line=line):
                 self.assertEqual(voice.generic(line), "")
 
-    def test_only_the_clause_of_praise_is_cut(self):
-        self.assertEqual(voice.without_generic("150 films this year, thats a real watching habit"), "150 films this year")
-        self.assertEqual(voice.without_generic("thats a real watching habit. 150 films, november was 31"), "150 films, november was 31")
-        self.assertEqual(voice.without_generic("great choice"), "")
-        self.assertEqual(voice.without_generic("150 films. november alone was 31"), "150 films. november alone was 31")
+    def test_only_the_sentence_of_praise_is_dropped_and_none_is_cut(self):
+        said, given = "how many films this year", ("150 films, november was their biggest month with 31",)
+
+        self.assertEqual(voice.settle("thats a real watching habit. 150 films, november was 31", said, given), "150 films, november was 31")
+        self.assertEqual(voice.settle("150 films. november alone was 31", said, given), "150 films. november alone was 31")
+        self.assertEqual(voice.settle("great choice", said, given), "")
+        # A sentence that has praise in it is never trimmed down to a piece of itself.
+        self.assertEqual(voice.settle("150 films this year, thats a real watching habit", said, given), "")
 
 
 class CountTurnTests(GuideTestCase):

@@ -15,6 +15,7 @@ this") or at a menu ("show my stats"); after an answer each leads somewhere from
 """
 
 import re
+from itertools import combinations
 
 MAX_REPLIES = 3
 MAX_WORDS = 4
@@ -106,12 +107,19 @@ WHICH_MONTH = "which month"
 WHICH_YEAR = "which year"
 WHEN = {WHICH_MONTH: "month", WHICH_YEAR: "year"}
 # What they'd say after words that hold nothing (small talk, an opinion, what he can't
-# do): each is a message he really does something with.
+# do): each is a message he really does something with. Two of these, a different two
+# each time, so no chat ends the same way twice running.
 AFTER_WORDS = (
-    ("what to watch", "my best films"),
-    ("surprise me", "my favorites"),
-    ("what to watch", "my favorites"),
-    ("surprise me", "my best films"),
+    "what to watch",
+    "surprise me",
+    "my favorites",
+    "my best films",
+    "something short",
+    "what's new",
+    "my planning",
+    "scare me",
+    "make me laugh",
+    "a show",
 )
 # What to ask for next, by the kind of title that was put down.
 WHAT_NEXT = {
@@ -376,13 +384,17 @@ def title_replies(media):
     return ["plan it", "log it", more_like(media)]
 
 
+# Coprime with the number of pairs, so the pairs come round without repeating.
+AFTER_STRIDE = 7
+
+
 def after_words(seed):
     """Return two things to say after words that hold nothing: ways on he can really do.
 
     ``seed`` turns the pairs around, so two chats in a row don't end the same way.
     """
-    pair = AFTER_WORDS[seed % len(AFTER_WORDS)]
-    return as_replies(fit_texts(list(pair)))
+    pairs = list(combinations(AFTER_WORDS, 2))
+    return as_replies(fit_texts(list(pairs[seed * AFTER_STRIDE % len(pairs)])))
 
 
 def after_when(kind):

@@ -111,8 +111,31 @@ class LineBeforeTheCheckTests(SimpleTestCase):
         self.assertEqual(self.line(heart), "heart it?")
         self.assertIn(self.line(paused), ("you paused it. start it?", "you paused it. so you're on it now?"))
         self.assertIn(self.line(same), ("pause it?", "take a break from it?"))
-        self.assertIn(self.line(episode), ("you're at 3/10 episodes. episode 4?", "you're at 3/10 episodes. episode 4, right?"))
+        self.assertIn(self.line(episode), ("episode 4?", "episode 4, right?"))
         self.assertEqual(self.line(move), "its number 4 now. put it at 1?")
+
+    def test_several_episodes_ticked_together_say_how_many_and_where_they_reach(self):
+        show = "tmdb/tv/1396"
+        ticks = [outcome("update_progress", title=show, season=1, episode=number) for number in (5, 6)]
+        across = [outcome("update_progress", title=show, season=1, episode=7), outcome("update_progress", title=show, season=2, episode=1)]
+        three = [outcome("update_progress", title=show, season=2, episode=number) for number in (1, 2, 3)]
+
+        self.assertEqual(self.line(*ticks), "two more, up to 6?")
+        self.assertEqual(self.line(*across), "two more, up to season 2 episode 1?")
+        self.assertEqual(self.line(*three), "three more, up to 3?")
+
+    def test_changes_that_are_not_ticks_of_one_title_are_the_batch_line(self):
+        other = outcome("update_progress", title="tmdb/tv/60059", season=1, episode=2)
+        ticks = outcome("update_progress", title="tmdb/tv/1396", season=1, episode=5)
+        catch_up = outcome("update_progress", title="tmdb/tv/1396", season=1, episode=6, catch_up=True)
+
+        for several in ((ticks, other), (ticks, catch_up), (ticks, outcome("rate", title="tmdb/tv/1396", stars=4))):
+            with self.subTest(several=[call.tool for call in several]):
+                self.assertIn(self.line(*several), presets.BATCH_LINES)
+
+    def test_catching_up_in_a_later_season_names_the_season(self):
+        self.assertEqual(self.line(outcome("update_progress", title=LIFE, season=2, episode=13, catch_up=True)), "everything up to season 2, episode 13?")
+        self.assertEqual(self.line(outcome("update_progress", title=LIFE, season=1, episode=6, catch_up=True)), "everything up to episode 6?")
 
     def test_a_change_to_nothing_that_was_there_is_the_plain_question(self):
         self.assertEqual(self.line(outcome("rate", None, title=LIFE, stars=4.5)), "4.5 stars?")

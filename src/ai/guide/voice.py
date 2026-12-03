@@ -34,6 +34,7 @@ how you text:
 - a number alone says little. when <app> gives you a count, say it with one true thing from <app> next to it.
 - no trivia from memory: episode counts, dates, who's making what now. you get those wrong. talk about the story and how it feels.
 - a card on screen already shows what got saved and the rating, so don't say those back.
+- never talk about how you wrote a line, a slip of your own, <app> or what you were told. if the end of <app> says to leave something out or to say it another way, just do it and say nothing about it. you only say sorry ("oh shoot my bad") when <app> says something they didn't want got undone.
 
 their takes:
 - mostly you're on their side. when <app> shows two ratings that don't add up, call it out once, like a friend would. if they push back, give them the fair part, poke one hole, and thats it.
@@ -236,11 +237,13 @@ TYPOGRAPHY = frozenset("\u2018\u2019\u201c\u201d\u2026\u00b7\u2022\u2013\u2014")
 # What the examples' tags sometimes leave in front of a line: "<reply>" or "reply: ".
 LABEL = re.compile(r"^\s*(?:<reply>\s*|reply\b[\s:>\-]*)", re.IGNORECASE)
 NUMBER = re.compile(r"\d+(?:\.\d+)?")
-# Words about the task that nobody says to a friend: a model that thinks out loud in its
-# answer says them ("wait, send just the text").
+# Words about the task or his own slip, which nobody says to a friend: a model that
+# thinks out loud in its answer says them ("wait, send just the text", "i made up").
 ABOUT_THE_TASK = re.compile(
-    r"\b(?:send just|just the (?:text|line)|the (?:text|line|reply) itself|no label|rough notes|the notes"
-    r"|my instructions|the instructions|system prompt|the user|language model|as an ai)\b",
+    r"\b(?:send just|just the (?:text|line)|the (?:text|line|reply) itself|no label|rough notes|the notes?"
+    r"|i only know what|thinking:|my instructions|the instructions|system prompt|the user|language model|as an ai"
+    r"|i made (?:that|it|this|those|them)? ?up|i misspoke|i was wrong|i got (?:that|it|this) wrong"
+    r"|i said (?:that|it) wrong|i mixed (?:that|it|them) up|i invented|my mistake|scratch that|my earlier)\b",
     re.IGNORECASE,
 )
 # How a line sits in the dialogue box: about this many characters a line at 20 pt.
@@ -281,7 +284,6 @@ GENERIC = re.compile(
     r")\b|^(?:oh\s+|ooh\s+)?(?:nice|good|great|solid)\s+one\b",
     re.IGNORECASE,
 )
-CLAUSE_END = re.compile(r"(?<=[.,;!?])\s+")
 # Words of someone who may be in real trouble, not just having a bad day.
 TROUBLE = re.compile(
     r"\b(kill(ing)? myself|end (it all|my life)|suicid\w*|(want|wanted|wanna)( to)? (die|disappear)|don'?t want to (be here|live|exist)"
@@ -307,7 +309,9 @@ def clean(text, allowed=None):
     wrote is dropped too: the host sometimes puts one in front of a word.
     """
     text = DASHES.sub(", ", MARKUP.sub("", TAGS.sub("", unlabel(text or ""))))
-    return unlabel(" ".join(without_strays(text, allowed).split()).strip().strip('"').lower())
+    line = unlabel(" ".join(without_strays(text, allowed).split()).strip().strip('"').lower())
+    # A quote left open, or closed with none opened, is a slip: he doesn't quote.
+    return line.replace('"', "") if line.count('"') % 2 else line
 
 
 def marks_in(*texts):
@@ -369,9 +373,17 @@ class Gate:
         self.waiting += piece
         return self.release(last=False)
 
-    def finish(self):
-        """End the line: return the last words that can go out."""
-        return "" if self.done else self.release(last=True)
+    def finish(self, *, cut=False):
+        """End the line: return the last words that can go out.
+
+        A line the voice was cut off in (``cut``) leaves its unfinished last sentence
+        unsaid: only a sentence it finished is a sentence.
+        """
+        if self.done:
+            return ""
+        if cut and not self.waiting.rstrip().endswith((".", "!", "?")):
+            self.waiting = " ".join(self.SENTENCE_END.split(self.waiting)[:-1])
+        return self.release(last=True)
 
     def written(self):
         """Return everything the voice wrote, as a line, whether or not it went out."""
@@ -487,12 +499,6 @@ def generic(line):
     return found.group() if found else ""
 
 
-def without_generic(line):
-    """Return the line without its clauses of stock praise, or "" if none is left."""
-    kept = [clause for clause in CLAUSE_END.split(line or "") if not generic(clause)]
-    return " ".join(kept).strip().rstrip(",;")
-
-
 def lines_in(text, width=LINE_WIDTH):
     """Return how many lines a text takes in the dialogue box, wrapped at word ends."""
     lines, used = 1, 0
@@ -542,9 +548,11 @@ def too_long(line, said):
 
 
 def trim_to_fit(line, said):
-    """Return the line cut to what its box holds: sentences, else a clause, else "".
+    """Return the whole sentences of the line that its box holds, or "" when none does.
 
-    The last resort once he has been asked twice: a short line, never an overflow.
+    The last resort once he has been asked twice: his first sentence, and the next ones
+    while they fit, never one cut short to fit. A first sentence too long for the box
+    leaves nothing, and the stand-in line is said instead.
     """
     allowed = lines_allowed(said)
     if lines_in(line) <= allowed:
@@ -554,15 +562,22 @@ def trim_to_fit(line, said):
         if lines_in((kept + sentence).strip()) > allowed:
             break
         kept += sentence
-    kept = kept.strip()
-    if kept:
-        return kept
-    clause = ""
-    for part in re.split(r"(?<=[,;])\s+", line):
-        if lines_in(f"{clause} {part}".strip()) > allowed:
-            break
-        clause = f"{clause} {part}".strip()
-    return clause.rstrip(",; ")
+    return kept.strip()
+
+
+def settle(line, said, given=()):
+    """Return what is right in a line that wasn't, whole sentences only: or "".
+
+    A sentence with a number nobody gave him, stock praise, or talk about the task or
+    about his own slip is dropped, and of the rest, his first sentences that the box
+    holds are the line. Nothing is ever cut in the middle of a sentence.
+    """
+    kept = [
+        sentence.strip()
+        for sentence in SENTENCE.findall(line or "")
+        if sentence.strip() and not invented_numbers(sentence, *given) and not about_the_task(sentence, said) and not generic(sentence)
+    ]
+    return trim_to_fit(" ".join(kept), said)
 
 
 def misnamed(line, names):
@@ -625,8 +640,9 @@ def after_in_background(turn_id, recent, said, note):
     It runs beside the turn: nothing on the way to the green check waits for it. The
     check says it when it is there (and waits a moment for it when it isn't), and a
     reaction that comes after a quick tap replaces the stand-in line on the turn. One
-    that says a number the notes never gave is thrown away like any other line, and one
-    longer than the dialogue box holds is cut to whole sentences.
+    that says a number the notes never gave, talks about the task or his own slip, or
+    was cut off is thrown away like any other line, and one longer than the dialogue
+    box holds is cut to whole sentences, never in the middle of one.
     """
     from ai.guide import presets  # noqa: PLC0415
     from ai.models import Turn  # noqa: PLC0415
@@ -637,8 +653,8 @@ def after_in_background(turn_id, recent, said, note):
         try:
             reply = write_line(recent, said, note)
             logger.info("The guide's reaction to turn %s, as written: %r", turn_id, reply.text if reply else None)
-            line = trim_to_fit(without_generic(clean(reply.text)), said) if reply else ""
-            if line and not invented_numbers(line, *given):
+            line = settle(clean(reply.text), said, given) if reply and reply.finish != "length" else ""
+            if line:
                 Turn.objects.filter(pk=turn_id, state__in=(Turn.WAITING, Turn.SAVED)).update(after=line)
                 Turn.objects.filter(pk=turn_id, state=Turn.SAVED, line__in=presets.SAVED).update(line=line)
         except Exception:  # A reaction that fails leaves the stand-in: never a broken turn.

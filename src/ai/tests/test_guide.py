@@ -9,7 +9,16 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from ai.guide import engine, failures, history, opening, presets, toolset
+from ai.guide import (
+    discover,
+    engine,
+    failures,
+    history,
+    opening,
+    picks,
+    presets,
+    toolset,
+)
 from ai.model_api import ModelError, Reply
 from ai.models import Change, Chat, ChatMessage, Turn
 from ai.tests.guide_support import (
@@ -58,6 +67,9 @@ class GuideTestCase(TestCase):
         # No provider page is fetched: a suggestion works from the rows a test makes.
         self.enterContext(patch("ai.guide.picks.detail", return_value=None))
         self.enterContext(patch("ai.guide.picks.warm"))
+        # Nor is a provider asked to fill in: a suggestion is only what a test made.
+        self.enterContext(patch("ai.guide.discover.rows", return_value=[]))
+        self.enterContext(patch("ai.guide.discover.similar", return_value=[]))
         self.enterContext(patch("ai.guide.engine.RETRY_AFTER", 0))
         if not self.prefetching:
             self.enterContext(patch("ai.guide.prefetch.plan", return_value=None))
@@ -434,7 +446,7 @@ class AnswerTests(GuideTestCase):
         )
 
         self.assertEqual(turn_of(events)["line"], "once, and you liked it")
-        self.assertIn("leave out these numbers", self.script.notes[1])
+        self.assertIn("which you don't know", self.script.notes[1])
         self.assertIn("14", self.script.notes[1])
 
     def test_a_wall_line_says_its_count_or_the_data_does(self):
@@ -498,10 +510,26 @@ class SuggestTests(GuideTestCase):
         self.assertEqual(shown, {f"Planned {number}" for number in range(4)})
         self.assertTrue(all(row["why"] for row in turn["view"]["suggestions"]))
         self.assertEqual(turn["replies"], [{"text": "shorter ones"}, {"text": "scare me"}])
-        # What he suggested isn't offered again.
-        again = turn_of(self.say("something else", calls(tool_call("suggest")), words("nothing new"), lines=("sorry",)))
-        self.assertEqual(again["state"], Turn.ANSWERED)
-        self.assertIsNone(again["view"])
+        # All that is new to them was shown, so those come round again, and he is told.
+        again = turn_of(self.say("something else", calls(tool_call("suggest")), lines=("these again",)))
+        self.assertEqual(again["view"]["kind"], "suggest")
+        self.assertEqual({row["media"]["title"] for row in again["view"]["suggestions"]}, shown)
+        self.assertIn("these are all ones he showed before", self.script.notes[0])
+
+    def test_what_is_new_is_shown_before_what_was_shown_and_never_empty(self):
+        year = timezone.now().year
+        for number in range(8):
+            self.movie(f"p{number}", f"Planned {chr(65 + number)}", year=year, status=Status.PLANNING.value)
+
+        first = turn_of(self.say("what should i watch", calls(tool_call("suggest")), lines=("try the first",)))
+        second = turn_of(self.say("something else", calls(tool_call("suggest")), lines=("two more",)))
+
+        shown = [[row["media"]["title"] for row in turn["view"]["suggestions"]] for turn in (first, second)]
+        self.assertEqual(len(shown[0]), 6)
+        self.assertEqual(len(shown[1]), 6)
+        self.assertTrue(set(shown[0]) | set(shown[1]) >= {f"Planned {chr(65 + number)}" for number in range(8)})
+        self.assertEqual(set(shown[1][:2]), {f"Planned {chr(65 + number)}" for number in range(8)} - set(shown[0]))
+        self.assertIn("some of these he showed before", self.script.notes[0])
 
     def test_what_to_watch_leaves_out_games_and_what_to_play_leaves_out_films(self):
         year = timezone.now().year
@@ -524,6 +552,35 @@ class SuggestTests(GuideTestCase):
 
         self.assertEqual(shown("watch"), {"Film 0", "Film 1", "Film 2"})
         self.assertEqual(shown("play"), {"Game 0", "Game 1", "Game 2"})
+
+    def test_a_feeling_a_genre_or_new_things_are_to_watch_unless_they_say_otherwise(self):
+        asked = (
+            ({"mood": "sad"}, ["movie", "tv", "anime"]),
+            ({"genre": "horror"}, ["movie", "tv", "anime"]),
+            ({"new": True}, ["movie", "tv", "anime"]),
+            ({"genre": "horror", "to": "read"}, ["book", "manga", "comic"]),
+            ({"mood": "sad", "type": "tv"}, ["tv"]),
+            ({}, list(picks.SUGGESTED_TYPES)),
+        )
+        for args, kinds in asked:
+            with self.subTest(args), patch("ai.guide.picks.choose", return_value=[]) as choose:
+                self.say("something", calls(tool_call("suggest", **args)), words("nothing"), lines=("hm",))
+
+                self.assertEqual(choose.call_args.kwargs["kinds"], kinds)
+
+    def test_a_feeling_is_asked_for_by_its_genres_and_what_does_not_fit_it_is_left_out(self):
+        with patch("ai.guide.picks.choose", return_value=[]) as choose:
+            self.say("i want to cry", calls(tool_call("suggest", mood="sad", new=True)), words("nothing"), lines=("hm",))
+
+        asked = choose.call_args.kwargs
+        self.assertEqual((asked["mood"], asked["new"]), ("sad", True))
+        self.assertEqual(asked["genres"], discover.MOODS["sad"].names)
+        self.assertEqual(asked["avoid"], discover.MOODS["sad"].avoid)
+
+    def test_a_feeling_the_app_has_no_word_for_is_refused_with_the_ones_it_has(self):
+        self.say("i'm angry", calls(tool_call("suggest", mood="angry")), words("nothing"), lines=("hm",))
+
+        self.assertIn("mood must be one of: sad, feel_good, family, mind_bending", str(last_result(self.script.rounds[1])))
 
     def test_a_message_that_asks_nothing_gets_no_steering_replies(self):
         events = self.say("log arrival 4.5", calls(tool_call("log", title=ARRIVAL, stars=4.5)))

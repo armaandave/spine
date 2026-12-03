@@ -96,13 +96,18 @@ class StreamedLineTests(GuideTestCase):
 
         self.assertEqual(turn_of(events)["line"], "am\u00e9lie is a film. i like it.")
 
-    def test_a_first_try_with_a_wrong_number_shows_nothing_and_its_cut_is_the_line_if_the_second_fails(self):
+    def test_a_sentence_with_a_wrong_number_ends_the_line_and_what_came_before_it_is_the_line(self):
+        events = self.talk("who are you", "i live in here. 4711 films deep, and i never left.")
+
+        self.assertEqual(self.streamed(events), "i live in here.")
+        self.assertEqual(turn_of(events)["line"], "i live in here.")
+        self.assertEqual(kinds_of(events).count("turn_done"), 1)
+
+    def test_a_line_that_is_one_sentence_with_a_wrong_number_is_never_cut_down_to_the_rest_of_it(self):
         first = "i live in here, 4711 films deep, and i never left."
         events = self.talk("who are you", first, ModelError("down"))
 
-        self.assertEqual(self.streamed(events), "i live in here, and i never left.")
-        self.assertEqual(turn_of(events)["line"], "i live in here, and i never left.")
-        self.assertNotIn(engine.STAND_INS["nothing"], turn_of(events)["line"])
+        self.assertEqual(turn_of(events)["line"], engine.STAND_INS["nothing"])
         self.assertEqual(kinds_of(events).count("turn_done"), 1)
 
     def test_a_line_with_nothing_right_in_it_is_the_stand_in(self):
@@ -164,11 +169,19 @@ class AfterWordsTests(SimpleTestCase):
     """Two things to say after words, each one he can do and each one fits."""
 
     def test_two_chips_that_fit_the_row_for_every_seed(self):
-        for seed in range(12):
+        for seed in range(60):
             with self.subTest(seed=seed):
                 chips = replies.after_words(seed)
                 self.assertEqual(len(chips), 2)
                 self.assertEqual(chips, replies.fit(chips))
+
+    def test_the_pairs_change_every_time_and_no_chip_is_in_them_all(self):
+        said = [tuple(chip["text"] for chip in replies.after_words(seed)) for seed in range(10)]
+
+        self.assertEqual(len(set(said)), 10)
+        for chip in replies.AFTER_WORDS:
+            with self.subTest(chip=chip):
+                self.assertLessEqual(sum(chip in pair for pair in said), 4)
 
 
 class EpisodeWordsTests(SimpleTestCase):

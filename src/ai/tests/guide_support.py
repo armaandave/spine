@@ -40,6 +40,10 @@ def last_result(messages):
     return None
 
 
+class Cut(str):  # noqa: SLOT000 - a marker on a line, nothing more.
+    """A line the voice is cut off in: it ran out of room and never finishes."""
+
+
 class Scripted:
     """Stands in for ``model_api.stream``: the tool model plays its steps in order.
 
@@ -76,7 +80,7 @@ class Scripted:
             raise line
         for piece in line.split(" "):
             yield {"type": "text", "text": f"{piece} "}
-        return Reply(model="fake-voice", text=line, usage={"cost": 0})
+        return Reply(model="fake-voice", text=line, usage={"cost": 0}, finish="length" if isinstance(line, Cut) else "stop")
 
 
 def events_of(response):

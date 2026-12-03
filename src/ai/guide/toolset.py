@@ -13,7 +13,7 @@ from datetime import date
 from time import monotonic, sleep
 
 from ai import tools
-from ai.guide import counts, fame, picks, proposals, replies
+from ai.guide import counts, discover, fame, picks, proposals, replies
 from ai.guide.scene import shows_of
 from ai.tools import (
     TITLE,
@@ -78,6 +78,10 @@ class Finish:
     talk: bool = False
     # What he says when his own words can't be written, instead of the kind's.
     stand_in: str = ""
+    # A suggestion for a feeling: what they want, as he would say it ("a good cry").
+    feeling: str = ""
+    # How many titles of a suggestion were shown before, when all that is new was shown.
+    repeats: int = 0
 
 
 class Memory:
@@ -608,23 +612,33 @@ def suggest(context, args):
     if genre and genre not in GENRES:
         raise ToolError(f"genre must be one of: {', '.join(GENRES)}.")
     only = tools.read_choice(args, "only", picks.SOURCES)
+    mood = tools.read_choice(args, "mood", tuple(discover.MOODS))
     first_year, last_year = (tools.read_whole(args, key, low=1800) for key in ("from_year", "to_year"))
     like = liked_title(context, args)
-    kinds = [media_type] if media_type else list(TO_KINDS.get(to) or picks.SUGGESTED_TYPES)
+    # A genre, a feeling or what just came out is to watch, unless they say otherwise.
+    wanting = to or ("watch" if genre or mood or args.get("new") else None)
+    kinds = [media_type] if media_type else list(TO_KINDS.get(wanting) or picks.SUGGESTED_TYPES)
     chosen = picks.choose(
         context.user,
         context.request,
         kinds=kinds,
-        genres=GENRES.get(genre),
+        genres=GENRES.get(genre) or (discover.MOODS[mood].names if mood else None),
+        avoid=discover.MOODS[mood].avoid if mood and not genre else (),
+        genre=genre or None,
+        mood=mood,
+        new=bool(tools.read_flag(args, "new")),
         max_minutes=tools.read_whole(args, "max_minutes", low=1),
         classic=bool(tools.read_flag(args, "classic")),
         years=(first_year, last_year) if first_year is not None or last_year is not None else None,
-        skip=memory.offered | {pk for pk in args.get("exclude") or [] if isinstance(pk, int)},
+        skip={pk for pk in args.get("exclude") or [] if isinstance(pk, int)},
+        offered=memory.offered,
         only=only,
         like=like,
     )
     if len(chosen) < picks.SUGGEST_MIN:
-        raise ToolError("Nothing new fits that. Tell them so in a few words, and offer to loosen it.")
+        if only:
+            raise ToolError("There is none of that to offer. Tell them so in a few words.")
+        raise ToolError("The providers gave nothing back just now. Tell them so in a few words, and offer to try again.")
     items = [pick.item for pick in chosen]
     summaries = scene.summaries(items)
     memory.finish = Finish(
@@ -633,6 +647,8 @@ def suggest(context, args):
         held_ids=[item.pk for item in items],
         facts=args.get("facts") or "",
         replies=read_replies(args),
+        feeling=discover.MOODS[mood].wish if mood else "",
+        repeats=len([item for item in items if item.pk in memory.offered]),
     )
     return {"done": "Shown. Your turn is over."}
 
@@ -720,7 +736,10 @@ GUIDE_ONLY = [
         "each with the id the other tools take, plus your status and stars when you've tracked one. A match "
         "marked clear is plainly the title they named: use it without asking.",
         {
-            "query": string("The title's name as they said it, and nothing else: a year or a maker in it finds nothing."),
+            "query": string(
+                "The title's name as they said it, and nothing else: a year or a maker in it finds nothing. "
+                'For "the new avatar" or "the latest dune", the name alone: avatar, dune.',
+            ),
             "type": choice(TYPES, "Only this kind of title. Leave out to search every kind."),
         },
         ["query"],
@@ -775,13 +794,20 @@ GUIDE_ONLY = [
         "End the turn with three to six titles worth starting, each with a reason of its own, picked for tonight: "
         "one from their planning, one like something they loved lately, one everyone is on, only what is out and "
         "can be watched now, never anything they've seen, dropped or started, nothing already offered. Newer "
-        "titles come first: nothing older than about eight years unless they ask for classics or older things "
-        "(classic) or name a period (from_year, to_year). Use it for any what should I watch, read, play or "
-        'listen to. For "like heat" pass like with its id from search.',
+        "titles come first, and the years widen by themselves before it comes back short: it is never empty, so "
+        "never tell them nothing fits or ask whether to look wider. Use it for any what should I watch, read, play "
+        "or listen to, whatever they add to it: a genre or a feeling, a length, a kind, company, what just came out. "
+        'For "like heat" pass like with its id from search.',
         {
             "type": choice(TYPES, "Only this kind. Leave out for every kind."),
             "to": choice(tuple(TO_KINDS), "What they want to do: watch, read, play or listen. Leave out if they don't say."),
-            "genre": choice(tuple(GENRES), "Only this genre, when they ask for a mood that is one."),
+            "genre": choice(tuple(GENRES), "Only this genre, when they ask for one: scary is horror, funny is comedy."),
+            "mood": choice(
+                tuple(discover.MOODS),
+                "A feeling they want to have: sad for a good cry or something heartbreaking, feel_good, family for "
+                "with their mom, kids or the family, mind_bending.",
+            ),
+            "new": {"type": "boolean", "description": "true when they ask for what just came out, new releases or the latest."},
             "max_minutes": integer("Only titles at most this long, when they say short.", minimum=1),
             "classic": {"type": "boolean", "description": "true only when they ask for classics or older things."},
             "from_year": integer("Only titles from this year on, when they name a period: the 90s is 1990 to 1999.", minimum=1800),
