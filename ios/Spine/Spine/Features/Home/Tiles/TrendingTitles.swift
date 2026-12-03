@@ -244,8 +244,6 @@ enum TrendingAggregator {
 struct TrendingTileDetail: Equatable {
     struct Avatar: Equatable {
         let url: String?
-        /// The first letter of the name, for a person with no picture.
-        let initial: String
         let name: String
         /// Whose profile the face opens.
         let username: String
@@ -278,7 +276,6 @@ enum TrendingTileModel {
             let shown = displayName(person)
             return TrendingTileDetail.Avatar(
                 url: person.avatarUrl,
-                initial: String(shown.prefix(1)).uppercased(),
                 name: shown,
                 username: person.username
             )
