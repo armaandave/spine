@@ -15,15 +15,24 @@ struct GuideStageView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.titlePageBuilder) private var titlePage
     @FocusState private var fieldFocused: Bool
-    @State private var hasPlaced = false
     @GestureState private var isDragging = false
     /// The light behind what he holds, kept while it fades out so it never cuts away.
     @State private var glow: MeterTint.RGB?
     @State private var glowVisible = false
     /// The title the suggestions' carousel is on, which lights the stage while it is up.
     @State private var carouselGlow: MediaSummary?
+    /// The suggestions' carousel is open: the light behind is the art of the poster in front.
+    @State private var isCarouselUp = false
     /// The title his line named, opened from its gold word.
     @State private var openedTitle: MediaRef?
+
+    /// The bottom inset past which the keyboard is up: the tab bar's is about 83, a keyboard's at least 250.
+    private static let keyboardInset: CGFloat = 160
+
+    /// How long the keyboard says its move takes.
+    private static func duration(of keyboard: Notification) -> TimeInterval {
+        keyboard.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? TimeInterval ?? 0
+    }
 
     private var isActive: Bool {
         isOnScreen && scenePhase == .active
@@ -32,13 +41,13 @@ struct GuideStageView: View {
     var body: some View {
         // The island's height is read out here: inside the part that reaches up under it, no top inset is left to read.
         GeometryReader { outside in
-            stage(safeTop: outside.safeAreaInsets.top)
+            stage(safeTop: outside.safeAreaInsets.top, isCompact: outside.safeAreaInsets.bottom > Self.keyboardInset)
         }
     }
 
-    private func stage(safeTop: CGFloat) -> some View {
-        scene(safeTop: safeTop)
-            .safeAreaInset(edge: .bottom, spacing: 0) { bottomBlock }
+    private func stage(safeTop: CGFloat, isCompact: Bool) -> some View {
+        scene(safeTop: safeTop, isCompact: isCompact)
+            .safeAreaInset(edge: .bottom, spacing: 0) { bottomBlock(isCompact: isCompact) }
             .background { background }
             // The stage's space starts at the top of the screen, where his spine does: it is set before the top safe area
             // is given up, or everything measured in it is that far too high.
@@ -73,6 +82,12 @@ struct GuideStageView: View {
             // The keyboard is for saying, the stage for seeing: it goes down once something is sent, so what he
             // answers has the whole room.
             .onChange(of: model.sends) { fieldFocused = false }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) {
+                model.keyboardWillMove(up: true, duration: Self.duration(of: $0))
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) {
+                model.keyboardWillMove(up: false, duration: Self.duration(of: $0))
+            }
             .accessibilityAction(named: "Earlier exchange") { model.goBack() }
             .accessibilityAction(named: "Later exchange") { model.goForward() }
             .pushDestination(item: $openedTitle) { ref in
@@ -82,10 +97,10 @@ struct GuideStageView: View {
 
     // MARK: The scene
 
-    private func scene(safeTop: CGFloat) -> some View {
+    private func scene(safeTop: CGFloat, isCompact: Bool) -> some View {
         GeometryReader { proxy in
             let layout = GuideSceneLayout(
-                size: proxy.size, safeTop: safeTop, isCompact: model.isKeyboardUp, heldTop: heldTop(in: proxy.size)
+                size: proxy.size, safeTop: safeTop, isCompact: isCompact, heldTop: heldTop(in: proxy.size)
             )
             ZStack(alignment: .topLeading) {
                 GuideBack(guide: model.guide)
@@ -102,11 +117,17 @@ struct GuideStageView: View {
                 if layout.touchesHim(at: point) { model.poke() } else { fieldFocused = false }
             }
             .simultaneousGesture(paging)
-            .onChange(of: layout, initial: true) { _, layout in place(layout) }
+            .onChange(of: layout, initial: true) { _, layout in model.place(layout) }
             .onPreferenceChange(GuideHoldsKey.self) { places in
-                if let key = model.currentKey { model.held(places, for: key) }
+                if let key = model.currentKey { model.held(places, for: key, isCompact: isCompact) }
             }
             .onPreferenceChange(GuideGlowKey.self) { carouselGlow = $0 }
+            .onPreferenceChange(GuideFrontKey.self) { front in
+                isCarouselUp = front != nil
+                model.carousel(front: front?.mediaID, isMoving: front?.isMoving ?? false)
+            }
+            // The card that answers a pick says where its poster stands: the poster he picked is carried there.
+            .onPreferenceChange(GuideCardPosterKey.self) { model.cardPoster(at: $0) }
         }
     }
 
@@ -114,41 +135,42 @@ struct GuideStageView: View {
     /// page that holds something waits to draw it, else nothing.
     private func heldTop(in size: CGSize) -> CGFloat? {
         if let top = model.heldTop { return top }
-        return model.current?.offer == nil ? nil : GuideSceneLayout.typicalHeldTop(for: size)
+        return model.current?.held == nil ? nil : GuideSceneLayout.typicalHeldTop(for: size)
     }
 
-    private func place(_ layout: GuideSceneLayout) {
-        model.headCenter = layout.head
-        model.headHeight = layout.headHeight
-        model.guide.place(head: layout.head, height: layout.headHeight, animated: hasPlaced && !reduceMotion)
-        hasPlaced = true
-    }
-
-    /// The things drawn in his hands: the page on screen's, once he has come down and the page before has let go, that
-    /// page's while it goes, and the choice a poster of which he kept in his hand while he works on the answer. A page keeps
-    /// its place in this list from one to the other, so nothing is made again.
-    private var drawnPages: [GuidePage] {
-        var drawn: [GuidePage] = []
-        if let leaving = model.leaving, leaving.key != model.currentKey, leaving.offer != nil { drawn.append(leaving) }
-        if let kept = model.keptPage { drawn.append(kept) }
-        if model.hasArrived, model.leaving == nil, let page = model.current, page.offer != nil { drawn.append(page) }
+    /// The things drawn in his hands, each with whether he is letting go of it: the page that goes, while it goes (a change that
+    /// was dropped goes from the page on screen, which then holds nothing), the choice a poster of which he kept in his hand
+    /// while he works on the answer, and the page on screen's, once he has come down and the page before has let go. A page
+    /// keeps its place in this list from one to the other, so nothing is made again.
+    private var drawnPages: [(page: GuidePage, isLeaving: Bool)] {
+        var drawn: [(page: GuidePage, isLeaving: Bool)] = []
+        if let leaving = model.leaving, leaving.offer != nil,
+           leaving.key != model.currentKey || model.current?.held == nil {
+            drawn.append((leaving, true))
+        }
+        if let kept = model.keptPage { drawn.append((kept, false)) }
+        if model.hasArrived, model.leaving == nil, let page = model.current, page.held != nil { drawn.append((page, false)) }
         return drawn
     }
 
     @ViewBuilder
     private func heldThings(_ layout: GuideSceneLayout) -> some View {
-        ForEach(drawnPages) { page in
+        ForEach(drawnPages, id: \.page.key) { drawn in
+            let page = drawn.page
             if let offer = page.offer {
-                let isLeaving = page.key != model.currentKey && page.key != model.kept?.key
+                let isLeaving = drawn.isLeaving
                 GuideHeldRoom(room: layout.held, isLeaving: isLeaving) { room in
                     GuideOfferView(
                         offer: offer,
                         context: GuideOfferContext(
-                            guide: model.guide, turnID: page.key, state: page.state,
+                            guide: model.guide, turnID: page.key, state: page.waits ? .waiting : page.state,
                             isCurrent: page.key == model.pages.last?.key, area: room,
                             onPick: { model.pick($0) },
                             // Left up, the keyboard would come back with the stage and lie over it.
                             onOpen: { fieldFocused = false }, picked: model.picked(on: page),
+                            handoff: model.kept?.key == page.key ? model.handoff : nil,
+                            handoffPale: model.current?.waits == true,
+                            landing: model.isLanding && page.key == model.currentKey,
                             loadTitles: { try await model.titles(turn: page.turnID ?? 0, page: $0) }
                         )
                     )
@@ -168,12 +190,17 @@ struct GuideStageView: View {
     private var background: some View {
         ZStack {
             HomeDesign.Palette.pageBackground
+            // While the carousel is open the light is the art of the poster in front, as on Home's open tile.
+            GuideArtGlow(media: isCarouselUp ? carouselGlow : nil)
             // One light whose colour changes: two, one fading out under the other, let the black through between them.
             let tint = glow?.color ?? .clear
             LinearGradient(colors: [tint, tint.opacity(0)], startPoint: .top, endPoint: .bottom)
                 .frame(height: GuideGlow.height)
                 .frame(maxHeight: .infinity, alignment: .top)
-                .opacity(glowVisible ? 1 : 0)
+                // A change that waits is held in dim light; saved, it comes up with the card's colour.
+                .opacity(glowVisible && !isCarouselUp ? model.lightLevel : 0)
+                .animation(.easeInOut(duration: reduceMotion ? 0.15 : 0.35), value: model.lightLevel)
+                .animation(HomeDesign.Motion.glowCrossfade(reduceMotion: reduceMotion), value: isCarouselUp)
         }
         .ignoresSafeArea()
         // Only light and colour: nothing for VoiceOver to stop on.
@@ -223,39 +250,46 @@ struct GuideStageView: View {
 
     // MARK: Low over the field
 
-    private var bottomBlock: some View {
+    private func bottomBlock(isCompact: Bool) -> some View {
         VStack(spacing: 0) {
-            dialogueBox
+            dialogueBox(isCompact: isCompact)
                 .padding(.horizontal, 16)
             // The box holds what he says and what you can answer; the type and the field are a group of their own. Once the
             // keyboard is going down the field passes over where the bar is, so the bar waits for it to have passed.
             typeBar
-                .opacity(model.isKeyboardUp ? 0 : 1)
-                .animation(
-                    model.isKeyboardUp ? .easeOut(duration: 0.1) : .easeOut(duration: 0.2).delay(0.25),
-                    value: model.isKeyboardUp
-                )
-                .frame(height: model.isKeyboardUp ? 0 : nil)
-                .padding(.top, model.isKeyboardUp ? 0 : 10)
-                .allowsHitTesting(!model.isKeyboardUp)
-                .accessibilityHidden(model.isKeyboardUp)
+                .opacity(isCompact ? 0 : 1)
+                .animation(isCompact ? .easeOut(duration: 0.1) : .easeOut(duration: 0.2).delay(0.25), value: isCompact)
+                .frame(height: isCompact ? 0 : nil)
+                .padding(.top, isCompact ? 0 : 10)
+                .allowsHitTesting(!isCompact)
+                .accessibilityHidden(isCompact)
             GuideField(model: model, focused: $fieldFocused)
                 .padding(.horizontal, 16)
-                .padding(.top, model.isKeyboardUp ? 8 : 10)
+                .padding(.top, isCompact ? 8 : 10)
                 .padding(.bottom, 8)
         }
     }
 
     private var typeBar: some View {
-        MediaTypeBar(selectedType: $model.mediaType, availableTypes: mediaTypes, allowsEmptySelection: true)
-            .padding(.horizontal, 16)
+        // Read here, on the main actor: the closures that measure are not isolated.
+        let space = CoordinateSpace.named(GuideStageSpace.name)
+        return MediaTypeBar(
+            selectedType: $model.mediaType, availableTypes: mediaTypes, allowsEmptySelection: true,
+            onSelect: { model.choseType($0) }
+        )
+        .padding(.horizontal, 16)
+        .onGeometryChange(for: CGPoint.self) {
+            let frame = $0.frame(in: space)
+            return CGPoint(x: frame.midX, y: frame.midY)
+        } action: { model.typeBarCenter = $0 }
     }
 
-    private var dialogueBox: some View {
+    private func dialogueBox(isCompact: Bool) -> some View {
         GuideDialogueBox(
             page: model.current, canSpeak: model.hasArrived, isActive: isActive, showsWords: model.flight == nil,
-            replies: model.replies, showsReplies: !model.isKeyboardUp,
-            showsLatest: model.current != nil && !model.isNewest, titles: model.heldTitles,
+            replies: model.replies, showsReplies: !isCompact,
+            showsLatest: model.current != nil && !model.isNewest, titles: model.heldTitles, aside: model.carouselLine,
+            isFading: model.isLineFading,
             pull: { key in key == model.currentKey ? model.boxPull : nil },
             direction: reduceMotion ? 0 : model.pullDirection, isPulling: { model.isPulling },
             onTalking: { key, talking in if key == model.currentKey { model.isTalking = talking } },

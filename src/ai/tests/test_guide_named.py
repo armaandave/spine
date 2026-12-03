@@ -131,10 +131,17 @@ class NamedTests(LengthTestCase):
     """Short titles the model names, confirmed by their provider, join the rest."""
 
     def name(self, *found):
-        """Have the model name these, and their provider have them: (row, page)."""
+        """Have the model name these, and their provider have them: (row, page).
+
+        The provider finds them all by name at once (``bulk.find``); their pages are
+        read afterwards, with the others', and are those a test put in ``pages``.
+        """
         by_name = {row["title"]: (row, page) for row, page in found}
         self.ask.return_value = {"game": list(by_name)}
-        self.enterContext(patch.object(named, "look", side_effect=lambda _user, _request, _kind, name: by_name.get(name)))
+        for row, page in found:
+            self.pages[row["ref"]["media_id"]] = page
+        pages = [{**row["ref"], "title": row["title"], "image": row["image"], "details": page.get("details")} for row, page in found]
+        self.by_name.side_effect = lambda kind, names: [page for page in pages if kind == page["media_type"] and page["title"] in names]
 
     def test_a_short_game_the_model_names_and_its_provider_confirms_is_offered_with_its_length(self):
         self.trending("game", "Endless Quest", beat(60))
@@ -160,8 +167,8 @@ class NamedTests(LengthTestCase):
     def test_a_name_the_provider_cannot_confirm_is_dropped_and_nothing_is_made_of_it(self):
         self.ask.return_value = {"game": ["Imaginary Game"]}
         self.trending("game", "Weekend Gem", beat(6))
-        with patch.object(named, "find", return_value=None):
-            found = self.offered("game", max_minutes=WEEKEND)
+
+        found = self.offered("game", max_minutes=WEEKEND)
 
         self.assertEqual(found, [("Weekend Gem", "about six hours to beat")])
         self.assertFalse(Item.objects.filter(title="Imaginary Game").exists())

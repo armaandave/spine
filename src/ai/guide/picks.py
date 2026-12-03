@@ -11,6 +11,7 @@ that is true from their data. Everything comes from the database and
 the provider pages already cached; a page not cached in time is left out, never guessed.
 """
 
+import contextvars
 import re
 import threading
 from collections import deque
@@ -26,7 +27,7 @@ from django.apps import apps
 from django.db import connection
 from django.db.models import Count, Q
 
-from ai.guide import discover, facts, named
+from ai.guide import bulk, discover, facts, named
 from api.services.item_metadata import album_runtime_minutes
 from app import user_calendar
 from app.models import (
@@ -99,11 +100,14 @@ LENGTH_TONIGHT = {"late": 105, "weeknight": 125, "weekend": 150}
 # names the ones it knows are short and the provider confirms each (named.py).
 LENGTHED = ("game", "book", "music")
 PAGE_MINUTES = 1.5
-# How long the pages of those held to a length are waited for, how many of a pool's are
-# looked at, and how long the model's names and their lookups have, in seconds.
-LENGTH_WAIT = 2.0
+# How long all the looking up of lengths has, from the start of a suggestion, in
+# seconds: the pages of those held to a length and the model's names and their lookups.
+# After it a suggestion goes on with what it knows. How many of a pool's are looked at.
+LENGTH_BUDGET = 4.0
 LENGTH_LOOK = 8
-NAMED_WAIT = 4.5
+NAMED_WAIT = LENGTH_BUDGET
+# How long one provider page may take, for any kind of title, in seconds.
+FETCH_PATIENCE = 4.0
 # What a game, a book and an album take, said after the time: "about six hours to beat".
 TAKES = {"game": "to beat", "book": "to read", "music": "long"}
 # Statuses that say a title isn't news to them any more.
@@ -202,7 +206,9 @@ class Pick:
 def fetch(item):
     """Return a title's provider page, from cache or the provider; None if it fails."""
     try:
-        return provider_services.get_media_metadata(item.media_type, item.media_id, item.source)
+        # A rate limit is never waited out: nobody is waiting on this page but a turn.
+        with provider_services.patience(FETCH_PATIENCE):
+            return provider_services.get_media_metadata(item.media_type, item.media_id, item.source)
     except Exception:  # noqa: BLE001 - a page that can't be had is a pick left out.
         return None
     finally:
@@ -222,7 +228,13 @@ def detail_later(item):
 
 
 def detail(item, wait=0.0):
-    """Return a title's provider page, waiting up to ``wait`` seconds; or None."""
+    """Return a title's provider page, waiting up to ``wait`` seconds; or None.
+
+    A book's or a game's page is only what ``bulk.prime`` read for it with the others:
+    its provider is never asked for one title alone.
+    """
+    if bulk.covers(item):
+        return bulk.page(item, wait)
     future = detail_later(item)
     try:
         return future.result(timeout=max(wait, 0.0))
@@ -415,6 +427,7 @@ class Chooser:
         local = (now or user_calendar.now()).astimezone(self.zone)
         self.length = LENGTH_TONIGHT["late" if local.hour >= 21 else "weekend" if local.weekday() >= 5 else "weeknight"]
         self.deadline = monotonic() + DETAIL_WAIT
+        self.lengths_by = monotonic() + LENGTH_BUDGET
         self._known = None
         self._fits = None
         # Every title the providers' discover found for this ask, as (source, kind, id).
@@ -456,13 +469,23 @@ class Chooser:
             self._known = known_keys(self.user)
         return self._known
 
-    def page(self, item):
-        """Return a title's provider page if it comes in the time left, else None."""
-        return detail(item, self.deadline - monotonic())
+    def page(self, item, by=None):
+        """Return a title's provider page if it comes in the time left, else None.
 
-    @staticmethod
-    def fetch_together(items):
-        """Start all of these titles' pages at once, so their waits overlap."""
+        ``by`` is a time of its own to wait until, in place of the usual one.
+        """
+        return detail(item, (by or self.deadline) - monotonic())
+
+    def fetch_together(self, items):
+        """Start all of these titles' pages at once, so their waits overlap.
+
+        The books and the games among them are read by one request per provider, with
+        the titles the model named when a length is asked for: its names are a request
+        of their own, so they are waited for first (the budget for lengths bounds it).
+        """
+        if self.max_minutes and any(bulk.covers(item) for item in items):
+            items = [*items, *(item for item, _ in self.named_titles())]
+        bulk.prime(items)
         for item in items:
             detail(item)
 
@@ -473,22 +496,24 @@ class Chooser:
         minutes = record_minutes(item) if self.max_minutes else None
         return not (minutes and minutes > self.max_minutes)
 
-    def within(self, pools):
+    def within(self, pools, extra=()):
         """Hold the games, books and albums of these pools to the length asked for.
 
         What a title takes is its record's, else its provider page's: the best ranked
         few of all the pools without a length on their record have their pages looked
-        up together, in a time of their own. A title not known to fit isn't offered
-        blind; the ones the model names take their place (``named``). Films and shows
-        were held to the length by their own runtime and pass.
+        up together, with those of the ``extra`` titles the model named, and no later
+        than the budget for lengths allows (a suggestion goes on with what it knows).
+        A title not known to fit isn't offered blind; the ones the model names take
+        their place (``named_picks``). Films and shows were held to the length by their
+        own runtime and pass.
         """
         if not self.max_minutes:
             return pools
         held = [pick for picks in pools.values() for pick in picks if pick.item.media_type in LENGTHED]
         blank = sorted((pick for pick in held if record_minutes(pick.item) is None), key=self.rank)[:LENGTH_LOOK]
-        if blank:
-            self.deadline = max(self.deadline, monotonic() + LENGTH_WAIT)
-            self.fetch_together([pick.item for pick in blank])
+        wanted = [pick.item for pick in blank] + [item for item in extra if record_minutes(item) is None]
+        if wanted:
+            self.fetch_together(wanted)
         looked = {pick.item.pk for pick in blank}
         return {source: [pick for pick in picks if self.hold(pick, looked)] for source, picks in pools.items()}
 
@@ -497,7 +522,7 @@ class Chooser:
         item = pick.item
         if item.media_type not in LENGTHED:
             return True
-        minutes = minutes_of(item, self.page(item) if item.pk in looked else None)
+        minutes = minutes_of(item, self.page(item, self.lengths_by) if item.pk in looked else None)
         if not minutes or minutes > self.max_minutes:
             return False
         if not any(kind == LENGTH for kind, _ in pick.reasons):
@@ -514,22 +539,24 @@ class Chooser:
             return
         asked = {kind: limit_words(kind, self.max_minutes) for kind in self.kinds if kind in LENGTHED}
         if asked:
-            self.named_by = monotonic() + NAMED_WAIT
-            self._names = _named_pool.submit(named.candidates, self.user, self.request, asked)
+            self.named_by = self.lengths_by
+            # In this suggestion's context, so its requests count with the others'.
+            self._names = _named_pool.submit(contextvars.copy_context().run, named.candidates, self.user, self.request, asked)
 
     def held(self, pools, only, *, wide):
         """Hold the pools to the length asked for, and add the model's named titles."""
-        pools = self.within(pools)
-        if only in (None, WORLD):
-            pools[WORLD] = [*pools[WORLD], *self.named(wide=wide)]
+        found = self.named_titles() if only in (None, WORLD) else []
+        pools = self.within(pools, [item for item, _ in found])
+        if found:
+            pools[WORLD] = [*pools[WORLD], *self.named_picks(found, wide=wide)]
         return pools
 
-    def named(self, *, wide=False):
-        """Return the titles the model named that their providers confirm, as picks.
+    def named_titles(self):
+        """Return [(item, page)] of the titles the model named that providers have.
 
         A name is waited for only until ``named_by``: a model that fails or is late
-        names none, and the rest of the suggestion stands as it was. Older ones come
-        with ``wide``, as the providers' own do.
+        names none, and the rest of the suggestion stands as it was. They are stored,
+        but their lengths are read afterwards, with the pool's, in ``within``.
         """
         if self._names is None:
             return []
@@ -540,34 +567,31 @@ class Chooser:
                 if self._names.done():
                     self._named = []
                 return []
-            self._named = self.confirmed(found)
-        picks = []
-        for place, (item, minutes) in enumerate(self._named):
-            fresh = self.fresh_enough(item)
-            if self.allowed(item) and (fresh or wide):
-                reasons = length_reason(item.media_type, minutes) if minutes else []
-                picks.append(Pick(item, WORLD, reasons, (0.5 if fresh else -1.5) - place * 0.05))
-        return picks
+            items = discover.items_for([named.as_row(row) for row, _ in found])
+            for item, (_, page) in zip(items, found, strict=True):
+                year = year_of(page)
+                if year and not item.release_year:
+                    item.release_year = year
+                    Item.objects.filter(pk=item.pk, release_year__isnull=True).update(release_year=year)
+            self._named = [(item, page) for item, (_, page) in zip(items, found, strict=True)]
+        return self._named
 
-    def confirmed(self, found):
-        """Return [(item, minutes)] of the named titles the providers have, stored.
+    def named_picks(self, found, *, wide=False):
+        """Return the named titles that fit the length asked for, as picks.
 
-        ``found`` is [(search row, provider page)]. A title whose length its provider
-        gives is kept when it fits. One it gives none for is kept too: the model
-        named it as short and the provider has it (minutes None). One it says is too
-        long is out.
+        A title whose length its provider gives is kept when it fits. One it gives none
+        for is kept too: the model named it as short and the provider has it. One it
+        says is too long is out. Older ones come with ``wide``, as the providers' do.
         """
-        items = discover.items_for([named.as_row(row) for row, _ in found])
-        confirmed = []
-        for item, (_, page) in zip(items, found, strict=True):
-            year = year_of(page)
-            if year and not item.release_year:
-                item.release_year = year
-                Item.objects.filter(pk=item.pk, release_year__isnull=True).update(release_year=year)
-            minutes = minutes_of(item, page)
-            if not minutes or minutes <= self.max_minutes:
-                confirmed.append((item, minutes))
-        return confirmed
+        picks = []
+        for place, (item, found_page) in enumerate(found):
+            minutes = minutes_of(item, self.page(item, self.lengths_by) or found_page)
+            fresh = self.fresh_enough(item)
+            if (minutes and minutes > self.max_minutes) or not self.allowed(item) or not (fresh or wide):
+                continue
+            reasons = length_reason(item.media_type, minutes) if minutes else []
+            picks.append(Pick(item, WORLD, reasons, (0.5 if fresh else -1.5) - place * 0.05))
+        return picks
 
     def fits_genre(self, items):
         """Return the ids of these titles in the genres asked for (all if none).
@@ -663,6 +687,11 @@ class Chooser:
             ordered = sorted((row for row in before if (row.position or 0) < (mine.position or 0)), key=lambda row: row.position or 0)
             return [key_of(row.item) for row in ordered]
         details = (page or {}).get("details") or {}
+        position = details.get("series_position")
+        if item.media_type == "book" and isinstance(position, int | float) and position > 1:
+            # A book's page says its place in its series, not the books before it: the
+            # one just before it is not one they have read.
+            return [(item.source, item.media_type, "before")]
         if not details.get("series_id"):
             return self.prequels(page)
         day = day_of(details.get("release_date"))
@@ -1010,19 +1039,20 @@ def choose(user, request, *, kinds, only=None, like=None, leading=(), **asked):
     first; only then is anything older looked at. It is never short while anything is
     left, and with no kind picked a set is not all of one kind unless nothing else is.
     """
-    chooser = Chooser(user, request, kinds=kinds, leading=leading, **asked)
-    if not like and only in (None, WORLD):
-        chooser.ask_names()
-    chosen = offer(chooser, only, like)
-    if len(chosen) < SUGGEST_MIN and chooser.offered:
-        chooser.again = True
+    with bulk.suggestion():
+        chooser = Chooser(user, request, kinds=kinds, leading=leading, **asked)
+        if not like and only in (None, WORLD):
+            chooser.ask_names()
         chosen = offer(chooser, only, like)
-    if len(chosen) < SUGGEST_MIN:
-        chosen = offer(chooser, only, like, wide=True)
-    if len(chosen) < SUGGEST_MIN and chooser.most():
-        chooser.mixed = False
-        chosen = offer(chooser, only, like, wide=True)
-    return chosen
+        if len(chosen) < SUGGEST_MIN and chooser.offered:
+            chooser.again = True
+            chosen = offer(chooser, only, like)
+        if len(chosen) < SUGGEST_MIN:
+            chosen = offer(chooser, only, like, wide=True)
+        if len(chosen) < SUGGEST_MIN and chooser.most():
+            chooser.mixed = False
+            chosen = offer(chooser, only, like, wide=True)
+        return chosen
 
 
 def offer(chooser, only, like, *, wide=False):

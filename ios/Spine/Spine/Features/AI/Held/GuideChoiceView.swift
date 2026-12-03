@@ -3,7 +3,9 @@ import SwiftUI
 
 /// The posters he offers to choose between, one on each arm, each with the one short line that tells it from the others.
 /// Tapping a poster is the answer: the others let go of theirs and that one slides to the middle and stays in his grip,
-/// a little smaller. On a page that is no longer the newest, a tap opens the title instead.
+/// a little smaller. When the card that answers arrives, that poster is carried to the card's poster place, at the size the
+/// card draws it, and its line fades (`GuideOfferContext.handoff`). On a page that is no longer the newest, a tap opens
+/// the title instead.
 struct GuideChoiceView: View {
     let choices: [GuideChoice]
     let context: GuideOfferContext
@@ -29,6 +31,8 @@ struct GuideChoiceView: View {
                             guide: context.guide,
                             fate: .make(choice.pick, picked: picked),
                             slide: picked == choice.pick ? plan.slide(of: index, width: context.area.width) : .zero,
+                            handoff: picked == choice.pick ? context.handoff : nil,
+                            handoffPale: context.handoffPale,
                             isCurrent: context.isCurrent
                         ) { select(choice) }
                     }
@@ -76,16 +80,44 @@ private struct GuideChoicePoster: View {
     let fate: GuideChoiceFate
     /// How far the picked poster hangs from where it was offered.
     let slide: CGSize
+    /// Where the card's poster is, in the stage's space, once the picked poster is on its way to it.
+    let handoff: CGRect?
+    /// The card it is going to is pale, so the poster goes pale on the way.
+    let handoffPale: Bool
     let isCurrent: Bool
     let action: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Where the poster stands in the stage when it hangs where it was offered, measured outside what moves it.
+    @State private var natural: CGRect?
+
+    /// The picked poster is on its way to the card's.
+    private var isHanding: Bool { fate == .picked && handoff != nil }
+
+    /// How far the poster hangs from where it was offered: to the middle of the room, and, once the card has said where its
+    /// poster is, to that: its top centre, which is where the strand holds it, lands on the card poster's top centre.
+    private var travel: CGSize {
+        guard fate == .picked else { return slide }
+        guard let handoff, let natural else { return slide }
+        return CGSize(width: handoff.midX - natural.midX, height: handoff.minY - natural.minY)
+    }
+
+    /// The picked poster draws in a little from its strand, and, on its way to the card, at the size the card draws it.
+    private var scale: CGFloat {
+        switch fate {
+        case .offered: 1
+        case .letGo: 0.92
+        case .picked:
+            if let handoff, handoff.width > 0, width > 0 { handoff.width / width } else { 0.9 }
+        }
+    }
 
     var body: some View {
         GuideHeld(guide: guide, id: holdID) {
             Button(action: action) {
                 VStack(spacing: GuideChoicePlan.lineGap) {
                     GuideHangingPoster(media: choice.media, width: width)
+                        .modifier(HandoffPallor(isOn: isHanding && handoffPale, reduceMotion: reduceMotion))
                     Text(line)
                         .font(HomePlastinate.Text.label)
                         .foregroundStyle(HomePlastinate.Ink.ink2)
@@ -93,20 +125,33 @@ private struct GuideChoicePoster: View {
                         .minimumScaleFactor(0.8)
                         .dynamicTypeSize(...HomeDesign.Text.maxCategory)
                         .frame(width: width, height: GuideChoicePlan.lineHeight)
+                        .opacity(isHanding ? 0 : 1)
+                        .animation(.easeOut(duration: 0.15), value: isHanding)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             // The strand holds the poster's top edge, so the picked one draws in a little from there.
-            .scaleEffect(fate == .picked ? 0.9 : fate == .letGo ? 0.92 : 1, anchor: .top)
+            .scaleEffect(scale, anchor: .top)
             .offset(y: fate == .letGo ? 12 : 0)
             .opacity(fate == .letGo ? 0 : 1)
             .animation(HomeDesign.Motion.transform(reduceMotion: reduceMotion), value: fate)
+            // Carried on the pace of his hands, which take it as far as the card and settle there.
+            .animation(
+                reduceMotion ? HomeDesign.Motion.reduced : .spring(response: 0.5, dampingFraction: 0.75),
+                value: isHanding
+            )
         }
         .guideHold(holdID, isHeld: fate != .letGo)
         // After the hold, so his hands are told the new place and take the poster there. It is not animated: the place
         // changes at once and his hands carry the poster to it.
-        .offset(slide)
+        .offset(travel)
+        // Outside the offset, so it is where the poster was offered.
+        .background {
+            Color.clear.onGeometryChange(for: CGRect.self) { proxy in
+                proxy.frame(in: .named(GuideStageSpace.name))
+            } action: { natural = $0 }
+        }
         .allowsHitTesting(fate == .offered)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(choice.media.displayTitle), \(line)")
@@ -114,5 +159,21 @@ private struct GuideChoicePoster: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityHidden(fate == .letGo)
         .accessibilityAction { action() }
+    }
+}
+
+/// The poster on its way to a pale card goes pale as it travels, so it is not bright when it lands.
+private struct HandoffPallor: ViewModifier {
+    let isOn: Bool
+    let reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .saturation(isOn ? HeldPallor.saturation : 1)
+            .brightness(isOn ? HeldPallor.darkening : 0)
+            .animation(
+                reduceMotion ? HomeDesign.Motion.reduced : .easeOut(duration: GuideOfferContext.handoffDuration * 0.9),
+                value: isOn
+            )
     }
 }

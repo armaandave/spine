@@ -33,7 +33,7 @@ enum GuideHeldCards {
         let cards = FeedEntries.make(
             items: posts.map(\.item), standing: GuideStandings(byItem: standings), now: now, calendar: calendar
         )
-        let isPending = state == .waiting || state == .dropped
+        let isPending = state == .waiting
         return zip(cards, posts).map { card, post in
             GuideRail(
                 card: spoken(isPending ? pending(card) : card, for: post, state: state),
@@ -57,13 +57,16 @@ enum GuideHeldCards {
     }
 
     /// What VoiceOver says: the day and the change, not the person's own name or the likes and comments a rail without
-    /// them doesn't show, and where a tap leads.
+    /// them doesn't show, and where a tap leads. A day's progress also says up to where it took them, which the card shows.
     private static func spoken(_ card: FeedCardModel, for post: GuidePost, state: GuideTurn.State) -> FeedCardModel {
         var card = card
+        var headlineWords = FeedCardPresenter.headlineWords(card.headline, item: post.item, pages: card.amountPages)
+        if case let .progress(_, tail?, _)? = card.headline {
+            headlineWords = [headlineWords, tail].compactMap { $0 }.joined(separator: ", ")
+        }
         card.accessibilityLabel = FeedCardPresenter.accessibilityLabel(
             username: "", dayLabel: card.dayLabel, title: card.title, tag: card.tag ?? card.seasonTag,
-            headlineWords: FeedCardPresenter.headlineWords(card.headline, item: post.item, pages: card.amountPages),
-            details: card.details, engagement: nil
+            headlineWords: headlineWords, details: card.details, engagement: nil
         )
         if post.isDraft {
             card.accessibilityHint = "Opens the title"
@@ -94,17 +97,25 @@ enum GuideHeldCards {
     }
 
     /// The one short line under each poster he offers to choose between: its year, and its kind only when the choices are not
-    /// all of one kind (two versions of a movie need no "Movie" under each). A choice with neither falls back to the
-    /// label the server gave it.
+    /// all of one kind (two versions of a movie need no "Movie" under each). Choices that would say the same (two comics
+    /// called "Batman" from one year, or with no year) are told apart by who made each, and when even that is the same (or
+    /// unknown) by what the server called them, which it makes different when anything tells them apart ("2016 · Iss. 5").
+    /// A choice with nothing to say falls back to that label too.
     static func choiceLines(for choices: [GuideChoice]) -> [String] {
         let sameKind = Set(choices.map(\.media.ref.mediaType)).count <= 1
-        return choices.map { choice in
-            let media = choice.media
-            let year = SearchRowText.year(of: media)
-            let line = (sameKind ? [year] : [TrendingTileModel.kind(of: media.ref.mediaType), year])
-                .compactMap { $0 }
-                .joined(separator: " · ")
-            return line.isEmpty ? choice.label : line
+        let said = choices.map { choice -> String in
+            let kind = sameKind ? nil : TrendingTileModel.kind(of: choice.media.ref.mediaType)
+            return [kind, SearchRowText.year(of: choice.media)].compactMap { $0 }.joined(separator: " · ")
+        }
+        let told = choices.indices.map { index -> String in
+            guard said.filter({ $0 == said[index] }).count > 1 else { return said[index] }
+            // The shortest way a search row names who made it: the first of them.
+            let maker = SearchRowText.credits(choices[index].media.madeBy).last?.name
+            return [said[index], maker].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+        return choices.indices.map { index in
+            let alike = told.filter { $0 == told[index] }.count > 1
+            return told[index].isEmpty || alike ? choices[index].label : told[index]
         }
     }
 

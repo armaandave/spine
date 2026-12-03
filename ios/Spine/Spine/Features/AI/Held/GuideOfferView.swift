@@ -18,9 +18,26 @@ struct GuideOfferContext {
     /// leave, and that one stays in his grip. The stage sets it when it sends the pick and keeps it while he thinks, until the
     /// card arrives.
     var picked: Int?
+    /// Where the poster of the card that answers a pick stands, in the stage's space, once that card has said so
+    /// (`GuideCardPosterKey`). It goes on the choice page's context: the poster he picked is carried there, at the size the
+    /// card draws it, and its line fades. Nil while nothing is landing.
+    var handoff: CGRect?
+    /// The card that answers the pick is a change that waits, which is drawn pale: the poster on its way takes the same pallor
+    /// as it goes, so it is not bright when it lands on a pale card. Read with `handoff`.
+    var handoffPale = false
+    /// On the card's page while a picked poster is on its way to it: the card draws its own poster clear, so the poster that
+    /// is coming slides into a gap. When it turns false the card's poster fades in (`landingFade`) over the one that landed.
+    var landing = false
     /// One page of everything behind a grid's "+N", counting from 1. It tells the app when the session has ended, as
     /// the rest of the stage's requests do.
     var loadTitles: (Int) async throws -> GuideTitlesPage = { _ in throw CancellationError() }
+
+    /// How long his hands take to carry a picked poster to the card's place from when `handoff` is set: his offset spring
+    /// has all but arrived (98 %) by then. Then `landing` turns false.
+    static let handoffDuration: TimeInterval = 0.5
+    /// How long the card's own poster takes to appear once `landing` is false. The page of the choice stays this long
+    /// after that, so the fade is over a poster that is still there and there is no dip.
+    static let landingFade: TimeInterval = 0.12
 }
 
 extension GuideOfferContext {
@@ -80,6 +97,31 @@ struct GuideGlowKey: PreferenceKey {
     }
 }
 
+/// Where the poster of the card he now holds stands, in the stage's `GuideStageSpace`, once the card is drawn: the place a
+/// poster he picked is carried to. A card with no single poster to land on (a grid, a list, a fan of a day's titles) never
+/// sets it.
+struct GuideCardPosterKey: PreferenceKey {
+    static let defaultValue: CGRect? = nil
+    static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) {
+        value = value ?? nextValue()
+    }
+}
+
+/// The poster the suggestions' carousel is on, while the carousel is open, and whether it is being swiped or still gliding.
+struct GuideCarouselFront: Equatable {
+    /// The suggestion's `GuideSuggestion.id`.
+    let mediaID: String
+    let isMoving: Bool
+}
+
+/// The carousel's front poster while it is open, else nothing.
+struct GuideFrontKey: PreferenceKey {
+    static let defaultValue: GuideCarouselFront? = nil
+    static func reduce(value: inout GuideCarouselFront?, nextValue: () -> GuideCarouselFront?) {
+        value = value ?? nextValue()
+    }
+}
+
 /// The stage's coordinate space, which his places are measured in.
 enum GuideStageSpace {
     static let name = "guideStage"
@@ -87,15 +129,39 @@ enum GuideStageSpace {
 
 extension View {
     /// Tells the stage where this hangs. Goes outside `GuideHeld`, so it measures the place, not the flight to it. With
-    /// `isHeld` off it tells the stage nothing, and his strands let go of it.
-    func guideHold(_ id: String, grips: [CGPoint] = [CGPoint(x: 0.5, y: 0)], isHeld: Bool = true) -> some View {
+    /// `isHeld` off it tells the stage nothing, and his strands let go of it. A thing that names the one it `hangsFrom` is
+    /// not gripped by him: two short strands run to it from that one. A thing that `follows` is moved by something else (a
+    /// carousel under a finger): his strands go where its places and grips go, at once.
+    func guideHold(
+        _ id: String, grips: [CGPoint] = [CGPoint(x: 0.5, y: 0)], isHeld: Bool = true, hangsFrom: String? = nil,
+        follows: Bool = false
+    ) -> some View {
         background {
             GeometryReader { proxy in
                 Color.clear.preference(
                     key: GuideHoldsKey.self,
                     value: isHeld
-                        ? [Guide.Hold(id: id, rest: proxy.frame(in: .named(GuideStageSpace.name)), grips: grips)]
+                        ? [Guide.Hold(
+                            id: id, rest: proxy.frame(in: .named(GuideStageSpace.name)), grips: grips, hangsFrom: hangsFrom,
+                            follows: follows
+                        )]
                         : []
+                )
+            }
+        }
+    }
+
+    /// Tells the stage where the poster of this card stands: `offset` and `size` say where in this view, in points as they
+    /// are on screen. Goes outside `GuideHeld`, like `guideHold`, so it is the poster's place and not its flight.
+    func guideCardPoster(offset: CGPoint, size: CGSize, isOn: Bool = true) -> some View {
+        background {
+            GeometryReader { proxy in
+                let frame = proxy.frame(in: .named(GuideStageSpace.name))
+                Color.clear.preference(
+                    key: GuideCardPosterKey.self,
+                    value: isOn
+                        ? CGRect(x: frame.minX + offset.x, y: frame.minY + offset.y, width: size.width, height: size.height)
+                        : nil
                 )
             }
         }

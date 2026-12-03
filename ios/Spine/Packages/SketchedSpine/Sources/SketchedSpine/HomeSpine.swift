@@ -450,7 +450,9 @@ public enum HomeSpine {
 
     /// The spread at `s`, among `bones` (in order down the line), by each bone's own numbers: gathered at each disc by
     /// that disc's own amount, wide inside each bone. `cursor` is where the last look ended, so walking down is quick.
-    public static func spread(at s: CGFloat, bones: [Bone], cursor: inout Int) -> Spread {
+    /// `rounding` (a share of the bone's length; 0 is Home's own) rounds off the point where the opening is widest: for
+    /// a bone with a long rise it is a corner, a pixel across at Home's size.
+    public static func spread(at s: CGFloat, bones: [Bone], cursor: inout Int, rounding: CGFloat = 0) -> Spread {
         var k = min(max(cursor, 0), bones.count - 1)
         while k < bones.count - 1, bones[k + 1].a <= s { k += 1 }
         while k > 0, bones[k].a > s { k -= 1 }
@@ -461,7 +463,8 @@ public enum HomeSpine {
         let nb = s < b.c ? (k > 0 ? bones[k - 1] : b) : (k + 1 < bones.count ? bones[k + 1] : b)
         let meanW = 0.5 * (b.W + nb.W)
         let t = (s - top) / b.h
-        let inside = min(s - top, bottom - s)
+        var inside = min(s - top, bottom - s)
+        if rounding > 0, inside > 0 { inside = smoothMin(s - top, bottom - s, rounding * b.h) }
         let gap = 0.5 * (b.pinch + nb.pinch) * meanW
         let wide = b.W * (0.6 + 0.1 * (2 * t - 1) * (2 * t - 1)) * b.wk
         let rise = 0.55 * (s < b.c ? 1 + b.peak : 1 - b.peak)
@@ -958,6 +961,12 @@ public enum HomeSpine {
             return a.value + (b.value - a.value) * (0.5 - 0.5 * cos(.pi * t))
         }
         return last.value
+    }
+
+    /// The smaller of `a` and `b`, with the place where they trade over rounded off across `k` (a polynomial smooth minimum).
+    static func smoothMin(_ a: CGFloat, _ b: CGFloat, _ k: CGFloat) -> CGFloat {
+        let h = max(k - abs(a - b), 0) / k
+        return min(a, b) - h * h * k / 4
     }
 
     static func smoothstep(_ t: CGFloat) -> CGFloat {

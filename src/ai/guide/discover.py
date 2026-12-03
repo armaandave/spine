@@ -19,6 +19,8 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db import connection
 
+from ai.guide import bulk
+from app.mixins import collect_external_rating_item_ids
 from app.models import Item, ItemFilterFacet
 from app.providers import services, tmdb
 
@@ -32,6 +34,10 @@ CACHE_KEY = "guide:discover:v1:"
 WAIT = 2.5
 BUDGET = 4.0
 REQUEST_TIMEOUT = 2.5
+# How long a provider's list may take to come, in the background: a late answer is
+# cached for the next ask. And how long one asking of a list keeps the others off it.
+ASK_PATIENCE = 8.0
+ASKING = 10
 # How far back "just came out" goes, and then how far when that finds too little.
 NEW_DAYS = (183, 548)
 # How many years back the first look goes, and the second.
@@ -221,6 +227,8 @@ class Row:
     genres: tuple
     score: float
     votes: int
+    # A book's pages, when the provider's list says: its length, for no request at all.
+    pages: int | None = None
 
     @property
     def key(self):
@@ -365,7 +373,17 @@ def provider_rows(kind, source, genre, page=1):
     key = f"{CACHE_KEY}{kind}:{genre}" + (f":{page}" if page > 1 else "")
     found = cache.get(key)
     if found is None:
-        body = services.discover(kind, source=source, genre=genre, page=page)
+        # A provider that failed a moment ago is left alone, and one already being
+        # asked for this list is not asked again: its answer is cached for the next ask.
+        if bulk.cooling(source) or not cache.add(f"{key}:asking", 1, ASKING):
+            return []
+        try:
+            # A rate limit is never waited out: no one is waiting on it but a turn.
+            with services.patience(ASK_PATIENCE):
+                body = services.discover(kind, source=source, genre=genre, page=page)
+        except services.ProviderAPIError as error:
+            bulk.failed(source, error)
+            raise
         found = [
             {
                 "id": raw.get("media_id"),
@@ -375,12 +393,13 @@ def provider_rows(kind, source, genre, page=1):
                 "genres": [str(name) for name in raw.get("genres") or []],
                 "score": rated_out_of_ten(raw),
                 "votes": int(raw.get("total_rating_count") or raw.get("ratings_count") or 0),
+                "pages": raw.get("pages") if kind == "book" else None,
             }
             for raw in body.get("results", [])
         ]
         cache.set(key, found, CACHE_DAY)
     return [
-        Row(kind, source, str(raw["id"]), raw["title"], raw["poster"], day_of(raw["day"]) or year_of(raw["day"]), tuple(raw["genres"]), raw["score"], raw["votes"])
+        Row(kind, source, str(raw["id"]), raw["title"], raw["poster"], day_of(raw["day"]) or year_of(raw["day"]), tuple(raw["genres"]), raw["score"], raw["votes"], raw.get("pages"))
         for raw in found
         if raw["id"] and raw["poster"] and raw["title"]
     ]
@@ -424,25 +443,35 @@ def rows(ask, stage, pages=(1,)):
 
 
 def items_for(chosen):
-    """Return the Items for these rows, stored if need be, with their genres."""
+    """Return the Items for these rows, stored if need be, with their genres.
+
+    A title is stored so it can be remembered as shown, and nothing more: no ratings
+    job is queued for what is only suggested (its page prepares them when it is
+    opened), so a suggestion never starts a request of a provider per title.
+    """
     items = []
-    for row in chosen:
-        item, _ = Item.objects.get_or_create(
-            source=row.source,
-            media_type=row.kind,
-            media_id=row.media_id,
-            season_number=None,
-            episode_number=None,
-            defaults={
-                "title": row.title,
-                "image": row.image or settings.IMG_NONE,
-                "release_date": row.day,
-                "release_year": row.day.year if row.day else None,
-            },
-        )
-        facets = [ItemFilterFacet(item=item, facet_type=ItemFilterFacet.FacetType.GENRE, value=name) for name in row.genres]
-        ItemFilterFacet.objects.bulk_create(facets, ignore_conflicts=True)
-        items.append(item)
+    with collect_external_rating_item_ids():
+        for row in chosen:
+            item, _ = Item.objects.get_or_create(
+                source=row.source,
+                media_type=row.kind,
+                media_id=row.media_id,
+                season_number=None,
+                episode_number=None,
+                defaults={
+                    "title": row.title,
+                    "image": row.image or settings.IMG_NONE,
+                    "release_date": row.day,
+                    "release_year": row.day.year if row.day else None,
+                    "total_pages": row.pages,
+                },
+            )
+            if row.pages and not item.total_pages:
+                item.total_pages = row.pages
+                Item.objects.filter(pk=item.pk, total_pages__isnull=True).update(total_pages=row.pages)
+            facets = [ItemFilterFacet(item=item, facet_type=ItemFilterFacet.FacetType.GENRE, value=name) for name in row.genres]
+            ItemFilterFacet.objects.bulk_create(facets, ignore_conflicts=True)
+            items.append(item)
     return items
 
 

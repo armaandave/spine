@@ -13,6 +13,8 @@ struct GuideSceneLayout: Equatable {
     /// The room what he holds is drawn in: as high as a thing may be and still leave him a head and arms, down to a short
     /// way above the box. What is drawn there sits at the bottom of it.
     let held: CGRect
+    /// The keyboard is up and the layout is the short one.
+    let isCompact: Bool
 
     /// How far above the box what he holds ends.
     static let boxGap: CGFloat = 28
@@ -44,6 +46,7 @@ struct GuideSceneLayout: Equatable {
     /// up: he is pulled up to a short length of spine and what he holds gets what is left. `heldTop` is where the top of
     /// what he holds is, in the stage's space; nil means he holds nothing and has only words.
     init(size: CGSize, safeTop: CGFloat, isCompact: Bool, heldTop: CGFloat?) {
+        self.isCompact = isCompact
         let spineShare: CGFloat = isCompact ? 0.2 : 0.5
         let minArm: CGFloat = isCompact ? 56 : 80
         let idealArm: CGFloat = isCompact ? 72 : 104

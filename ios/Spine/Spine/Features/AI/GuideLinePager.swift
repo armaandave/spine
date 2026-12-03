@@ -24,6 +24,15 @@ enum GuideLinePager {
         return lineStarts(of: NSAttributedString(string: text, attributes: [.font: font]), width: width).count
     }
 
+    /// How far along its last line the end of `text` is, wrapped in `width`: where a caret would stand.
+    static func end(of text: String, font: UIFont, width: CGFloat) -> CGFloat {
+        guard !text.isEmpty, width > 0 else { return 0 }
+        let attributed = NSAttributedString(string: text, attributes: [.font: font])
+        let start = lineStarts(of: attributed, width: width).last ?? 0
+        let last = attributed.attributedSubstring(from: NSRange(location: start, length: attributed.length - start))
+        return CGFloat(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(last), nil, nil, nil))
+    }
+
     /// The characters each page covers, in order. A line that fits in `maxLines` is one page.
     static func pages(of text: String, font: UIFont, width: CGFloat, maxLines: Int) -> [Range<Int>] {
         let characters = Array(text)

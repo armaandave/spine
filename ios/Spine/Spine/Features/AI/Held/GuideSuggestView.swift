@@ -3,9 +3,11 @@ import SwiftUI
 
 /// The suggestions he holds out: three posters side by side, as wide as the room lets them be, and the next one peeking in
 /// when there are more. A tap on one, or a swipe along the row, zooms into the carousel Home's Trending opens into (the
-/// same views, poses and haptics), holding every suggestion with his reason for each where Trending says who logged it. The
-/// poster in the middle opens its title. Close, or VoiceOver's escape, goes back to the row, which stands on the poster the
-/// carousel ended on.
+/// same views, poses and haptics), under which stands Home's own line for a title nobody you follow has logged: its kind and
+/// year. His reason for each is said by him, in the box. The poster in the middle opens its title. Close, or VoiceOver's
+/// escape, goes back to the row, which stands on the poster the carousel ended on. Every poster he can see hangs from its own
+/// strand, in the row and in the carousel, and the strands follow the posters as the tile opens and as it is swiped, as Home's
+/// do. The light behind it is the front poster's own art (`GuideArtGlow`, set by the stage from `GuideGlowKey`).
 struct GuideSuggestView: View {
     let suggestions: [GuideSuggestion]
     let context: GuideOfferContext
@@ -61,10 +63,16 @@ struct GuideSuggestView: View {
         let hangsOpen = placedOpen || reduceMotion
         let rest = plan.rest(open: hangsOpen)
         let origin = plan.origin(open: hangsOpen)
+        // The poster the open carousel is on, for his line, which follows it.
+        let front = isOpen
+            ? state.focusID.flatMap { model.trendingTitle(id: $0) }.map {
+                GuideCarouselFront(mediaID: "\($0.media.id)", isMoving: state.isCarouselMoving)
+            }
+            : nil
         ZStack(alignment: .topLeading) {
             if plan.count > 0 {
-                // He holds the closed row, then the middle poster of the carousel it opens into, so the thing he moves is laid
-                // out at the rect his hold has now. The tile is drawn from that same room and overflows it. A move of his
+                // He holds the closed row, then the carousel it opens into by its middle poster's row, so the thing he moves is
+                // laid out at the rect his hold has now. The tile is drawn from that same room and overflows it. A move of his
                 // hold carries the tile with it, strands and all: the tile changes its place at once and he does the
                 // gliding. The place is set on a point with nothing animated on it, and the tile's animations sit under
                 // that point: an animation set on the tile itself would carry its place along with it.
@@ -92,7 +100,13 @@ struct GuideSuggestView: View {
                         }
                 }
                 .offset(x: rest.minX, y: rest.minY)
-                holdMarker(plan: plan, id: id, rest: rest)
+                // His strands tie to each poster he can see, and move with the carousel on the tile's own sweep.
+                GuideSuggestHoldMarker(
+                    p: isOpen ? 1 : 0, plan: plan, strands: strands, id: id, rest: rest, hangsOpen: hangsOpen
+                )
+                .animation(
+                    TileMotion.openProgress(swiped: state.swipeOpenedTile != nil, reduceMotion: reduceMotion), value: isOpen
+                )
             }
         }
         .frame(width: context.area.width, height: context.area.height, alignment: .topLeading)
@@ -100,6 +114,7 @@ struct GuideSuggestView: View {
         .environment(\.colorScheme, .dark)
         .sensoryFeedback(.impact(weight: .light), trigger: openTicks)
         .preference(key: GuideGlowKey.self, value: state.focusedMedia(model: model) ?? state.frontMedia(.trending, model: model))
+        .preference(key: GuideFrontKey.self, value: front)
         .onPreferenceChange(GuideHoldsKey.self) { holds in told.hold = holds.first }
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape) {
@@ -171,10 +186,12 @@ struct GuideSuggestView: View {
         }
     }
 
-    /// What the title block says under the name: his reason, in the place Trending puts the friends who logged it.
+    /// What the title block says under the name: Home's own line, the title's kind and year ("Movie · 2021"), in the place
+    /// Trending puts the friends who logged it.
     private func detail(for title: TrendingTitle) -> TrendingTileDetail {
         let base = TrendingTileModel.detail(for: title)
-        let note = notes[title.key]
+        let line = GuideHeldCards.caption(for: title.media)
+        let note = line.isEmpty ? nil : line
         return TrendingTileDetail(
             title: base.title,
             avatars: [],
@@ -310,7 +327,8 @@ struct GuideSuggestView: View {
                     x: known.rest.minX + to.minX - from.minX, y: known.rest.minY + to.minY - from.minY,
                     width: to.width, height: to.height
                 ),
-                grips: plan.grips(open: open)
+                // Each strand where its poster is now: the posters leave these places as the tile moves.
+                grips: strands.grips(plan: plan, p: state.open == nil ? 0 : 1, hangsOpen: open || reduceMotion)
             )])
         }
         // The tile's own animation is its posters' and its words'; where it hangs is not.
@@ -319,12 +337,57 @@ struct GuideSuggestView: View {
         withTransaction(transaction) { placedOpen = open }
     }
 
-    /// Where his strands take hold: the three posters of the closed row, and the middle poster of the open carousel. It is one
-    /// hold, so he keeps hold of it as it opens and closes.
-    private func holdMarker(plan: GuideSuggestPlan, id: String, rest: CGRect) -> some View {
+    /// What his strands need to find each poster.
+    private var strands: GuideSuggestStrands {
+        GuideSuggestStrands(
+            state: state, glow: glow,
+            lifts: model.trendingPosters.map { (TileGeometry.posterSize.height - TilePosterArt.size(for: $0.media).height) / 2 }
+        )
+    }
+}
+
+/// Where each poster he can see is, read from the carousel as it moves, for his strands to tie to.
+@MainActor
+private struct GuideSuggestStrands {
+    let state: HomeTilesState
+    let glow: HomeGlowModel
+    /// How far each poster's art sits below the top of its frame.
+    let lifts: [CGFloat]
+
+    /// Where his strands take hold at open progress `p`, as unit points of the rest his hold hangs at.
+    func grips(plan: GuideSuggestPlan, p: CGFloat, hangsOpen: Bool) -> [CGPoint] {
+        let layout = HomeHeaderLayout(width: glow.screenWidth, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
+        let rest = state.restIndex(.trending)
+        // The place the carousel is at, as Home's own strands read it: the fractional offset it writes on every scroll frame.
+        let position = CGFloat(state.scrollPosition ?? Double(state.focusIndex ?? rest))
+        let tops = plan.strandTops(
+            p: p, position: position, rest: rest, lifts: lifts, swipeOpened: state.swipeOpenedTile == .trending,
+            layout: layout
+        )
+        return plan.grips(tops: tops, p: p, hangsOpen: hangsOpen)
+    }
+}
+
+/// Where his strands take hold of the tile. It is drawn again on every frame the carousel moves, under a finger or gliding,
+/// and on every frame of the tile's own open or close (`p`, which runs on that sweep), so each strand stays on its own
+/// poster as Home's do. It is one hold: he has one tile in his hands, and the posters are held at their tops.
+private struct GuideSuggestHoldMarker: View, Animatable {
+    var p: CGFloat
+    let plan: GuideSuggestPlan
+    let strands: GuideSuggestStrands
+    let id: String
+    let rest: CGRect
+    let hangsOpen: Bool
+
+    var animatableData: CGFloat {
+        get { p }
+        set { p = newValue }
+    }
+
+    var body: some View {
         Color.clear
             .frame(width: max(rest.width, 0), height: max(rest.height, 0))
-            .guideHold(id, grips: plan.grips(open: placedOpen))
+            .guideHold(id, grips: strands.grips(plan: plan, p: p, hangsOpen: hangsOpen), follows: true)
             .position(x: rest.midX, y: rest.midY)
             .allowsHitTesting(false)
             .accessibilityHidden(true)

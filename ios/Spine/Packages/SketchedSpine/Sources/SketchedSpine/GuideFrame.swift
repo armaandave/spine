@@ -14,6 +14,30 @@ struct GuideFrame: @unchecked Sendable {
     /// The arms' strands, behind the head, and the fingertips that lap over what he holds, in front of it.
     var strands: [StrandDraw] = []
     var tips: [StrandDraw] = []
+    /// Soft lights in the strands (the lead of a thread of light running down an arm), behind what he holds, and in his
+    /// fingertips, over it.
+    var glints: [GlintDraw] = []
+    var tipGlints: [GlintDraw] = []
+    /// A light on its way from a tapped check to his eye, over everything (nil: none).
+    var flight: FlightDraw?
+}
+
+/// A soft light: a glow with a bright centre.
+struct GlintDraw: Sendable {
+    var point: CGPoint
+    var radius: Double
+    var strength: Double
+    var tint: SIMD3<Double>
+}
+
+/// A light flying: where it is, a short trail behind it, and how strong and how big it is.
+struct FlightDraw: Sendable {
+    var trail: Path
+    var from: CGPoint
+    var to: CGPoint
+    var strength: Double
+    var size: Double
+    var tint: SIMD3<Double>
 }
 
 struct HeadFrame: Sendable {
@@ -77,15 +101,22 @@ struct RibbonDraw: Sendable {
     var opacity: Double
 }
 
-/// A light running along the spine (thinking): its path from the dim tail to the bright head, and how strong it is.
+/// A light running along the spine (thinking, or a letter typed): its path from the dim tail to the bright head, and how
+/// strong it is. A typed one is smaller (`scale`).
 struct PulseDraw: Sendable {
     var path: Path
     var from: CGPoint
     var to: CGPoint
     var strength: Double
+    var scale = 1.0
 }
 
 struct SpineDraw: Sendable {
+    /// The nine fibres' centre lines from the top of what is drawn down to just below the neck, a point every `fibreStep` of
+    /// arc: a light can run along one of them.
+    var fibreLines: [[CGPoint]] = []
+    var fibreTop = 0.0
+    var fibreStep = 2.0
     var fibres: [RibbonDraw] = []
     var bones: [BoneDraw] = []
     var pulses: [PulseDraw] = []
@@ -111,4 +142,7 @@ struct StrandDraw: Sendable {
     var filled = false
     /// What the soft shade under a fingertip is drawn from, when that is not all of it (it begins a little way along).
     var shade: Path?
+    /// A light, not ivory: the colour it is drawn in (brighter toward white), and the strength of the soft body round it.
+    var tint: SIMD3<Double>?
+    var bloom: Double = 0
 }
