@@ -9,15 +9,15 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from ai import tools
-from ai.guide import was
-from ai.guide.scene import GRID_LIMIT, METER_UNITS, bar_number, show_of
+from ai.guide import steps, was
+from ai.guide.scene import GRID_LIMIT, show_of
 from app.models import MediaTypes
 from lists.models import CustomList
 
 # The tools that change a list, and the ones that can make a post.
 LIST_TOOLS = ("create_list", "add_to_list", "remove_from_list", "move_in_list")
 LOG_TOOLS = ("log", "edit_log")
-POST_TOOLS = (*LOG_TOOLS, "update_progress", "set_status")
+POST_TOOLS = (*LOG_TOOLS, *steps.TOOLS)
 MAX_POSTS = 3
 # What a poster in a grid shows of a log. Its day is in his line, the same for all.
 ON_A_POSTER = {"title", "season", "log_id", "date", "stars", "heart", "rewatch"}
@@ -105,18 +105,14 @@ def subject_of(outcome, user):
 def row_of(outcome, show_id, rows, user):
     """Return the Activity row of the log or the day a change makes, or None for none.
 
-    A status move only has one when it's a move the feed shows (paused, dropped, picked
-    back up) or a start.
+    Progress that goes back, or a status that is only a shelf, has nothing to say there.
     """
     if outcome.tool in LOG_TOOLS:
         return next((row for row in rows if row.log_id == outcome.result["log_id"]), None)
-    moved = outcome.tool == "set_status"
+    if not steps.are_told(outcome.steps):
+        return None
     day = tools.read_day(outcome.args, "date", user)
-    found = [
-        row
-        for row in rows
-        if row.log_id is None and row.title_id == show_id and row.day == day and (row.moves or row.started or not moved)
-    ]
+    found = [row for row in rows if row.log_id is None and row.title_id == show_id and row.day == day]
     return max(found, key=lambda row: row.sort_key, default=None)
 
 
@@ -173,20 +169,16 @@ def on_a_list(subjects):
 
 
 def posts_view(subjects, scene, *, draft):
-    """Return one post a log or a day: the feed's item, and where its bar goes."""
+    """Return one post a log or a day, the day told by these changes alone."""
     posts = {}
     for subject in subjects:
         posts.setdefault(id(subject.row), []).append(subject)
-    return scene.posts_view(
-        [
-            scene.post(
-                scene.feed_items([changes[0].row])[0],
-                draft=number if draft else None,
-                standing=standing_of([subject.outcome for subject in changes]),
-            )
-            for number, changes in enumerate(posts.values(), 1)
-        ],
-    )
+    view = []
+    for number, changes in enumerate(posts.values(), 1):
+        row, left = changes[0].row, [step for subject in changes for step in subject.outcome.steps]
+        item = scene.feed_items([row if row.log_id else steps.told(row, left)])[0]
+        view.append(scene.post(item, draft=number if draft else None, standing=steps.standing(left)))
+    return scene.posts_view(view)
 
 
 def titles_view(subjects, scene):
@@ -215,28 +207,3 @@ def list_view(subjects, scene, *, draft):
     if before is None:
         return None
     return {"kind": "list", "list": before.card, "ringed": [], "removed": [row["ref"]["item_id"] for row in before.card["preview_items"]]}
-
-
-def standing_of(outcomes):
-    """Return where a day's saves moved its bar: unit, before, after and length.
-
-    Several on one day ("two more episodes") are one move: from where the first began
-    to where the last one ended.
-    """
-    saves = [outcome.states for outcome in outcomes if outcome.tool == "update_progress" and len(outcome.states) == 2]
-    if not saves:
-        return None
-    start, end = ((state or {}).get("progress") or {} for state in (saves[0][0], saves[-1][1]))
-    unit = METER_UNITS.get(end.get("unit"))
-    if unit is None or end.get("value") is None:
-        return None
-    # A game first saved in percent had hours before: there's no earlier place on that
-    # bar.
-    begun = start.get("value") or 0 if start.get("unit") == end.get("unit") else 0
-    return {
-        "unit": unit,
-        "from": bar_number(begun),
-        "to": bar_number(end["value"]),
-        "total": bar_number(end["max"]) if end.get("max") else None,
-        "where": None,
-    }

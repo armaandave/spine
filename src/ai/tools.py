@@ -126,8 +126,6 @@ class Context:
     chat: object = None
     # The guide's exchange a change belongs to, when the green check is saving it.
     turn: object = None
-    # A progress save's tracking state before and after, for the guide's card.
-    states: tuple = ()
     # What the guide's turn remembers from its reads: the titles they found, to hold.
     memory: object = None
     summary: str = ""
@@ -1484,7 +1482,6 @@ def update_progress(context, args):
     known = saves_of(context.user, item) if rows else set()
     body = progress(context, ref, args, day)
     saved = sorted(saves_of(context.user, item) - known) if rows else []
-    context.states = (before, state_of(body))
     ticked = bool(body.get("changed"))
     progress_undo(context, ref, args, (before, state_of(body)), saved, first_save=first_save, ticked=ticked)
     return {"done": "Saved.", **written(body)}

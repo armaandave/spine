@@ -15,7 +15,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from ai import tools
-from ai.guide import cards, days, failures, pages, presets, was
+from ai.guide import cards, days, failures, pages, presets, steps, was
 from ai.guide.scene import plain
 from ai.models import Change, Turn
 from api.serializers.common import find_item
@@ -50,7 +50,8 @@ class Outcome:
     result: object
     failed: bool
     summary: str = ""
-    states: tuple = ()
+    # The steps of progress or status it left (steps.py), which its card tells.
+    steps: tuple = ()
     undoable: bool = True
     # What the call found there before it ran (was.Was), for his line while it waits.
     was: object = None
@@ -250,6 +251,7 @@ def run_calls(calls, *, scene, chat, turn=None, note_was=False):
             outcomes.append(Outcome(call, ALREADY_LISTED, failed=True))
             break
         found = was.read(call, scene.user, scene.request, chat) if note_was else None
+        newest = steps.newest()
         context = tools.Context(user=scene.user, request=scene.request, chat=chat, turn=turn)
         result, failed = tools.run(
             call["tool"],
@@ -260,7 +262,8 @@ def run_calls(calls, *, scene, chat, turn=None, note_was=False):
             turn=turn,
             context=context,
         )
-        outcome = Outcome(call, result, failed, context.summary, context.states, not context.cant_undo, found, context.may_pass)
+        left = steps.left_by(call, scene.user, newest) if call["tool"] in steps.TOOLS and not failed else ()
+        outcome = Outcome(call, result, failed, context.summary, left, not context.cant_undo, found, context.may_pass)
         outcomes.append(outcome)
         if not failed and (message := not_out_yet(outcome, user_calendar.today(scene.user))):
             outcome.result, outcome.failed = message, True
