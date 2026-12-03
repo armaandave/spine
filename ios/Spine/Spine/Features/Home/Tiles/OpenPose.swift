@@ -302,15 +302,19 @@ nonisolated enum OpenPose {
 
     // MARK: The spine
 
-    // As a tile opens the spine lets go of the mark, slides down its own line and shoots off the left of the screen, and the
-    // stretch down the left edge (the feed's too) moves out sideways ahead of it. It stays away while the tile is open, and a
-    // close plays it backwards, so it comes in the way it went and eases into the mark. All of it is worked out from its own
-    // progress `q` (0 in place, 1 gone), because it leaves faster than it comes back (`TileMotion.spineFlight`).
+    // As a tile opens the spine comes apart where its straight down the left edge starts (`HomeSpine.Flight`). The part above
+    // lets go of the mark, slides down its own line and shoots off the left of the screen. The straight part stays beside Up
+    // next and the feed, its top narrowed to a tip. The other stays away while the tile is open, and a close plays it
+    // backwards, so it comes in the way it went and eases into the mark and the straight part. All of it is worked out from
+    // its own progress `q` (0 whole, 1 gone), because it leaves faster than it comes back (`TileMotion.spineFlight`).
 
-    /// How far (points) the stretch down the left edge has moved left.
-    static func spineAside(_ q: CGFloat) -> CGFloat { 74 * ease(clamp(q / 0.63)) }
+    /// How far the two parts have come apart where they meet: how much of a tip the straight part has.
+    static func spineApart(_ q: CGFloat) -> CGFloat { ease(clamp(q / 0.63)) }
 
-    /// How much of its way off the screen the spine has slid: gently out of the mark, then faster and faster.
+    /// How far (points) the end of the part that leaves has moved left of the straight part, out past the screen's edge.
+    static func spineAside(_ q: CGFloat) -> CGFloat { 74 * spineApart(q) }
+
+    /// How much of its way off the screen it has slid: gently out of the mark, then faster and faster.
     static func spineSlide(_ q: CGFloat) -> CGFloat { pow(clamp((q - 0.05) / 0.95), 2.6) }
 
     /// How far (points) its free end swings out on the way.
@@ -328,8 +332,8 @@ extension TileMotion {
         return .linear(duration: swiped ? openDuration / swipeOpenSpeed : openDuration)
     }
 
-    /// The spine is off the screen this long after a tile starts to open, as the tile's words come in, and takes this long to
-    /// come back.
+    /// The part of the spine that leaves is off the screen this long after a tile starts to open, as the tile's words come in,
+    /// and takes this long to come back.
     static let spineLeaves = 0.3
     static let spineReturns = 0.6
 

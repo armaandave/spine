@@ -22,9 +22,9 @@ final class HomeHeaderTintModel {
 ///
 /// While a tile opens they stay attached (`OpenPose`): the header's prongs rise and shrink with the word, the open tile's
 /// posters (up to ten) each hang on a strand that leaves the mark along its prongs by how far the poster is from the
-/// center and the other tile's strands shorten into its wing. Only the cord lets go: it slides off the left of the screen
-/// and comes back as the tile closes. The carousel's position is read here, as it scrolls, so a swipe re-ties the strands
-/// with no snapping.
+/// center and the other tile's strands shorten into its wing. Only the cord lets go: down to the end of its bend it slides off
+/// the left of the screen, and comes back as the tile closes; its straight down the left edge stays. The carousel's position
+/// is read here, as it scrolls, so a swipe re-ties the strands with no snapping.
 ///
 /// It is drawn into one `Canvas` that is only a background of the page top, so it never takes part in layout: it reads the
 /// posters' places from the same numbers the row lays them out with, and the page's width, so the lines land on the
@@ -160,7 +160,7 @@ private struct OpenLines: View, Animatable {
             )
     }
 
-    /// The Canvas itself: `q`, the spine's own progress off the screen, is its animated data.
+    /// The Canvas itself: `q`, the cord's own progress off the screen, is its animated data.
     private struct LinesCanvas: View, Animatable {
         var q: CGFloat
         let p: CGFloat
@@ -181,8 +181,7 @@ private struct OpenLines: View, Animatable {
                     )
                 }
                 // The cord: the spine down one centre line from the tail to the bend and on down the left edge to the page top's
-                // bottom edge, where the feed's rows (`FeedRowLines`) take it on. There is none while a tile is open.
-                guard q < 1 else { return }
+                // bottom edge, where the feed's rows (`FeedRowLines`) take it on.
                 let spine = HomeSpineTop.Key(p: p, q: q, layout: layout, height: size.height)
                 HomeStrand.strokeSpine(HomeSpineTop.layers(spine), along: spine.track, tint: markColor, in: &context)
             }
@@ -356,8 +355,7 @@ enum HomeStrand {
 /// The spine down the left edge through one feed row, and that row's post's branch to its poster: a tiny `Canvas` per row.
 /// `top` is where the row starts under the page top's bottom edge and `height` is the row's: the bones and fibres are
 /// worked out from that place (`HomeSpine.row`), so they carry on from the page top and from row to row with no seam. The
-/// rows carry their own spacing, and the spine runs on to the last row (`ends`), where it ends on a whole bone. While a tile
-/// is open it is off the screen with the rest of the spine (`SpineAside`).
+/// rows carry their own spacing, and the spine runs on to the last row (`ends`), where it ends on a whole bone.
 struct FeedRowLines: View {
     let top: CGFloat
     let height: CGFloat
@@ -391,39 +389,8 @@ struct FeedRowLines: View {
                 context.stroke(line.path, with: .color(HomePlastinate.Ink.ivory.opacity(line.opacity)), lineWidth: line.width)
             }
         }
-        .modifier(SpineAside())
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-}
-
-/// Takes what is drawn on the stretch of the spine down the left edge (a feed row's lines, Up next's branch) off the left of
-/// the screen while a tile is open, and back, together with the page top's own (`OpenPose.spineAside`).
-struct SpineAside: ViewModifier {
-    @Environment(HomeTilesState.self) private var tiles: HomeTilesState?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func body(content: Content) -> some View {
-        let open = tiles?.open != nil
-        content
-            .modifier(Shift(q: open ? 1 : 0))
-            .animation(
-                TileMotion.spineFlight(opening: open, swiped: tiles?.swipeOpenedTile != nil, reduceMotion: reduceMotion),
-                value: open
-            )
-    }
-
-    private struct Shift: ViewModifier, Animatable {
-        var q: CGFloat
-
-        var animatableData: CGFloat {
-            get { q }
-            set { q = newValue }
-        }
-
-        func body(content: Content) -> some View {
-            content.offset(x: -OpenPose.spineAside(q))
-        }
     }
 }
 
@@ -441,8 +408,8 @@ nonisolated enum HomeSpineTop {
     }
 
     /// The line the spine runs along (`HomeSpine.line`) at open progress `p` and its own `q`, in a page top `height` tall: from
-    /// the mark's tail, where the header has taken it, to the bend, where the page has moved it, and down the left edge, which
-    /// moves out sideways.
+    /// the mark's tail, where the header has taken it, to the bend, where the page has moved it, and straight down the left
+    /// edge, or, for the part that leaves, out past it.
     struct Track: Equatable {
         var start: CGPoint
         var tailY: CGFloat
@@ -473,18 +440,16 @@ nonisolated enum HomeSpineTop {
     }
 
     /// What the page top's spine is drawn from: its line with the tile closed, which its bones are made for, the line that
-    /// carries them now, and how far along it they have gone.
+    /// carries them now, and how far it has come apart.
     struct Key: Equatable {
         var rest: Track
         var track: Track
-        var slide: CGFloat
-        var whip: CGFloat
+        var q: CGFloat
 
         init(p: CGFloat, q: CGFloat, layout: HomeHeaderLayout, height: CGFloat) {
             rest = Track(p: 0, q: 0, layout: layout, height: height - OpenPose.pageShift(p: p, layout: layout))
             track = Track(p: p, q: q, layout: layout, height: height)
-            slide = OpenPose.spineSlide(q)
-            whip = OpenPose.spineWhip(q)
+            self.q = q
         }
     }
 
@@ -494,10 +459,11 @@ nonisolated enum HomeSpineTop {
         let envelope = HomeSpine.Envelope(
             tip: HomeLineGeometry.insideMark + tailLift, bendStart: rest.bendStart, bendEnd: rest.bendEnd, end: rest.end
         )
-        // Its whole way off is the length from the mark to the end of the bend, which leaves nothing this side of the edge.
-        let drawing = HomeSpine.top(
-            line: key.track.line, envelope: envelope, slide: key.slide * rest.bendEnd, whip: key.whip
+        let flight = HomeSpine.Flight(
+            foot: CGPoint(x: HomeSectionSpec.cordX, y: key.track.endY), tip: OpenPose.spineApart(key.q),
+            slide: OpenPose.spineSlide(key.q) * rest.bendEnd, whip: OpenPose.spineWhip(key.q)
         )
+        let drawing = HomeSpine.top(line: key.track.line, envelope: envelope, flight: key.q > 0 ? flight : nil)
         let layers = drawing.layers.map { Layer(path: Path($0.path), width: $0.width, opacity: Double($0.opacity)) }
         memo.keep(layers, for: key)
         return layers

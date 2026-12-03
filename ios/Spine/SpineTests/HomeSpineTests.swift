@@ -5,7 +5,7 @@ import XCTest
 
 /// Home's main cord as a hand-sketched spine: how wide it is along the line, its bones (every one its own, the first at the
 /// mark's tail), the fibres parting around the drops, that the page top and the feed's rows draw one spine with no seam, and
-/// how it leaves the screen as a tile opens.
+/// how it comes apart as a tile opens.
 final class HomeSpineTests: XCTestCase {
     private let accuracy: CGFloat = 0.000_1
 
@@ -141,80 +141,96 @@ final class HomeSpineTests: XCTestCase {
         }
     }
 
-    // MARK: Leaving as a tile opens
+    // MARK: Coming apart as a tile opens
 
-    /// The points of one fibre, as the page top or a row draws it.
-    private func points(ofFibre index: Int, in layers: [HomeSpineTop.Layer]) -> [CGPoint] {
-        let fibre = HomeSpine.fibres[index]
+    /// Where each line of a layer starts and where it ends. A spine with a gap in it has fewer of them than a whole one.
+    private func points(in layer: HomeSpineTop.Layer) -> [CGPoint] {
         var points: [CGPoint] = []
-        layers.first { $0.width == fibre.width && $0.opacity == Double(fibre.opacity) }?.path.forEach { element in
+        var start = CGPoint.zero
+        layer.path.forEach { element in
             switch element {
-            case let .move(to), let .line(to): points.append(to)
+            case let .move(to): start = to
+            case let .line(to):
+                points += [start, to]
+                start = to
             default: break
             }
         }
         return points
     }
 
-    private func spine(p: CGFloat, q: CGFloat, width: CGFloat) -> [HomeSpineTop.Layer] {
-        let layout = HomeHeaderLayout(width: width, topInset: 62)
-        // The page top is as tall as the tile and the header make it at this moment.
-        let height = 720 + OpenPose.pageShift(p: p, layout: layout)
-        return HomeSpineTop.layers(HomeSpineTop.Key(p: p, q: q, layout: layout, height: height))
+    /// The points of one fibre, as the page top or a row draws it.
+    private func points(ofFibre index: Int, in layers: [HomeSpineTop.Layer]) -> [CGPoint] {
+        let fibre = HomeSpine.fibres[index]
+        return layers.first { $0.width == fibre.width && $0.opacity == Double(fibre.opacity) }.map(points) ?? []
     }
 
-    /// How far open the tile is when the spine is `q` of its way off: on the way out, and on the way back.
+    /// The page top's spine in a page top `height` tall with the tile closed; the header and the tile have made it taller or
+    /// shorter by now.
+    private func spine(p: CGFloat, q: CGFloat, width: CGFloat = 430, height: CGFloat = 720) -> [HomeSpineTop.Layer] {
+        let layout = HomeHeaderLayout(width: width, topInset: 62)
+        return HomeSpineTop.layers(
+            HomeSpineTop.Key(p: p, q: q, layout: layout, height: height + OpenPose.pageShift(p: p, layout: layout))
+        )
+    }
+
+    /// How far open the tile is when the spine is `q` of its way apart: on the way out, and on the way back.
     private func openProgress(q: CGFloat) -> [CGFloat] {
         [TileMotion.spineLeaves, TileMotion.spineReturns].map { q * $0 / TileMotion.openDuration }
     }
 
-    func testNoneOfTheSpineIsLeftOnScreenWhileATileIsOpen() {
+    func testOnlyItsStraightPartIsOnScreenWhileATileIsOpen() {
         for width: CGFloat in [375, 390, 402, 430, 440] {
-            let closed = spine(p: 0, q: 0, width: width)
-            XCTAssertGreaterThan(closed.map(\.path.boundingRect.maxX).max() ?? 0, width / 2, "it starts at the mark")
+            let layout = HomeHeaderLayout(width: width, topInset: 62)
             for p in openProgress(q: 1) + [1] {
-                let gone = spine(p: p, q: 1, width: width)
-                XCTAssertLessThan(gone.map(\.path.boundingRect.maxX).max() ?? .infinity, 0, "\(width) pt wide, \(p) open")
+                let shift = OpenPose.pageShift(p: p, layout: layout)
+                let bendEnd = HomeSectionSpec.bendEnd(rowTop: layout.rowTop) + shift
+                // The last moment the part that leaves is drawn, and after it.
+                for q: CGFloat in [0.9999, 1] {
+                    let seen = spine(p: p, q: q, width: width).flatMap(points).filter { $0.x > 0 }
+                    XCTAssertTrue(seen.allSatisfy { abs($0.x - HomeSectionSpec.cordX) < 14 }, "\(width) pt wide, \(p) open")
+                    // From beside the top of what follows the closed row, to the page top's bottom edge.
+                    XCTAssertEqual(seen.map(\.y).min() ?? 0, bendEnd, accuracy: 14, "\(width) pt wide, \(p) open")
+                    XCTAssertGreaterThanOrEqual(seen.map(\.y).max() ?? 0, 720 + shift)
+                }
             }
         }
-        // The feed's spine and the branches that hang on it, as far as the rails' left edge.
-        XCTAssertLessThan(HomeFeedSpec.railLeft - OpenPose.spineAside(1), 0)
     }
 
-    func testItComesBackIntoTheMarkGently() {
-        // In the last frame of the way back (a 120th of a second) the spine hardly moves.
-        let frame: CGFloat = 1 / (120 * TileMotion.spineReturns)
-        for part in [OpenPose.spineAside, OpenPose.spineWhip] {
-            XCTAssertEqual(part(0), 0)
-            XCTAssertLessThan(part(frame), 0.2)
-        }
-        XCTAssertEqual(OpenPose.spineSlide(frame), 0)
-        XCTAssertEqual(OpenPose.spineWhip(1), 0, accuracy: accuracy)
-        for q in stride(from: CGFloat(0), to: 1, by: 0.01) {
-            XCTAssertLessThanOrEqual(OpenPose.spineAside(q), OpenPose.spineAside(q + 0.01))
-            XCTAssertLessThanOrEqual(OpenPose.spineSlide(q), OpenPose.spineSlide(q + 0.01))
+    func testItsLastFrameBackIsAlreadyInPlace() {
+        // A 120th of a second before it is whole again, as a tile closes.
+        let q: CGFloat = 1 / (120 * TileMotion.spineReturns)
+        let whole = spine(p: 0, q: 0)
+        let almost = spine(p: openProgress(q: q)[1], q: q)
+        XCTAssertEqual(whole.count, almost.count)
+        for (a, b) in zip(whole, almost) {
+            let pairs = zip(points(in: a), points(in: b))
+            XCTAssertEqual(points(in: a).count, points(in: b).count, "no gap where its two parts meet")
+            XCTAssertLessThan(pairs.map { hypot($0.x - $1.x, $0.y - $1.y) }.max() ?? 0, 0.2)
         }
     }
 
-    func testItStaysOneSpineWithTheFeedsUntilBothAreOffTheScreen() {
+    func testItsStraightPartStaysOneSpineWithTheFeeds() {
         let layout = HomeHeaderLayout(width: 430, topInset: 62)
         let feed = HomeSpine.row(top: 0, height: 200, x: HomeSectionSpec.cordX).layers.map {
             HomeSpineTop.Layer(path: Path($0.path), width: $0.width, opacity: Double($0.opacity))
         }
-        // While any of the left edge's bones, at most 10 pt to each side, is on the screen.
-        for q in stride(from: CGFloat(0), to: 1, by: 0.05) where HomeSectionSpec.cordX + 10 > OpenPose.spineAside(q) {
-            for p in openProgress(q: q) {
-                let top = spine(p: p, q: q, width: 430)
-                let bottom = 720 + OpenPose.pageShift(p: p, layout: layout)
-                for index in HomeSpine.fibres.indices {
-                    let row = points(ofFibre: index, in: feed)
-                    var shared = 0
-                    for a in points(ofFibre: index, in: top) where a.y > bottom - 0.5 {
-                        guard let b = row.first(where: { abs($0.y + bottom - a.y) < 0.01 }) else { continue }
-                        XCTAssertEqual(a.x, b.x - OpenPose.spineAside(q), accuracy: 0.01, "fibre \(index) at \(q)")
-                        shared += 1
+        // With Up next, and without it, where the feed starts 45 pt under the bend.
+        for height in [720, HomeSectionSpec.bendEnd(rowTop: layout.rowTop) + 45] {
+            for q in stride(from: CGFloat(0), through: 1, by: 0.125) {
+                for p in openProgress(q: q) {
+                    let top = spine(p: p, q: q, height: height)
+                    let bottom = height + OpenPose.pageShift(p: p, layout: layout)
+                    for index in HomeSpine.fibres.indices {
+                        let row = points(ofFibre: index, in: feed)
+                        var shared = 0
+                        for a in points(ofFibre: index, in: top) where a.x > 0 && a.y > bottom - 0.5 {
+                            guard let b = row.first(where: { abs($0.y + bottom - a.y) < 0.01 }) else { continue }
+                            XCTAssertEqual(a.x, b.x, accuracy: 0.01, "fibre \(index) at \(q)")
+                            shared += 1
+                        }
+                        XCTAssertGreaterThan(shared, 0, "they overlap at the seam")
                     }
-                    XCTAssertGreaterThan(shared, 0, "they overlap at the seam")
                 }
             }
         }

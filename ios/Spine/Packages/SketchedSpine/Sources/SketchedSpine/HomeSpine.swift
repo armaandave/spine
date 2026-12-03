@@ -850,69 +850,108 @@ public enum HomeSpine {
         }
     }
 
-    /// Over its last stretch, this long, the page top's spine slides less and less, and not at all at the page top's bottom
-    /// edge: there it stays with the feed's, so the two are one spine for as long as any of it is seen.
-    static let seamRoom: CGFloat = 110
-    /// How much of the spine's free end a whip swings out.
+    /// How far the page top's spine has come apart as a tile opens. It parts at the first disc on its straight down the left
+    /// edge: what is above flies off the screen, every bone and fibre as it was drawn and only carried, and what is under it
+    /// stays where it is, beside Up next and the feed.
+    public struct Flight: Equatable {
+        /// Where the part that stays meets the page top's bottom edge.
+        public var foot: CGPoint
+        /// How much of a tip the part that stays has at its top: 0 as wide as at rest, 1 as narrow as at the mark's tail.
+        public var tip: CGFloat
+        /// How far down its line the part that leaves has slid: it is gone once its free end is at the end of the bend.
+        public var slide: CGFloat
+        /// How far its free end swings out, to the right going down.
+        public var whip: CGFloat
+
+        public init(foot: CGPoint, tip: CGFloat, slide: CGFloat, whip: CGFloat) {
+            self.foot = foot
+            self.tip = tip
+            self.slide = slide
+            self.whip = whip
+        }
+    }
+
+    /// The tip is this long, and at its end this much of the spine's width.
+    static let tipLength: CGFloat = 40
+    static let tipWidth: CGFloat = 0.3
+    /// How much of the flying part's free end a whip swings out.
     static let whipLength: CGFloat = 150
 
-    /// The spine of the page top along `line`, which ends (`line.end`) at the page top's bottom edge. `envelope` is the
-    /// spine at rest, and so are its bones: as a tile opens or closes, it is the same spine and is only carried, every bone
-    /// and fibre as it was drawn. It hangs from the page top's bottom edge, so a line that has grown longer pulls its free
-    /// end down from the mark. `slide` carries it that much further down the line, and `whip` swings its free end out, to
-    /// the right going down.
-    public static func top(line: Line, envelope: Envelope, slide: CGFloat = 0, whip: CGFloat = 0) -> Drawing {
+    /// The spine of the page top, whose bones are the ones `envelope` (the spine at rest) makes. At rest it runs down `line`,
+    /// which ends (`line.end`) at the page top's bottom edge. With a `flight`, `line` is what the part that leaves is carried
+    /// along. That part hangs from the line's end, so a line that has grown longer pulls its free end down from the mark.
+    public static func top(line: Line, envelope: Envelope, flight: Flight? = nil) -> Drawing {
         let bones = topBones(envelope: envelope)
         let end = envelope.end
-        // Where the spine's arc `s` (at rest) is now.
-        func frame(at s: CGFloat) -> Frame {
-            let left = end - s
-            var f = line.frame(at: line.end - left + slide * smoothstep(left / seamRoom))
-            let free = 1 - s / whipLength
-            guard whip != 0, free > 0 else { return f }
-            let out = whip * free * free
-            let turn = -2 * whip * free / whipLength
-            let n = f.normal
-            let t = CGPoint(x: f.tangent.x + n.x * turn, y: f.tangent.y + n.y * turn)
-            let l = hypot(t.x, t.y)
-            f.point.x += n.x * out
-            f.point.y += n.y * out
-            f.tangent = CGPoint(x: t.x / l, y: t.y / l)
-            return f
-        }
         // What is added to an arc to get its phase: `anchor` at the page top's bottom edge.
         let shift = anchor - end
         var collector = Collector()
-        // The construction lines and the fibres on the feed's grid (whole points from the bottom edge), one sample past it.
-        for (index, guide) in guides.enumerated() {
-            var points: [CGPoint] = []
-            var s = end - (end / guideStep).rounded(.down) * guideStep
-            while s <= end + guideStep + 0.001 {
-                points.append(frame(at: s).place(CGPoint(x: offset(guide: guide, phase: s + shift), y: 0)))
-                s += guideStep
-            }
-            collector.add([points], key: index, width: guideWidth, opacity: guide.opacity)
-        }
-        var lines = [[CGPoint]](repeating: [], count: fibres.count)
         var cursor = 0
-        var s = end - end.rounded(.down)
-        while s <= end + 1.001 {
-            let g = spread(at: s, bones: bones, cursor: &cursor)
-            let f = frame(at: s)
-            for index in fibres.indices {
-                lines[index].append(f.place(CGPoint(x: offset(fibre: index, spread: g, phase: s + shift), y: 0)))
+
+        // The spine from arc `from` (at rest) to `to`, where `place` puts a point of its own coordinates (x across, y along)
+        // at an arc. The construction lines and the fibres are on the feed's grid (whole points from the bottom edge) and go
+        // one sample past `to`, so there is no gap before what follows.
+        func draw(from: CGFloat, to: CGFloat, place: (CGFloat) -> (CGPoint) -> CGPoint) {
+            for (index, guide) in guides.enumerated() {
+                var points: [CGPoint] = []
+                var s = end - ((end - from) / guideStep).rounded(.down) * guideStep
+                while s <= to + guideStep + 0.001 {
+                    points.append(place(s)(CGPoint(x: offset(guide: guide, phase: s + shift), y: 0)))
+                    s += guideStep
+                }
+                collector.add([points], key: index, width: guideWidth, opacity: guide.opacity)
             }
-            s += 1
+            var lines = [[CGPoint]](repeating: [], count: fibres.count)
+            var s = end - (end - from).rounded(.down)
+            while s <= to + 1.001 {
+                let g = spread(at: s, bones: bones, cursor: &cursor)
+                let placed = place(s)
+                for index in fibres.indices {
+                    lines[index].append(placed(CGPoint(x: offset(fibre: index, spread: g, phase: s + shift), y: 0)))
+                }
+                s += 1
+            }
+            for (index, fibre) in fibres.enumerated() {
+                collector.add([lines[index]], key: 10 + index, width: fibre.width, opacity: fibre.opacity)
+            }
+            // Every bone that starts above the bottom edge's reach (the last one is only there for the fibres).
+            for b in bones.dropLast() where b.a >= from && (b.a < to || to == end) {
+                let placed = place(b.c)
+                // One that has left the screen is nothing to draw.
+                guard placed(.zero).x > -2 * Envelope.full - reach else { continue }
+                collector.add(sketch(b)) { $0.map(placed) }
+            }
         }
-        for (index, fibre) in fibres.enumerated() {
-            collector.add([lines[index]], key: 10 + index, width: fibre.width, opacity: fibre.opacity)
+
+        guard let flight else {
+            draw(from: 0, to: end) { line.frame(at: line.end - (end - $0)).place }
+            return collector.drawing
         }
-        // Every bone that starts above the bottom edge's reach (the last one is only there for the fibres).
-        for b in bones.dropLast() {
-            let f = frame(at: b.c)
-            // One that has left the screen is nothing to draw.
-            guard f.point.x > -2 * Envelope.full - reach else { continue }
-            collector.add(sketch(b)) { $0.map(f.place) }
+        let joint = bones.first { $0.a >= envelope.bendEnd }?.a ?? end
+        if flight.slide < envelope.bendEnd {
+            draw(from: 0, to: joint) { s in
+                var f = line.frame(at: line.end - (end - s) + flight.slide)
+                let free = 1 - s / whipLength
+                guard flight.whip != 0, free > 0 else { return f.place }
+                let out = flight.whip * free * free
+                let turn = -2 * flight.whip * free / whipLength
+                let n = f.normal
+                let t = CGPoint(x: f.tangent.x + n.x * turn, y: f.tangent.y + n.y * turn)
+                let l = hypot(t.x, t.y)
+                f.point.x += n.x * out
+                f.point.y += n.y * out
+                f.tangent = CGPoint(x: t.x / l, y: t.y / l)
+                return f.place
+            }
+        }
+        // All of the tip is above the page top's bottom edge: the feed's rows have none.
+        let tipLength = min(tipLength, end - joint)
+        draw(from: joint, to: end) { s in
+            { p in
+                let along = smoothstep((s + p.y - joint) / tipLength)
+                let width = 1 - flight.tip * (1 - tipWidth) * (1 - along)
+                return CGPoint(x: flight.foot.x + p.x * width, y: flight.foot.y - (end - s) + p.y)
+            }
         }
         return collector.drawing
     }

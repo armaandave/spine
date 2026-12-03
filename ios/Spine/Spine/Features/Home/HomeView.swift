@@ -778,8 +778,6 @@ struct HomeView: View {
                         HomeFeedRows(model: viewModel.feedModel, glow: glow, onOpen: openCard)
                         HomeFeedFooter(feed: viewModel.feed)
                     }
-                    // For the parts of the spine drawn by the rows: it leaves while a tile is open (`SpineAside`).
-                    .environment(viewModel.tilesState)
                     // The picture's long press, for the one who may change it: a region above the header row, so the
                     // header and the tiles keep their taps. A press that is held, not a tap, so scrolling works.
                     .overlay(alignment: .top) {
