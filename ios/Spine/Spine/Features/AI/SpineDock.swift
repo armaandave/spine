@@ -25,9 +25,9 @@ struct SpineDock<Rail: View>: View {
                 .frame(maxWidth: .infinity)
 
             Button(action: onOpen) {
-                SpineOutlineShape()
+                HomeMarkShape()
                     .fill(.white, style: FillStyle(eoFill: true))
-                    .frame(width: SpineDockLayout.markHeight * SpineOutline.aspectRatio, height: SpineDockLayout.markHeight)
+                    .frame(height: SpineDockLayout.markHeight)
                     .opacity(model.isOut(of: refID) ? 0 : SpineDockLayout.markOpacity)
                     .frame(width: RailPull.circleSize, height: RailPull.circleSize)
                     .contentShape(Circle())

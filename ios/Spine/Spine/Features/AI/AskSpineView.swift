@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The chat about a title, over its page. Spine flies out of its circle at the bottom left, the page going dark behind
-/// it, and takes hold of the title's poster; the circle it left stretches into the text box. Closing plays it back.
+/// it, and lets the title's poster down on strands; the circle it left stretches into the text box. Closing plays it back.
 struct AskSpineView: View {
     let model: AskSpineModel
 
@@ -47,7 +47,6 @@ private struct AskSpineChat: View {
                     isOpen: isOpen,
                     isSpineHere: model.phase != .pulling,
                     isSmall: !chat.entries.isEmpty,
-                    isThinking: chat.isAnswering,
                     onTap: close
                 )
             }
@@ -103,7 +102,7 @@ private struct AskSpineChat: View {
                 endRadius: size.width * 0.85
             )
             .frame(width: size.width * 1.7, height: size.width * 1.7)
-            .position(x: size.width / 2, y: chat.entries.isEmpty ? 150 : 20)
+            .position(x: size.width / 2, y: chat.entries.isEmpty ? 220 : 20)
             .animation(.smooth(duration: 0.5), value: chat.entries.isEmpty)
             .opacity(isOpen ? 1 : 0)
             .animation(isOpen ? .easeOut(duration: 0.5).delay(0.2) : .easeOut(duration: 0.15), value: isOpen)
@@ -118,8 +117,7 @@ private struct AskSpineChat: View {
     private var lines: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
-                // Spine shows the wait.
-                AIChatLines(viewModel: chat, showsWaiting: false)
+                AIChatLines(viewModel: chat)
             }
             .padding(.horizontal, 16)
             .padding(.top, AskSpineHero.smallHeight + 24)
@@ -251,13 +249,12 @@ private struct AskSpineChat: View {
     }
 }
 
-/// Spine on top of the poster, holding it, and the title under them. It starts and ends in the page's circle, with
-/// its arms in. Once there are lines to read, the two of them shrink to the top.
+/// Spine with the poster hanging from it, the way Home's open tiles hang theirs, and the title under them. It starts and
+/// ends in the page's circle with the poster drawn up into it. Once there are lines to read, it all shrinks to the top.
 private struct AskSpineHero: View {
     /// The room Spine and the poster take at the top once they're small.
-    static let smallHeight: CGFloat = 104
-    private static let smallScale: CGFloat = 0.4
-    private static let top: CGFloat = 8
+    static let smallHeight: CGFloat = 112
+    private static let smallTop: CGFloat = 8
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isFloating = false
@@ -265,54 +262,19 @@ private struct AskSpineHero: View {
     let subject: SpineSubject
     let container: CGSize
     let isOpen: Bool
-    /// False while the page's own Spine is still reeling the buttons in.
+    /// False while the page's own Spine is still drawing the buttons in.
     let isSpineHere: Bool
     let isSmall: Bool
-    let isThinking: Bool
     let onTap: () -> Void
 
     var body: some View {
         let poster = posterSize
-        let markHeight = SpinePosterHold.markHeight
-        ZStack(alignment: .top) {
-            VStack(spacing: 14) {
-                MediaArtwork(
-                    url: subject.posterURL,
-                    title: subject.title,
-                    slot: .carousel,
-                    mediaType: subject.ref.mediaType,
-                    orientation: subject.posterOrientation,
-                    sizeOverride: poster
-                )
-                .onTapGesture(perform: onTap)
-                .shadow(color: .black.opacity(0.4), radius: 18, y: 10)
-
-                VStack(spacing: 2) {
-                    Text(subject.title)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
-                    if let year = subject.year {
-                        Text(year)
-                            .font(.subheadline)
-                            .foregroundStyle(.white.opacity(0.6))
-                    }
-                }
-                .padding(.horizontal, 32)
-                .opacity(isSmall ? 0 : 1)
-                .allowsHitTesting(false)
-            }
-            .padding(.top, markHeight + SpinePosterHold.gap)
-            .scaleEffect(isOpen || reduceMotion ? 1 : 0.82)
-            .offset(y: isOpen || reduceMotion ? 0 : 36)
-            .opacity(isOpen ? 1 : 0)
-            .animation(
-                isOpen ? .spring(duration: 0.5, bounce: 0.16).delay(reduceMotion ? 0 : 0.14) : .easeOut(duration: 0.16),
-                value: isOpen
-            )
-
-            spine(poster: poster)
+        let hangHeight = HangingPoster<EmptyView>.markSize.height + strandLength + poster.height
+        let smallScale = (Self.smallHeight - Self.smallTop) / hangHeight
+        let isShrunk = isSmall && isOpen
+        VStack(spacing: 14) {
+            hanging(poster: poster, height: hangHeight, thickness: isShrunk ? 0.8 / smallScale : 1)
+            words
         }
         .frame(width: container.width)
         .offset(y: isFloating ? -4 : 0)
@@ -320,45 +282,78 @@ private struct AskSpineHero: View {
             isFloating ? .easeInOut(duration: 2.4).repeatForever(autoreverses: true) : .easeOut(duration: 0.2),
             value: isFloating
         )
-        .scaleEffect(isSmall && isOpen ? Self.smallScale : 1, anchor: .top)
-        .padding(.top, Self.top)
-        .animation(flight(.spring(duration: 0.5, bounce: 0.14)), value: isSmall && isOpen)
+        .scaleEffect(isShrunk ? smallScale : 1, anchor: .top)
+        .padding(.top, isShrunk ? Self.smallTop : top)
+        .animation(flight(.spring(duration: 0.5, bounce: 0.14)), value: isShrunk)
         .onChange(of: isOpen, initial: true) {
             isFloating = isOpen && !reduceMotion
         }
     }
 
-    /// Up and across run on different curves, so Spine swings over in an arc.
-    private func spine(poster: CGSize) -> some View {
-        let markHeight = SpinePosterHold.markHeight
+    /// Up and across run on different curves, so Spine swings over in an arc, the poster coming down out of it on the way.
+    private func hanging(poster: CGSize, height: CGFloat, thickness: CGFloat) -> some View {
+        let markHeight = HangingPoster<EmptyView>.markSize.height
         let home = CGSize(
             width: SpineDockLayout.centerX - container.width / 2,
-            height: container.height - SpineDockLayout.centerY - Self.top - markHeight / 2
+            height: container.height - SpineDockLayout.centerY - top - markHeight / 2
         )
         let isHome = !isOpen && !reduceMotion
-        return TimelineView(.animation(paused: !isOpen || reduceMotion)) { timeline in
-            SpineCreature(
-                height: markHeight,
-                arms: SpinePosterHold.arms(poster: poster),
-                reach: isOpen ? 1 : 0,
-                sway: isThinking ? 16 : 4,
-                swayPhase: timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1000 * .pi) * 3
+        return HangingPoster(
+            drop: isHome ? 0 : 1,
+            thickness: thickness,
+            width: container.width,
+            strandLength: strandLength,
+            poster: poster
+        ) {
+            MediaArtwork(
+                url: subject.posterURL,
+                title: subject.title,
+                slot: .carousel,
+                mediaType: subject.ref.mediaType,
+                orientation: subject.posterOrientation,
+                sizeOverride: poster
             )
-            .animation(
-                isOpen ? .spring(duration: 0.55, bounce: 0.22).delay(reduceMotion ? 0 : 0.34) : .easeIn(duration: 0.12),
-                value: isOpen
-            )
-            .animation(.easeInOut(duration: 0.5), value: isThinking)
+            .onTapGesture(perform: onTap)
+            .shadow(color: .black.opacity(0.4), radius: 18, y: 10)
         }
-        .scaleEffect(isHome ? SpineDockLayout.markHeight / markHeight : 1)
+        .animation(isOpen ? .spring(duration: 0.6, bounce: 0.2).delay(0.2) : .easeIn(duration: 0.24), value: isOpen)
+        .scaleEffect(
+            isHome ? SpineDockLayout.markHeight / markHeight : 1,
+            anchor: UnitPoint(x: 0.5, y: markHeight / 2 / height)
+        )
         .animation(flight(.spring(duration: 0.6, bounce: 0.22)), value: isOpen)
         .offset(x: isHome ? home.width : 0)
         .animation(flight(.spring(duration: 0.62, bounce: 0.08)), value: isOpen)
         .offset(y: isHome ? home.height : 0)
         .animation(flight(.spring(duration: 0.52, bounce: 0.18)), value: isOpen)
-        .opacity(isSpineHere ? SpineDockLayout.markOpacity : 0)
+        .opacity(isSpineHere ? 1 : 0)
         // The hand-off from the page's Spine is at once, whatever else moves with it.
         .animation(nil, value: isSpineHere)
+        // With no flight, it fades.
+        .opacity(isOpen || !reduceMotion ? 1 : 0)
+        .animation(.easeOut(duration: 0.15), value: isOpen)
+    }
+
+    private var words: some View {
+        VStack(spacing: 2) {
+            Text(subject.title)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+            if let year = subject.year {
+                Text(year)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+        }
+        .padding(.horizontal, 32)
+        .opacity(isSmall ? 0 : 1)
+        .opacity(isOpen ? 1 : 0)
+        .animation(
+            isOpen ? .easeOut(duration: 0.3).delay(reduceMotion ? 0 : 0.4) : .easeOut(duration: 0.12),
+            value: isOpen
+        )
         .allowsHitTesting(false)
     }
 
@@ -367,13 +362,106 @@ private struct AskSpineHero: View {
         return isOpen ? opening : .timingCurve(0.45, 0, 0.2, 1, duration: AskSpineModel.leavingDuration)
     }
 
-    /// As big as the keyboard leaves room for, in the artwork's own shape.
+    // MARK: Sizes
+
+    /// What the keyboard, the text box, the prompts, Spine and a title of two lines leave for the room over Spine, the
+    /// strands and the poster, which share it.
+    private var room: CGFloat { min(max(container.height - 566, 120), 260) }
+    private var top: CGFloat { room * 0.11 }
+    private var strandLength: CGFloat { room * 0.22 }
+
+    /// In the artwork's own shape.
     private var posterSize: CGSize {
         let ratio = min(max(subject.posterAspectRatio, 0.5), 1.8)
-        let height: CGFloat = container.height > 800 ? 168 : container.height > 700 ? 140 : 104
+        let height = room * 0.67
         if ratio > 1.2 {
             return CGSize(width: height * 1.25, height: height * 1.25 / ratio)
         }
         return CGSize(width: height * ratio, height: height)
+    }
+}
+
+/// Spine and a poster on three strands from its prongs, with the curves of Home's open carousel (`OpenPose`): the tail's
+/// falls straight to the poster's middle, the wings' lean out and come down near its corners. `drop` lets the poster down
+/// out of the tail (0 is all the way up, gone); the strands are worked out from it on every frame, so they stay tied.
+private struct HangingPoster<Artwork: View>: View, Animatable {
+    /// The mark's size over Home's open tiles.
+    static var markSize: CGSize {
+        CGSize(
+            width: HomeHeaderLayout.markWidth * OpenPose.markScale,
+            height: HomeHeaderLayout.markHeight * OpenPose.markScale
+        )
+    }
+
+    /// How far toward its corners the wings' strands land, as a part of half the poster's width.
+    private static var landing: CGFloat { 0.75 }
+
+    var drop: CGFloat
+    /// Thickens the strands when it all is drawn small.
+    var thickness: CGFloat
+    let width: CGFloat
+    let strandLength: CGFloat
+    let poster: CGSize
+    @ViewBuilder let artwork: Artwork
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(drop, thickness) }
+        set {
+            drop = newValue.first
+            thickness = newValue.second
+        }
+    }
+
+    var body: some View {
+        let mark = CGRect(origin: CGPoint(x: (width - Self.markSize.width) / 2, y: 0), size: Self.markSize)
+        let header = OpenPose.Header(markRect: mark, scale: OpenPose.markScale, height: mark.height)
+        let tail = OpenPose.origin(d: 0, header: header).point
+        let top = OpenPose.mix(tail, CGPoint(x: width / 2, y: mark.maxY + strandLength), drop)
+        let scale = OpenPose.lerp(OpenPose.reeledScale, 1, drop)
+        let strands = strands(to: top, scale: scale, header: header)
+        ZStack(alignment: .topLeading) {
+            Canvas { context, _ in
+                for strand in strands {
+                    HomeStrand.stroke(
+                        strand,
+                        fadeTo: OpenPose.mix(strand.start, strand.end, HomeStrand.wingFadeShare),
+                        tint: .white,
+                        in: &context
+                    )
+                }
+            }
+            .allowsHitTesting(false)
+
+            artwork
+                .scaleEffect(scale, anchor: .top)
+                .offset(x: top.x - poster.width / 2, y: top.y)
+                .opacity(Double(OpenPose.clamp(1 - (1 - drop) * 1.6)))
+
+            HomeMarkShape()
+                .fill(.white, style: FillStyle(eoFill: true))
+                .frame(width: mark.width, height: mark.height)
+                .opacity(SpineDockLayout.markOpacity)
+                .offset(x: mark.minX)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .frame(width: width, height: mark.height + strandLength + poster.height, alignment: .topLeading)
+    }
+
+    /// The wings' strands, then the tail's on top.
+    private func strands(to top: CGPoint, scale: CGFloat, header: OpenPose.Header) -> [HomeLine] {
+        [-1, 1, 0].map { (side: CGFloat) in
+            let origin = OpenPose.origin(d: side, header: header)
+            var line = OpenPose.cubic(
+                from: origin.point,
+                angle: origin.angle,
+                to: CGPoint(x: top.x + side * poster.width / 2 * Self.landing * scale, y: top.y),
+                inside: HomeLineGeometry.insideMark * header.scale
+            )
+            // The carousel's own looks: its centered strand, and its neighbors'.
+            line.width = (side == 0 ? 1.05 : 0.75) * thickness
+            line.opacity = (side == 0 ? 0.85 : 0.57) * Double(OpenPose.clamp(drop * 1.5))
+            return line
+        }
     }
 }

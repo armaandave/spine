@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 /// The Spine chat on a title's page: which title it's about, and where its opening or closing has got to. The page's bar
-/// (`SpineDock`) and the chat over it (`AskSpineView`) each move by `phase`, so the creature one lets go of is the one
+/// (`SpineDock`) and the chat over it (`AskSpineView`) each move by `phase`, so the Spine one lets go of is the one
 /// the other takes over.
 @MainActor
 @Observable

@@ -93,14 +93,12 @@ struct AIChatView: View {
 /// The chat's lines, for a screen to put in its own lazy stack.
 struct AIChatLines: View {
     let viewModel: AIChatViewModel
-    /// False when the screen shows the wait its own way.
-    var showsWaiting = true
 
     var body: some View {
         ForEach(viewModel.entries) { entry in
             row(entry)
         }
-        if showsWaiting, viewModel.isAnswering, !isStreamingWords {
+        if viewModel.isAnswering, !isStreamingWords {
             ProgressView()
                 .tint(.secondary)
                 .padding(.vertical, 4)
