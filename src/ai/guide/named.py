@@ -11,12 +11,12 @@ can confirm it fits.
 
 import json
 import logging
-from concurrent.futures import ThreadPoolExecutor
-from concurrent.futures import wait as wait_futures
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from time import monotonic
 
 from django.conf import settings
 from django.db import connection
+from django.utils import timezone
 
 from ai import model_api
 from ai.guide import discover, voice
@@ -31,15 +31,20 @@ NAMES = 8
 DEADLINE = 2.0
 FAST_TOKENS = 300
 # The most names looked for at the providers at once, and how long they have, in all.
-MOST_LOOKS = 10
-LOOKS_AT_ONCE = 5
-LOOK_WAIT = 2.0
+MOST_LOOKS = 5
+LOOKS_AT_ONCE = 3
+LOOK_WAIT = 3.0
+# Enough are found: the rest are not waited for. IGDB gives about three lookups (a
+# search and a page each) in two seconds; more at once come back empty.
+ENOUGH = 4
 
 PROMPT = """you help a media diary app find short titles. you are told which kinds of title are wanted, each with the longest it may take. for each kind, name titles you are sure are well regarded and take no longer than that.
 
 output only json: {"titles": {"<kind>": ["title", ...]}}
 
 - up to 8 titles for each kind asked, the best known first.
+- the recent ones first: those released in or after the year given for that kind in recent_since. only when there are fewer than 8 of those, older ones fill the rest.
+- a game's length is its main story at a normal pace.
 - only titles you are sure exist and are sure fit the length. if you are not sure of a title, or of how long it takes, leave it out: fewer is better than a guess, and none is fine.
 - the title exactly as it was released: no year, no maker, no edition.
 - one entry of a series, never a compilation or a bundle."""
@@ -50,7 +55,9 @@ def ask(asked):
 
     ``asked`` is {kind: the longest it may take, in words}.
     """
-    messages = [{"role": "system", "content": PROMPT}, {"role": "user", "content": json.dumps({"asked": asked})}]
+    since = {kind: timezone.localdate().year - discover.NEWER_YEARS.get(kind, discover.NEWER_YEARS_DEFAULT) for kind in asked}
+    user = json.dumps({"asked": asked, "recent_since": since})
+    messages = [{"role": "system", "content": PROMPT}, {"role": "user", "content": user}]
     try:
         reply = model_api.collect(
             model_api.stream(
@@ -101,7 +108,7 @@ def as_row(row):
     """Return a search row as the discover Row the guide stores a title from."""
     ref = row["ref"]
     title = row.get("display_title") or row.get("title") or ""
-    return discover.Row(ref["media_type"], ref["source"], str(ref["media_id"]), title, row.get("image") or "", None, (), 0.0, 0)
+    return discover.Row(ref["media_type"], ref["source"], str(ref["media_id"]), title, row.get("image_url") or row.get("poster_url") or "", None, (), 0.0, 0)
 
 
 def page_of(row):
@@ -137,8 +144,16 @@ def candidates(user, request, asked):
     pool = ThreadPoolExecutor(max_workers=LOOKS_AT_ONCE, thread_name_prefix="guide-named")
     try:
         futures = [pool.submit(look, user, request, kind, name) for kind, name in wanted]
-        wait_futures(futures, timeout=LOOK_WAIT)
-        found = [future.result() for future in futures if future.done() and future.result()]
+        done = []
+        try:
+            for future in as_completed(futures, timeout=LOOK_WAIT):
+                if future.result():
+                    done.append(future)
+                if len(done) >= ENOUGH:
+                    break
+        except TimeoutError:
+            pass
+        found = [future.result() for future in futures if future in done]
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
     refs = set()

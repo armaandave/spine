@@ -103,7 +103,7 @@ PAGE_MINUTES = 1.5
 # looked at, and how long the model's names and their lookups have, in seconds.
 LENGTH_WAIT = 2.0
 LENGTH_LOOK = 8
-NAMED_WAIT = 2.2
+NAMED_WAIT = 4.5
 # What a game, a book and an album take, said after the time: "about six hours to beat".
 TAKES = {"game": "to beat", "book": "to read", "music": "long"}
 # Statuses that say a title isn't news to them any more.
