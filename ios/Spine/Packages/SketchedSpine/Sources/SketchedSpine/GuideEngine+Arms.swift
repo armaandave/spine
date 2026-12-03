@@ -123,6 +123,9 @@ struct HoldState {
     var tuckAngle = 0.0
     var settled = false
     var gone = false
+    /// Until when (on its own clock) it counts as moving after a change of place it follows, so the strands that hold it are
+    /// drawn every frame for as long as that goes on.
+    var followUntil = 0.0
     /// Where on the thing (unit) it hangs from: the middle of its grips.
     var anchorUnit: V2
 
@@ -201,7 +204,9 @@ struct HoldState {
         anchorUnit = V2(
             new.grips.reduce(0) { $0 + Double($1.x) } / n, new.grips.reduce(0) { $0 + Double($1.y) } / n
         )
-        let shift = reduce ? .zero : before - anchorStage
+        // A thing that follows is moved by something else: it is where it is told, and nothing is sprung.
+        let shift = reduce || new.follows ? .zero : before - anchorStage
+        if new.follows { followUntil = clock + 0.25 }
         offset.x += shift
         if phase == .leaving {
             phase = .held
@@ -245,8 +250,8 @@ struct HoldState {
             } else if opacity < 1 {
                 opacity = min(1, opacity + dt / 0.1)
             }
-            if phase == .held, opacity >= 1, offset.x.length < 0.03, offset.v.length < 0.06, abs(angle.x) < 3e-4,
-               abs(angle.v) < 2e-3, abs(scale.x - 1) < 5e-4, abs(scale.v) < 2e-3 {
+            if phase == .held, opacity >= 1, clock >= followUntil, offset.x.length < 0.03, offset.v.length < 0.06,
+               abs(angle.x) < 3e-4, abs(angle.v) < 2e-3, abs(scale.x - 1) < 5e-4, abs(scale.v) < 2e-3 {
                 offset.set(.zero); angle.set(0); scale.set(1)
                 settled = true
             }
@@ -262,7 +267,7 @@ struct HoldState {
             }
             if opacity <= 0 || leaveClock > 0.34 { gone = true }
         }
-        if phase == .held, reduce, opacity >= 1 { settled = true }
+        if phase == .held, reduce, opacity >= 1, clock >= followUntil { settled = true }
     }
 
     func pose() -> Guide.Pose {

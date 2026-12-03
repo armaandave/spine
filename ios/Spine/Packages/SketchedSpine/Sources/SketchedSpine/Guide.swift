@@ -32,12 +32,20 @@ public final class Guide {
         /// they move. A stack of cards he can only grip the top one of shows the rest this way. A thing whose `hangsFrom`
         /// is not held (any more) is held by him like any other.
         public var hangsFrom: String?
+        /// Its place is moved by something else (a carousel under a finger) and what it carries is already there: when this
+        /// is set on the new `Hold` of one he already holds, his strands take hold at the new `rest` and `grips` at once, and
+        /// the thing is not displaced from where it is drawn and sprung back (which is what a change of place is for a thing
+        /// that is not moved by anything else). Entering and leaving are as they are.
+        public var follows: Bool
 
-        public init(id: String, rest: CGRect, grips: [CGPoint] = [CGPoint(x: 0.5, y: 0)], hangsFrom: String? = nil) {
+        public init(
+            id: String, rest: CGRect, grips: [CGPoint] = [CGPoint(x: 0.5, y: 0)], hangsFrom: String? = nil, follows: Bool = false
+        ) {
             self.id = id
             self.rest = rest
             self.grips = grips.isEmpty ? [CGPoint(x: 0.5, y: 0)] : grips
             self.hangsFrom = hangsFrom
+            self.follows = follows
         }
     }
 

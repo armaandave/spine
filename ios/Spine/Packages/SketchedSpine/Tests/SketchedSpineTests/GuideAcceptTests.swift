@@ -224,6 +224,40 @@ final class GuideAcceptTests: XCTestCase {
         }
     }
 
+    // MARK: Things moved by something else
+
+    func testAThingThatFollowsIsHeldWhereItIsToldAtOnceAndOneThatDoesNotIsDisplacedAndSprungBack() {
+        func poster(_ x: Double, follows: Bool) -> Guide.Hold {
+            Guide.Hold(id: "p", rest: CGRect(x: x, y: 330, width: 112, height: 168), follows: follows)
+        }
+        for follows in [false, true] {
+            let g = makeGuide()
+            g.hold([poster(100, follows: follows)])
+            g.advance(by: 3)
+            var displaced = 0.0, apart = 0.0
+            // A swipe: six points to the side every frame.
+            for i in 1 ... 30 {
+                let x = 100 + Double(i) * 6
+                g.hold([poster(x, follows: follows)])
+                g.advance(by: 1.0 / 60)
+                displaced = max(displaced, abs(g.pose("p").offset.width))
+                for rope in g.engine.ropes where rope.holdID == "p" {
+                    let tip = rope.nodes[rope.nodes.count - 1]
+                    apart = max(apart, abs(tip.x - (x + 56 + rope.bias * 3.2 * g.engine.height.x / 90)))
+                }
+                XCTAssertFalse(g.engine.isCalm, "its strands are drawn every frame while it is moved")
+            }
+            if follows {
+                XCTAssertEqual(displaced, 0, accuracy: 1e-6, "it is drawn where it is told")
+                XCTAssertLessThan(apart, 1.0, "and his strands are on it, not behind it")
+            } else {
+                XCTAssertGreaterThan(displaced, 10, "a thing that is not moved by anything else glides from where it was")
+            }
+            g.advance(by: follows ? 0.5 : 4)
+            XCTAssertTrue(g.engine.movingIDs.isEmpty, "at rest again a moment after the last change")
+        }
+    }
+
     // MARK: Stacked things
 
     func testOnlyTheTopOfAStackIsGrippedAndTheOnesUnderItHangFromTheOneAboveByTwoShortStrands() {
