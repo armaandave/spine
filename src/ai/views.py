@@ -1,4 +1,5 @@
 import json
+import logging
 
 from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
@@ -12,12 +13,14 @@ from rest_framework.views import APIView
 
 from ai import chat as chat_loop
 from ai import mcp, tools
-from ai.guide import engine, proposals, thread
+from ai.guide import engine, failures, proposals, thread
 from ai.models import Chat, McpToken
+
+logger = logging.getLogger(__name__)
 
 MAX_MESSAGE = 4000
 MAX_GREETING = 200
-TURNED_OFF = {"detail": "Turn on AI in Settings first."}
+TURNED_OFF = {"detail": failures.SWITCHED_OFF}
 
 
 class McpTokenAuthentication(BaseAuthentication):
@@ -135,7 +138,7 @@ class GuideView(APIView):
             return Response(TURNED_OFF, status=status.HTTP_403_FORBIDDEN)
         before = request.query_params.get("before")
         if before is not None and not before.isdigit():
-            return Response({"before": ["A turn's id is a number."]}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"before": [failures.BAD_PAGE]}, status=status.HTTP_400_BAD_REQUEST)
         return Response(thread.thread_page(request.user, request, before=int(before) if before else None))
 
     def post(self, request):
@@ -146,15 +149,15 @@ class GuideView(APIView):
         if media_type == "all":
             media_type = None
         if media_type is not None and media_type not in tools.TYPES:
-            return Response({"media_type": ["That isn't a kind of title."]}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"media_type": [failures.BAD_KIND]}, status=status.HTTP_400_BAD_REQUEST)
         pick, asked, text = data.get("pick"), data.get("turn"), None
         if pick is not None:
             if any(isinstance(value, bool) or not isinstance(value, int) for value in (pick, asked)):
-                return Response({"pick": ["A pick is an option's number, with the turn that asked."]}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({"pick": [failures.BAD_PICK]}, status=status.HTTP_400_BAD_REQUEST)
         else:
             text = str(data.get("message") or "").strip()
             if not text or len(text) > MAX_MESSAGE:
-                return Response({"message": [f"Send a message of 1 to {MAX_MESSAGE} characters."]}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({"message": [failures.BAD_MESSAGE]}, status=status.HTTP_400_BAD_REQUEST)
         events = engine.converse(
             request.user,
             request,
@@ -185,14 +188,18 @@ class GuideCheckView(APIView):
             return Response(TURNED_OFF, status=status.HTTP_403_FORBIDDEN)
         data = request.data if isinstance(request.data, dict) else {}
         if not isinstance(data.get("yes"), bool):
-            return Response({"yes": ["Send true to save, or false to drop."]}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"yes": [failures.BAD_CHECK]}, status=status.HTTP_400_BAD_REQUEST)
         turn = thread.turn_of(request.user, turn_id)
         if turn is None:
-            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"detail": failures.NOT_FOUND}, status=status.HTTP_404_NOT_FOUND)
         try:
             turn = thread.check(request.user, request, turn, yes=data["yes"])
         except proposals.NothingWaitingError as error:
             return Response({"detail": proposals.NOTHING_WAITING, "turn": thread.turn_json(error.turn)}, status=status.HTTP_409_CONFLICT)
+        except Exception:
+            # The change saves whole or not at all, so nothing was saved: say so.
+            logger.exception("The guide's green check failed")
+            return Response({"detail": failures.CANT_SAVE}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         return Response({"turn": thread.turn_json(turn)})
 
 
@@ -206,8 +213,8 @@ class GuideTitlesView(APIView):
             return Response(TURNED_OFF, status=status.HTTP_403_FORBIDDEN)
         page = request.query_params.get("page", "1")
         if not page.isdigit() or int(page) < 1:
-            return Response({"page": ["A page is a number from 1."]}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"page": [failures.BAD_PAGE]}, status=status.HTTP_400_BAD_REQUEST)
         turn = thread.turn_of(request.user, turn_id)
         if turn is None:
-            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response({"detail": failures.NOT_FOUND}, status=status.HTTP_404_NOT_FOUND)
         return Response(thread.titles_page(request.user, request, turn, int(page)))

@@ -1,6 +1,6 @@
 """The guide's thread as the app reads it, and what the green check does."""
 
-from ai.guide import opening, proposals
+from ai.guide import opening, proposals, replies
 from ai.guide.scene import Scene
 from ai.models import Chat, Turn
 
@@ -15,7 +15,7 @@ def turn_json(turn):
         "said": turn.said,
         "line": turn.line,
         "view": turn.view,
-        "replies": turn.replies,
+        "replies": replies.fit(turn.replies),
         "state": turn.state,
         "media_type": turn.media_type or None,
         "created_at": turn.created_at.isoformat().replace("+00:00", "Z"),

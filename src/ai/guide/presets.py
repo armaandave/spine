@@ -8,15 +8,17 @@ real reaction is written at the same time by the voice model and said once it's 
 import zlib
 from datetime import date, timedelta
 
-from ai.guide import replies
-from ai.guide.replies import MAX_REPLIES, as_replies
+from ai.guide import failures, replies
+from ai.guide.replies import MAX_REPLIES, as_replies, fit
 from lists.models import CustomList
 
 NEVER_MIND = {"text": "never mind", "drop": True}
 UNDO = {"text": "undo that"}
 SAVED = ("done", "saved", "got it", "all yours")
 DROPPED = ("ok, forgot it", "no worries", "never mind then")
-CANT_SAVE = "that didn't go through, so nothing was saved"
+CANT_SAVE = failures.CANT_SAVE
+# The longest a list's name gets in one of his lines.
+NAME_LIMIT = 28
 
 
 def pick(options, seed):
@@ -34,6 +36,14 @@ def day_words(day, today):
     if 0 < gap < 7:
         return f"{day:%A}".lower()
     return f"{day:%b} {day.day}".lower()
+
+
+def tidy(name, limit=NAME_LIMIT):
+    """Say a list's name in a line: lowercase, and cut at a word end when it is long."""
+    name = " ".join((name or "").lower().split())
+    if len(name) <= limit:
+        return name
+    return name[:limit].rsplit(" ", 1)[0] if " " in name[:limit] else name[:limit]
 
 
 def number(value):
@@ -91,7 +101,7 @@ def waiting_line(outcomes, today, seed):
         "update_progress": lambda: progress_line(args, seed),
         "set_status": lambda: status_line(args, seed),
         "rate": lambda: rating_line(args),
-        "create_list": lambda: f"new list, {args.get('name', '').lower()}?",
+        "create_list": lambda: f"new list, {tidy(args.get('name'))}?",
         "add_to_list": lambda: list_line(args, seed),
         "move_in_list": lambda: f"put it at {args.get('position')}?",
     }
@@ -129,13 +139,13 @@ def rating_line(args):
 
 def list_line(args, seed):
     """Say the list change that waits, with the list's own name."""
-    name = CustomList.objects.filter(pk=args.get("list_id")).values_list("name", flat=True).first()
+    name = tidy(CustomList.objects.filter(pk=args.get("list_id")).values_list("name", flat=True).first())
     position = args.get("position")
     if position == 1:
         return "first place, like that?"
     if position:
-        return f"number {position} on {name.lower()}?" if name else f"number {position}?"
-    return pick((f"add it to {name.lower()}?", f"put it on {name.lower()}?"), seed) if name else "add it?"
+        return f"number {position} on {name}?" if name else f"number {position}?"
+    return pick((f"add it to {name}?", f"put it on {name}?"), seed) if name else "add it?"
 
 
 DIFFERENT_ONE = {"text": "a different one"}
@@ -157,7 +167,7 @@ def waiting_replies(outcomes, said, today, others=0):
             replies.append({"text": day_words(other, today)})
         elif first.call.get("assumed"):
             replies.append({"text": "yesterday"})
-    return [*replies, NEVER_MIND]
+    return fit([*replies, NEVER_MIND])
 
 
 def saved_replies(outcomes, media=None):
@@ -170,14 +180,14 @@ def saved_replies(outcomes, media=None):
     undoable = outcomes and all(o.undoable and o.tool != "undo" for o in outcomes)
     first = outcomes[0] if outcomes else None
     follow = after_save(first, media or {}) if first is not None and len(outcomes) == 1 else []
-    return [*([UNDO] if undoable else []), *as_replies(follow)][:MAX_REPLIES]
+    return fit([*([UNDO] if undoable else []), *as_replies(follow)][:MAX_REPLIES])
 
 
 def after_save(first, media):
     """Return what they'd say after this one saved change, as plain texts."""
     tool, args = first.tool, first.args
     if tool == "create_list":
-        return ["add something to it"]
+        return ["add something"]
     if not media:
         return []
     kind = replies.kind_of(media)
@@ -191,7 +201,7 @@ def after_save(first, media):
         "set_status": [more] if status == "completed" else [],
     }
     if tool == "set_status" and status in ("paused", "dropped"):
-        return [replies.WHAT_NEXT.get(kind, "something like it")]
+        return [replies.WHAT_NEXT.get(kind, "pick me something")]
     return follow.get(tool, [])
 
 

@@ -24,6 +24,24 @@ def title_of(media):
     return media.get("display_title") or media.get("title") or "this"
 
 
+def names_on(view):
+    """Return the names of the titles on screen as the app writes them."""
+    if not view:
+        return []
+    kind = view["kind"]
+    if kind == "title":
+        rows = [view["title"]["media"]]
+    elif kind == "titles":
+        rows = [held["media"] for held in view["titles"]]
+    elif kind == "suggest":
+        rows = [row["media"] for row in view["suggestions"]]
+    elif kind == "choice":
+        rows = [row["media"] for row in view["choices"]]
+    else:
+        rows = []
+    return [title_of(media) for media in rows]
+
+
 def standing_of(media):
     """Say where the person stands on a title, from their own data, or nothing."""
     state = media.get("user_state") or {}

@@ -454,10 +454,11 @@ REPLIES = {
     "maxItems": replies.MAX_REPLIES,
     "items": {"type": "string"},
     "description": "Up to three short things they would really say next, in their own words and about what "
-    'is on screen: "log it again", "more like heat", "just the short ones", "which did i love most", '
-    '"what about shows". One to four lowercase words, each something you can do. Never a menu item '
-    '("my lists", "add to a list", "last year", "newer") and never filler like thanks. '
-    "Leave out when none fit.",
+    'is on screen: "log it again", "more like heat", "shorter ones", "what about shows". One to four '
+    "lowercase words, each something you can do, each 16 characters or fewer and all three together 42 or "
+    'fewer: they sit in one row on a phone. Name a long title as a person would ("more like it") or leave '
+    'it out. Never a menu item ("my lists", "add to a list", "last year", "newer") and never filler like '
+    "thanks. Leave out when none fit.",
 }
 
 GUIDE_ONLY = [

@@ -8,6 +8,7 @@ was told then. A turn that never finished is never read back.
 import json
 
 from ai import chat as chat_loop
+from ai.guide import failures
 from ai.models import Turn
 
 # Their latest exchanges the tool model reads back, with what came after each.
@@ -18,8 +19,8 @@ RECENT_TURNS = 3
 OFFERED_TURNS = 60
 ASK = "ask"
 DROPPED_NOTE = "They didn't tap the check, so nothing was saved. Their next message may correct it."
-NO_QUESTION = "There's no question waiting for a pick."
-NOT_AN_OPTION = "That isn't one of the options."
+NO_QUESTION = failures.NO_QUESTION
+NOT_AN_OPTION = failures.NOT_AN_OPTION
 
 
 def open_question(chat):

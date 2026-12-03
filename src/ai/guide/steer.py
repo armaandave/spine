@@ -46,7 +46,7 @@ count = wants a number or a stat (how many)
 suggest = wants a recommendation, or is steering one ("something shorter")
 words = anything else: opinions, venting, thanks, greetings, jokes, undo
 
-options: 0 to 4 chips, each 1 to 4 words, lowercase, no punctuation, all different. the examples below only show the format: fit the chips to THIS message, media and time.
+options: 0 to 4 chips, each 1 to 4 words and 16 characters or fewer, lowercase, no punctuation, all different. the examples below only show the format: fit the chips to THIS message, media and time.
 - [] whenever the message is complete or chips would not help: opinions, thanks, venting, greetings, "log dune 4.5", "add parasite to my watchlist", "drop the bachelor", "im on ep 6 of andor".
 - suggest: 3 or 4 chips that narrow the pick: how long, what mood, how new, or one step off what they named ("anything like severance" -> darker, funnier, newer). chips fit the chosen media:
   movies: short one, long epic, make me cry, mind bending, date night

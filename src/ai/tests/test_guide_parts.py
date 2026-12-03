@@ -90,12 +90,12 @@ class RepliesTests(TestCase):
         self.assertEqual(texts(card("movie", "Completed")), ["log it again", "more like heat"])
         self.assertEqual(texts(new), ["plan it", "log it", "more like dune"])
         self.assertEqual(texts(card("movie", "Planning")), ["log it", "more like heat"])
-        self.assertEqual(texts(card("game", "Planning", "Elden Ring")), ["start it", "more like elden ring"])
-        self.assertEqual(texts(card("tv", "In progress")), ["watched the next one", "pause it"])
+        self.assertEqual(texts(card("game", "Planning", "Elden Ring")), ["start it", "like elden ring"])
+        self.assertEqual(texts(card("tv", "In progress")), ["watched one more", "pause it"])
         self.assertEqual(texts(card("book", "In progress")), ["finished it", "pause it"])
         self.assertEqual(texts(card("tv", "Paused")), ["pick it back up", "drop it"])
         self.assertEqual(texts(card("movie", "Dropped")), ["pick it back up", "more like heat"])
-        self.assertEqual(texts(card("movie", "Completed", "Everything Everywhere All at Once"))[1], "something like it")
+        self.assertEqual(texts(card("movie", "Completed", "Everything Everywhere All at Once"))[1], "more like it")
 
     def test_a_grid_or_wall_is_followed_by_what_fits_what_it_holds(self):
         def grid(kind, status, *, dense=False):
@@ -105,15 +105,15 @@ class RepliesTests(TestCase):
         def texts(view):
             return [reply["text"] for reply in replies.fallback(view)]
 
-        self.assertEqual(texts(grid("movie", "Planning")), ["what should i start", "just the short ones"])
-        self.assertEqual(texts(grid("book", "Planning")), ["what should i start"])
-        self.assertEqual(texts(grid("tv", "In progress")), ["which is nearly done"])
+        self.assertEqual(texts(grid("movie", "Planning")), ["pick one for me", "the short ones"])
+        self.assertEqual(texts(grid("book", "Planning")), ["pick one for me"])
+        self.assertEqual(texts(grid("tv", "In progress")), ["closest to done"])
         self.assertEqual(texts(grid("game", "Dropped")), ["pick one back up"])
-        self.assertEqual(texts(grid("movie", "Completed")), ["which did i love most", "just my favorites"])
-        self.assertEqual(texts(grid("movie", "Completed", dense=True)), ["which did i love most", "what about shows"])
-        self.assertEqual(texts(grid("book", "Completed", dense=True)), ["which did i love most"])
+        self.assertEqual(texts(grid("movie", "Completed")), ["which did i love", "my favorites"])
+        self.assertEqual(texts(grid("movie", "Completed", dense=True)), ["which did i love", "what about shows"])
+        self.assertEqual(texts(grid("book", "Completed", dense=True)), ["which did i love"])
         mixed = {"kind": "titles", "dense": True, "titles": [grid("movie", "Completed")["titles"][0], grid("tv", "Completed")["titles"][0]]}
-        self.assertEqual(texts(mixed), ["which did i love most", "just the movies"])
+        self.assertEqual(texts(mixed), ["which did i love", "just the movies"])
 
     def test_suggestions_and_lists_are_followed_in_their_words_too(self):
         def suggestions(*kinds):
@@ -122,8 +122,8 @@ class RepliesTests(TestCase):
         def texts(view):
             return [reply["text"] for reply in replies.fallback(view)]
 
-        self.assertEqual(texts(suggestions("movie", "tv")), ["something shorter", "something funnier", "more like heat"])
-        self.assertEqual(texts(suggestions("book")), ["something different", "more like heat"])
+        self.assertEqual(texts(suggestions("movie", "tv")), ["shorter ones", "funnier ones", "more like heat"])
+        self.assertEqual(texts(suggestions("book")), ["different ones", "more like heat"])
         self.assertEqual(texts({"kind": "list"}), ["add something", "take one off"])
         self.assertEqual([texts({"kind": "posts"}), texts({"kind": "choice"}), texts(None)], [[], [], []])
 
@@ -142,8 +142,8 @@ class RepliesTests(TestCase):
         self.assertEqual(texts([outcome("log")], heat), ["undo that", "rate it", "more like heat"])
         self.assertEqual(texts([outcome("update_progress", episode=4)], severance), ["undo that", "and the next one"])
         self.assertEqual(texts([outcome("update_progress", pages=250)], {"ref": {"media_type": "book"}}), ["undo that", "finished it"])
-        self.assertEqual(texts([outcome("set_status", status="dropped")], severance), ["undo that", "what should i watch"])
-        self.assertEqual(texts([outcome("create_list", name="Comfort")], None), ["undo that", "add something to it"])
+        self.assertEqual(texts([outcome("set_status", status="dropped")], severance), ["undo that", "pick me something"])
+        self.assertEqual(texts([outcome("create_list", name="Comfort")], None), ["undo that", "add something"])
         self.assertEqual(texts([outcome("log"), outcome("log")], heat), ["undo that"])
 
 

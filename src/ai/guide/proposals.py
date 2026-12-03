@@ -14,7 +14,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from ai import tools
-from ai.guide import presets
+from ai.guide import failures, presets
 from ai.guide.scene import bar_number, plain
 from ai.models import Change, Turn
 from api.serializers.common import find_item
@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 WRITES = frozenset(name for name, tool in tools.TOOLS.items() if not tool.read_only)
 LIST_TOOLS = ("create_list", "add_to_list", "remove_from_list", "move_in_list")
 MAX_POSTS = 3
-NOTHING_WAITING = "Nothing is waiting."
+NOTHING_WAITING = failures.SETTLED
 
 
 class NothingWaitingError(Exception):

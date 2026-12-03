@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 TIMEOUT = httpx.Timeout(90, connect=10)
 MAX_TOKENS = 2000
 NO_ANSWER = "The AI didn't answer. Try again in a moment."
+NOT_SET_UP = "AI isn't set up on this server."
 
 
 class ModelError(Exception):
@@ -64,7 +65,7 @@ def stream(messages, tools, *, model=None, client=None, **extra):
     """
     model = model or settings.AI_MODEL
     if not settings.AI_API_KEY:
-        raise ModelError("AI isn't set up on this server.")
+        raise ModelError(NOT_SET_UP)
     body = {
         "model": model,
         "messages": messages,

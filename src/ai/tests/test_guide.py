@@ -7,7 +7,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from ai.guide import engine, history, opening, presets
+from ai.guide import engine, failures, history, opening, presets
 from ai.model_api import ModelError, Reply
 from ai.models import Change, Chat, ChatMessage, Turn
 from ai.tests.guide_support import (
@@ -696,3 +696,179 @@ class EndpointTests(GuideTestCase):
 
         self.assertEqual(response["Content-Type"], "text/event-stream")
         self.assertEqual(response["X-Accel-Buffering"], "no")
+
+
+class TitlesPageTests(GuideTestCase):
+    """The page behind a grid's "+N": the next page or null, a year on each title."""
+
+    def test_a_page_sends_the_next_page_number_or_null_and_a_year_for_every_title(self):
+        for number in range(7):
+            self.movie(str(number), f"Movie {number}", year=2020 + number % 3 if number != 4 else None, status=Status.PLANNING.value)
+        events = self.say(
+            "whats on my planning",
+            calls(tool_call("my_library", status="planning")),
+            lambda messages: Reply(
+                model="fake",
+                tool_calls=[tool_call("answer", hold="titles", result=last_result(messages)["result"], heading="Planning", facts="7")],
+            ),
+        )
+        turn = turn_of(events)
+
+        with patch("ai.guide.scene.PAGE_SIZE", 3):
+            pages = [self.client.get(f"{URL}turns/{turn['id']}/titles/?page={page}").json() for page in (1, 2, 3)]
+
+        self.assertEqual([page["next"] for page in pages], [2, 3, None])
+        self.assertEqual([page["count"] for page in pages], [7, 7, 7])
+        rows = [row for page in pages for row in page["results"]]
+        self.assertEqual(len(rows), 7)
+        for row in rows:
+            self.assertIn("year", row["media"])
+        self.assertEqual(sorted(str(row["media"]["year"]) for row in rows).count("None"), 1, "a title with no year sends null")
+        self.assertTrue(all(isinstance(row["media"]["year"], int) for row in rows if row["media"]["year"] is not None))
+        for row in turn["view"]["titles"]:
+            self.assertIn("year", row["media"], "the grid itself carries it too")
+
+
+class FailureWordsTests(GuideTestCase):
+    """Whatever goes wrong reaches the app in his words, from his list of failures."""
+
+    def test_a_server_with_no_model_and_a_model_that_goes_quiet_are_two_different_failures(self):
+        quiet = self.say("hi", fails("The AI didn't answer. Try again in a moment."))
+        unset = self.say("hi", fails("AI isn't set up on this server."))
+
+        self.assertEqual(quiet[-1], {"type": "error", "message": failures.LOST})
+        self.assertEqual(unset[-1], {"type": "error", "message": failures.NOT_SET_UP})
+
+    def test_a_turn_that_never_ends_is_tangled_and_a_crash_is_lost_thoughts(self):
+        read = calls(tool_call("my_library", status="planning"))
+        with patch("ai.guide.engine.MAX_ROUNDS", 2):
+            stuck = self.say("hi", read, read)
+        crashed = self.say("hi", lambda _messages: ValueError("boom"))
+
+        self.assertEqual(stuck[-1], {"type": "error", "message": failures.TANGLED})
+        self.assertEqual(crashed[-1], {"type": "error", "message": failures.LOST})
+        self.assertFalse(Turn.objects.exists(), "a turn that broke leaves nothing behind")
+
+    def test_what_the_app_gets_wrong_comes_back_in_his_words(self):
+        turn = turn_of(self.say("hi", words("hey")))
+        got = {
+            "message": self.client.post(URL, {"message": ""}, format="json"),
+            "kind": self.client.post(URL, {"message": "hi", "media_type": "podcast"}, format="json"),
+            "pick": self.client.post(URL, {"pick": "x", "turn": turn["id"]}, format="json"),
+            "before": self.client.get(f"{URL}?before=soon"),
+            "check": self.client.post(f"{URL}turns/{turn['id']}/check/", {"yes": "maybe"}, format="json"),
+            "page": self.client.get(f"{URL}turns/{turn['id']}/titles/?page=0"),
+            "settled": self.client.post(f"{URL}turns/{turn['id']}/check/", {"yes": True}, format="json"),
+            "missing": self.client.post(f"{URL}turns/999999/check/", {"yes": True}, format="json"),
+            "gone": self.client.get(f"{URL}turns/999999/titles/"),
+        }
+        words_of = {
+            "message": got["message"].json()["message"][0],
+            "kind": got["kind"].json()["media_type"][0],
+            "pick": got["pick"].json()["pick"][0],
+            "before": got["before"].json()["before"][0],
+            "check": got["check"].json()["yes"][0],
+            "page": got["page"].json()["page"][0],
+            "settled": got["settled"].json()["detail"],
+            "missing": got["missing"].json()["detail"],
+            "gone": got["gone"].json()["detail"],
+        }
+
+        self.assertEqual(
+            words_of,
+            {
+                "message": failures.BAD_MESSAGE,
+                "kind": failures.BAD_KIND,
+                "pick": failures.BAD_PICK,
+                "before": failures.BAD_PAGE,
+                "check": failures.BAD_CHECK,
+                "page": failures.BAD_PAGE,
+                "settled": failures.SETTLED,
+                "missing": failures.NOT_FOUND,
+                "gone": failures.NOT_FOUND,
+            },
+        )
+        self.assertEqual(got["settled"].status_code, status.HTTP_409_CONFLICT)
+
+    def test_someone_with_ai_off_is_told_in_his_words_on_every_door(self):
+        self.user.ai_enabled = False
+        answers = [
+            self.client.get(URL),
+            self.client.post(URL, {"message": "hi"}, format="json"),
+            self.client.post(f"{URL}turns/1/check/", {"yes": True}, format="json"),
+            self.client.get(f"{URL}turns/1/titles/"),
+        ]
+
+        for answer in answers:
+            self.assertEqual(answer.status_code, status.HTTP_403_FORBIDDEN)
+            self.assertEqual(answer.json(), {"detail": failures.SWITCHED_OFF})
+
+    def test_a_check_that_cannot_save_says_so_and_saves_nothing(self):
+        turn = self.propose_log()
+        with patch("ai.guide.thread.proposals.confirm", side_effect=RuntimeError("db gone")):
+            response = self.tap(turn)
+
+        self.assertEqual(response.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        self.assertEqual(response.json(), {"detail": failures.CANT_SAVE})
+        self.assertFalse(DiaryEntry.objects.exists())
+
+
+class LineBoxTests(GuideTestCase):
+    """His line is held to its box: too long is written again, then cut to what fits."""
+
+    def setUp(self):
+        """Give them Arrival, finished."""
+        super().setUp()
+        self.movie("329865", "Arrival", year=2016, status=Status.COMPLETED.value)
+
+    def answer(self, said, *lines):
+        """Ask for Arrival's card and have the voice say these lines in turn."""
+        return self.say(
+            said,
+            calls(tool_call("answer", hold="title", title=ARRIVAL, facts="they finished it")),
+            lines=lines,
+        )
+
+    def test_a_line_past_two_lines_is_written_again_with_how_long_it_may_be(self):
+        events = self.answer(
+            "have i seen arrival",
+            "yes you finished it and it really is such a patient film about time and grief and the choices we make",
+            "yes, a patient one",
+        )
+
+        self.assertEqual(turn_of(events)["line"], "yes, a patient one")
+        self.assertIn("too long", self.script.notes[1])
+        self.assertIn("two short lines", self.script.notes[0], "the first ask already says how long")
+
+    def test_a_line_still_too_long_is_cut_to_whole_sentences(self):
+        events = self.answer(
+            "have i seen arrival",
+            "yes you did. it is a patient film about time and grief and the choices we make anyway.",
+            "yes you did. it is a patient film about time and grief and the choices we make anyway.",
+        )
+
+        self.assertEqual(turn_of(events)["line"], "yes you did.")
+
+    def test_a_take_gets_three_lines_and_words_get_more(self):
+        line = "it is a slow burn that rewards patience and the last act pays off everything it set up"
+        take = self.answer("is arrival worth it", line)
+        take_notes = list(self.script.notes)
+        long = self.answer("tell me about arrival", line)
+
+        self.assertEqual(turn_of(take)["line"], line)
+        self.assertEqual(turn_of(long)["line"], line)
+        self.assertEqual(len(take_notes), 1, "no second try was needed")
+        self.assertEqual(len(self.script.notes), 1)
+        self.assertIn("two short sentences, 90 characters", take_notes[0])
+        self.assertIn("four short sentences", self.script.notes[0])
+
+    def test_a_title_on_screen_is_named_as_written_or_he_is_asked_again(self):
+        item = self.movie("693134", "Dune: Part Two", year=2024, status=Status.COMPLETED.value)
+        events = self.say(
+            "have i seen dune 2",
+            calls(tool_call("answer", hold="title", title=f"tmdb/movie/{item.media_id}", facts="they finished it")),
+            lines=("dune 2 is wild", "dune: part two is wild"),
+        )
+
+        self.assertEqual(turn_of(events)["line"], "dune: part two is wild")
+        self.assertIn("name Dune: Part Two as written", self.script.notes[1])

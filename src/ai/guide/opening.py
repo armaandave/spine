@@ -11,7 +11,7 @@ from django.db.models import OuterRef, Subquery
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from ai.guide import presets
+from ai.guide import presets, replies
 from ai.models import Turn
 from app import user_calendar
 from app.models import DiaryEntry, MediaTypes, Status
@@ -144,13 +144,19 @@ def line_for(*, hour, away, finished, in_progress, seed):
 
 
 def replies_for(user, items, *, hour, today):
-    """Return three things they might say now, made from what they're in."""
-    replies = []
+    """Return up to three things they might say now, made from what they're in.
+
+    Each has a few ways to say it, the best first, so the three still fit in a row.
+    """
+    slots = []
     episodic = next((item for item in items if item.media_type in EPISODIC), None)
     if episodic is not None:
-        replies.append({"text": f"one more {short_name(episodic.shown_title)}"})
-    replies.append({"text": "what should i watch tonight" if hour >= EVENING_FROM else "what should i watch"})
+        # "one more bear" reads wrong for "The Bear": a name with an article isn't said.
+        name = next(iter(replies.names_of(episodic.shown_title)), "")
+        named = f"one more {name}" if name and not replies.ARTICLE.match(name) else ""
+        slots.append([named, "one more episode", "next episode"])
+    slots.append(["pick me something", "pick for me"])
     films = DiaryEntry.objects.filter(user=user, item__media_type=MediaTypes.MOVIE.value)
     this_year = films.filter(consumed_at__year=today.year).exists()
-    replies.append({"text": "how many films this year" if this_year else "whats on my planning"})
-    return replies[:3]
+    slots.append(["films this year", "whats planned", "my planning"] if this_year else ["whats planned", "my planning"])
+    return replies.as_replies(replies.choose([[text for text in slot if text] for slot in slots]))

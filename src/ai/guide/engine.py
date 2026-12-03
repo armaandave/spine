@@ -8,6 +8,7 @@ waits, so the card and the check arrive right after the dry run. While the tool 
 works, replies that steer a suggestion are shown at once (steer.py).
 """
 
+import logging
 from concurrent.futures import FIRST_COMPLETED, wait
 from time import monotonic, time
 
@@ -18,6 +19,7 @@ from ai import chat as chat_loop
 from ai import model_api, tools
 from ai.guide import (
     facts,
+    failures,
     history,
     notes,
     presets,
@@ -35,9 +37,11 @@ from api.serializers.common import find_item
 from app import user_calendar
 from app.models import Item
 
+logger = logging.getLogger(__name__)
+
 # Most rounds of tool calls in one turn; a model stuck in a loop stops here.
 MAX_ROUNDS = 6
-TOO_MANY_STEPS = "That took too many steps. Try asking in a simpler way."
+TOO_MANY_STEPS = failures.TANGLED
 ONE_QUESTION = "Ask one thing at a time."
 ASK_ALONE = "Not run: ask goes on its own. Wait for their pick, then do this."
 QUESTION_FAILED = "Not run: the question with it failed. Ask again on its own, then do this."
@@ -48,7 +52,7 @@ PROPOSED = '{"proposed": true, "note": "Shown. It waits for their green check: y
 # The fields of a turn the engine fills in, saved together when the turn ends.
 TURN_FIELDS = ("said", "line", "after", "view", "held_ids", "held_stars", "replies", "state", "media_type", "calls", "done", "trace")
 # What he says when his own words can't be written.
-STAND_INS = {"answer": "here", "suggest": "try these", "ask": "which one?", "nothing": "hm"}
+STAND_INS = {"answer": "here", "suggest": "try these", "ask": "which one?", "nothing": "say that again?"}
 
 
 def guide_chat(user):
@@ -89,6 +93,10 @@ def converse(user, request, *, text=None, asked=None, pick=None, media_type=None
         yield {"type": "turn", "id": turn.pk}
         exchange = Exchange(user, request, chat, turn, text=text, answer=answer, greeting=greeting)
         yield from exchange.run()
+    except Exception:
+        # Whatever broke, the app gets a line in his words and the half turn goes.
+        logger.exception("The guide's turn failed")
+        yield {"type": "error", "message": failures.LOST}
     finally:
         if not Turn.objects.filter(pk=turn.pk, done=True).exists():
             Turn.objects.filter(pk=turn.pk).delete()
@@ -125,11 +133,11 @@ class Exchange:
             try:
                 reply = yield from self.wait_for(future, quick)
             except model_api.ModelError as error:
-                yield {"type": "error", "message": str(error)}
+                yield {"type": "error", "message": failures.for_model(error)}
                 return
             quick = None
             if not reply.text and not reply.tool_calls:
-                yield {"type": "error", "message": model_api.NO_ANSWER}
+                yield {"type": "error", "message": failures.LOST}
                 return
             message = reply.message()
             ChatMessage.objects.create(chat=self.chat, turn=self.turn, data=message, model=reply.model, usage=reply.usage)
@@ -366,7 +374,7 @@ class Exchange:
     def end_with_finish(self, finish):
         """End the turn with an answer, suggestions or a question: show it, say it."""
         view = finish.view = plain(finish.view)
-        chips = finish.replies
+        chips = replies.fit(finish.replies)
         if not chips and finish.kind != "ask":
             chips = replies.fallback(view)
         about = self.finish_facts(finish)
@@ -384,7 +392,13 @@ class Exchange:
             yield {"type": "view", "view": view}
         if chips:
             yield {"type": "replies", "replies": chips, "steer": False}
-        turn.line = yield from self.say(note, finish.kind, count=view["total"] if wall else None, heading=view["heading"] if wall else "")
+        turn.line = yield from self.say(
+            note,
+            finish.kind,
+            count=view["total"] if wall else None,
+            heading=view["heading"] if wall else "",
+            names=notes.names_on(view),
+        )
         self.finish_turn()
         yield {"type": "turn_done", "turn": thread.turn_json(turn)}
 
@@ -392,31 +406,43 @@ class Exchange:
         """End the turn when the model answered in words: they are his line's facts."""
         yield from self.end_with_finish(toolset.Finish(kind="nothing", facts=text.strip()))
 
-    def say(self, note, kind, *, count=None, heading=""):
+    def say(self, note, kind, *, count=None, heading="", names=()):
         """Write his line with the voice model, yielding it as it comes.
 
-        A line that is empty, or says a number the notes didn't give him, is written
-        once more with a reminder. ``count`` is a number the line has to say (the wall
-        of a "how many"): such a line isn't shown piece by piece, so a wrong one never
-        reaches the screen, and when the second try is wrong too, the line comes from
-        the data. A line that was shown and then rewritten is only right in the turn
-        that ends: the app trusts that over the pieces.
+        A line that is empty, says a number the notes didn't give him, runs past its
+        box, or half-names a title on screen is written once more with a reminder.
+        ``count`` is a number the line has to say (the wall of a "how many"): such a
+        line isn't shown piece by piece, so a wrong one never reaches the screen, and
+        when the second try is wrong too, the line comes from the data. A line that was
+        shown and then rewritten is only right in the turn that ends: the app trusts
+        that over the pieces.
         """
         required = None if count is None else {str(count)}
-        given = (note, self.turn.said, *(text for pair in self.recent for text in pair))
+        said = self.turn.said
+        given = (note, said, *(text for pair in self.recent for text in pair))
+        note = f"{note} {voice.budget_note(said)}"
         line, shown = yield from self.speak(note, stream=required is None)
-        problem = self.problem_with(line, required, given)
+        problem = self.problem_with(line, required, given, said, names)
         if problem:
             line, more = yield from self.speak(f"{note} ({problem})", stream=False)
             shown = shown or more
-            problem = self.problem_with(line, required, given)
+            problem = self.problem_with(line, required, given, said, names)
             if problem:
                 self.trace["voice_problem"] = problem
-                line = notes.count_line(count, heading) if required else ""
+                line = self.settled(line, required, given, said, (count, heading))
         line = line or STAND_INS.get(kind, STAND_INS["answer"])
         if not shown:
             yield {"type": "line", "text": line}
         return line
+
+    @staticmethod
+    def settled(line, required, given, said, counted):
+        """Return the line once he has been asked twice: the data's, or what stands."""
+        if required:
+            return notes.count_line(*counted)
+        if not line or voice.invented_numbers(line, *given):
+            return ""
+        return voice.trim_to_fit(line, said)
 
     def speak(self, note, *, stream):
         """Run the voice once; show its pieces if ``stream``. Returns (line, shown)."""
@@ -440,7 +466,7 @@ class Exchange:
         return (voice.clean(reply.text) if reply else ""), shown
 
     @staticmethod
-    def problem_with(line, required, given):
+    def problem_with(line, required, given, said="", names=()):
         """Say what is wrong with a line in a few words, or "" when nothing is."""
         if not line:
             return "write a line"
@@ -448,7 +474,13 @@ class Exchange:
         if invented:
             return f"leave out these numbers, they are not in the notes: {', '.join(invented)}"
         missing = sorted(required - voice.numbers_in(line)) if required else []
-        return f"say the number {', '.join(missing)} in the line" if missing else ""
+        if missing:
+            return f"say the number {', '.join(missing)} in the line"
+        long = voice.too_long(line, said)
+        if long:
+            return long
+        half = voice.misnamed(line, names)
+        return f"name {half} as written, not a short form" if half else ""
 
     def finish_turn(self):
         """Save the turn as it ended."""

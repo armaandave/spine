@@ -2,10 +2,15 @@
 
 A reply is what the person would tap to say next, in their own words: one to four
 lowercase words about the thing in front of them ("log it again", "more like heat",
-"just the short ones", "which did i love most", "what about shows"), and something the
-app can really do. Never a menu item ("my lists", "add to a list", "last year"). The
-main model may offer some with its answer; each is checked here, and when none is fit
-these are built from the view, so they name the title and fit the kind.
+"shorter ones", "which did i love", "what about shows"), and something the app can
+really do. Never a menu item ("my lists", "add to a list", "last year"). The main model
+may offer some with its answer; each is checked here, and when none is fit these are
+built from the view, so they name the title and fit the kind.
+
+Three replies sit in one row on a 375 pt phone, so each is 18 characters or fewer (the
+ones written here aim for 16) and the three together 42 or fewer. A long title is said
+the way a person would shorten it, or left out ("more like it"); a reply that still
+doesn't fit is dropped, never squeezed.
 """
 
 import re
@@ -13,6 +18,9 @@ import re
 MAX_REPLIES = 3
 MAX_WORDS = 4
 MAX_WORD_LENGTH = 13
+# What fits three in a row on a 375 pt phone: one reply, and the three together.
+MAX_LENGTH = 18
+MAX_TOTAL = 42
 
 # Words that say nothing a person would tap.
 FILLER = frozenset(
@@ -70,15 +78,16 @@ WATCHED = frozenset({"movie", "tv", "anime"})
 OTHER_WATCHED = {"movie": "what about shows", "tv": "what about movies", "anime": "what about shows"}
 # What to ask for next, by the kind of title that was put down.
 WHAT_NEXT = {
-    "movie": "what should i watch",
-    "tv": "what should i watch",
-    "anime": "what should i watch",
-    "book": "what should i read",
-    "manga": "what should i read",
-    "comic": "what should i read",
-    "game": "what should i play",
-    "music": "something to listen to",
+    "movie": "pick me something",
+    "tv": "pick me something",
+    "anime": "pick me something",
+    "book": "pick me a book",
+    "manga": "pick me a book",
+    "comic": "pick me a book",
+    "game": "pick me a game",
+    "music": "pick me an album",
 }
+ARTICLE = re.compile(r"^(the|a|an)\s+")
 
 # What a suggestion's steering replies are, by kind of title and time of day: two chips
 # for the hour, then two that always fit.
@@ -160,7 +169,7 @@ def bucket(media_type, hour):
     media = media_name(media_type)
     by_hour = BY_HOUR[part_of_day(hour)][media]
     core = CORE[media]
-    return as_replies([by_hour[0], core[0], core[1]])
+    return as_replies(fit_texts([by_hour[0], core[0], core[1]]))
 
 
 def as_replies(texts):
@@ -168,8 +177,70 @@ def as_replies(texts):
     return [{"text": text} for text in texts]
 
 
+def fit_texts(texts):
+    """Return the texts that fit three in a row: each short enough, all three together.
+
+    The first ones win. A text too long for the room that is left is dropped, and a
+    shorter one after it may still fit.
+    """
+    kept, total = [], 0
+    for text in texts:
+        if len(text) <= MAX_LENGTH and total + len(text) <= MAX_TOTAL and len(kept) < MAX_REPLIES:
+            kept.append(text)
+            total += len(text)
+    return kept
+
+
+def fit(chips):
+    """Return replies as they leave the server: the same, but fit three in a row.
+
+    A pick (the words answering a question) and a never-mind can't be dropped, so they
+    stay and the others give way; a pick's label is shortened to fit one chip.
+    """
+    chips = [{**chip, "text": tighten(chip["text"])} if "pick" in chip else chip for chip in chips]
+    fixed = [chip for chip in chips if "pick" in chip or chip.get("drop")]
+    room = MAX_TOTAL - sum(len(chip["text"]) for chip in fixed)
+    kept, total = [], 0
+    for chip in chips:
+        if chip in fixed:
+            kept.append(chip)
+        elif len(chip["text"]) <= MAX_LENGTH and total + len(chip["text"]) <= room and len(kept) < MAX_REPLIES:
+            kept.append(chip)
+            total += len(chip["text"])
+    return kept
+
+
+def tighten(label):
+    """Return a label cut to one chip's length at a word end, so it never overflows."""
+    if len(label) <= MAX_LENGTH:
+        return label
+    cut = ""
+    for word in label.split():
+        joined = f"{cut} {word}".strip()
+        if len(joined) > MAX_LENGTH:
+            break
+        cut = joined
+    return cut or label[:MAX_LENGTH].rstrip()
+
+
+def choose(slots):
+    """Pick one text from each slot (its variants, best first) so the row still fits.
+
+    A slot's first variant is used unless it leaves too little room for the slots after
+    it, each at its shortest; a slot with no variant that fits is left out.
+    """
+    chosen = []
+    for index, variants in enumerate(slots):
+        room = MAX_TOTAL - sum(len(text) for text in chosen)
+        later = sum(min(map(len, rest)) for rest in slots[index + 1 :] if rest)
+        text = next((text for text in variants if len(text) <= MAX_LENGTH and len(text) + later <= room), None)
+        if text is not None:
+            chosen.append(text)
+    return fit_texts(chosen)
+
+
 def clean(options, *, media_type=None, limit=MAX_REPLIES):
-    """Return the options fit to show: lowercase, 1 to 4 words, no repeats or filler."""
+    """Return the options fit to show: lowercase, short, no repeats or filler."""
     media = media_name(media_type)
     kept = []
     for option in options if isinstance(options, list) else []:
@@ -179,30 +250,54 @@ def clean(options, *, media_type=None, limit=MAX_REPLIES):
         words = text.split()
         if not 1 <= len(words) <= MAX_WORDS or PUNCTUATION.search(text) or text in FILLER:
             continue
-        if any(len(word) > MAX_WORD_LENGTH for word in words) or CANT_DO.search(text):
+        if len(text) > MAX_LENGTH or any(len(word) > MAX_WORD_LENGTH for word in words) or CANT_DO.search(text):
             continue
         if media in OTHER_KINDS and re.search(OTHER_KINDS[media], text):
             continue
         if any(text in other or other in text for other in kept):
             continue
         kept.append(text)
-    return kept[:limit]
+    return fit_texts(kept[:limit])
+
+
+def names_of(title):
+    """Return the ways a person would say a title, best first: no subtitle, no year.
+
+    "The Bear: Season 2" is "the bear", or "bear". A name of more than two words, or
+    with a very long one, isn't said at all.
+    """
+    head = re.split(r"\s+[:\u2013\u2014-]\s+|:\s*|\s+\(", (title or "").lower())[0]
+    name = " ".join(PUNCTUATION.sub("", head).split())
+    shortened = ARTICLE.sub("", name)
+    found = [name] if name else []
+    if shortened and shortened != name:
+        found.append(shortened)
+    return [each for each in found if len(each.split()) <= 2 and all(len(word) <= MAX_WORD_LENGTH for word in each.split())]
 
 
 def short_name(media):
     """Return a title as a reply says it: up to two words before any colon, or None."""
-    name = (media.get("display_title") or media.get("title") or "").lower()
-    name = re.split(r"\s+[:\u2013\u2014-]\s+|:\s*", name)[0]
-    name = " ".join(PUNCTUATION.sub("", name).split())
-    words = name.split()
-    fits = 1 <= len(words) <= 2 and all(len(word) <= MAX_WORD_LENGTH for word in words)
-    return name if fits else None
+    names = names_of(media.get("display_title") or media.get("title"))
+    return names[0] if names else None
+
+
+def say_with(title, *templates):
+    """Fill the first template that fits one chip with a name of the title, or None.
+
+    ``templates`` have a ``{}`` for the name, best first ("more like {}", "like {}").
+    """
+    for template in templates:
+        for name in names_of(title):
+            text = template.format(name)
+            if len(text) <= MAX_LENGTH:
+                return text
+    return None
 
 
 def more_like(media):
-    """Say they want more of a title: "more like heat", or "something like it"."""
-    name = short_name(media or {})
-    return f"more like {name}" if name else "something like it"
+    """Say they want more of a title: "more like heat", or "more like it"."""
+    media = media or {}
+    return say_with(media.get("display_title") or media.get("title"), "more like {}", "like {}") or "more like it"
 
 
 def kind_of(media):
@@ -216,7 +311,7 @@ def title_replies(media):
     kind = kind_of(media)
     status = state.get("status")
     if status == "In progress":
-        return ["watched the next one" if kind in ("tv", "anime") else "finished it", "pause it"]
+        return ["watched one more" if kind in ("tv", "anime") else "finished it", "pause it"]
     if status == "Planning":
         return ["log it" if kind in ("movie", "music") else "start it", more_like(media)]
     if status in ("Paused", "Dropped"):
@@ -233,26 +328,26 @@ def grid_replies(view):
     kind = next(iter(kinds)) if len(kinds) == 1 else None
     if view.get("dense"):
         other = OTHER_WATCHED.get(kind) or (None if kind else "just the movies")
-        return ["which did i love most", *([other] if other else [])]
+        return ["which did i love", *([other] if other else [])]
     statuses = {(media.get("user_state") or {}).get("status") for media in found}
     status = next(iter(statuses)) if len(statuses) == 1 else None
     if status == "Planning":
-        return ["what should i start", *(["just the short ones"] if kinds and kinds <= WATCHED else [])]
+        return ["pick one for me", *(["the short ones"] if kinds and kinds <= WATCHED else [])]
     if status == "In progress":
-        return ["which is nearly done"]
+        return ["closest to done"]
     if status in ("Paused", "Dropped"):
         return ["pick one back up"]
-    return ["which did i love most", "just my favorites"]
+    return ["which did i love", "my favorites"]
 
 
 def suggest_replies(view):
     """Return what they'd say after suggestions: shorter, lighter, or more of one."""
     found = [(row.get("media") or {}) for row in view.get("suggestions") or []]
     kinds = {kind_of(media) for media in found} - {None}
-    top = more_like(found[0]) if found else "something like it"
+    top = more_like(found[0]) if found else "more like it"
     if kinds and kinds <= WATCHED:
-        return ["something shorter", "something funnier", top]
-    return ["something different", top]
+        return ["shorter ones", "funnier ones", top]
+    return ["different ones", top]
 
 
 def fallback(view):
@@ -270,4 +365,4 @@ def fallback(view):
         texts = ["add something", "take one off"]
     else:
         return []
-    return as_replies(texts[:MAX_REPLIES])
+    return as_replies(fit_texts(texts))
