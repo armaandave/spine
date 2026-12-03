@@ -497,25 +497,37 @@ enum HeldPallor {
 
 /// A change that waits for the green check, nearly colourless: the poster, the stars, the heart and the bar are pale. When it
 /// is saved the colour comes back in a third of a second, the poster first and the bar last, each part `delay` after the one
-/// before. With Reduce Motion it is one plain fade. A rail with no look (Home's) is left alone.
-private struct PaleLook: ViewModifier {
+/// before. With Reduce Motion it is one plain fade. A rail with no look (Home's) is left alone. The AI tab's lists and grids
+/// of changes wear it too.
+struct PaleLook: ViewModifier {
     static let duration = 0.25
     /// Between one part taking its colour and the next: the poster, then the marks line, then the bar.
     static let step = 0.05
 
-    let look: FeedPostRail.HeldLook?
-    let delay: Double
+    /// Nil leaves what it modifies alone.
+    private let isPale: Bool?
+    private let delay: Double
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    init(look: FeedPostRail.HeldLook?, delay: Double) {
+        isPale = look?.isPale
+        self.delay = delay
+    }
+
+    init(isPale: Bool, delay: Double) {
+        self.isPale = isPale
+        self.delay = delay
+    }
+
     func body(content: Content) -> some View {
-        if let look {
+        if let isPale {
             content
-                .saturation(look.isPale ? HeldPallor.saturation : 1)
-                .brightness(look.isPale ? HeldPallor.darkening : 0)
+                .saturation(isPale ? HeldPallor.saturation : 1)
+                .brightness(isPale ? HeldPallor.darkening : 0)
                 .animation(
                     reduceMotion ? .easeOut(duration: 0.2) : .easeOut(duration: Self.duration).delay(delay),
-                    value: look.isPale
+                    value: isPale
                 )
         } else {
             content

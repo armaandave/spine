@@ -97,17 +97,21 @@ enum GuideHeldCards {
     }
 
     /// The one short line under each poster he offers to choose between: its year, and its kind only when the choices are not
-    /// all of one kind (two versions of a movie need no "Movie" under each). A choice with neither falls back to the
-    /// label the server gave it.
+    /// all of one kind (two versions of a movie need no "Movie" under each). Choices that would say the same (two comics
+    /// called "Batman" from one year, or with no year) are told apart by who made each. A choice with nothing to say falls
+    /// back to the label the server gave it.
     static func choiceLines(for choices: [GuideChoice]) -> [String] {
         let sameKind = Set(choices.map(\.media.ref.mediaType)).count <= 1
-        return choices.map { choice in
-            let media = choice.media
-            let year = SearchRowText.year(of: media)
-            let line = (sameKind ? [year] : [TrendingTileModel.kind(of: media.ref.mediaType), year])
-                .compactMap { $0 }
-                .joined(separator: " · ")
-            return line.isEmpty ? choice.label : line
+        let said = choices.map { choice -> String in
+            let kind = sameKind ? nil : TrendingTileModel.kind(of: choice.media.ref.mediaType)
+            return [kind, SearchRowText.year(of: choice.media)].compactMap { $0 }.joined(separator: " · ")
+        }
+        return choices.indices.map { index in
+            let twins = said.filter { $0 == said[index] }.count > 1
+            // The shortest way a search row names who made it: the first of them.
+            let maker = twins ? SearchRowText.credits(choices[index].media.madeBy).last?.name : nil
+            let line = [said[index], maker].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            return line.isEmpty ? choices[index].label : line
         }
     }
 

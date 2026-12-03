@@ -116,7 +116,8 @@ private struct GuideTitleBar: View {
 
 // MARK: - The plate
 
-/// A plate of small posters, as many as the room holds, each with its pill, and "+N" for the rest.
+/// A plate of small posters, as many as the room holds, each with its pill, and "+N" for the rest. Changes that wait for the
+/// green check are pale until they are saved.
 private struct GuideTitleGrid: View {
     let titles: [GuideTitle]
     let total: Int
@@ -133,6 +134,8 @@ private struct GuideTitleGrid: View {
         // A room too small for even one row shrinks the plate before anything is cut off.
         let scale = GuideHeldLayout.scale(toFit: plan.plate, in: context.area)
         let id = "\(context.turnID)-titles"
+        // Changes that wait for the green check are pale, row by row from his hands down, and take their colour when saved.
+        let isPale = context.state == .waiting
         GuideHeld(guide: context.guide, id: id) {
             ZStack(alignment: .topLeading) {
                 GlassRailSurface()
@@ -145,6 +148,7 @@ private struct GuideTitleGrid: View {
                         foot: { scale in GuidePosterPill(held: held, scale: scale) }
                     )
                     .frame(width: plan.cell.width, height: plan.cell.height)
+                    .modifier(PaleLook(isPale: isPale, delay: PaleLook.step * Double(index / plan.columns)))
                     .offset(x: origin.x, y: origin.y)
                 }
                 if let more = plan.more {

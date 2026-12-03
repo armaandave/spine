@@ -19,6 +19,8 @@ struct GuideListView: View {
         GuideHeld(guide: context.guide, id: id) {
             Button { open(.route(.list(id: held.list.id))) } label: {
                 CustomListRail(list: held.list, marks: marks(width: width))
+                    // A change that waits for the green check is pale until it is saved.
+                    .modifier(PaleLook(isPale: context.state == .waiting, delay: 0))
                     .frame(width: width)
                     // The strip would take all the height it is offered; the card is as tall as what it says.
                     .fixedSize(horizontal: false, vertical: true)
