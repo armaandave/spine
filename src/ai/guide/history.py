@@ -100,7 +100,12 @@ def pick_label(turn, pick):
 
 
 def history(chat, *, exclude):
-    """Return the chat's latest finished turns as messages for the tool model."""
+    """Return the chat's latest finished turns as messages for the tool model.
+
+    They begin with something the person said: the model API refuses a result whose
+    call isn't there, and a turn that answered a question begins with one. When the
+    question is too far back to be read, what they picked is read as said.
+    """
     turns = list(chat.turns.filter(done=True).exclude(pk=exclude.pk).order_by("-pk")[:HISTORY_TURNS])
     turns.reverse()
     if not turns:
@@ -111,6 +116,9 @@ def history(chat, *, exclude):
     messages = []
     for turn in turns:
         messages += read_back(turn, rows.get(turn.pk, []), latest=turn is turns[-1])
+    if messages and messages[0]["role"] == "tool":
+        typed = len(messages) > 1 and messages[1]["role"] == "user"
+        messages[:1] = [] if typed else [{"role": "user", "content": turns[0].said}]
     return messages
 
 
