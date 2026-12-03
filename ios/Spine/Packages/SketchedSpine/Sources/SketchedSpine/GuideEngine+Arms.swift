@@ -160,9 +160,14 @@ struct HoldState {
     /// Where grip `index` is now: on the thing, turned and scaled about the anchor, then moved.
     func gripStage(_ index: Int) -> V2 {
         let g = hold.grips[min(max(index, 0), hold.grips.count - 1)]
+        return stagePoint(V2(Double(g.x), Double(g.y)))
+    }
+
+    /// Where the point `unit` of the thing (0...1 across and down it) is now: turned and scaled about the anchor, then moved.
+    func stagePoint(_ unit: V2) -> V2 {
         let p = V2(
-            Double(hold.rest.minX) + Double(g.x) * Double(hold.rest.width),
-            Double(hold.rest.minY) + Double(g.y) * Double(hold.rest.height)
+            Double(hold.rest.minX) + unit.x * Double(hold.rest.width),
+            Double(hold.rest.minY) + unit.y * Double(hold.rest.height)
         )
         let a = anchorStage
         let d = (p - a) * scale.x
@@ -441,7 +446,7 @@ extension GuideEngine {
     func assignGrips() {
         struct Grip { var id: String; var index: Int; var x: Double }
         var grips: [Grip] = []
-        for h in holds where !h.leaving {
+        for h in holds where !h.leaving && !isHung(h) {
             for (i, g) in h.hold.grips.enumerated() {
                 grips.append(Grip(id: h.hold.id, index: i, x: Double(h.hold.rest.minX + g.x * h.hold.rest.width)))
             }

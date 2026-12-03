@@ -295,6 +295,8 @@ struct GuideSpineLayout {
             }
             draw.fibres.append(RibbonDraw(path: path, opacity: min(1, Double(fibre.opacity) * fibreGain)))
         }
+        draw.fibreLines = lines
+        draw.fibreTop = topArc
 
         // The bones, each placed along the line, turned to it.
         for (at, entry) in boundaries.enumerated() {
