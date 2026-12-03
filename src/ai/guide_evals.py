@@ -105,6 +105,8 @@ class Played:
     steered: list = field(default_factory=list)
     # The words of his line as they reached the screen: the line itself, to the letter.
     streamed: str = ""
+    # The first view of suggestions the app got: the posters as they went out.
+    first_suggestions: dict | None = None
     # What was saved by the time the step ended: the logs' titles, the changes' words.
     logs: list = field(default_factory=list)
     changes: list = field(default_factory=list)
@@ -517,12 +519,6 @@ def recent_titles(run):
     return "; ".join(problems) or None
 
 
-def first_has_a_line(run):
-    """Check the first poster, the one he names, has his line under it."""
-    rows = (run.last()["view"] or {}).get("suggestions") or []
-    return None if not rows or rows[0].get("why") else f"no line under the first poster, {rows[0]['media']['title']}"
-
-
 def not_first(*names):
     """Check the first poster of the suggestions is none of these."""
 
@@ -870,11 +866,33 @@ def line_problems(step):
     return problems
 
 
+def lines_under_posters(step):
+    """Return what is wrong with the lines under a row of suggested posters.
+
+    Every title has its own line when the row is sent and when the turn ends, no two
+    are the same, and the first (the one his line names) is not his honest "too new for
+    me" but something true of it.
+    """
+    problems = []
+    for name, view in (("as sent", step.first_suggestions), ("at the end", step.turn["view"])):
+        if not view or view.get("kind") != "suggest":
+            continue
+        lines = [(row.get("why") or "") for row in view["suggestions"]]
+        if empty := [row["media"]["title"] for row, line in zip(view["suggestions"], lines, strict=True) if not line.strip()]:
+            problems.append(f"no line {name} under {', '.join(empty)}")
+        if len({line for line in lines if line}) < len([line for line in lines if line]):
+            problems.append(f"two posters {name} with the same line: {lines}")
+        if lines and lines[0] in why.OWN:
+            problems.append(f"the first poster, {view['suggestions'][0]['media']['title']}, says only that it is new {name}")
+    return problems
+
+
 def house_rules(step, run):
     """Return what is wrong with a turn the app got, by the rules every turn follows."""
     turn = step.turn
     texts = [reply["text"] for reply in turn["replies"]]
     problems = [f"replies don't fit a row: {texts}"] if replies.fit_texts(texts) != texts else []
+    problems += lines_under_posters(step)
     problems += line_problems(step)
     if turn["state"] == Turn.WAITING:
         if not any(reply.get("drop") for reply in turn["replies"]):
@@ -973,6 +991,8 @@ def collect(events, name):
         step.kinds.append(event["type"])
         if event["type"] == "replies" and event.get("steer"):
             step.steered = event["replies"]
+        elif event["type"] == "view" and step.first_suggestions is None and event["view"].get("kind") == "suggest":
+            step.first_suggestions = event["view"]
         elif event["type"] == "line":
             step.streamed += event["text"]
         elif event["type"] == "turn_done":
@@ -1585,15 +1605,15 @@ CHIPS = tuple(GuideCase(f"chip-{re.sub(r'[^a-z]+', '-', words).strip('-')}", (wo
 
 # What to watch is never empty: every kind, a feeling, a length, a company.
 EMPTY_HANDS = (
-    GuideCase("tonight-six-times", ("what should i watch tonight",) * 6, tuple(at(number, check) for number in range(6) for check in (gives_suggestions, first_has_a_line))),
+    GuideCase("tonight-six-times", ("what should i watch tonight",) * 6, tuple(at(number, gives_suggestions) for number in range(6))),
     *(
         GuideCase(f"tonight-{kind}", (Say("what should i watch tonight", kind),), (gives_suggestions, only_kind(kind), saved_nothing))
         for kind in ("movie", "tv", "anime", "manga", "game", "book", "comic", "music")
     ),
-    GuideCase("find-scary", ("something scary",), (gives_suggestions, first_has_a_line, saved_nothing)),
+    GuideCase("find-scary", ("something scary",), (gives_suggestions, saved_nothing)),
     GuideCase("find-short-funny-show", ("a short funny show",), (gives_suggestions, only_kind("tv"), saved_nothing)),
-    GuideCase("find-cry", ("i want to cry",), (gives_suggestions, first_has_a_line, saved_nothing)),
-    GuideCase("find-with-mom", ("something to watch with my mom",), (gives_suggestions, first_has_a_line, saved_nothing)),
+    GuideCase("find-cry", ("i want to cry",), (gives_suggestions, saved_nothing)),
+    GuideCase("find-with-mom", ("something to watch with my mom",), (gives_suggestions, saved_nothing)),
     GuideCase("find-new", ("whats new",), (gives_suggestions, saved_nothing)),
     GuideCase("find-like-heat", ("something like heat",), (gives_suggestions, saved_nothing)),
     GuideCase("find-bored", ("im bored, what should i watch",), (gives_suggestions, saved_nothing)),
@@ -1602,8 +1622,8 @@ EMPTY_HANDS = (
 # What it is for or how it should feel comes before what is big this week, and what is
 # recent comes first, in every kind; a word of the title is never swapped for another's.
 OCCASIONS = (
-    GuideCase("occasion-album-cooking", ("an album for cooking",), (gives_suggestions, first_has_a_line, only_kind("music"), recent_titles, not_a_stand_in, saved_nothing)),
-    GuideCase("occasion-book-plane", ("a short book for the plane",), (gives_suggestions, first_has_a_line, only_kind("book"), recent_titles, saved_nothing)),
+    GuideCase("occasion-album-cooking", ("an album for cooking",), (gives_suggestions, only_kind("music"), recent_titles, not_a_stand_in, saved_nothing)),
+    GuideCase("occasion-book-plane", ("a short book for the plane",), (gives_suggestions, only_kind("book"), recent_titles, saved_nothing)),
     GuideCase("occasion-game-weekend", ("a game i can finish in a weekend",), (gives_suggestions, only_kind("game"), not_first("Elden Ring"), saved_nothing)),
     GuideCase("everyone-watching", ("what's everyone watching",), (gives_suggestions, not_a_stand_in, saved_nothing)),
     GuideCase("death-weekend", ("death weekend last weekend, loved it",), (not_held("Death Becomes Her"), saved_nothing)),

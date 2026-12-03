@@ -857,10 +857,10 @@ class Exchange:
         turn = self.turn
         turn.view, turn.held_ids, turn.replies = view, finish.held_ids, chips
         turn.held_stars = {str(pk): str(rating) for pk, rating in finish.stars.items() if rating is not None}
-        # A suggestion's posters go out bare: his line for each comes after.
-        later = why.begin(view, turn.said) if finish.kind == "suggest" and view is not None else None
+        # A suggestion's posters go out with a true line each; his own come after.
+        later = why.begin(view, turn.said, finish.title_facts) if finish.kind == "suggest" and view is not None else None
         if later is not None:
-            turn.view = why.bare(view)
+            turn.view = why.first_lines(view, finish.title_facts)
         turn.line = finish.stand_in or (voice.TROUBLE_STAND_IN if trouble else STAND_INS.get(finish.kind, STAND_INS["answer"]))
         if self.superseded():
             yield {"type": "error", "message": failures.LOST}
@@ -878,8 +878,8 @@ class Exchange:
             stand_in=turn.line,
         )
         if later is not None:
-            turn.view = why.end(later, view)
-            if why.written(turn.view):
+            sent, turn.view = turn.view, why.end(later, turn.view)
+            if turn.view != sent:
                 yield {"type": "view", "view": turn.view}
         self.finish_turn()
         yield {"type": "turn_done", "turn": thread.turn_json(turn)}

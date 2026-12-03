@@ -212,6 +212,8 @@ class Pick:
     older: bool = False
     # A title the model named for what they asked for: it fits it, not only the charts.
     named: bool = False
+    # What else could be said of it once one reason is chosen, as plain words.
+    also: list = field(default_factory=list)
 
 
 # The provider pages: cached for a day, fetched beside the turn.
@@ -1506,5 +1508,6 @@ def assign(picks):
         chosen = next(((kind, words) for kind, words in free if kind not in kinds), free[0] if free else (None, ""))
         kinds.add(chosen[0])
         used.add(chosen[1].lower())
+        pick.also = [words for _, words in pick.reasons if words and words != chosen[1]]
         pick.reasons = [chosen[1]]
     return picks

@@ -70,14 +70,15 @@ class Scripted:
         self.rounds = []
         self.notes = []
         self.asked = []
+        self.asked_of = []
         self.fallen_back = []
 
     def __call__(self, messages, tools, *, model=None, **extra):
         """Stream one model call, as ``model_api.stream`` does."""
+        if tools is None and why.ASK in messages[-1]["content"]:
+            return (yield from self.write_whys(messages, model))
         if tools is None and model == settings.AI_MODEL:
             return (yield from self.fall_back(messages))
-        if tools is None and why.ASK in messages[-1]["content"]:
-            return (yield from self.write_whys(messages))
         if tools is None:
             return (yield from self.speak(messages))
         self.rounds.append(list(messages))
@@ -97,9 +98,14 @@ class Scripted:
             yield {"type": "text", "text": f"{piece} "}
         return Reply(model="fake-fallback", text=self.fallback, usage={"cost": 0}, finish="stop")
 
-    def write_whys(self, messages):
-        """Answer for the lines under suggestions: the next of ``whys``, or be down."""
+    def write_whys(self, messages, model=None):
+        """Answer for the lines under suggestions: the next of ``whys``, or be down.
+
+        The voice is asked first and, when it can't answer, the tool model: each takes
+        the next of ``whys``, and ``asked_of`` keeps which model was asked.
+        """
         self.asked.append(messages[-1]["content"])
+        self.asked_of.append(model)
         step = self.whys.pop(0) if self.whys else ModelError("down")
         step = step(messages) if callable(step) else step
         if isinstance(step, Exception):

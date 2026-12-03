@@ -562,8 +562,10 @@ class SuggestTests(GuideTestCase):
         self.assertEqual(turn["view"]["kind"], "suggest")
         shown = {row["media"]["title"] for row in turn["view"]["suggestions"]}
         self.assertEqual(shown, {f"Planned {number}" for number in range(4)})
-        # With nothing true to say, a title has no line: never its genre and year.
-        self.assertEqual({row["why"] for row in turn["view"]["suggestions"]}, {None})
+        # With little true to say of them, each poster still has a line, none the same.
+        lines = [row["why"] for row in turn["view"]["suggestions"]]
+        self.assertTrue(all(lines))
+        self.assertEqual(len(set(lines)), len(lines))
         # What steered while he thought stays under the suggestions: nothing swaps.
         self.assertEqual(turn["replies"], events[1]["replies"])
         # All that is new to them was shown, so those come round again, and he is told.
