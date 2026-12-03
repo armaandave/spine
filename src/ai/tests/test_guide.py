@@ -491,7 +491,7 @@ class SuggestTests(GuideTestCase):
     """Suggestions come from their planning and what is big, never what they saw."""
 
     def test_a_plain_ask_shows_steering_replies_at_once_then_suggestions(self):
-        year = timezone.now().year
+        year = timezone.now().year - 1  # Out, whatever day it is.
         for number in range(4):
             self.movie(f"p{number}", f"Planned {number}", year=year, status=Status.PLANNING.value)
         self.movie("seen", "Seen", year=year, status=Status.COMPLETED.value)
@@ -518,7 +518,7 @@ class SuggestTests(GuideTestCase):
         self.assertIn("these are all ones he showed before", self.script.notes[0])
 
     def test_what_is_new_is_shown_before_what_was_shown_and_never_empty(self):
-        year = timezone.now().year
+        year = timezone.now().year - 1  # Out, whatever day it is.
         for number in range(8):
             self.movie(f"p{number}", f"Planned {chr(65 + number)}", year=year, status=Status.PLANNING.value)
 
@@ -533,7 +533,7 @@ class SuggestTests(GuideTestCase):
         self.assertIn("some of these he showed before", self.script.notes[0])
 
     def test_what_to_watch_leaves_out_games_and_what_to_play_leaves_out_films(self):
-        year = timezone.now().year
+        year = timezone.now().year - 1  # Out, whatever day it is.
         for number in range(3):
             self.movie(f"f{number}", f"Film {number}", year=year, status=Status.PLANNING.value)
             game = Item.objects.create(
@@ -895,7 +895,7 @@ class PrefetchTests(GuideTestCase):
                 self.assertEqual(self.script.rounds[0][-1]["role"], "user", "no search was done for it")
 
     def test_a_plain_ask_for_a_suggestion_needs_no_model_before_the_posters(self):
-        year = timezone.now().year
+        year = timezone.now().year - 1  # Out, whatever day it is.
         for number in range(4):
             self.movie(f"p{number}", f"Planned {number}", year=year, status=Status.PLANNING.value)
 

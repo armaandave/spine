@@ -5,6 +5,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.db.models import Q
 from django.test import SimpleTestCase, TestCase
+from django.utils import timezone
 
 from ai.guide import picks
 from app import user_calendar
@@ -20,6 +21,7 @@ from app.models import (
     Sources,
     Status,
 )
+from app.tests.tv_fixtures import patch_now
 from lists.featured import registry
 from lists.models import CustomList, CustomListItem, FeaturedListSync, TrendingPick
 
@@ -30,6 +32,8 @@ class PicksTestCase(TestCase):
     """Suggestions are worked out from a person's rows, so each test builds a few."""
 
     def setUp(self):
+        # What is new is a matter of the day, and so of the year: these are one day's.
+        self.enterContext(patch_now(datetime(2026, 12, 3, 18, 0, tzinfo=UTC)))
         self.user = get_user_model().objects.create_user(username="picks-user", password="strong-password-123")
         self.today = user_calendar.today(self.user)
         self.pages = {}
@@ -60,7 +64,7 @@ class PicksTestCase(TestCase):
         if status:
             media = Movie.objects.create(user=self.user, item=item, status=status)
             if added is not None:
-                Movie.objects.filter(pk=media.pk).update(created_at=datetime.now(UTC) - timedelta(days=added))
+                Movie.objects.filter(pk=media.pk).update(created_at=timezone.now() - timedelta(days=added))
         return item
 
     def trend(self, item, rank):
@@ -69,7 +73,7 @@ class PicksTestCase(TestCase):
 
     def love(self, item, stars=4.5, days_ago=10):
         """Log a title with a high rating, some days back."""
-        when = datetime.now(UTC) - timedelta(days=days_ago)
+        when = timezone.now() - timedelta(days=days_ago)
         DiaryEntry.objects.create(user=self.user, item=item, consumed_at=when, rating=Decimal(str(stars)) * 2)
 
     def choose(self, **asked):
