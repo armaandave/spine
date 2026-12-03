@@ -1281,9 +1281,10 @@ class FailureWordsTests(GuideTestCase):
         with patch("ai.guide.engine.MAX_ROUNDS", 2):
             stuck = self.say("hi", read, read)
         crashed = self.say("hi", lambda _messages: ValueError("boom"))
+        speechless = self.say("hi", words("hey"), lines=[ValueError("boom")])
 
         self.assertEqual(stuck[-1], {"type": "error", "message": failures.TANGLED})
-        self.assertEqual(crashed[-1], {"type": "error", "message": failures.LOST})
+        self.assertEqual([crashed[-1], speechless[-1]], [{"type": "error", "message": failures.LOST}] * 2)
         self.assertFalse(Turn.objects.exists(), "a turn that broke leaves nothing behind")
 
     def test_what_the_app_gets_wrong_comes_back_in_his_words(self):

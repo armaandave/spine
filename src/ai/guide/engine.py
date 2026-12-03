@@ -136,8 +136,9 @@ def converse(user, request, *, text=None, asked=None, pick=None, media_type=None
         exchange = Exchange(user, request, chat, turn, text=text, answer=answer, greeting=greeting, original=original)
         yield from exchange.run()
     except Exception:
-        # Whatever broke, the app gets a line in his words and the half turn goes.
+        # Whatever broke, the app gets a line in his words and the turn goes.
         logger.exception("The guide's turn failed")
+        Turn.objects.filter(pk=turn.pk).delete()
         yield {"type": "error", "message": failures.LOST}
     finally:
         if not Turn.objects.filter(pk=turn.pk, done=True).exists():
@@ -726,7 +727,8 @@ class Exchange:
     def end_with_proposal(self, dry):
         """End the turn with a change that waits: its card, a line, the green check.
 
-        His real reaction is written beside this, while the card waits for their tap.
+        It is saved before it is shown, so a phone that drops now still finds it. His
+        real reaction is written beside this, while the card waits for their tap.
         """
         if self.superseded():
             yield {"type": "error", "message": failures.LOST}
@@ -741,11 +743,11 @@ class Exchange:
             others=self.memory.alternatives(self.calls),
         )
         self.trace["reaction_at"] = time()
+        self.finish_turn()
         voice.after_in_background(turn.pk, self.recent, turn.said, notes.saved_note(dry.outcomes, self.log_facts()))
         yield {"type": "view", "view": turn.view}
         yield {"type": "replies", "replies": turn.replies, "steer": False}
         yield {"type": "line", "text": turn.line}
-        self.finish_turn()
         yield {"type": "turn_done", "turn": thread.turn_json(turn)}
 
     def log_facts(self):
@@ -799,7 +801,11 @@ class Exchange:
         return chips
 
     def end_with_finish(self, finish):
-        """End the turn with an answer, suggestions or a question: show it, say it."""
+        """End the turn with an answer, suggestions or a question: show it, say it.
+
+        It is saved before it is shown, with a short line, and again with his own words:
+        a phone that drops in between still finds what he was holding.
+        """
         if is_empty(finish.view):
             # Nothing to show is no view: never a grid of no titles, only his words.
             finish.view, finish.held_ids, finish.counted = None, [], None
@@ -820,17 +826,21 @@ class Exchange:
         turn = self.turn
         turn.view, turn.held_ids, turn.replies = view, finish.held_ids, chips
         turn.held_stars = {str(pk): str(rating) for pk, rating in finish.stars.items() if rating is not None}
+        turn.line = finish.stand_in or (voice.TROUBLE_STAND_IN if trouble else STAND_INS.get(finish.kind, STAND_INS["answer"]))
+        if self.superseded():
+            yield {"type": "error", "message": failures.LOST}
+            return
+        self.finish_turn()
         if view is not None:
             yield {"type": "view", "view": view}
         if chips:
             yield {"type": "replies", "replies": chips, "steer": False}
         turn.line = yield from self.say(
             note,
-            finish.kind,
             count=view["total"] if wall else None,
             heading=view["heading"] if wall else "",
             names=notes.names_on(view),
-            stand_in=finish.stand_in or (voice.TROUBLE_STAND_IN if trouble else ""),
+            stand_in=turn.line,
         )
         self.finish_turn()
         yield {"type": "turn_done", "turn": thread.turn_json(turn)}
@@ -843,7 +853,7 @@ class Exchange:
         talk = not self.trace["tools"]
         yield from self.end_with_finish(toolset.Finish(kind="nothing", facts=text.strip(), talk=talk))
 
-    def say(self, note, kind, *, count=None, heading="", names=(), stand_in=""):
+    def say(self, note, *, count=None, heading="", names=(), stand_in=""):
         """Write his line with the voice model, yielding it as it comes.
 
         A sentence reaches the screen only once it is whole and the line so far is
@@ -882,7 +892,7 @@ class Exchange:
                 line = self.settled(rewritten, required, given, said, counted) or self.settled(written, required, given, said, counted)
         if not line:
             self.trace["stand_in"] = True
-        line = line or stand_in or STAND_INS.get(kind, STAND_INS["answer"])
+        line = line or stand_in
         if not shown:
             yield {"type": "line", "text": line}
         return line
@@ -969,7 +979,7 @@ class Exchange:
         return f"name {half} as written, not a short form" if half else ""
 
     def finish_turn(self):
-        """Save the turn as it ended."""
+        """Save the turn as it ended: from here on it is part of the thread."""
         self.trace["total_ms"] = round((monotonic() - self.started) * 1000)
         turn = self.turn
         turn.trace = self.trace if settings.AI_GUIDE_TRACE else {key: self.trace[key] for key in KEPT_TRACE if key in self.trace}
