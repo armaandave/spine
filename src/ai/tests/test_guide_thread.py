@@ -1,5 +1,10 @@
+from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test import TestCase
+from django.utils import timezone
+
 from ai.guide import history
-from ai.models import Turn
+from ai.models import Chat, Turn
 from ai.tests.guide_support import Scripted, calls, tool_call, turn_of, words
 from ai.tests.test_guide import GuideTestCase
 
@@ -49,3 +54,17 @@ class HistoryTests(GuideTestCase):
         self.say("the new one", calls(tool_call("log", title=NEW_DUNE)))
 
         self.talk_on()
+
+
+class DeployTests(TestCase):
+    """The version before the guide runs on its tables until a deploy is done."""
+
+    def test_the_older_version_can_still_start_a_chat(self):
+        user = get_user_model().objects.create_user(username="deploy-user", password="strong-password-123")
+        now = timezone.now().isoformat()
+
+        with connection.cursor() as cursor:
+            # What it sends: every column it knows, and not is_guide.
+            cursor.execute("INSERT INTO ai_chat (user_id, created_at, updated_at) VALUES (%s, %s, %s)", [user.pk, now, now])
+
+        self.assertFalse(Chat.objects.get(user=user).is_guide)

@@ -13,7 +13,7 @@ from app.tests.tv_fixtures import FakeTVProvider, make_show
 
 
 class StarsTests(GuideTestCase):
-    """A card counts stars from 0.5 to 5 whatever the kind of title, before and after."""
+    """A card counts stars from 0.5 to 5, whatever the kind of title."""
 
     KINDS = (("tmdb", "movie"), ("tmdb", "tv"), ("mal", "anime"), ("mal", "manga"), ("comicvine", "comic"), ("hardcover", "book"))
 

@@ -77,8 +77,9 @@ class Chat(models.Model):
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="ai_chats")
     # The guide's chat: one a person keeps for good, where the app's chats each start
-    # new.
-    is_guide = models.BooleanField(default=False)
+    # new. The database fills it in too: the version before the guide doesn't know it,
+    # and still starts chats while a deploy replaces it.
+    is_guide = models.BooleanField(default=False, db_default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
