@@ -21,6 +21,8 @@ MAX_WORD_LENGTH = 13
 # What fits three in a row on a 375 pt phone: one reply, and the three together.
 MAX_LENGTH = 18
 MAX_TOTAL = 42
+# The least a label may be cut to when the picks together are too wide for the row.
+MIN_LABEL = 8
 
 # Words that say nothing a person would tap.
 FILLER = frozenset(
@@ -72,6 +74,8 @@ OTHER_KINDS = {
 }
 PUNCTUATION = re.compile(r"[?!,;:\"]")
 
+# Words a shortened label can't end on.
+DANGLING = frozenset({"a", "an", "the", "of", "to", "and", "or", "in", "on", "at", "for", "with", "my", "me", "your"})
 # Kinds watched, so "short" is a runtime and "funnier" is a genre.
 WATCHED = frozenset({"movie", "tv", "anime"})
 # What a person says to look at the other kind of what they watch.
@@ -195,9 +199,19 @@ def fit(chips):
     """Return replies as they leave the server: the same, but fit three in a row.
 
     A pick (the words answering a question) and a never-mind can't be dropped, so they
-    stay and the others give way; a pick's label is shortened to fit one chip.
+    stay and the others give way; a pick's label is shortened to fit one chip, and the
+    longest are shortened more while the picks together would overflow the row.
     """
-    chips = [{**chip, "text": tighten(chip["text"])} if "pick" in chip else chip for chip in chips]
+    whole = [chip["text"] for chip in chips]
+    texts = [tighten(text) if "pick" in chip else text for chip, text in zip(chips, whole, strict=True)]
+    stays = [number for number, chip in enumerate(chips) if "pick" in chip or chip.get("drop")]
+    picks = [number for number in stays if "pick" in chips[number]]
+    while sum(len(texts[number]) for number in stays) > MAX_TOTAL and picks:
+        longest = max(picks, key=lambda number: len(texts[number]))
+        if len(texts[longest]) <= MIN_LABEL:
+            break
+        texts[longest] = tighten(whole[longest], len(texts[longest]) - 1)
+    chips = [{**chip, "text": text} for chip, text in zip(chips, texts, strict=True)]
     fixed = [chip for chip in chips if "pick" in chip or chip.get("drop")]
     room = MAX_TOTAL - sum(len(chip["text"]) for chip in fixed)
     kept, total = [], 0
@@ -210,17 +224,21 @@ def fit(chips):
     return kept
 
 
-def tighten(label):
-    """Return a label cut to one chip's length at a word end, so it never overflows."""
-    if len(label) <= MAX_LENGTH:
+def tighten(label, limit=MAX_LENGTH):
+    """Return a label cut to a chip's length at a word end, so it never overflows.
+
+    A cut never ends on a word that needs the next: "Games of a lifetime" is "Games".
+    """
+    if len(label) <= limit:
         return label
-    cut = ""
+    words = []
     for word in label.split():
-        joined = f"{cut} {word}".strip()
-        if len(joined) > MAX_LENGTH:
+        if len(" ".join([*words, word])) > limit:
             break
-        cut = joined
-    return cut or label[:MAX_LENGTH].rstrip()
+        words.append(word)
+    while len(words) > 1 and words[-1].lower() in DANGLING:
+        words.pop()
+    return " ".join(words) or label[:limit].rstrip()
 
 
 def choose(slots):

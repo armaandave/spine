@@ -77,6 +77,19 @@ class ReplyFitTests(SimpleTestCase):
         self.assertEqual([chip["text"] for chip in fitted], ["season 1 episode", "s2 e1", "log it again"])
         self.assertEqual([chip.get("pick") for chip in fitted], [0, 1, None])
 
+    def test_picks_too_wide_together_are_shortened_together_to_fit_the_row(self):
+        names = ["Anime and manga to start with", "Best of 2025", "Books that rewired me"]
+
+        texts = [chip["text"] for chip in replies.fit([{"text": name, "pick": number} for number, name in enumerate(names)])]
+
+        self.assertEqual(texts, ["Anime and manga", "Best of 2025", "Books that"])
+        assert_row(self, texts)
+
+    def test_a_name_cut_to_a_chip_never_ends_on_a_word_that_needs_the_next(self):
+        names = ["Games of a lifetime", "Anime and manga to start with", "Books that rewired me", "Comfort shows"]
+
+        self.assertEqual([replies.tighten(name) for name in names], ["Games", "Anime and manga", "Books that rewired", "Comfort shows"])
+
     def test_a_never_mind_stays_when_the_others_give_way(self):
         chips = [{"text": "a reply that is far too long"}, {"text": "yesterday"}, {"text": "never mind", "drop": True}]
 

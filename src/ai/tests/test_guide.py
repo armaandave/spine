@@ -1,5 +1,6 @@
 import json
 from datetime import date
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -8,7 +9,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from ai.guide import engine, failures, history, opening, presets
+from ai.guide import engine, failures, history, opening, presets, toolset
 from ai.model_api import ModelError, Reply
 from ai.models import Change, Chat, ChatMessage, Turn
 from ai.tests.guide_support import (
@@ -218,6 +219,15 @@ class ChangeTests(GuideTestCase):
         self.tap(turn)
         made = CustomList.objects.get(name="Rainy days")
         self.assertEqual([row.pk for row in made.items.all()], [item.pk])
+
+    def test_a_question_about_lists_offers_the_three_likeliest_as_words_to_tap(self):
+        lists = [CustomList.objects.create(owner=self.user, name=name) for name in ("Best of 2025", "On repeat", "Comfort shows", "Games of a lifetime", "Horror")]
+        options = [{"list_id": custom.pk} for custom in lists]
+
+        turn = turn_of(self.say("add arrival to my list", calls(tool_call("ask", question="Which list?", options=options))))
+
+        self.assertEqual([reply["text"] for reply in turn["replies"]], ["Best of 2025", "On repeat", "Comfort shows"])
+        self.assertEqual([reply["pick"] for reply in turn["replies"]], [0, 1, 2])
 
     def test_a_change_made_in_the_round_of_its_reads_waits_for_what_they_found(self):
         read_and_log = calls(tool_call("my_library", status="planning"), tool_call("log", title=ARRIVAL, stars=4.5))
@@ -513,6 +523,31 @@ class DominantMatchTests(GuideTestCase):
         self.assertEqual(turn["replies"][0], presets.DIFFERENT_ONE)
         self.assertEqual(turn["view"]["posts"][0]["item"]["media"]["ref"]["media_id"], "244786")
 
+    def test_a_question_about_the_title_marked_clear_is_refused_and_it_is_proposed_instead(self):
+        options = [{"title": "tmdb/movie/244786"}, {"title": "tmdb/movie/11"}]
+        with self.search_finds(("Whiplash", "244786", 2014, 15000), ("Whiplash", "11", 1974, 7)):
+            events = self.say(
+                "log whiplash",
+                calls(tool_call("search", query="whiplash")),
+                calls(tool_call("ask", question="Which Whiplash?", options=options)),
+                calls(tool_call("log", title="tmdb/movie/244786")),
+            )
+
+        self.assertIn("marked clear", str(last_result(self.script.rounds[2])))
+        self.assertEqual(turn_of(events)["state"], Turn.WAITING)
+        self.assertEqual(turn_of(events)["view"]["posts"][0]["item"]["media"]["ref"]["media_id"], "244786")
+
+    def test_their_words_asking_for_another_let_the_question_through(self):
+        options = [{"title": "tmdb/movie/244786"}, {"title": "tmdb/movie/11"}]
+        with self.search_finds(("Whiplash", "244786", 2014, 15000), ("Whiplash", "11", 1974, 7)):
+            events = self.say(
+                "nah the other whiplash",
+                calls(tool_call("search", query="whiplash")),
+                calls(tool_call("ask", question="Which Whiplash?", options=options)),
+            )
+
+        self.assertEqual(turn_of(events)["view"]["kind"], "choice")
+
     def test_the_only_title_of_a_name_is_proposed_with_no_different_one_to_offer(self):
         with self.search_finds(("Arrival", "329865", 2016, 18000), ("Arrival 2", "9", 2030, 50)):
             events = self.say("log arrival", calls(tool_call("search", query="arrival")), self.log_the_clear_one)
@@ -544,6 +579,44 @@ class DominantMatchTests(GuideTestCase):
 
         labels = [choice["label"] for choice in turn_of(events)["view"]["choices"]]
         self.assertEqual(labels, ["2021 · Movie", "1984 · Movie", "1989 · Movie"])
+
+
+class SearchRetryTests(GuideTestCase):
+    """A kind that fails outright when it is the one searched is asked once more."""
+
+    @staticmethod
+    def answered(*, unavailable=()):
+        """Return the first list of a search of movies, with these kinds unanswered."""
+        return {
+            "results": [],
+            "completed_media_types": [] if unavailable else ["movie"],
+            "unavailable_media_types": list(unavailable),
+            "pending_media_types": [],
+        }
+
+    def search(self, steps):
+        """Search movies for a title with the providers answering with these lists."""
+        context = SimpleNamespace(user=self.user, request=None)
+        with patch("ai.guide.toolset.first_list", side_effect=steps) as first, patch("ai.guide.toolset.sleep") as slept:
+            _, not_searched, _ = toolset.search_titles(context, "scarface", "movie")
+        return first.call_count, slept.call_count, not_searched
+
+    def test_a_failure_that_clears_on_the_second_ask_gives_the_answer(self):
+        asked, waited, not_searched = self.search([self.answered(unavailable=["movie"]), self.answered()])
+
+        self.assertEqual((asked, waited, not_searched), (2, 1, []))
+
+    def test_a_failure_that_stays_is_asked_twice_and_no_more_then_said(self):
+        asked, waited, not_searched = self.search([self.answered(unavailable=["movie"])] * 3)
+
+        self.assertEqual((asked, waited, not_searched), (2, 1, ["movie"]))
+
+    def test_a_search_of_every_kind_is_not_asked_again(self):
+        context = SimpleNamespace(user=self.user, request=None)
+        with patch("ai.guide.toolset.first_list", return_value=self.answered(unavailable=["movie"])) as first:
+            toolset.search_titles(context, "scarface", None)
+
+        self.assertEqual(first.call_count, 1)
 
 
 class PrefetchTests(GuideTestCase):

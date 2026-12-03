@@ -733,7 +733,7 @@ def candidate_votes(*, media_types, query):
     return votes
 
 
-def search_all_media_steps(*, media_types, query, first_wait, request=None, user=None):
+def search_all_media_steps(*, media_types, query, first_wait, request=None, user=None, first_wait_for=None):
     """Search enabled providers concurrently and yield one ranked list as it fills.
 
     The first list comes after ``first_wait`` seconds with the types that have answered
@@ -741,6 +741,9 @@ def search_all_media_steps(*, media_types, query, first_wait, request=None, user
     more do. The types still being searched are its ``pending_media_types``. The last
     list has none: whatever hasn't answered within ``ALL_MEDIA_SEARCH_TIMEOUT`` is
     unavailable.
+
+    With ``first_wait_for`` (types), the first wait ends as soon as those types have
+    answered, however many others are still out, instead of waiting for every type.
     """
     started_at = time.monotonic()
     query_hash = hashlib.sha256(query.strip().lower().encode()).hexdigest()[:24]
@@ -784,7 +787,8 @@ def search_all_media_steps(*, media_types, query, first_wait, request=None, user
         return max(0, started_at + ALL_MEDIA_SEARCH_TIMEOUT - time.monotonic())
 
     try:
-        wait(pending.values(), timeout=first_wait)
+        deciding = [pending[kind] for kind in first_wait_for or () if kind in pending]
+        wait(deciding or pending.values(), timeout=first_wait)
         while pending:
             out_of_time = not time_left()
             for media_type in [name for name, future in pending.items() if out_of_time or future.done()]:

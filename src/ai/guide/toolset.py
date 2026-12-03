@@ -8,6 +8,7 @@ that sees to that: it runs the writes as a dry run and waits for the green check
 """
 
 from dataclasses import dataclass, field, replace
+from time import sleep
 
 from ai import tools
 from ai.guide import fame, picks, proposals, replies
@@ -29,8 +30,12 @@ from app.models import DiaryEntry, Item, MediaTypes
 from app.providers import services as provider_services
 from lists.models import CustomList
 
-# How long an all-kinds search waits for the first answers before showing what it has.
-SEARCH_FIRST_WAIT = 0.9
+# The longest an all-kinds search waits for the kinds that decide which title is meant
+# (fame.MUST_ANSWER), then shows what it has. Most answer within a second and a half.
+SEARCH_FIRST_WAIT = 1.7
+# A kind that failed outright is asked once more after this long, when it was the one
+# searched: nothing else is waiting on it.
+SEARCH_RETRY_AFTER = 0.4
 HOLDS = ("nothing", "title", "titles", "wall", "list")
 
 
@@ -159,22 +164,33 @@ def search_titles(context, query, media_type):
     if media_type and media_type not in enabled:
         raise ToolError(f"{media_type} is turned off in their settings.")
     media_types = [media_type] if media_type else [kind for kind in exposure.primary_media_types() if kind in enabled]
+    first = first_list(context, query, media_types)
+    if first is not None and media_type and media_type in first["unavailable_media_types"]:
+        sleep(SEARCH_RETRY_AFTER)
+        first = first_list(context, query, media_types)
+    if first is None:
+        return [], None, {}
+    results = media_service.with_made_by(first["results"], wait_for_names=False)
+    votes = media_service.candidate_votes(media_types=first["completed_media_types"], query=query)
+    return results, first["pending_media_types"] + first["unavailable_media_types"], votes
+
+
+def first_list(context, query, media_types):
+    """Return the first ranked list a search of these kinds gives, None if replaced."""
     steps = media_service.search_all_media_steps(
         media_types=media_types,
         query=query,
         first_wait=SEARCH_FIRST_WAIT,
+        first_wait_for=fame.MUST_ANSWER,
         request=context.request,
         user=context.user,
     )
     try:
-        first = next(steps)
+        return next(steps)
     except provider_services.SearchSuperseded:
-        return [], None, {}
+        return None
     finally:
         steps.close()
-    results = media_service.with_made_by(first["results"], wait_for_names=False)
-    votes = media_service.candidate_votes(media_types=first["completed_media_types"], query=query)
-    return results, first["pending_media_types"] + first["unavailable_media_types"], votes
 
 
 def count(context, args):
@@ -277,7 +293,11 @@ def ask(context, args):
     if any(not isinstance(option, dict) for option in options):
         raise ToolError("Each option is a title or a list_id.")
     if all(option.get("title") and not {"list_id", "season", "episode"} & option.keys() for option in options):
+        refuse_needless(memory, options)
         options = fame.arrange(options, memory.rows, memory.signals, memory.said)
+    else:
+        # Words to tap sit three in a row: the likeliest ones; they can say any other.
+        options = options[: replies.MAX_REPLIES]
     rows = [option_summary(context, option) for option in options]
     finish = Finish(kind="ask", facts=question, options=options)
     if all(row["kind"] == "title" for row in rows):
@@ -287,6 +307,25 @@ def ask(context, args):
         finish.view = shared_card(context, options)
     memory.finish = finish
     return {"done": "Shown. Your turn is over: wait for their pick."}
+
+
+def refuse_needless(memory, options):
+    """Refuse a question about one name whose search already marked the winner clear.
+
+    The code decided who the winner is, so the model may not ask as though it hadn't.
+    Their own words still win: "the other one", or a year or maker pointing elsewhere.
+    """
+    keys = [option.get("title") for option in options]
+    rows = [memory.rows.get(key) for key in keys]
+    clear = [key for key in keys if key in memory.signals and memory.signals[key].clear]
+    if not clear or None in rows or fame.OTHER.search(memory.said or ""):
+        return
+    if len({fame.name_of(row) for row in rows}) != 1:
+        return
+    if any(fame.points_at(row, memory.said or "") for key, row in zip(keys, rows, strict=True) if key not in clear):
+        return
+    message = f"{clear[0]} is marked clear: it's the one they named. Use it, don't ask."
+    raise ToolError(message)
 
 
 def shared_card(context, options):
@@ -469,7 +508,7 @@ GUIDE_ONLY = [
         "each with the id the other tools take, plus your status and stars when you've tracked one. A match "
         "marked clear is plainly the title they named: use it without asking.",
         {
-            "query": string("What to look for: a title, maybe with its year or who made it."),
+            "query": string("The title's name as they said it, and nothing else: a year or a maker in it finds nothing."),
             "type": choice(TYPES, "Only this kind of title. Leave out to search every kind."),
         },
         ["query"],
@@ -538,8 +577,9 @@ GUIDE_ONLY = [
         "ask",
         "Ask which one",
         "End the turn by asking which one they meant when more than one title, episode or list could be it. Titles "
-        "show as posters to tap; episodes and lists as words they tap. Two to six options, and call it on its "
-        "own. The app orders titles by how likely each is and leaves out ones nobody has heard of.",
+        "show as posters to tap; episodes and lists as words they tap, three at the most (the likeliest, "
+        "best first). Call it on its own. The app orders titles by how likely each is and leaves out ones "
+        "nobody has heard of. Never ask about a title the search marked clear.",
         {
             "question": string('A short question, like "Which Dune?"'),
             "options": {
