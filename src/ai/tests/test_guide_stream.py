@@ -1,7 +1,10 @@
+import re
+
 from django.test import SimpleTestCase
 
-from ai.guide import voice
+from ai.guide import engine, failures, presets, voice
 from ai.guide.engine import Exchange
+from ai.guide.was import Was
 from ai.tests.guide_support import Cut, calls, tool_call, turn_of
 from ai.tests.test_guide import GuideTestCase
 
@@ -108,6 +111,89 @@ class TaskTalkTests(SimpleTestCase):
         self.assertEqual(voice.about_the_task("the notes are a mess", said="my notes are a mess, the notes"), "")
 
 
+class ShapeOfALineTests(SimpleTestCase):
+    """A label in front of a line, and a title with nothing said of it, are no line."""
+
+    GIVEN = ("they said log dune: the 2026 movie, the 2003 album", "log dune")
+    ZELDA = "The Legend of Zelda: Breath of the Wild"
+
+    def test_a_label_and_a_colon_in_front_of_a_line_is_thinking_out_loud(self):
+        for line in (
+            "thinking: is this the 2026 movie or the 2003 album?",
+            "note: they mean the film",
+            "my take: heat holds up",
+            "ok. step 1: ask which one",
+        ):
+            with self.subTest(line=line):
+                self.assertTrue(voice.labelled(line, "log dune"))
+                self.assertIn("not a label", vetted(line, self.GIVEN, "log dune"))
+
+    def test_a_colon_inside_a_title_or_in_their_own_words_is_not_a_label(self):
+        names = ["Dune: Part Two", self.ZELDA]
+
+        self.assertEqual(voice.labelled("dune: part two on top, easily", "log dune", *names), "")
+        self.assertEqual(voice.labelled("the legend of zelda: breath of the wild is huge", "", *names), "")
+        self.assertEqual(voice.labelled("star wars: a new hope", "is star wars: a new hope worth it"), "")
+        self.assertEqual(voice.labelled("thinking: it holds up", "my thinking: it holds up"), "")
+        self.assertEqual(voice.labelled("be there by 9:30, it's long", ""), "")
+        self.assertEqual(Exchange.problem_with("dune: part two on top, easily", None, self.GIVEN, "log dune", names), "")
+
+    def test_a_title_alone_is_no_line(self):
+        names = ["Heat", self.ZELDA]
+
+        for line in ("the legend of zelda: breath of the wild.", "Heat!", "breath of the wild", "the legend of zelda"):
+            with self.subTest(line=line):
+                self.assertTrue(voice.only_the_name(line, names))
+        for line in ("heat holds up", "the legend of zelda: breath of the wild, i get it", "dune", "heat. that diner scene"):
+            with self.subTest(line=line):
+                self.assertEqual(voice.only_the_name(line, names), "")
+
+    def test_the_engine_says_why_a_title_alone_is_no_line(self):
+        problem = Exchange.problem_with("the legend of zelda: breath of the wild.", None, ("saved.",), "add zelda", [self.ZELDA])
+
+        self.assertEqual(problem, f"say what you felt about {self.ZELDA}, not only its name")
+
+    def test_the_last_resort_drops_a_label_and_a_bare_title_and_keeps_what_is_left(self):
+        names = [self.ZELDA]
+
+        self.assertEqual(voice.settle("thinking: which one? it holds up.", "log dune", self.GIVEN), "it holds up.")
+        self.assertEqual(
+            voice.settle("the legend of zelda: breath of the wild. that first jump off the plateau", "add zelda", ("saved.",), names),
+            "that first jump off the plateau",
+        )
+        self.assertEqual(voice.settle("the legend of zelda: breath of the wild.", "add zelda", ("saved.",), names), "")
+
+
+class ApostropheTests(SimpleTestCase):
+    """His apostrophes stay: the model's are never stripped, and code's are there."""
+
+    # Contractions with no apostrophe ("its" is a possessive too, so it isn't one).
+    MISSING = re.compile(
+        r"\b(?:dont|cant|wont|thats|youre|youve|youll|youd|ive|didnt|isnt|wasnt|doesnt|havent|arent|whats|theres|theyre|wouldve|im|id)\b"
+    )
+
+    def test_a_line_keeps_every_apostrophe_the_model_wrote(self):
+        gate = voice.Gate(lambda _line: "", voice.marks_in("log dune"))
+        out = [gate.feed(piece) for piece in ("it's a lot. don't ", "you're wrong, kerouac's ", "road is i'd say better")]
+        out.append(gate.finish())
+
+        self.assertEqual("".join(out).replace("  ", " "), "it's a lot. don't you're wrong, kerouac's road is i'd say better")
+        self.assertEqual(voice.clean("It's a lot. Don't, kerouac's"), "it's a lot. don't, kerouac's")
+        self.assertEqual(voice.clean_piece("DON'T"), "don't")
+
+    def test_the_stand_in_after_a_save_is_never_a_receipt(self):
+        self.assertFalse({"done", "saved", "got it"} & {line.rstrip(".") for line in presets.SAVED})
+
+    def test_every_line_the_voice_is_taught_and_every_line_code_says_has_its_apostrophes(self):
+        taught = re.findall(r"<(?:reply|bad|why)>(.*?)</(?:reply|bad|why)>", voice.VOICE, re.DOTALL)
+        said = [*presets.SAVED, *presets.DROPPED, *presets.STATUS_WAS.values(), *engine.STAND_INS.values(), voice.TROUBLE_STAND_IN]
+        said += [presets.move_line({"position": 1}, Was(place=4)), *failures.ALL]
+
+        for line in [*taught, *said]:
+            with self.subTest(line=line):
+                self.assertIsNone(self.MISSING.search(line.lower()))
+
+
 class StreamedWordsTests(GuideTestCase):
     """What he streams is what he says, word for word."""
 
@@ -147,6 +233,13 @@ class StreamedWordsTests(GuideTestCase):
 
         self.assertEqual(self.streamed(events), "nothing moved. walt stays put")
         self.assertIn("write only what you would text them", self.script.notes[1])
+
+    def test_a_label_in_front_of_the_line_is_never_streamed_and_the_second_try_is_the_line(self):
+        events = self.talk("thinking: is this the movie or the album? nothing moved.", "nothing moved. walt stays put")
+
+        self.assertEqual(self.streamed(events), "nothing moved. walt stays put")
+        self.assertNotIn("thinking", self.streamed(events))
+        self.assertIn("not a label", self.script.notes[1])
 
     def test_a_sentence_gone_wrong_in_the_middle_leaves_what_stood_alone(self):
         events = self.talk("nothing moved yet. you have 4711 films, which is a lot.")

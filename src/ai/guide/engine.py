@@ -37,6 +37,7 @@ from ai.guide import (
     thread,
     toolset,
     voice,
+    why,
 )
 from ai.guide.scene import Scene, is_empty, plain
 from ai.models import Chat, ChatMessage, Turn
@@ -178,6 +179,8 @@ class Exchange:
         self.lists_named = []
         # The lists their own words name.
         self.lists_said = their_lists.named(user, text)
+        # The replies that steered a suggestion while he thought, if any were shown.
+        self.steered = []
         self.trace = {"rounds": [], "tools": [], "usage": []}
 
     def run(self):
@@ -297,6 +300,7 @@ class Exchange:
         """
         due = quick.due() if quick is not None else None
         if due is not None:
+            self.steered = due
             yield {"type": "replies", "replies": due, "steer": True}
         args = {**first.args, "facts": ASKED_TO.get(first.args.get("to"), "")}
         call = prefetch.call_for("suggest", args, self.turn.pk)
@@ -412,6 +416,7 @@ class Exchange:
         while True:
             due = quick.due() if quick is not None else None
             if due is not None:
+                self.steered = due
                 yield {"type": "replies", "replies": due, "steer": True}
             if future.done():
                 break
@@ -745,7 +750,9 @@ class Exchange:
         )
         self.trace["reaction_at"] = time()
         self.finish_turn()
-        voice.after_in_background(turn.pk, self.recent, turn.said, notes.saved_note(dry.outcomes, self.log_facts()))
+        voice.after_in_background(
+            turn.pk, self.recent, turn.said, notes.saved_note(dry.outcomes, self.log_facts()), notes.names_on(turn.view)
+        )
         yield {"type": "view", "view": turn.view}
         yield {"type": "replies", "replies": turn.replies, "steer": False}
         yield {"type": "line", "text": turn.line}
@@ -793,6 +800,9 @@ class Exchange:
         if finish.counted is not None and view is not None and view.get("dense"):
             # What follows a count is known: the best of it, another kind, when.
             return replies.fallback(view, finish.counted)
+        if finish.kind == "suggest" and self.steered:
+            # What was shown while he thought stays, so nothing changes under a thumb.
+            return self.steered
         chips = replies.fit(finish.replies)
         if not chips and finish.kind != "ask":
             chips = replies.fallback(view)
@@ -831,9 +841,12 @@ class Exchange:
         if self.superseded():
             yield {"type": "error", "message": failures.LOST}
             return
+        # A suggestion's posters go out bare: his line for each comes after.
+        later = why.begin(view, turn.said) if finish.kind == "suggest" and view is not None else None
+        turn.view = why.bare(view) if later else view
         self.finish_turn()
         if view is not None:
-            yield {"type": "view", "view": view}
+            yield {"type": "view", "view": turn.view}
         if chips:
             yield {"type": "replies", "replies": chips, "steer": False}
         turn.line = yield from self.say(
@@ -843,6 +856,10 @@ class Exchange:
             names=notes.names_on(view),
             stand_in=turn.line,
         )
+        if later is not None:
+            turn.view = why.end(later, view)
+            if why.written(turn.view):
+                yield {"type": "view", "view": turn.view}
         self.finish_turn()
         yield {"type": "turn_done", "turn": thread.turn_json(turn)}
 
@@ -890,7 +907,7 @@ class Exchange:
             if not line:
                 self.trace["voice_problem"] = again or problem
                 counted = (count, heading)
-                line = self.settled(rewritten, required, given, said, counted) or self.settled(written, required, given, said, counted)
+                line = self.settled(rewritten, required, given, said, counted, names) or self.settled(written, required, given, said, counted, names)
         if not line:
             self.trace["stand_in"] = True
         line = line or stand_in
@@ -899,7 +916,7 @@ class Exchange:
         return line
 
     @staticmethod
-    def settled(line, required, given, said, counted):
+    def settled(line, required, given, said, counted, names=()):
         """Return the line once he has been asked twice: the data's, or what's right.
 
         A sentence that says a number nobody gave him, praise for anybody, or something
@@ -908,7 +925,7 @@ class Exchange:
         """
         if required:
             return notes.count_line(*counted)
-        return voice.settle(line, said, given)
+        return voice.settle(line, said, given, names)
 
     def speak(self, note, *, by, stream, vet, required=None, given=()):
         """Run the voice once; show its sentences if ``stream``, each once it is right.
@@ -967,9 +984,9 @@ class Exchange:
         numbers = Exchange.number_problem(line, required, given)
         if numbers:
             return numbers
-        task = voice.about_the_task(line, said)
-        if task:
-            return f'write only what you would text them, with no "{task}" in it'
+        wrong = voice.not_a_line(line, said, names, given)
+        if wrong:
+            return wrong
         stock = voice.generic(line)
         if stock:
             return f'"{stock}" would be true of anybody: say one specific thing from the notes instead, or just react'

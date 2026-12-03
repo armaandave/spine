@@ -105,12 +105,13 @@ class GuideTestCase(TestCase):
         with patch("ai.model_api.stream", script):
             return events_of(self.client.post(URL, body, format="json"))
 
-    def say(self, text, *steps, lines=("hm",), fallback=None, **body):
+    def say(self, text, *steps, lines=("hm",), whys=(), fallback=None, **body):
         """Send a message; ``steps`` are the tool model's moves, ``lines`` his words.
 
-        ``fallback`` is the line the tool model writes when the voice is down.
+        ``whys`` is what the voice answers for the lines under suggestions (it is down
+        with none), and ``fallback`` the line the tool model writes when it is down.
         """
-        return self.send({"message": text, **body}, Scripted(*steps, lines=lines, fallback=fallback))
+        return self.send({"message": text, **body}, Scripted(*steps, lines=lines, whys=whys, fallback=fallback))
 
     def tap(self, turn, *, yes=True):
         """Tap the green check (or its never mind) on a turn; return the response."""
@@ -562,14 +563,16 @@ class SuggestTests(GuideTestCase):
         self.assertEqual(turn["view"]["kind"], "suggest")
         shown = {row["media"]["title"] for row in turn["view"]["suggestions"]}
         self.assertEqual(shown, {f"Planned {number}" for number in range(4)})
-        # With nothing true to say, a title has no reason: never its genre and year.
-        self.assertEqual({row["why"] for row in turn["view"]["suggestions"]}, {""})
-        self.assertEqual(turn["replies"], [{"text": "shorter ones"}, {"text": "scare me"}])
+        # With nothing true to say, a title has no line: never its genre and year.
+        self.assertEqual({row["why"] for row in turn["view"]["suggestions"]}, {None})
+        # What steered while he thought stays under the suggestions: nothing swaps.
+        self.assertEqual(turn["replies"], events[1]["replies"])
         # All that is new to them was shown, so those come round again, and he is told.
         again = turn_of(self.say("something else", calls(tool_call("suggest", to="watch")), lines=("these again",)))
         self.assertEqual(again["view"]["kind"], "suggest")
         self.assertEqual({row["media"]["title"] for row in again["view"]["suggestions"]}, shown)
-        self.assertIn("these are all ones he showed before", self.script.notes[0])
+        self.assertIn("never call any of these new", self.script.notes[0])
+        self.assertNotIn("nothing new", self.script.notes[0])
 
     def test_what_is_new_is_shown_before_what_was_shown_and_never_empty(self):
         year = timezone.now().year - 1  # Out, whatever day it is.
@@ -583,7 +586,7 @@ class SuggestTests(GuideTestCase):
         shown = [[row["media"]["title"] for row in turn["view"]["suggestions"]] for turn in (first, second)]
         self.assertEqual([len(titles) for titles in shown], [picks.ONE_KIND_MAX] * 2)
         self.assertEqual(set(shown[1][:2]), names - set(shown[0]))
-        self.assertIn("some of these he showed before", self.script.notes[0])
+        self.assertIn("never call any of these new", self.script.notes[0])
 
     def test_what_to_watch_leaves_out_games_and_what_to_play_leaves_out_films(self):
         year = timezone.now().year - 1  # Out, whatever day it is.
@@ -1281,7 +1284,8 @@ class FailureWordsTests(GuideTestCase):
         with patch("ai.guide.engine.MAX_ROUNDS", 2):
             stuck = self.say("hi", read, read)
         crashed = self.say("hi", lambda _messages: ValueError("boom"))
-        speechless = self.say("hi", words("hey"), lines=[ValueError("boom")])
+        with patch("ai.guide.voice.stream_line", side_effect=ValueError("boom")):
+            speechless = self.say("hi", words("hey"))
 
         self.assertEqual(stuck[-1], {"type": "error", "message": failures.TANGLED})
         self.assertEqual([crashed[-1], speechless[-1]], [{"type": "error", "message": failures.LOST}] * 2)

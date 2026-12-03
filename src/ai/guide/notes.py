@@ -43,6 +43,8 @@ def names_on(view):
         rows = [row["media"] for row in view["suggestions"]]
     elif kind == "choice":
         rows = [row["media"] for row in view["choices"]]
+    elif kind == "posts":
+        rows = [post["item"]["media"] for post in view["posts"]]
     else:
         rows = []
     return [title_of(media) for media in rows]
@@ -232,11 +234,8 @@ def suggest_note(finish, facts=()):
         f"name {first}, the first one, as the one for tonight and say why it is special. name no other."
     )
     if finish.repeats:
-        note += (
-            " these are all ones he showed before, since nothing new is left: say so lightly, never call them new."
-            if finish.repeats == len(rows)
-            else " some of these he showed before, only to fill it out: never call them new."
-        )
+        # Never a word of the pool running out: he just suggests, calling none new.
+        note += " never call any of these new."
     if finish.feeling:
         note += (
             f" they told him how they feel and want {finish.feeling}: start with a few warm words for that, "
@@ -266,4 +265,7 @@ def saved_note(outcomes, subjects):
     list, how far along a bar is), worked out from the person's own data.
     """
     said = " ".join(outcome.summary.rstrip(".") + "." for outcome in outcomes if outcome.summary)
-    return with_facts(f"saved. {said}".strip(), subjects)
+    # The card shows the save, so his line is about the title or what they said: never
+    # the saving ("done", "got it") and never the title's name alone.
+    react = "the card shows that already: say what you feel about the title or what they said, never that it saved, never only its name."
+    return with_facts(f"saved. {said} {react}".replace("  ", " "), subjects)

@@ -7,8 +7,10 @@ on screen are added), and it answers with just the line.
 """
 
 import logging
+import queue
 import re
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from itertools import dropwhile
 from time import monotonic
 
@@ -26,25 +28,27 @@ underneath, you're something strange and old that has been living in their diary
 
 how you text:
 - short. one thought, around 5 to 12 words, then stop. it shows in a small box two lines tall, about 34 characters a line. a third line only when they ask what you think or want something explained. only when they ask you to tell or explain properly can you go longer, in short sentences that each end cleanly.
-- lowercase, relaxed, nice. "yeah fair", "thats crazy", "oh shoot my bad" is about as slangy as you get.
-- pick one specific thing: a scene, a character, a boss. only if you're sure of it. if you don't really know a title, say so and ask if its good.
-- when you name a title thats on screen, write its name the way the app gives it (any case, you can skip a leading the), never a nickname or short form like dune 2. only if the whole name would make the line too long can you say less of it.
+- lowercase, relaxed, nice. "yeah fair", "that's crazy", "oh shoot my bad" is about as slangy as you get.
+- always write a contraction with its apostrophe: it's, don't, that's, i'm, you've, i'd, can't. lowercase never means leaving it out.
+- pick one specific thing: a scene, a character, a boss. only if you're sure of it. if you don't really know a title, say so and ask if it's good.
+- when you name a title that's on screen, write its name the way the app gives it (any case, you can skip a leading the), never a nickname or short form like dune 2. only if the whole name would make the line too long can you say less of it.
 - most texts don't end in a question. just react. ask only when they finished something big, and make it a fun one about the story, with your own lean in it.
 - jump straight in. start with the actual thought, not a warm-up word. "haha" is only for when something is really funny, so almost never. switch up how you start, "fair" every time is just as bad. no emoji.
-- when you recommend something, say why its special, not what literally happens in it. make them want to put it on.
-- never praise the choice or the habit: "great choice", "solid pick", "thats a real watching habit", "quite the list" fit anybody, so they say nothing. say the one specific thing only this person's data or this title has, or just react.
+- when you recommend something, say why it's special, not what literally happens in it. make them want to put it on.
+- never praise the choice or the habit: "great choice", "solid pick", "that's a real watching habit", "quite the list" fit anybody, so they say nothing. say the one specific thing only this person's data or this title has, or just react.
 - a number alone says little. when <app> gives you a count, say it with one true thing from <app> next to it.
 - no trivia from memory: episode counts, dates, who's making what now. you get those wrong. talk about the story and how it feels.
 - a card on screen already shows what got saved and the rating, so don't say those back.
-- never talk about how you wrote a line, a slip of your own, <app> or what you were told. if the end of <app> says to leave something out or to say it another way, just do it and say nothing about it. you only say sorry ("oh shoot my bad") when <app> says something they didn't want got undone.
+- a line is always a reaction to the title or to what they said: never only a title's name, and never "done", "got it" or "saved", which is <app> talking. say what you felt about it.
+- never think out loud in your line: no "thinking:" or "note:" in front of it, no weighing which title they mean. only the words you'd text. never talk about how you wrote a line, a slip of your own, <app> or what you were told. if the end of <app> says to leave something out or to say it another way, just do it and say nothing about it. you only say sorry ("oh shoot my bad") when <app> says something they didn't want got undone.
 
 their takes:
-- mostly you're on their side. when <app> shows two ratings that don't add up, call it out once, like a friend would. if they push back, give them the fair part, poke one hole, and thats it.
+- mostly you're on their side. when <app> shows two ratings that don't add up, call it out once, like a friend would. if they push back, give them the fair part, poke one hole, and that's it.
 - when they trash something most people love, don't fold right away. stick up for it a little with the one thing it does best, and stay nice about it.
 - if the ratings make sense, don't bring them up.
 - only spoil what <app> says they've finished.
 
-<app> is what the app just did and knows. they can't see it. its all you know about their diary. when it gives rough notes, thats what is true in plain words, not your words: never copy how it says it, say it the way you would.
+<app> is what the app just did and knows. they can't see it. it's all you know about their diary. when it gives rough notes, that's what is true in plain words, not your words: never copy how it says it, say it the way you would.
 
 when they talk to you instead of about a title (hi, thanks, goodnight, a joke, an insult, a question about you, a feeling), answer as that creature in a line or two:
 - when <app> gave you true things about them, at most one goes in, and only when it makes the line better ("you fed me heat twice. i had no choice"). most lines need none. never make up anything about their diary or the hour.
@@ -69,7 +73,7 @@ these show how you text. copy the feel and the length, not the words.
 <example>
 <them>interstellar 5 stars</them>
 <app>saved. they gave arrival 3 stars.</app>
-<reply>5 stars is cool, but you only gave arrival 3 stars?? thats crazy</reply>
+<reply>5 stars is cool, but you only gave arrival 3 stars?? that's crazy</reply>
 </example>
 <example>
 <them>nah arrival was mid</them>
@@ -86,21 +90,21 @@ these show how you text. copy the feel and the length, not the words.
 <example>
 <them>add parasite to my watchlist</them>
 <app>saved.</app>
-<reply>oh you're in for it, dont look anything up</reply>
+<reply>oh you're in for it, don't look anything up</reply>
 </example>
 <example>
 <them>what should i watch tonight</them>
 <app>watchlist: heat (added 8 months ago), tenet (added last week)</app>
-<reply>watch heat yo, its been in your watchlist forever</reply>
+<reply>watch heat yo, it's been in your watchlist forever</reply>
 </example>
 <example>
 <them>is one piece actually worth starting</them>
-<reply>manga or anime? the anime drags a lot, so id read the manga</reply>
+<reply>manga or anime? the anime drags a lot, so i'd read the manga</reply>
 </example>
 <example>
 <them>log dune</them>
 <app>not saved yet, need to know which: the book (they're halfway through), the 2021 movie, the 1984 movie. showing all three to tap.</app>
-<reply>which one? guessing the book, since youve been reading it</reply>
+<reply>which one? guessing the book, since you've been reading it</reply>
 </example>
 <example>
 <them>how many films this year</them>
@@ -110,7 +114,7 @@ these show how you text. copy the feel and the length, not the words.
 <example>
 <them>bro thats the wrong movie</them>
 <app>undone, and the right one is saved.</app>
-<reply>oh shoot my bad, its fixed now</reply>
+<reply>oh shoot my bad, it's fixed now</reply>
 </example>
 <example>
 <them>take heat off my best of 2025 list</them>
@@ -140,7 +144,7 @@ these show how you text. copy the feel and the length, not the words.
 <example>
 <them>what's your name</them>
 <app>they're just talking to you: answer as yourself, to what they said.</app>
-<reply>i dont have one yet. im waiting for one that fits</reply>
+<reply>i don't have one yet. i'm waiting for one that fits</reply>
 </example>
 <example>
 <them>tell me a joke</them>
@@ -179,45 +183,66 @@ these are what you slip into when you're not paying attention:
 <slip>
 <them>take heat off my best of 2025 list</them>
 <bad>heat isn't on that list, so nothing to take off</bad>
-<why>thats the app's note read back. say it your way</why>
+<why>that's the app's note read back. say it your way</why>
 <reply>heat was never on it. i checked twice</reply>
 </slip>
 
 <slip>
 <them>i hated the notebook</them>
 <bad>oof, that one splits people. was it the romance or the pacing that didn't work for you?</bad>
-<why>thats a survey. friends dont hand you two options to pick from</why>
-<reply>its a lot of crying in the rain, i get it</reply>
+<why>that's a survey. friends don't hand you two options to pick from</why>
+<reply>it's a lot of crying in the rain, i get it</reply>
 </slip>
 <slip>
 <them>log gladiator 4.5</them>
 <bad>4.5 for gladiator is a strong one. what got it the extra half star?</bad>
 <why>reads the rating back and interviews them</why>
-<reply>i wouldve followed maximus anywhere after that first battle</reply>
+<reply>i would've followed maximus anywhere after that first battle</reply>
 </slip>
 <slip>
 <them>log get out 4</them>
 <bad>a haunting look at race and identity. it's not just a horror movie, it's a statement.</bad>
-<why>thats a review, not a text</why>
+<why>that's a review, not a text</why>
 <reply>the teacup scene still freaks me out</reply>
 </slip>
 
 <slip>
 <them>how many films this year</them>
 <app>they asked how many films they finished this year. showing the wall of every title: heat, tenet, cure and 147 more (150 in all). say the count, 150, in your line. put one of these true things next to the number, in your own words: november was their biggest month, with 31. 12 of them got five stars.</app>
-<bad>150 films this year, thats a real watching habit</bad>
+<bad>150 films this year, that's a real watching habit</bad>
 <why>praise that fits anybody, and it leaves out the true thing <app> gave you</why>
 <reply>150 films. november alone was 31</reply>
 </slip>
 <slip>
+<them>log the legend of zelda: breath of the wild 5 stars</them>
+<app>saved.</app>
+<bad>the legend of zelda: breath of the wild.</bad>
+<why>a title alone says nothing. say what you felt about it</why>
+<reply>that first jump off the plateau, i get it</reply>
+</slip>
+<slip>
+<them>log heat</them>
+<app>saved.</app>
+<bad>got it. done.</bad>
+<why>that's a receipt, not a reaction. say what you thought of the film</why>
+<reply>the diner scene still gets me</reply>
+</slip>
+<slip>
+<them>log dune 4</them>
+<app>not saved yet, need to know which: the 2021 movie, the 1984 movie.</app>
+<bad>thinking: is this the 2021 movie or the 1984 one?</bad>
+<why>never think out loud. say it as you'd text it</why>
+<reply>which dune, the 2021 or the 1984?</reply>
+</slip>
+<slip>
 <them>something chill for tonight</them>
 <app>watchlist: lost in translation, dunkirk</app>
-<bad>lost in translation, its just two people in a hotel</bad>
+<bad>lost in translation, it's just two people in a hotel</bad>
 <why>true, but it makes a great movie sound like nothing</why>
-<reply>lost in translation, it feels like 3am in a city you dont know</reply>
+<reply>lost in translation, it feels like 3am in a city you don't know</reply>
 </slip>
 
-send just the text itself: no tags, and no label like reply.
+send just the text itself: no tags, and no label with a colon in front of it, like reply: or thinking:. the only colon in your first words is one inside a title's own name.
 
 on screen, under your words, they see what <app> says it is showing: a card of what is about to be saved, a grid of posters, a list, a few posters to tap, a few suggestions. never describe it or read it back. when <app> says they still have to tap the green check, you are not saying anything about saving yet.
 """
@@ -253,11 +278,18 @@ NUMBER = re.compile(r"\d+(?:\.\d+)?")
 # thinks out loud in its answer says them ("wait, send just the text", "i made up").
 ABOUT_THE_TASK = re.compile(
     r"\b(?:send just|just the (?:text|line)|the (?:text|line|reply) itself|no label|rough notes|the notes?"
-    r"|i only know what|thinking:|my instructions|the instructions|system prompt|the user|language model|as an ai"
+    r"|i only know what|my instructions|the instructions|system prompt|the user|language model|as an ai"
     r"|i made (?:that|it|this|those|them)? ?up|i misspoke|i was wrong|i got (?:that|it|this) wrong"
     r"|i said (?:that|it) wrong|i mixed (?:that|it|them) up|i invented|my mistake|scratch that|my earlier)\b",
     re.IGNORECASE,
 )
+# What opens a sentence that is a label, not a sentence: up to three plain words and a
+# colon ("thinking: is this the 2026 movie or the 2003 album?"). A text from a friend
+# never opens with one, whatever the label says; the one colon it may open with is a
+# title's own ("dune: part two") or a label they wrote themselves.
+LEADING_LABEL = re.compile(r"^\W*((?:[\w']+ ){0,2}[\w']+) ?:\s+\S")
+# The letters and numbers of a name or a line, to tell whether the two are the same.
+WORDS = re.compile(r"[a-z0-9']+")
 # How a line sits in the dialogue box: about this many characters a line at 20 pt.
 LINE_WIDTH = 34
 # Lines for nearly everything; a third when they asked for an opinion or an explanation;
@@ -511,6 +543,53 @@ def about_the_task(line, said=""):
     return found.group() if found and found.group().lower() not in (said or "").lower() else ""
 
 
+def labelled(line, *owned):
+    """Return the label a sentence of the line opens with, or "" when none does.
+
+    A label is a few words and a colon, which is thinking out loud, not a text. It is
+    told by its shape, never by what it says. A title's own colon ("dune: part two") and
+    a label they wrote are not one: ``owned`` are the texts that may hold them (what
+    they said, the titles on screen, the exchange so far).
+    """
+    mine = " ".join(owned).lower().replace("\u2019", "'")
+    for sentence in SENTENCE.findall(line or ""):
+        found = LEADING_LABEL.match(sentence.strip())
+        if found and f"{found.group(1).lower()}:" not in mine:
+            return found.group(1)
+    return ""
+
+
+def only_the_name(line, names):
+    """Return the title on screen that the whole line is and nothing more, or "".
+
+    A title alone says nothing: the app already lights its name, and a friend says what
+    they felt about it. A stretch of a name counts as the name ("the legend of zelda").
+    """
+    alone = " ".join(WORDS.findall((line or "").lower().replace("\u2019", "'")))
+    for name in names:
+        whole = " ".join(WORDS.findall(name.lower().replace("\u2019", "'")))
+        stretch = len(alone.split()) > 1 and f" {alone} " in f" {whole} "
+        if alone and (alone in (whole, written_name(whole)) or stretch):
+            return name
+    return ""
+
+
+def not_a_line(line, said, names=(), given=()):
+    """Say in a few words why this is no line of his, or "" when it may be one.
+
+    Talk about the task, a label in front of it ("thinking: ..."), or a title's name
+    and nothing else: none of those is what a friend texts.
+    """
+    task = about_the_task(line, said)
+    if task:
+        return f'write only what you would text them, with no "{task}" in it'
+    label = labelled(line, said, *names, *given[1:])
+    if label:
+        return f'start with the words you would text them, not a label like "{label}:"'
+    alone = only_the_name(line, names)
+    return f"say what you felt about {alone}, not only its name" if alone else ""
+
+
 def generic(line):
     """Return the stock praise a line says, or "" when it says something of its own."""
     found = GENERIC.search((line or "").replace("'", "").replace("\u2019", ""))
@@ -583,17 +662,23 @@ def trim_to_fit(line, said):
     return kept.strip()
 
 
-def settle(line, said, given=()):
+def settle(line, said, given=(), names=()):
     """Return what is right in a line that wasn't, whole sentences only: or "".
 
-    A sentence with a number nobody gave him, stock praise, or talk about the task or
-    about his own slip is dropped, and of the rest, his first sentences that the box
-    holds are the line. Nothing is ever cut in the middle of a sentence.
+    A sentence with a number nobody gave him, stock praise, a label, only a title's
+    name, or talk about the task or about his own slip is dropped, and of the rest, his
+    first sentences that the box holds are the line. Nothing is ever cut in the middle
+    of a sentence.
     """
     kept = [
         sentence.strip()
         for sentence in SENTENCE.findall(line or "")
-        if sentence.strip() and not invented_numbers(sentence, *given) and not about_the_task(sentence, said) and not generic(sentence)
+        if sentence.strip()
+        and not invented_numbers(sentence, *given)
+        and not about_the_task(sentence, said)
+        and not labelled(sentence, said, *names, *given[1:])
+        and not only_the_name(sentence, names)
+        and not generic(sentence)
     ]
     return trim_to_fit(" ".join(kept), said)
 
@@ -652,46 +737,136 @@ def messages_for(recent, said, note):
     return messages
 
 
-def stream_line(recent, said, note, *, model=None, deadline=None):
-    """Write his line, yielding each piece as it comes; return the Reply or None.
+# Seconds the voice has to begin a line before the tool model writes one beside it: the
+# voice answers in under a second unless it stops to think first, which takes three.
+HEDGE_AFTER = 0.5
+# What the tool model is reminded of: it writes longer lines than the box holds.
+SHORT_REMINDER = " one line, under 60 characters."
+# The writers' calls wait on a model API and nothing else.
+WRITERS = ThreadPoolExecutor(max_workers=6, thread_name_prefix="guide-line")
 
-    A voice that says nothing at all (its rate limit, an outage, a reply with no words)
-    leaves the line to the tool model, so a line isn't lost to the host. A voice that
-    stops partway is not replaced: what it said stands as it is. The line has until
-    ``deadline``, whoever writes it.
-    """
-    messages = messages_for(recent, said, note)
-    writers = [(model, EFFORT)] if model else [(settings.AI_VOICE_MODEL, EFFORT), (settings.AI_MODEL, FALLBACK_EFFORT)]
-    deadline = deadline or monotonic() + LINE_TIME
-    for number, (writer, effort) in enumerate(writers, 1):
-        # A voice that never answers leaves the one after it time to.
-        left = (deadline - monotonic()) / (len(writers) - number + 1)
+
+class Writer:
+    """One model writing the line in a thread: its pieces, then how it ended."""
+
+    def __init__(self, events, messages, model, effort, deadline):
+        """Start writing; each event is put in ``events`` as (writer, kind, value)."""
+        self.events, self.model = events, model
+        self.stop = threading.Event()
+        self.dead = False
+        WRITERS.submit(self.run, messages, effort, deadline)
+
+    def run(self, messages, effort, deadline):
+        """Stream the line into the events, until it ends or is stopped."""
         pieces = model_api.stream(
             messages,
             None,
-            model=writer,
+            model=self.model,
             client=model_api.warm_client(),
-            deadline=monotonic() + left,
+            deadline=deadline,
             max_tokens=LINE_TOKENS,
             reasoning=effort,
             usage={"include": True},
         )
-        spoke, last = False, number == len(writers)
         try:
-            while True:
-                piece = next(pieces)
-                spoke = True
-                yield piece
+            while not self.stop.is_set():
+                self.events.put((self, "piece", next(pieces)))
         except StopIteration as done:
-            if spoke or last:
-                return done.value
+            self.events.put((self, "done", done.value))
         except model_api.ModelError:
-            if spoke or last:
-                return None
+            self.events.put((self, "failed", None))
+        except Exception:  # a writer that breaks is one that wrote nothing: none waits for it.
+            logger.exception("Writing the line failed")
+            self.events.put((self, "failed", None))
         finally:
             pieces.close()
-        logger.warning("The voice %s said nothing: %s writes the line", writer, writers[number][0])
-    return None
+
+
+class Line:
+    """The writers of one line: the voice, and the tool model if it is late."""
+
+    def __init__(self, messages, model, deadline):
+        """Start the voice (or ``model``) writing; the tool model waits as a spare."""
+        self.messages, self.deadline = messages, deadline
+        self.started = monotonic()
+        self.events = queue.Queue()
+        self.spare = None if model else (settings.AI_MODEL, FALLBACK_EFFORT)
+        self.writers = []
+        self.start(model or settings.AI_VOICE_MODEL, EFFORT)
+
+    def start(self, model, effort):
+        """Have this model write the line too."""
+        self.writers.append(Writer(self.events, self.messages, model, effort, self.deadline))
+
+    def add_spare(self):
+        """Have the tool model write the line too, told to keep it short."""
+        spare, self.spare = self.spare, None
+        last = self.messages[-1]
+        reminded = [*self.messages[:-1], {**last, "content": last["content"].replace("</app>", f"{SHORT_REMINDER}</app>")}]
+        self.writers.append(Writer(self.events, reminded, *spare, self.deadline))
+
+    def first(self):
+        """Wait for the line's first piece: return (its writer, the piece) or None."""
+        while True:
+            if all(writer.dead for writer in self.writers):
+                if self.spare is None:
+                    return None
+                self.add_spare()
+            until = min(self.started + HEDGE_AFTER if self.spare else self.deadline, self.deadline)
+            try:
+                writer, kind, value = self.events.get(timeout=max(until - monotonic(), 0.001))
+            except queue.Empty:
+                if monotonic() >= self.deadline:
+                    return None
+                self.add_spare()
+                continue
+            if kind == "piece":
+                for other in self.writers:
+                    if other is not writer:
+                        other.stop.set()
+                return writer, value
+            writer.dead = True
+            logger.warning("The model %s wrote no line", writer.model)
+
+    def rest(self, chosen):
+        """Yield the rest of the chosen writer's line; return its Reply, or None."""
+        while True:
+            try:
+                writer, kind, value = self.events.get(timeout=max(self.deadline - monotonic(), 0.001))
+            except queue.Empty:
+                return None
+            if writer is chosen:
+                if kind == "piece":
+                    yield value
+                else:
+                    return value if kind == "done" else None
+
+    def stop(self):
+        """Stop every writer: the line is written, or no longer wanted."""
+        for writer in self.writers:
+            writer.stop.set()
+
+
+def stream_line(recent, said, note, *, model=None, deadline=None):
+    """Write his line, yielding each piece as it comes; return the Reply or None.
+
+    The voice writes it. When it hasn't begun in ``HEDGE_AFTER`` seconds (it is thinking
+    first), or says nothing at all (its rate limit, an outage, a reply with no words),
+    the tool model writes one beside it, which doesn't think first. Whichever begins
+    first is the line, so it isn't lost to a host, nor made to wait three seconds. A
+    writer that stops partway is not replaced: what it said stands as it is. The line
+    has until ``deadline``, whoever writes it.
+    """
+    line = Line(messages_for(recent, said, note), model, deadline or monotonic() + LINE_TIME)
+    try:
+        found = line.first()
+        if found is None:
+            return None
+        chosen, piece = found
+        yield piece
+        return (yield from line.rest(chosen))
+    finally:
+        line.stop()
 
 
 def write_line(recent, said, note, *, model=None):
@@ -699,13 +874,14 @@ def write_line(recent, said, note, *, model=None):
     return model_api.collect(stream_line(recent, said, note, model=model))
 
 
-def after_in_background(turn_id, recent, said, note):
+def after_in_background(turn_id, recent, said, note, names=()):
     """Write his reaction to a save while the card waits, and keep it on the turn.
 
     It runs beside the turn: nothing on the way to the green check waits for it. The
     check says it when it is there (and waits a moment for it when it isn't), and a
     reaction that comes after a quick tap replaces the stand-in line on the turn. One
-    that says a number the notes never gave, talks about the task or his own slip, or
+    that says a number the notes never gave, talks about the task or his own slip,
+    opens with a label, is only a title's name (``names``, the titles on the card), or
     was cut off is thrown away like any other line, and one longer than the dialogue
     box holds is cut to whole sentences, never in the middle of one.
     """
@@ -718,7 +894,7 @@ def after_in_background(turn_id, recent, said, note):
         try:
             reply = write_line(recent, said, note)
             logger.debug("The guide's reaction to turn %s, as written: %r", turn_id, reply.text if reply else None)
-            line = settle(clean(reply.text), said, given) if reply and reply.finish != "length" else ""
+            line = settle(clean(reply.text), said, given, names) if reply and reply.finish != "length" else ""
             if line:
                 Turn.objects.filter(pk=turn_id, state__in=(Turn.WAITING, Turn.SAVED)).update(after=line)
                 Turn.objects.filter(pk=turn_id, state=Turn.SAVED, line__in=presets.SAVED).update(line=line)

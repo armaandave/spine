@@ -100,6 +100,41 @@ class LineBeforeTheCheckTests(SimpleTestCase):
         # Said to be another time, it is the plain question about the day.
         self.assertIn(self.line(again, said="watched past lives again yesterday"), ("yesterday?", "yesterday, right?"))
 
+    def test_a_card_that_replaces_another_says_what_changed_not_what_is_saved(self):
+        seen = Was(day=date(2026, 12, 1), stars=3.0, logs=1)
+
+        def new(**args):
+            return outcome("log", seen, title=LIFE, **{"date": "2026-12-03", **args})
+
+        def line(card, **then):
+            before = [{"tool": "log", "args": {"title": LIFE, "date": "2026-12-03", **then}}]
+            return presets.waiting_line([card], TODAY, seed=1, before=before)
+
+        self.assertEqual(line(new(stars=4)), "4 stars?")
+        self.assertEqual(line(new(stars=4, heart=True), stars=4), "now with a heart?")
+        self.assertEqual(line(new(stars=4, heart=True)), "4 stars and a heart?")
+        self.assertEqual(line(new(stars=5), stars=4), "make it a 5?")
+        self.assertEqual(line(new(stars=5, heart=True), stars=4), "make it a 5 with a heart?")
+        self.assertEqual(line(new(stars=4, date="2026-12-02"), stars=4), "yesterday?")
+        self.assertEqual(line(new(stars=1)), "1 star?")
+
+    def test_a_card_that_changes_nothing_or_is_not_the_same_log_is_the_plain_line(self):
+        seen = Was(day=date(2026, 12, 1), stars=3.0, logs=1)
+        card = outcome("log", seen, title=LIFE, date="2026-12-03", stars=4)
+        plain = "you logged it tuesday with a 3. another, today?"
+
+        def log(title=LIFE, **args):
+            return {"tool": "log", "args": {"title": title, "date": "2026-12-03", **args}}
+
+        def line(*before):
+            return presets.waiting_line([card], TODAY, seed=1, before=list(before))
+
+        self.assertEqual(line(), plain)
+        self.assertEqual(line(log(stars=4)), plain)
+        self.assertEqual(line(log(title="tmdb/movie/8")), plain)
+        self.assertEqual(line({"tool": "rate", "args": {"title": LIFE}}), plain)
+        self.assertEqual(line(log(), log()), plain)
+
     def test_a_rating_a_status_and_progress_say_what_they_were(self):
         rate = outcome("rate", Was(stars=4.0, status="Completed"), title=LIFE, stars=4.5)
         heart = outcome("rate", Was(stars=4.0), title=LIFE, heart=True)
@@ -115,7 +150,7 @@ class LineBeforeTheCheckTests(SimpleTestCase):
         self.assertIn(self.line(same), ("pause it?", "take a break from it?"))
         self.assertIn(self.line(episode), ("episode 4?", "episode 4, right?"))
         self.assertIn(self.line(later), ("s2 e4?", "s2 e4, right?"))
-        self.assertEqual(self.line(move), "its number 4 now. put it at 1?")
+        self.assertEqual(self.line(move), "it's number 4 now. put it at 1?")
 
     def test_several_episodes_ticked_together_say_how_many_and_where_they_reach(self):
         show = "tmdb/tv/1396"
@@ -126,6 +161,13 @@ class LineBeforeTheCheckTests(SimpleTestCase):
         self.assertEqual(self.line(*ticks), "two more, up to 6?")
         self.assertEqual(self.line(*across), "two more, up to s2 e1?")
         self.assertEqual(self.line(*three), "three more, up to s2 e3?")
+
+    def test_several_issues_or_chapters_ticked_together_say_how_many_and_where_they_reach(self):
+        issues = [outcome("update_progress", title="comicvine/comic/4050", chapter=number) for number in (8, 9)]
+        chapters = [outcome("update_progress", title="mal/manga/2", chapter=number) for number in (11, 12, 13)]
+
+        self.assertEqual(self.line(*issues), "two more, up to issue 9?")
+        self.assertEqual(self.line(*chapters), "three more, up to chapter 13?")
 
     def test_changes_that_are_not_ticks_of_one_title_are_the_batch_line(self):
         other = outcome("update_progress", title="tmdb/tv/60059", season=1, episode=2)
@@ -268,6 +310,45 @@ class DayDecidesTests(GuideTestCase):
         self.tap(turn)
         saved = DiaryEntry.objects.filter(user=self.user).order_by("-consumed_at").first()
         self.assertEqual((DiaryEntry.objects.count(), saved.consumed_at.date(), saved.is_rewatch), (2, date(2026, 12, 2), True))
+
+
+class CorrectionTests(GuideTestCase):
+    """A card they fix by talking again says what they just changed."""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch("app.user_calendar.today", return_value=TODAY))
+        life = self.movie("7", "Past Lives", year=2023, status=Status.COMPLETED.value)
+        # Tuesday, with a 3.
+        DiaryEntry.objects.create(user=self.user, item=life, consumed_at=datetime(2026, 12, 1, 12, tzinfo=UTC), rating=6)
+
+    def log(self, text, **args):
+        """Say a message that makes the model log Past Lives; return the card's line."""
+        return turn_of(self.say(text, calls(tool_call("log", title=LIFE, **args))))["line"]
+
+    def test_each_fix_says_what_changed_and_never_the_log_that_is_saved(self):
+        first = self.log("log past lives")
+        stars = self.log("4 stars", stars=4)
+        heart = self.log("and i loved it", stars=4, heart=True)
+
+        self.assertEqual(first, "you logged it tuesday with a 3. another, today?")
+        self.assertEqual((stars, heart), ("4 stars?", "now with a heart?"))
+        # His reaction is told which titles are on the card, so it can't be only a name.
+        self.assertEqual(self.reaction.call_args.args[4], ["Past Lives"])
+
+    def test_a_card_they_tapped_never_mind_on_is_not_the_one_that_is_fixed(self):
+        card = turn_of(self.say("log past lives 4 stars", calls(tool_call("log", title=LIFE, stars=4))))
+        self.tap(card, yes=False)
+
+        self.assertEqual(self.log("log past lives 4 stars", stars=4), card["line"])
+
+    def test_a_message_after_a_save_starts_from_the_plain_line(self):
+        card = turn_of(self.say("log past lives 4 stars", calls(tool_call("log", title=LIFE, stars=4))))
+        self.tap(card)
+
+        line = self.log("log past lives 4 stars and a heart", stars=4, heart=True)
+
+        self.assertEqual(line, "you logged it today with a 4 already. another one?")
 
 
 class NothingThereTests(TestCase):
