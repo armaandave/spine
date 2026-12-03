@@ -37,6 +37,10 @@ class PicksTestCase(TestCase):
         self.enterContext(patch("app.providers.services.get_media_metadata", return_value={"max_progress": 1}))
         # No provider is asked: a title's page is only there when a test puts it there.
         self.enterContext(patch("ai.guide.picks.detail", side_effect=lambda item, _wait=0.0: self.pages.get(item.media_id)))
+        # Nor is one asked to fill in: these are about what their own rows give.
+        self.asked = self.enterContext(patch("ai.guide.discover.rows", return_value=[]))
+        self.enterContext(patch("ai.guide.discover.similar", return_value=[]))
+        self.enterContext(patch("ai.guide.picks.Chooser.acclaimed", return_value=[]))
 
     def movie(self, title, *, days_ago=400, minutes=120, rating=7.5, status=None, added=None, year=None):
         """Make a movie out ``days_ago`` days ago; track it when given a status."""

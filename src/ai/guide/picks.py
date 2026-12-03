@@ -24,7 +24,7 @@ from django.apps import apps
 from django.db import connection
 from django.db.models import Count, Q
 
-from ai.guide import facts
+from ai.guide import discover, facts
 from app import user_calendar
 from app.models import (
     DiaryEntry,
@@ -53,8 +53,8 @@ LOVED_TITLES = 3
 # unless they asked for older things or named a period (one title from their own
 # planning may be older). What everyone is on this week is held to RECENT_YEARS.
 RECENT_YEARS = 4
-NEWER_YEARS = {"book": 20, "manga": 15, "comic": 15, "music": 15, "game": 10}
-NEWER_YEARS_DEFAULT = 8
+NEWER_YEARS = discover.NEWER_YEARS
+NEWER_YEARS_DEFAULT = discover.NEWER_YEARS_DEFAULT
 # How far down a planning title's score an older one goes, so it is never first.
 OLDER_PENALTY = 10.0
 # A film this young with nothing to stream, rent or buy yet is still in cinemas.
@@ -294,14 +294,19 @@ def same_work(one, other):
 class Chooser:
     """Everything one suggestion needs about the person and tonight, read once."""
 
-    def __init__(self, user, request, *, kinds, genres=None, max_minutes=None, classic=False, years=None, skip=(), now=None):
+    def __init__(
+        self, user, request, *, kinds, genres=None, max_minutes=None, classic=False, years=None, skip=(), now=None, genre=None, mood=None, new=False, avoid=(),
+    ):
         """Read who they are and what they know; ``kinds`` are the kinds to offer.
 
         ``years`` is a period they named, (first year, last year), either may be None.
+        ``genre`` is the guide's name for ``genres``, as they are stored; ``mood`` is a
+        feeling they want, and ``new`` that they want what just came out.
         """
         self.user, self.request = user, request
         self.kinds = [kind for kind in kinds if kind in user.get_enabled_media_types()]
         self.genres, self.max_minutes, self.classic, self.years = genres, max_minutes, classic, years
+        self.genre, self.mood, self.new, self.avoid = genre, mood, new, tuple(avoid)
         self.skip = set(skip)
         self.today = user_calendar.today(user)
         self.zone = user_calendar.calendar_tz(user)
@@ -335,12 +340,16 @@ class Chooser:
         return not (self.max_minutes and item.runtime_minutes and item.runtime_minutes > self.max_minutes)
 
     def fits_genre(self, items):
-        """Return the ids of these titles in the genres asked for (all if none)."""
+        """Return the ids of these titles in the genres asked for (all if none).
+
+        With genres to ``avoid`` (a feeling's), a title with any of them is out.
+        """
         ids = [item.pk for item in items]
         if not self.genres:
             return set(ids)
-        facets = ItemFilterFacet.objects.filter(item__in=ids, facet_type=ItemFilterFacet.FacetType.GENRE, value__in=self.genres)
-        return set(facets.values_list("item_id", flat=True))
+        facets = ItemFilterFacet.objects.filter(item__in=ids, facet_type=ItemFilterFacet.FacetType.GENRE)
+        fits = set(facets.filter(value__in=self.genres).values_list("item_id", flat=True))
+        return fits - set(facets.filter(value__in=self.avoid).values_list("item_id", flat=True)) if self.avoid else fits
 
     # Whether a title is out, and how to watch it.
 
@@ -463,8 +472,8 @@ class Chooser:
             months = max((self.today - added.astimezone(self.zone).date()).days / 30, 0)
             tonight = self.fit(item)
             older = not self.fresh_enough(item)
-            if older and (self.classic or self.years):
-                # They asked for older things, or a period this isn't in.
+            if older and (self.classic or self.years or self.new):
+                # They asked for older things, a period it isn't in, or new releases.
                 continue
             score = tonight + min(months, 12) * 0.05 - (OLDER_PENALTY if older else 0)
             picks.append(Pick(item, SHELF, self.shelf_reasons(item, added), score, tonight=tonight, older=older))
@@ -600,7 +609,9 @@ class Chooser:
         if mine is None:
             return []
         later = MediaSeriesItem.objects.filter(series_id=mine.series_id, position__gt=mine.position or 0).select_related("item").order_by("position")
-        return [row.item for row in later if self.allowed(row.item) and self.fresh_enough(row.item) and self.watchable(row.item, None)][:1]
+        coming = [row.item for row in later if self.allowed(row.item) and self.fresh_enough(row.item) and self.watchable(row.item, None)]
+        fits = self.fits_genre(coming)
+        return [item for item in coming if item.pk in fits][:1]
 
     def same_maker(self, loved):
         """Return (Item, role) of others by whoever made a title, out and new."""
@@ -614,7 +625,8 @@ class Chooser:
             for other in others
             if self.allowed(other) and not same_work(loved, other) and self.fresh_enough(other) and self.good(other, 0) and self.watchable(other, None)
         ]
-        return [(other, credit.role) for other in found[:2]]
+        fits = self.fits_genre(found)
+        return [(other, credit.role) for other in found if other.pk in fits][:2]
 
     def recommended(self, loved, *, check=True):
         """Return the provider's recommendations for a title that are good and new.
@@ -641,6 +653,70 @@ class Chooser:
         pages = {other.pk: self.page(other) for other in kept}
         return [other for other in kept if pages[other.pk] is not None and not self.sequel_of_unseen(other, pages[other.pk])]
 
+    def discovered(self, want, *, lead=False):
+        """Return picks from the providers' own discover: well rated, recent first.
+
+        For a feeling or what just came out, which the charts can't say, and for when
+        their planning, what they loved and what everyone is on leave too few. The years
+        widen before the list gets short, so he is never empty-handed. With ``lead``
+        they go ahead of the charts' picks.
+        """
+        region = streaming_services.effective_region(self.user, self.request)
+        ask = discover.Ask(
+            kinds=tuple(self.kinds),
+            genre=self.genre or "",
+            mood=self.mood or "",
+            max_minutes=self.max_minutes,
+            new=self.new,
+            classic=self.classic,
+            years=self.years,
+            region=region,
+        )
+        skipped = {key_of(item) for item in Item.objects.filter(pk__in=self.skip)}
+        found = {}
+        for stage in discover.stages(ask, self.today):
+            for row in discover.rows(ask, stage):
+                if row.key not in self.known and row.key not in skipped:
+                    found.setdefault(row.key, row)
+            if len(found) >= want:
+                break
+        items = discover.items_for(list(found.values())[:want])
+        picks = [Pick(item, WORLD, [], (1.0 if lead else -1.0) - place * 0.05) for place, item in enumerate(items)]
+        if len(picks) < want:
+            picks += self.acclaimed(want - len(picks), exclude={pick.item.pk for pick in picks})
+        return picks
+
+    def acclaimed(self, want, *, exclude=(), genres=None):
+        """Return picks from the greats' featured lists, new to them, newest first.
+
+        What the providers' own discover can't give (comics, a kind with no such genre):
+        a title on any of the lists that say what is great (awards, best-of lists), new
+        to them and out, never none.
+        """
+        great = Q(customlistitem__custom_list__featured_sync__key__in=great_lists())
+        rows = Item.objects.filter(media_type__in=self.kinds, release_year__isnull=False, release_year__lte=self.today.year)
+        rows = rows.annotate(lists=Count("customlistitem__custom_list", filter=great, distinct=True)).filter(lists__gte=1)
+        found = [item for item in rows.order_by("-release_year", "-lists", "pk")[: want * 30] if self.allowed(item) and item.pk not in exclude]
+        wanted = genres or self.genres
+        if wanted:
+            facets = ItemFilterFacet.objects.filter(item__in=found, facet_type=ItemFilterFacet.FacetType.GENRE, value__in=wanted)
+            fits = set(facets.values_list("item_id", flat=True))
+            found = [item for item in found if item.pk in fits]
+        return [Pick(item, WORLD, [], -2.0 - place * 0.05) for place, item in enumerate(found[:want])]
+
+    def similar(self, like):
+        """Return picks like a title from TMDB's own recommendations: well rated, out.
+
+        For when the title's page had too few in time. Any age: the ask is for this one.
+        """
+        loved, rating = like
+        name = facts.name_of(loved)
+        gave = [(GAVE, said(name, "you gave {} a " + facts.stars_of(rating)))] if rating is not None else []
+        rows = [row for row in discover.similar(loved.media_type, loved.media_id, self.today) if row.key not in self.known and row.key != key_of(loved)]
+        items = [item for item in discover.items_for(rows[:SUGGEST_MAX * 2]) if self.allowed(item)]
+        words = said(name, "close to {}", "like {}", fallback="close to one you loved")
+        return [Pick(item, LOVED, [*gave, (LIKE, words)], 0.5 - place * 0.05) for place, item in enumerate(items)]
+
     def fresh_enough(self, item, *, day=None):
         """Return whether a title's age suits what they asked: new, a period, or any.
 
@@ -649,6 +725,9 @@ class Chooser:
         """
         found = item.release_date or day
         year = item.release_year or (found.year if found else None)
+        if self.new:
+            # What just came out: a date in the window, or this year when that is all.
+            return (self.today - found).days <= discover.NEW_DAYS[0] if found else (year or 0) >= self.today.year
         if self.years is not None:
             first, last = self.years
             return year is not None and (first is None or year >= first) and (last is None or year <= last)
@@ -677,13 +756,32 @@ def choose(user, request, *, kinds, only=None, like=None, **asked):
         LOVED: chooser.loved(like) if only in (None, LOVED) else [],
         WORLD: [*chooser.greats(), *chooser.world()] if only in (None, WORLD) else [],
     }
+    if like and len(pools[LOVED]) < SUGGEST_MIN:
+        # Their page had too few: the provider's own recommendations fill in, any age.
+        pools[LOVED] += chooser.similar(like)
+    feeling = (chooser.mood or chooser.new) and not like
+    if feeling and only in (None, WORLD):
+        # A feeling, or what just came out, is something the charts can't say.
+        pools[WORLD] = chooser.discovered(SUGGEST_MAX, lead=True)
     taken = set()
     queues = {}
     for source in SOURCES:
         fresh = sorted((pick for pick in pools[source] if pick.item.pk not in taken), key=lambda pick: -pick.score)
         queues[source] = deque(pick for pick in fresh if not (pick.item.pk in taken or taken.add(pick.item.pk)))
     queues[SHELF] = deque(one_older(queues[SHELF]))
+    held = sum(len(queue) for queue in queues.values())
+    if held < SUGGEST_MIN and only in (None, WORLD) and not feeling:
+        # Too little fits what they asked: the providers' own good titles fill in, and
+        # for "like this" the greats of what the title is.
+        more = chooser.acclaimed(SUGGEST_MAX - held, genres=genres_of_like(like)) if like else chooser.discovered(SUGGEST_MAX - held)
+        queues[WORLD].extend(pick for pick in more if pick.item.pk not in taken)
     return assign(describe(not_older_first(blend(queues))))
+
+
+def genres_of_like(like):
+    """Return the stored genres of the title they want more like, or None."""
+    names = ItemFilterFacet.objects.filter(item=like[0], facet_type=ItemFilterFacet.FacetType.GENRE).values_list("value", flat=True)
+    return list(names) or None
 
 
 def blend(queues, limit=SUGGEST_MAX):

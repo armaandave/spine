@@ -9,7 +9,16 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
-from ai.guide import engine, failures, history, opening, presets, toolset
+from ai.guide import (
+    discover,
+    engine,
+    failures,
+    history,
+    opening,
+    picks,
+    presets,
+    toolset,
+)
 from ai.model_api import ModelError, Reply
 from ai.models import Change, Chat, ChatMessage, Turn
 from ai.tests.guide_support import (
@@ -58,6 +67,9 @@ class GuideTestCase(TestCase):
         # No provider page is fetched: a suggestion works from the rows a test makes.
         self.enterContext(patch("ai.guide.picks.detail", return_value=None))
         self.enterContext(patch("ai.guide.picks.warm"))
+        # Nor is a provider asked to fill in: a suggestion is only what a test made.
+        self.enterContext(patch("ai.guide.discover.rows", return_value=[]))
+        self.enterContext(patch("ai.guide.discover.similar", return_value=[]))
         self.enterContext(patch("ai.guide.engine.RETRY_AFTER", 0))
         if not self.prefetching:
             self.enterContext(patch("ai.guide.prefetch.plan", return_value=None))
@@ -524,6 +536,35 @@ class SuggestTests(GuideTestCase):
 
         self.assertEqual(shown("watch"), {"Film 0", "Film 1", "Film 2"})
         self.assertEqual(shown("play"), {"Game 0", "Game 1", "Game 2"})
+
+    def test_a_feeling_a_genre_or_new_things_are_to_watch_unless_they_say_otherwise(self):
+        asked = (
+            ({"mood": "sad"}, ["movie", "tv", "anime"]),
+            ({"genre": "horror"}, ["movie", "tv", "anime"]),
+            ({"new": True}, ["movie", "tv", "anime"]),
+            ({"genre": "horror", "to": "read"}, ["book", "manga", "comic"]),
+            ({"mood": "sad", "type": "tv"}, ["tv"]),
+            ({}, list(picks.SUGGESTED_TYPES)),
+        )
+        for args, kinds in asked:
+            with self.subTest(args), patch("ai.guide.picks.choose", return_value=[]) as choose:
+                self.say("something", calls(tool_call("suggest", **args)), words("nothing"), lines=("hm",))
+
+                self.assertEqual(choose.call_args.kwargs["kinds"], kinds)
+
+    def test_a_feeling_is_asked_for_by_its_genres_and_what_does_not_fit_it_is_left_out(self):
+        with patch("ai.guide.picks.choose", return_value=[]) as choose:
+            self.say("i want to cry", calls(tool_call("suggest", mood="sad", new=True)), words("nothing"), lines=("hm",))
+
+        asked = choose.call_args.kwargs
+        self.assertEqual((asked["mood"], asked["new"]), ("sad", True))
+        self.assertEqual(asked["genres"], discover.MOODS["sad"].names)
+        self.assertEqual(asked["avoid"], discover.MOODS["sad"].avoid)
+
+    def test_a_feeling_the_app_has_no_word_for_is_refused_with_the_ones_it_has(self):
+        self.say("i'm angry", calls(tool_call("suggest", mood="angry")), words("nothing"), lines=("hm",))
+
+        self.assertIn("mood must be one of: sad, feel_good, family, mind_bending", str(last_result(self.script.rounds[1])))
 
     def test_a_message_that_asks_nothing_gets_no_steering_replies(self):
         events = self.say("log arrival 4.5", calls(tool_call("log", title=ARRIVAL, stars=4.5)))
