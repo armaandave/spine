@@ -110,7 +110,7 @@ KINDS = [
         "suggest",
         r"\b(recommend|suggest|what should i|what to (watch|read|play|listen)|something (to|for|like)|anything"
         r"|bored|got any|in the mood|play something|surprise|whats a good|what'?s a good|any good"
-        r"|i want to (watch|read|play|listen)|want something)\b|\blike [a-z]+",
+        r"|i want to (watch|read|play|listen)|want something)\b|^(more )?like \w+",
     ),
 ]
 KINDS = [(kind, re.compile(pattern, re.IGNORECASE)) for kind, pattern in KINDS]

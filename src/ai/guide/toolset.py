@@ -7,10 +7,10 @@ watch) and ``ask`` (which one did they mean). A change ends it too, but it's the
 that sees to that: it runs the writes as a dry run and waits for the green check.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ai import tools
-from ai.guide import fame, picks, replies
+from ai.guide import fame, picks, proposals, replies
 from ai.tools import (
     TITLE,
     TYPES,
@@ -568,7 +568,18 @@ GUIDE_ONLY = [
 # The tools that end a turn by themselves.
 ASK = "ask"
 ENDING = ("answer", "suggest", ASK)
-REGISTRY = {name: tools.TOOLS[name] for name in KEPT} | {tool.name: tool for tool in GUIDE_ONLY}
+# A title can be added to the list a create_list of the same round makes, as "new".
+ADD_TO_LIST = replace(
+    tools.TOOLS["add_to_list"],
+    params={
+        **tools.TOOLS["add_to_list"].params,
+        "list_id": {
+            "description": "The list's id from my_lists, or \"new\" for the list a create_list in this same round makes.",
+            "anyOf": [{"type": "integer", "minimum": 1}, {"type": "string", "enum": [proposals.NEW_LIST]}],
+        },
+    },
+)
+REGISTRY = {name: tools.TOOLS[name] for name in KEPT} | {tool.name: tool for tool in GUIDE_ONLY} | {"add_to_list": ADD_TO_LIST}
 # Tools that save nothing before the green check: the changes.
 CHANGES = frozenset(name for name in KEPT if not tools.TOOLS[name].read_only)
 

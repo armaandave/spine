@@ -49,6 +49,7 @@ ONE_QUESTION = "Ask one thing at a time."
 ASK_ALONE = "Not run: ask goes on its own. Wait for their pick, then do this."
 QUESTION_FAILED = "Not run: the question with it failed. Ask again on its own, then do this."
 CHANGE_ENDS = "Not run: a change you proposed ends the turn by itself."
+READ_FIRST = "Not run: you read in this same round, so you hadn't seen what it found. Make the changes now."
 ONE_ENDING = "Not run: a turn ends with one tool."
 NOT_PROPOSED = "Nothing was proposed, because {tool} failed. Fix that and call every change again."
 PROPOSED = '{"proposed": true, "note": "Shown. It waits for their green check: your turn is over."}'
@@ -277,6 +278,12 @@ class Exchange:
             return (yield from self.run_question(question, calls, results, messages))
         for call in reads:
             results[call["id"]] = self.run_tool(call)
+        if reads and (writes or endings):
+            # What a change needs is what the reads found, which the model hasn't seen.
+            for call in (*writes, *endings):
+                results[call["id"]] = (READ_FIRST, True)
+            self.save_results(calls, results, messages)
+            return False
         proposed = self.propose(writes, results) if writes else None
         self.run_endings(endings, results, blocked=bool(writes))
         self.save_results(calls, results, messages)

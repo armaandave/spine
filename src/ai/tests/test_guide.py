@@ -202,6 +202,38 @@ class ChangeTests(GuideTestCase):
         read_back = [message["content"] for message in self.script.rounds[0] if message.get("role") == "tool"]
         self.assertIn("The check failed and nothing was saved", read_back[0])
 
+    def test_a_new_list_with_titles_is_one_proposal_and_one_tap(self):
+        item = self.movie("329865", "Arrival", year=2016)
+        make = calls(
+            tool_call("create_list", name="Rainy days"),
+            tool_call("add_to_list", list_id="new", title=ARRIVAL),
+        )
+
+        turn = turn_of(self.say("make a list called rainy days with arrival", make))
+
+        self.assertEqual(turn["state"], Turn.WAITING)
+        self.assertEqual(turn["view"]["kind"], "list")
+        self.assertEqual(turn["view"]["ringed"], [item.pk], "the title just added is ringed")
+        self.assertFalse(CustomList.objects.exists(), "nothing is made before the check")
+        self.tap(turn)
+        made = CustomList.objects.get(name="Rainy days")
+        self.assertEqual([row.pk for row in made.items.all()], [item.pk])
+
+    def test_a_change_made_in_the_round_of_its_reads_waits_for_what_they_found(self):
+        read_and_log = calls(tool_call("my_library", status="planning"), tool_call("log", title=ARRIVAL, stars=4.5))
+
+        events = self.say(
+            "log arrival 4.5",
+            read_and_log,
+            calls(tool_call("log", title=ARRIVAL, stars=4.5)),
+        )
+
+        self.assertEqual(turn_of(events)["state"], Turn.WAITING)
+        self.assertEqual(len(self.script.rounds), 2, "the change came a round later, once the read was seen")
+        results = [message["content"] for message in self.script.rounds[1] if message.get("role") == "tool"]
+        self.assertTrue(any("you read in this same round" in result for result in results))
+        self.assertFalse(DiaryEntry.objects.exists())
+
     def test_a_change_that_fails_is_never_shown(self):
         events = self.say(
             "log it",

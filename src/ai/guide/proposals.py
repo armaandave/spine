@@ -27,6 +27,8 @@ logger = logging.getLogger(__name__)
 # The tools that change something; the rest only read.
 WRITES = frozenset(name for name, tool in tools.TOOLS.items() if not tool.read_only)
 LIST_TOOLS = ("create_list", "add_to_list", "remove_from_list", "move_in_list")
+# What a call says for the list a create_list in the same run makes: it has no id yet.
+NEW_LIST = "new"
 MAX_POSTS = 3
 NOTHING_WAITING = failures.SETTLED
 
@@ -97,10 +99,22 @@ def normalize(calls, user):
     return normal
 
 
+def made_list(call, made):
+    """Return the call with the id of the list made earlier in the run for "new"."""
+    if made is not None and call["args"].get("list_id") == NEW_LIST:
+        return {**call, "args": {**call["args"], "list_id": made}}
+    return call
+
+
 def run_calls(calls, *, scene, chat, turn=None):
-    """Run the calls in order as the person and stop at the first that fails."""
-    outcomes = []
-    for call in calls:
+    """Run the calls in order as the person and stop at the first that fails.
+
+    A title added to "new" goes on the list a create_list before it made, which is how
+    "make a list with heat and zodiac" is one proposal and one tap.
+    """
+    outcomes, made = [], None
+    for planned in calls:
+        call = made_list(planned, made)
         context = tools.Context(user=scene.user, request=scene.request, chat=chat, turn=turn)
         result, failed = tools.run(
             call["tool"],
@@ -114,6 +128,8 @@ def run_calls(calls, *, scene, chat, turn=None):
         outcomes.append(Outcome(call, result, failed, context.summary, context.states, not context.cant_undo))
         if failed:
             break
+        if call["tool"] == "create_list" and isinstance(result, dict):
+            made = result.get("list_id")
     return outcomes
 
 
@@ -234,7 +250,8 @@ def build_view(outcomes, scene, *, draft):
         ]
         return scene.posts_view(posts), []
     if kind == "list":
-        custom_list, ringed = same[0][1]
+        custom_list = same[0][1][0]
+        ringed = [pk for _, (other, rings) in same if other.pk == custom_list.pk for pk in rings]
         return scene.list_view(custom_list, ringed), []
     if kind == "title":
         return scene.title_view(same[0][1]), []

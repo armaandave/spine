@@ -166,6 +166,9 @@ class SteerTests(TestCase):
             "how many films did i see": "count",
             "what did i watch last week": "my_titles",
             "i hated the notebook": "words",
+            "more like heat": "suggest",
+            "do you like horror movies": "words",
+            "i like the way it ends": "words",
         }
 
         self.assertEqual({message: steer.kind_of(message) for message in messages}, messages)
