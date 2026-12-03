@@ -768,9 +768,8 @@ class Exchange:
         )
         self.trace["reaction_at"] = time()
         self.finish_turn()
-        voice.after_in_background(
-            turn.pk, self.recent, turn.said, notes.saved_note(dry.outcomes, self.log_facts()), notes.names_on(turn.view)
-        )
+        note = notes.saved_note(dry.outcomes, self.log_facts(), dry.about)
+        voice.after_in_background(turn.pk, self.recent, turn.said, note, notes.names_on(turn.view))
         yield {"type": "view", "view": turn.view}
         yield {"type": "replies", "replies": turn.replies, "steer": False}
         yield {"type": "line", "text": turn.line}

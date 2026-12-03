@@ -58,6 +58,23 @@ class ThisChangeTests(GuideTestCase):
             self.assertEqual((dune["item"]["object"]["label"], dune["item"]["object"]["amount"]), ("8.33%", 50))
             self.assertEqual(dune["standing"], {"unit": "percent", "from": 17, "to": 25, "total": 100, "where": "total 25%"})
 
+    def test_his_voice_is_told_which_title_was_saved_and_where_they_are_in_it(self):
+        self.in_the_app("set_status", title=HADES, status="in_progress")
+        Item.objects.filter(title="Dune").update(release_year=1965)
+        for change, about in (
+            (tool_call("update_progress", title=BATMAN, chapter=7), "batman is the comic, and they're 7 issues in now."),
+            (tool_call("update_progress", title=DUNE, pages=120), "dune is the 1965 book, and they're 120 of 600 pages in now."),
+            (tool_call("update_progress", title=DUNE, percent=25), "dune is the 1965 book, and they're 25% in now."),
+            (tool_call("update_progress", title=HADES, hours=2), "hades is the game, and they're 2h in now."),
+            (tool_call("set_status", title=BATMAN, status="paused"), "batman is the comic."),
+        ):
+            with self.subTest(about=about):
+                self.say("two more batmans", calls(change))
+
+                note = self.reaction.call_args.args[3]
+                self.assertIn(about, note)
+                self.assertIn("nothing is open: never ask which one it is", note)
+
     def test_he_says_the_place_they_said_and_where_they_were_when_it_is_back(self):
         self.in_the_app("set_status", title=HADES, status="in_progress")
         self.in_the_app("update_progress", title=HADES, hours=12)
@@ -98,6 +115,7 @@ class ShowStepsTests(GuideTestCase):
 
             ticks = [tool_call("update_progress", title=show, season=season, episode=number) for season, number in ((1, 3), (2, 1))]
             (post,) = turn_of(self.say("two more", calls(*ticks)))["view"]["posts"]
+            self.assertIn("show, and they're 1 of 8 episodes into season 2 now.", self.reaction.call_args.args[3])
 
         self.assertEqual((post["item"]["object"]["label"], post["item"]["object"]["place"]), ("2 episodes", {"season": 2, "episodes": 1}))
         self.assertEqual(post["standing"], {"unit": "episodes", "from": 0, "to": 1, "total": 8, "where": "1/8"})

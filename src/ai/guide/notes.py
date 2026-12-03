@@ -258,14 +258,19 @@ def choice_note(finish):
     return with_facts(f"not saved yet. {finish.facts.strip()} the choices, as words they can tap: {', '.join(options)}.{held}", ())
 
 
-def saved_note(outcomes, subjects):
+# The check settled it, so his reaction opens nothing again.
+SETTLED = "they saw the card and said yes to it, so nothing is open: never ask which one it is, which day, or whether to save it."
+
+
+def saved_note(outcomes, subjects, about=()):
     """Return the note for the reaction after a save: what was saved, and more.
 
-    ``subjects`` are plain facts about each change (a rewatch, who it beats on a top
-    list, how far along a bar is), worked out from the person's own data.
+    ``about`` says which titles those are and where they are in them now, and
+    ``subjects`` are plain facts he can pick from (a rewatch, who it beats on a top
+    list), worked out from the person's own data.
     """
-    said = " ".join(outcome.summary.rstrip(".") + "." for outcome in outcomes if outcome.summary)
+    said = " ".join([*(outcome.summary.rstrip(".") + "." for outcome in outcomes if outcome.summary), *about[:NAMED]])
     # The card shows the save, so his line is about the title or what they said: never
     # the saving ("done", "got it") and never the title's name alone.
     react = "the card shows that already: say what you feel about the title or what they said, never that it saved, never only its name."
-    return with_facts(f"saved. {said} {react}".replace("  ", " "), subjects)
+    return with_facts(f"saved. {said} {SETTLED} {react}".replace("  ", " "), subjects)
