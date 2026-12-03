@@ -11,10 +11,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ai import chat as chat_loop
-from ai import mcp
+from ai import mcp, tools
+from ai.guide import engine, proposals, thread
 from ai.models import Chat, McpToken
 
 MAX_MESSAGE = 4000
+MAX_GREETING = 200
+TURNED_OFF = {"detail": "Turn on AI in Settings first."}
 
 
 class McpTokenAuthentication(BaseAuthentication):
@@ -113,3 +116,98 @@ def chat_events(chat, text, pick, request):
 def server_sent(event):
     """Return one event in the server-sent events format."""
     return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+
+class GuideView(APIView):
+    """The guide: his thread (GET) and one more exchange with him (POST).
+
+    GET sends the newest turns, oldest first, with the opening page he starts a visit
+    on; ``?before=<turn id>`` pages back, with no opening. POST {"message",
+    "media_type"}, or {"turn", "pick", "media_type"} to answer his question, streams the
+    exchange as server-sent events: turn (its id, first), replies, view, line, then
+    turn_done with the whole turn, or error.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        if not request.user.ai_enabled:
+            return Response(TURNED_OFF, status=status.HTTP_403_FORBIDDEN)
+        before = request.query_params.get("before")
+        if before is not None and not before.isdigit():
+            return Response({"before": ["A turn's id is a number."]}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(thread.thread_page(request.user, request, before=int(before) if before else None))
+
+    def post(self, request):
+        if not request.user.ai_enabled:
+            return Response(TURNED_OFF, status=status.HTTP_403_FORBIDDEN)
+        data = request.data if isinstance(request.data, dict) else {}
+        media_type = data.get("media_type") or None
+        if media_type == "all":
+            media_type = None
+        if media_type is not None and media_type not in tools.TYPES:
+            return Response({"media_type": ["That isn't a kind of title."]}, status=status.HTTP_400_BAD_REQUEST)
+        pick, asked, text = data.get("pick"), data.get("turn"), None
+        if pick is not None:
+            if any(isinstance(value, bool) or not isinstance(value, int) for value in (pick, asked)):
+                return Response({"pick": ["A pick is an option's number, with the turn that asked."]}, status=status.HTTP_400_BAD_REQUEST)
+        else:
+            text = str(data.get("message") or "").strip()
+            if not text or len(text) > MAX_MESSAGE:
+                return Response({"message": [f"Send a message of 1 to {MAX_MESSAGE} characters."]}, status=status.HTTP_400_BAD_REQUEST)
+        events = engine.converse(
+            request.user,
+            request,
+            text=text,
+            asked=asked,
+            pick=pick,
+            media_type=media_type,
+            greeting=str(data.get("greeting") or "")[:MAX_GREETING] or None,
+        )
+        response = StreamingHttpResponse((server_sent(event) for event in events), content_type="text/event-stream")
+        response["Cache-Control"] = "no-cache"
+        # Production's nginx holds a response back until it ends, unless told not to.
+        response["X-Accel-Buffering"] = "no"
+        return response
+
+
+class GuideCheckView(APIView):
+    """POST {"yes": true | false}: the green check saves his waiting change or drops it.
+
+    Answers {"turn"} as it stands. When nothing waits (a second tap, or another phone
+    got there first) it answers 409 with the turn, and saves nothing again.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, turn_id):
+        if not request.user.ai_enabled:
+            return Response(TURNED_OFF, status=status.HTTP_403_FORBIDDEN)
+        data = request.data if isinstance(request.data, dict) else {}
+        if not isinstance(data.get("yes"), bool):
+            return Response({"yes": ["Send true to save, or false to drop."]}, status=status.HTTP_400_BAD_REQUEST)
+        turn = thread.turn_of(request.user, turn_id)
+        if turn is None:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            turn = thread.check(request.user, request, turn, yes=data["yes"])
+        except proposals.NothingWaitingError as error:
+            return Response({"detail": proposals.NOTHING_WAITING, "turn": thread.turn_json(error.turn)}, status=status.HTTP_409_CONFLICT)
+        return Response({"turn": thread.turn_json(turn)})
+
+
+class GuideTitlesView(APIView):
+    """GET ?page=n: everything behind a grid he held, a page at a time, for its "+N"."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, turn_id):
+        if not request.user.ai_enabled:
+            return Response(TURNED_OFF, status=status.HTTP_403_FORBIDDEN)
+        page = request.query_params.get("page", "1")
+        if not page.isdigit() or int(page) < 1:
+            return Response({"page": ["A page is a number from 1."]}, status=status.HTTP_400_BAD_REQUEST)
+        turn = thread.turn_of(request.user, turn_id)
+        if turn is None:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        return Response(thread.titles_page(request.user, request, turn, int(page)))

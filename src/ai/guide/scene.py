@@ -1,0 +1,296 @@
+"""What the guide holds, built from the database in the shapes the app already decodes.
+
+The model never writes a poster, a star count or a year: it names titles, and this
+module reads each one the way the app's own pages do (the feed's items, the library's
+rows, a list's card), so what he holds is the same JSON the rest of the app draws.
+"""
+
+import json
+from functools import cached_property
+
+from rest_framework.request import Request
+from rest_framework.test import APIRequestFactory, force_authenticate
+from rest_framework.utils.encoders import JSONEncoder
+
+from ai import api_calls
+from api.serializers.common import (
+    media_summary_from_item,
+    prime_viewer_state,
+    user_summary,
+)
+from api.services import activity, activity_rows
+from api.services import media as media_service
+from api.views.lists import LIST_PREVIEW_ITEM_LIMIT, list_payload
+from app.models import Item
+
+# Most titles a grid sends: the rest open behind "+N" a page at a time.
+GRID_LIMIT = 24
+PAGE_SIZE = 48
+# What a choice's label calls each kind: "2021 · Movie".
+KIND_NAMES = {
+    "movie": "Movie",
+    "tv": "Show",
+    "anime": "Anime",
+    "manga": "Manga",
+    "game": "Game",
+    "book": "Book",
+    "comic": "Comic",
+    "music": "Album",
+}
+# What a title's status says on its own when there's no progress to show.
+STATUS_BADGES = {"Planning": "Planning", "Paused": "Paused", "Dropped": "Dropped"}
+# The bar's unit, from what a tracking state calls it.
+METER_UNITS = {
+    "episode": "episodes",
+    "page": "pages",
+    "percent": "percent",
+    "chapter": "chapters",
+    "issue": "issues",
+}
+# How far along reads on a poster, by the unit the bar draws.
+BADGE_FORMATS = {
+    "pages": "p. {}",
+    "percent": "{}%",
+    "chapters": "Ch. {}",
+    "issues": "Iss. {}",
+    "episodes": "E{}",
+}
+
+
+def drf_request(user, outer):
+    """Return a request signed in as ``user``, with the host of the one that came in.
+
+    The app's serializers read the viewer and build links from it, as they do for an
+    API call (api_calls.call does the same for a tool).
+    """
+    meta = {key: outer.META[key] for key in api_calls.FORWARDED_META if key in outer.META}
+    raw = APIRequestFactory().get("/api/v1/ai/guide/", **meta)
+    force_authenticate(raw, user=user)
+    return Request(raw)
+
+
+def plain(value):
+    """Return a view as the API sends it: JSON types only, as a stored view reads."""
+    return json.loads(json.dumps(value, cls=JSONEncoder))
+
+
+def stars_text(value):
+    """Return stars as the API sends them ("4.5"), or None for none."""
+    if value in (None, ""):
+        return None
+    stars = float(value)
+    return f"{stars:.1f}" if stars else None
+
+
+def number(value):
+    """Return a number as a whole number when it has no fraction."""
+    value = float(value)
+    return int(value) if value.is_integer() else round(value, 2)
+
+
+class Scene:
+    """Builds the pieces of what he holds for one person, with one request."""
+
+    def __init__(self, user, outer_request):
+        """Keep the person and a request the app's serializers can read."""
+        self.user = user
+        self.request = drf_request(user, outer_request)
+
+    @cached_property
+    def actor(self):
+        """The person as the feed names the author of a post."""
+        return user_summary(self.user, request=self.request)
+
+    # Titles
+
+    def summaries(self, items):
+        """Return each Item's summary by id: the person's state, year and colors."""
+        items = list(items)
+        prime_viewer_state(items, self.user)
+        summaries = {}
+        for item in items:
+            summary = media_summary_from_item(item, request=self.request, user=self.user)
+            summary["release_date"] = item.release_date.isoformat() if item.release_date else None
+            summary["year"] = item.release_year or (item.release_date.year if item.release_date else None)
+            summaries[item.pk] = summary
+        posters = {
+            pk: summary.get("custom_poster_url") or summary.get("poster_url") or summary.get("image_url")
+            for pk, summary in summaries.items()
+        }
+        palettes = media_service.poster_palettes(posters.values())
+        for pk, summary in summaries.items():
+            summary["poster_palette"] = palettes.get(posters[pk])
+        return summaries
+
+    def held(self, summary, kind, *, stars=None, standing=None, badge=None):
+        """Return a title and where the person stands on it (the app's Held).
+
+        ``kind`` is the title's media type. ``stars`` overrides the title's own, for a
+        grid of logs that shows each log's. Without a standing or badge given, a title
+        they're in the middle of reads its own.
+        """
+        state = summary.get("user_state") or {}
+        if standing is None and badge is None:
+            standing, badge = progress_of(kind, state)
+        times = state.get("diary_count") or 0
+        rating = stars if stars is not None else state.get("rating") or state.get("diary_rating")
+        return {
+            "media": summary,
+            "stars": stars_text(rating),
+            "liked": bool(state.get("has_liked")),
+            "times": times if times > 1 and kind != "tv" else None,
+            "badge": badge,
+            "standing": standing,
+        }
+
+    def held_items(self, items, *, stars=None):
+        """Return a Held for each Item, in order; ``stars`` maps ids to stars shown."""
+        items = list(items)
+        summaries = self.summaries(items)
+        return [self.held(summaries[item.pk], item.media_type, stars=(stars or {}).get(item.pk)) for item in items]
+
+    def items_in_order(self, ids):
+        """Return the Items with these ids, in this order, leaving out any gone."""
+        found = Item.objects.in_bulk(list(ids))
+        return [found[pk] for pk in ids if pk in found]
+
+    # The six things he holds
+
+    def posts_view(self, posts):
+        """Return posts: one to three logs, days of progress or moves."""
+        return {"kind": "posts", "posts": posts[:3]}
+
+    def title_view(self, item):
+        """Return one title and where they stand on it."""
+        return {"kind": "title", "title": self.held_items([item])[0]}
+
+    def row_view(self, summary):
+        """Return a title only found by searching, with what the search said of them."""
+        return {"kind": "title", "title": self.held(summary, summary["ref"]["media_type"])}
+
+    def titles_view(self, ids, *, total=None, heading=None, dense=False, stars=None):
+        """Return a grid of the first of ``ids``; ``total`` is how many there are."""
+        shown = self.items_in_order(ids[:GRID_LIMIT])
+        return {
+            "kind": "titles",
+            "titles": self.held_items(shown, stars=stars),
+            "total": len(ids) if total is None else total,
+            "dense": dense,
+            "heading": heading,
+        }
+
+    def titles_page(self, ids, page, *, stars=None):
+        """Return one page of everything behind a grid, as the "+N" page reads it."""
+        start = (page - 1) * PAGE_SIZE
+        items = self.items_in_order(ids[start : start + PAGE_SIZE])
+        return {
+            "count": len(ids),
+            "next": page + 1 if start + PAGE_SIZE < len(ids) else None,
+            "results": self.held_items(items, stars=stars),
+        }
+
+    def list_view(self, custom_list, ringed=()):
+        """Return the list as the app shows it, titles just added or moved ringed."""
+        data = list_payload(custom_list, self.request, include_preview_items=True)
+        ringed = [pk for pk in ringed if pk is not None]
+        shown = {row["ref"]["item_id"] for row in data["preview_items"]}
+        missing = [pk for pk in ringed if pk not in shown]
+        if missing:
+            # A title put at the end of a long list is past the preview: show it anyway.
+            rows = custom_list.customlistitem_set.select_related("item").filter(item_id__in=missing)
+            prime_viewer_state([row.item for row in rows], self.user)
+            extra = [
+                {
+                    **media_summary_from_item(row.item, request=self.request, user=self.user, include_user_state=False),
+                    "position": row.position,
+                }
+                for row in rows
+            ]
+            head = data["preview_items"][: max(LIST_PREVIEW_ITEM_LIMIT - len(extra), 0)]
+            data["preview_items"] = sorted([*head, *extra], key=lambda row: (row["position"] is None, row["position"] or 0))
+        return {"kind": "list", "list": data, "ringed": ringed}
+
+    def choice_view(self, summaries):
+        """Return two to six titles to pick from, each with what tells them apart."""
+        return {
+            "kind": "choice",
+            "choices": [
+                {"pick": index, "media": summary, "label": choice_label(summary)} for index, summary in enumerate(summaries)
+            ],
+        }
+
+    def suggest_view(self, entries):
+        """Return three to six titles with the reason for each: (summary, why) pairs."""
+        return {"kind": "suggest", "suggestions": [{"media": summary, "why": why} for summary, why in entries]}
+
+    # Posts
+
+    def calculation_rows(self, item_ids):
+        """Return the Activity calculation's rows for these titles, as the feed does."""
+        calculation = activity_rows.rows_for([self.user], self.user, titles=list(item_ids), types=None, piles=False)
+        return calculation.rows
+
+    def feed_items(self, rows):
+        """Return the feed's items for these rows, as GET /feed/ sends them."""
+        return activity.page_response(self.request, rows).data["results"]
+
+    def post(self, item, *, draft=None, standing=None):
+        """Return a post: the feed's item and, for a progress day, where its bar goes.
+
+        ``draft`` is the number of a change that isn't saved: the item gets a negative
+        id and no moment it was made, as a day of progress does in the feed.
+        """
+        if draft is not None:
+            item = {**item, "id": -draft, "created_at": None, "object": {**item["object"], "id": 0}}
+        return {"item": item, "standing": standing}
+
+
+def choice_label(summary):
+    """Say what tells a title from the others with its name: "2021 · Movie"."""
+    kind = KIND_NAMES.get((summary.get("ref") or {}).get("media_type"), "")
+    year = summary.get("year") or str(summary.get("release_date") or "")[:4]
+    return " · ".join(str(part) for part in (year, kind) if part)
+
+
+def progress_of(kind, state):
+    """Return a title's standing and badge from the state the person has on it.
+
+    Only a title they're in the middle of has them: the bar's unit and numbers, and how
+    far along it reads ("S2 E8", "p. 250", "38%"). Planning, Paused and Dropped say
+    themselves.
+    """
+    status = state.get("status")
+    if status != "In progress":
+        return None, STATUS_BADGES.get(status)
+    standing = badge = None
+    if kind in ("tv", "anime"):
+        show = state.get(kind) or {}
+        watched, total = show.get("watched_count"), show.get("aired_count")
+        up_next = show.get("up_next") or {}
+        if watched is not None and total:
+            standing = {"unit": "episodes", "from": watched, "to": watched, "total": total, "where": None}
+        if kind == "tv" and up_next.get("episode_number") is not None:
+            badge = f"S{up_next.get('season_number')} E{up_next['episode_number']}"
+        elif up_next.get("episode_number") is not None:
+            badge = BADGE_FORMATS["episodes"].format(up_next["episode_number"])
+    else:
+        progress = reading_progress(kind, state)
+        if progress is not None:
+            unit = METER_UNITS.get(progress.get("unit"))
+            value, total = progress.get("value"), progress.get("max")
+            if unit and value is not None:
+                standing = {"unit": unit, "from": number(value), "to": number(value), "total": number(total) if total else None, "where": None}
+                badge = BADGE_FORMATS[unit].format(number(value))
+    return standing, badge
+
+
+def reading_progress(kind, state):
+    """Return a book's, manga's, comic's or game's progress from its state, or None."""
+    if kind == "book":
+        return ((state.get("book") or {}).get("current_journey") or {}).get("progress")
+    if kind in ("manga", "comic"):
+        return ((state.get("series") or {}).get("current_journey") or {}).get("progress")
+    if kind == "game":
+        percentage = ((state.get("game") or {}).get("current_playthrough") or {}).get("percentage")
+        return None if percentage is None else {"unit": "percent", "value": percentage, "max": 100}
+    return None

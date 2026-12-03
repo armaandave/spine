@@ -1,0 +1,143 @@
+"""What the guide's models read back of the thread: the latest exchanges.
+
+A change he proposed is read back by what became of it (saved, with its change_id so it
+can be undone, or dropped because they never tapped the check), not by what the model
+was told then. A turn that never finished is never read back.
+"""
+
+import json
+
+from ai import chat as chat_loop
+from ai.models import Turn
+
+# Their latest exchanges the tool model reads back, with what came after each.
+HISTORY_TURNS = 8
+# How many of his last lines the voice reads, to pick up from the one before.
+RECENT_TURNS = 3
+# How many of the latest suggestions are remembered, so none is offered twice.
+OFFERED_TURNS = 60
+ASK = "ask"
+DROPPED_NOTE = "They didn't tap the check, so nothing was saved. Their next message may correct it."
+NO_QUESTION = "There's no question waiting for a pick."
+NOT_AN_OPTION = "That isn't one of the options."
+
+
+def open_question(chat):
+    """Return the assistant message and ask call waiting for a pick, or (None, None)."""
+    last = chat.messages.filter(data__role="assistant").last()
+    if last is None:
+        return None, None
+    answered = {row.data.get("tool_call_id") for row in chat.messages.filter(pk__gt=last.pk)}
+    calls = last.data.get("tool_calls") or []
+    call = next((call for call in calls if call["function"]["name"] == ASK and call["id"] not in answered), None)
+    return (last, call) if call is not None else (None, None)
+
+
+def take_pick(chat, asked, pick):
+    """Check a pick against the open question: (why not, what they said, the answer).
+
+    The answer is the question's result as a message for the turn that takes the pick.
+    """
+    row, call = open_question(chat)
+    if call is None or row.turn_id != asked:
+        return NO_QUESTION, None, None
+    options = chat_loop.call_arguments(call).get("options") or []
+    if isinstance(pick, bool) or not isinstance(pick, int) or not 0 <= pick < len(options):
+        return NOT_AN_OPTION, None, None
+    answer = json.dumps({"picked": options[pick]}, ensure_ascii=False)
+    result = {"role": "tool", "tool_call_id": call["id"], "content": answer}
+    return None, pick_label(row.turn, pick), result
+
+
+def close_question(chat):
+    """Return the result that closes the open question when words answer it, or None."""
+    _, call = open_question(chat)
+    if call is None:
+        return None
+    return {"role": "tool", "tool_call_id": call["id"], "content": chat_loop.NO_PICK}
+
+
+def pick_label(turn, pick):
+    """Return what a pick says for them: the title or the words they tapped."""
+    view = turn.view or {}
+    for choice in view.get("choices") or []:
+        if choice.get("pick") == pick:
+            media = choice["media"]
+            year = str(media.get("year") or media.get("release_date") or "")[:4]
+            name = media.get("display_title") or media.get("title") or ""
+            return f"{name} ({year})" if year else name
+    reply = next((reply for reply in turn.replies if reply.get("pick") == pick), None)
+    return reply["text"] if reply else ""
+
+
+def history(chat, *, exclude):
+    """Return the chat's latest finished turns as messages for the tool model."""
+    turns = list(chat.turns.filter(done=True).exclude(pk=exclude.pk).order_by("-pk")[:HISTORY_TURNS])
+    turns.reverse()
+    if not turns:
+        return []
+    rows = {}
+    for row in chat.messages.filter(turn__in=turns).order_by("pk"):
+        rows.setdefault(row.turn_id, []).append(row.data)
+    messages = []
+    for turn in turns:
+        messages += read_back(turn, rows.get(turn.pk, []))
+    return messages
+
+
+def read_back(turn, rows):
+    """Return one turn's messages: its proposal as it ended up, and his line after."""
+    proposed = {call["id"]: index for index, call in enumerate(turn.calls) if call.get("id")}
+    changes = list(turn.changes.order_by("pk").values("pk", "summary")) if turn.state == Turn.SAVED else []
+    messages, waiting, asked = [], [], False
+    for data in rows:
+        role = data.get("role")
+        if waiting and role != "tool":
+            messages += [stand_in(call_id) for call_id in waiting]
+            waiting = []
+        message = data
+        if role == "tool" and data.get("tool_call_id") in proposed:
+            content = proposal_result(turn, changes, proposed[data["tool_call_id"]])
+            message = {**data, "content": content}
+        messages.append(message)
+        if role == "assistant":
+            calls = data.get("tool_calls") or []
+            waiting = [call["id"] for call in calls]
+            asked = asked or any(call["function"]["name"] == ASK for call in calls)
+        elif role == "tool":
+            waiting = [call_id for call_id in waiting if call_id != data.get("tool_call_id")]
+    messages += [stand_in(call_id) for call_id in waiting if not asked]
+    if turn.line and not asked and not waiting:
+        messages.append({"role": "assistant", "content": turn.line})
+    return messages
+
+
+def stand_in(call_id):
+    """Return the result of a tool call never answered, since the API needs one."""
+    return {"role": "tool", "tool_call_id": call_id, "content": chat_loop.NOT_RUN}
+
+
+def proposal_result(turn, changes, index):
+    """Return what became of one proposed change, in the words the model reads."""
+    if turn.state == Turn.SAVED:
+        change = changes[index] if index < len(changes) else None
+        saved = {"saved": True, **({"change_id": change["pk"], "summary": change["summary"]} if change else {})}
+        return json.dumps(saved, ensure_ascii=False)
+    if turn.state == Turn.DROPPED:
+        return json.dumps({"dropped": True, "note": DROPPED_NOTE}, ensure_ascii=False)
+    return json.dumps({"waiting": True})
+
+
+def recent_lines(chat, *, exclude):
+    """Return the last few exchanges as (what they said, what he said), oldest first."""
+    turns = chat.turns.filter(done=True).exclude(pk=exclude.pk).exclude(line="").order_by("-pk")[:RECENT_TURNS]
+    return [(turn.said or "(picked)", turn.line) for turn in reversed(list(turns))]
+
+
+def offered(chat):
+    """Return the ids of the titles he has already suggested in this thread."""
+    ids = set()
+    for held in chat.turns.filter(done=True, view__kind="suggest").order_by("-pk").values_list("held_ids", flat=True)[:OFFERED_TURNS]:
+        ids.update(held)
+    return ids
+

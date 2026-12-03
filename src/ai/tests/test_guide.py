@@ -1,0 +1,518 @@
+from datetime import date
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.test import APIClient
+
+from ai.guide import engine, history, opening, presets
+from ai.model_api import ModelError, Reply
+from ai.models import Change, Chat, ChatMessage, Turn
+from ai.tests.guide_support import (
+    Scripted,
+    calls,
+    events_of,
+    fails,
+    kinds_of,
+    last_result,
+    tool_call,
+    turn_of,
+    words,
+)
+from app.models import Book, DiaryEntry, Item, MediaTypes, Movie, Sources, Status
+from lists.models import CustomList
+
+URL = "/api/v1/ai/guide/"
+ARRIVAL = "tmdb/movie/329865"
+MOVIE_METADATA = {"title": "Arrival", "image": "https://example.com/arrival.jpg"}
+
+
+@override_settings(AI_FAST_MODEL="")
+class GuideTestCase(TestCase):
+    """Talks to the guide over HTTP as someone who turned AI on, the model scripted."""
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="guide-user",
+            password="strong-password-123",
+            ai_enabled=True,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+        for target in ("diary", "tracking"):
+            metadata = patch(f"api.services.{target}.provider_services.get_media_metadata", return_value=MOVIE_METADATA)
+            self.enterContext(metadata)
+        # A list's card resolves its header backdrop, as it does for the app.
+        self.enterContext(patch("api.serializers.common.resolved_item_backdrop_urls", return_value=(None, None)))
+        # His reaction to a save is written beside the turn: these tests say it by hand.
+        self.reaction = self.enterContext(patch("ai.guide.voice.after_in_background"))
+        self.script = None
+
+    def movie(self, media_id, title, *, year=None, status=None):
+        """Make a movie, and track it for the person when it has a status."""
+        item = Item.objects.create(
+            source=Sources.TMDB.value,
+            media_type=MediaTypes.MOVIE.value,
+            media_id=media_id,
+            title=title,
+            image="https://example.com/poster.jpg",
+            release_year=year,
+            release_date=date(year, 6, 1) if year else None,
+        )
+        if status:
+            Movie.objects.create(user=self.user, item=item, status=status)
+        return item
+
+    def send(self, body, script):
+        """Post to the guide with the model scripted; return the events it streamed."""
+        self.script = script
+        with patch("ai.model_api.stream", script):
+            return events_of(self.client.post(URL, body, format="json"))
+
+    def say(self, text, *steps, lines=("hm",), **body):
+        """Send a message; ``steps`` are the tool model's moves, ``lines`` his words."""
+        return self.send({"message": text, **body}, Scripted(*steps, lines=lines))
+
+    def tap(self, turn, *, yes=True):
+        """Tap the green check (or its never mind) on a turn; return the response."""
+        return self.client.post(f"{URL}turns/{turn['id']}/check/", {"yes": yes}, format="json")
+
+    def propose_log(self, text="log arrival 4.5", **arguments):
+        """Ask him to log Arrival; return the turn he leaves waiting."""
+        turn = turn_of(self.say(text, calls(tool_call("log", title=ARRIVAL, stars=4.5, **arguments))))
+        self.assertEqual(turn["state"], Turn.WAITING)
+        return turn
+
+
+class ChangeTests(GuideTestCase):
+    """A change is a card, saved by the green check once and by nothing else."""
+
+    def test_a_log_waits_for_the_check_and_saves_nothing_before_it(self):
+        events = self.say("log arrival 4.5", calls(tool_call("log", title=ARRIVAL, stars=4.5)))
+        turn = turn_of(events)
+
+        self.assertEqual(kinds_of(events), ["turn", "view", "replies", "line", "turn_done"])
+        self.assertEqual(turn["state"], Turn.WAITING)
+        self.assertEqual(turn["view"]["kind"], "posts")
+        draft = turn["view"]["posts"][0]["item"]
+        # A card that isn't saved has a negative id and no moment it was made.
+        self.assertLess(draft["id"], 0)
+        self.assertIsNone(draft["created_at"])
+        self.assertIn("today", turn["line"])
+        self.assertIn({"text": "never mind", "drop": True}, turn["replies"])
+        self.assertEqual(self.script.notes, [], "the line while a change waits is picked, not written")
+        self.reaction.assert_called_once()
+        self.assertEqual(
+            [DiaryEntry.objects.count(), Movie.objects.count(), Item.objects.count(), Change.objects.count()],
+            [0, 0, 0, 0],
+        )
+
+    def test_the_check_saves_once_and_a_second_tap_saves_nothing(self):
+        turn = self.propose_log()
+
+        saved = self.tap(turn)
+        again = self.tap(turn)
+
+        self.assertEqual(saved.status_code, status.HTTP_200_OK)
+        self.assertEqual(saved.json()["turn"]["state"], Turn.SAVED)
+        self.assertEqual(saved.json()["turn"]["view"]["posts"][0]["item"]["id"], DiaryEntry.objects.get().pk)
+        self.assertIn(saved.json()["turn"]["line"], presets.SAVED)
+        self.assertEqual(Change.objects.get().turn_id, turn["id"])
+        self.assertEqual(again.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(again.json()["turn"]["state"], Turn.SAVED)
+        self.assertEqual(DiaryEntry.objects.count(), 1)
+
+    def test_his_reaction_is_said_when_it_is_ready_by_the_check(self):
+        turn = self.propose_log()
+        Turn.objects.filter(pk=turn["id"]).update(after="oh that one hurts")
+
+        saved = self.tap(turn).json()["turn"]
+
+        self.assertEqual(saved["line"], "oh that one hurts")
+
+    def test_never_mind_drops_the_change_and_saves_nothing(self):
+        turn = self.propose_log()
+
+        dropped = self.tap(turn, yes=False)
+        late = self.tap(turn)
+
+        self.assertEqual(dropped.json()["turn"]["state"], Turn.DROPPED)
+        self.assertEqual(dropped.json()["turn"]["replies"], [])
+        self.assertEqual(late.status_code, status.HTTP_409_CONFLICT)
+        self.assertFalse(DiaryEntry.objects.exists())
+
+    def test_a_new_message_drops_the_change_still_waiting(self):
+        turn = self.propose_log()
+
+        self.say("actually, never mind", words("no worries"))
+
+        self.assertEqual(Turn.objects.get(pk=turn["id"]).state, Turn.DROPPED)
+        self.assertEqual(self.tap(turn).status_code, status.HTTP_409_CONFLICT)
+        self.assertFalse(DiaryEntry.objects.exists())
+
+    def test_two_changes_save_together_or_not_at_all(self):
+        favorites = CustomList.objects.create(owner=self.user, name="Favorites")
+        both = calls(tool_call("log", title=ARRIVAL), tool_call("add_to_list", list_id=favorites.pk, title=ARRIVAL))
+        turn = turn_of(self.say("log arrival and put it on favorites", both))
+        self.assertEqual(turn["state"], Turn.WAITING)
+        # The world changes between the card and the check.
+        favorites.delete()
+
+        response = self.tap(turn)
+
+        self.assertEqual(response.json()["turn"]["state"], Turn.DROPPED)
+        self.assertIn("nothing was saved", response.json()["turn"]["line"])
+        self.assertFalse(DiaryEntry.objects.exists())
+
+    def test_a_change_that_fails_is_never_shown(self):
+        events = self.say(
+            "log it",
+            calls(tool_call("log", title="not a title")),
+            words("which one?"),
+        )
+
+        self.assertEqual(turn_of(events)["state"], Turn.ANSWERED)
+        self.assertIn("error", str(last_result(self.script.rounds[1])).lower())
+
+    def test_undo_is_proposed_and_taken_back_by_the_check(self):
+        first = self.propose_log()
+        self.tap(first)
+
+        turn = turn_of(self.say("undo that", calls(tool_call("undo"))))
+
+        self.assertEqual(turn["state"], Turn.WAITING)
+        self.assertEqual(turn["view"]["kind"], "title")
+        self.assertEqual(DiaryEntry.objects.count(), 1, "nothing is taken back before the check")
+        self.tap(turn)
+        self.assertFalse(DiaryEntry.objects.exists())
+        self.assertIsNotNone(Change.objects.get(turn_id=first["id"]).undone_at)
+
+
+class TypeLockTests(GuideTestCase):
+    """The kind of title they chose holds every search and write to that kind."""
+
+    def test_a_title_of_another_kind_cannot_be_logged(self):
+        events = self.say(
+            "log arrival",
+            calls(tool_call("log", title=ARRIVAL)),
+            words("that one isn't a game"),
+            media_type="game",
+        )
+
+        self.assertIn("They chose game", str(last_result(self.script.rounds[1])))
+        self.assertEqual(turn_of(events)["state"], Turn.ANSWERED)
+        self.assertEqual(turn_of(events)["media_type"], "game")
+        self.assertFalse(DiaryEntry.objects.exists())
+
+    def test_all_means_every_kind(self):
+        turn = turn_of(self.say("hi", words("hey"), media_type="all"))
+
+        self.assertIsNone(turn["media_type"])
+
+    def test_a_kind_that_does_not_exist_is_refused(self):
+        response = self.client.post(URL, {"message": "hi", "media_type": "podcast"}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class AnswerTests(GuideTestCase):
+    """An answer holds titles read from the database; his line is written from facts."""
+
+    def test_a_title_is_held_as_the_card_with_the_persons_own_standing(self):
+        item = self.movie("329865", "Arrival", year=2016, status=Status.COMPLETED.value)
+        events = self.say(
+            "have i seen arrival",
+            calls(tool_call("answer", hold="title", title=ARRIVAL, facts="they finished it")),
+            lines=("yep, you did",),
+        )
+        turn = turn_of(events)
+
+        self.assertEqual(kinds_of(events), ["turn", "view", "replies", "line", "line", "line", "turn_done"])
+        self.assertEqual(turn["state"], Turn.ANSWERED)
+        self.assertEqual(turn["view"]["kind"], "title")
+        self.assertEqual(turn["view"]["title"]["media"]["ref"]["item_id"], item.pk)
+        self.assertEqual(turn["line"], "yep, you did")
+        self.assertIn("they finished it", self.script.notes[0])
+        self.assertIn("the card for Arrival", self.script.notes[0])
+
+    def test_his_replies_are_checked_and_the_table_fills_in_when_none_are_fit(self):
+        self.movie("329865", "Arrival", year=2016, status=Status.COMPLETED.value)
+        offered = self.say(
+            "have i seen arrival",
+            calls(tool_call("answer", hold="title", title=ARRIVAL, facts="x", replies=["Thanks!", "log it again", "log it again"])),
+        )
+        none_fit = self.say(
+            "have i seen arrival",
+            calls(tool_call("answer", hold="title", title=ARRIVAL, facts="x", replies=["thanks"])),
+        )
+
+        self.assertEqual(turn_of(offered)["replies"], [{"text": "log it again"}])
+        self.assertEqual(turn_of(none_fit)["replies"], [{"text": "log it again"}, {"text": "something like it"}])
+
+    def test_a_grid_is_what_the_read_found_and_the_rest_pages_behind_it(self):
+        for number in range(30):
+            self.movie(str(number), f"Movie {number}", year=2020, status=Status.PLANNING.value)
+        events = self.say(
+            "whats on my planning",
+            calls(tool_call("my_library", status="planning")),
+            lambda messages: Reply(
+                model="fake",
+                tool_calls=[tool_call("answer", hold="titles", result=last_result(messages)["result"], heading="Planning", facts="30")],
+            ),
+        )
+        turn = turn_of(events)
+
+        view = turn["view"]
+        self.assertEqual((view["kind"], view["total"], len(view["titles"]), view["heading"]), ("titles", 30, 24, "Planning"))
+        self.assertFalse(view["dense"])
+        with patch("ai.guide.scene.PAGE_SIZE", 20):
+            first = self.client.get(f"{URL}turns/{turn['id']}/titles/").json()
+            second = self.client.get(f"{URL}turns/{turn['id']}/titles/?page=2").json()
+        self.assertEqual((first["count"], first["next"], len(first["results"])), (30, 2, 20))
+        self.assertEqual((second["next"], len(second["results"])), (None, 10))
+        self.assertEqual(
+            [row["media"]["ref"]["item_id"] for row in first["results"]],
+            [row["media"]["ref"]["item_id"] for row in view["titles"][:20]],
+        )
+
+    def test_the_voice_failing_leaves_a_short_stand_in(self):
+        self.movie("329865", "Arrival", year=2016, status=Status.COMPLETED.value)
+        events = self.say(
+            "have i seen arrival",
+            calls(tool_call("answer", hold="title", title=ARRIVAL, facts="x")),
+            lines=(ModelError("down"),),
+        )
+
+        self.assertEqual(turn_of(events)["line"], engine.STAND_INS["answer"])
+
+    def test_the_tool_model_failing_ends_the_turn_and_leaves_nothing_behind(self):
+        events = self.say("hi", fails("The AI didn't answer."))
+
+        self.assertEqual(kinds_of(events), ["turn", "error"])
+        self.assertFalse(Turn.objects.exists())
+
+
+class SuggestTests(GuideTestCase):
+    """Suggestions come from their planning and what is big, never what they saw."""
+
+    def test_a_plain_ask_shows_steering_replies_at_once_then_suggestions(self):
+        year = timezone.now().year
+        for number in range(4):
+            self.movie(f"p{number}", f"Planned {number}", year=year, status=Status.PLANNING.value)
+        self.movie("seen", "Seen", year=year, status=Status.COMPLETED.value)
+
+        events = self.say(
+            "what should i watch tonight",
+            calls(tool_call("suggest", facts="something to watch tonight", replies=["something shorter", "scare me"])),
+            lines=("try the first",),
+        )
+        turn = turn_of(events)
+
+        self.assertEqual(kinds_of(events)[:3], ["turn", "replies", "view"])
+        self.assertTrue(events[1]["steer"])
+        self.assertEqual(len(events[1]["replies"]), 3)
+        self.assertEqual(turn["view"]["kind"], "suggest")
+        shown = {row["media"]["title"] for row in turn["view"]["suggestions"]}
+        self.assertEqual(shown, {f"Planned {number}" for number in range(4)})
+        self.assertTrue(all(row["why"] for row in turn["view"]["suggestions"]))
+        self.assertEqual(turn["replies"], [{"text": "something shorter"}, {"text": "scare me"}])
+        # What he suggested isn't offered again.
+        again = turn_of(self.say("something else", calls(tool_call("suggest")), words("nothing new"), lines=("sorry",)))
+        self.assertEqual(again["state"], Turn.ANSWERED)
+        self.assertIsNone(again["view"])
+
+    def test_a_message_that_asks_nothing_gets_no_steering_replies(self):
+        events = self.say("log arrival 4.5", calls(tool_call("log", title=ARRIVAL, stars=4.5)))
+
+        self.assertEqual([event for event in events if event.get("steer") is True], [])
+
+
+def asked_call_id(turn):
+    """Return the id of the question the turn asked."""
+    row = ChatMessage.objects.filter(turn_id=turn["id"], data__role="assistant").get()
+    return row.data["tool_calls"][0]["id"]
+
+
+class QuestionTests(GuideTestCase):
+    """A question waits for their pick, and a pick goes on from where he asked."""
+
+    def ask_which_dune(self):
+        self.movie("438631", "Dune", year=2021)
+        self.movie("841", "Dune", year=1984)
+        options = [{"title": "tmdb/movie/438631"}, {"title": "tmdb/movie/841"}]
+        return turn_of(self.say("log dune", calls(tool_call("ask", question="Which Dune?", options=options)), lines=("which one?",)))
+
+    def test_titles_to_pick_from_are_posters_numbered_from_zero(self):
+        turn = self.ask_which_dune()
+
+        self.assertEqual(turn["state"], Turn.ANSWERED)
+        self.assertEqual([choice["pick"] for choice in turn["view"]["choices"]], [0, 1])
+        self.assertEqual([choice["label"] for choice in turn["view"]["choices"]], ["2021 · Movie", "1984 · Movie"])
+
+    def test_the_pick_answers_the_question_and_the_turn_goes_on(self):
+        asked = self.ask_which_dune()
+
+        def log_the_pick(messages):
+            return Reply(model="fake", tool_calls=[tool_call("log", title=last_result(messages)["picked"]["title"])])
+
+        events = self.send({"turn": asked["id"], "pick": 1}, Scripted(log_the_pick))
+        turn = turn_of(events)
+
+        self.assertEqual(turn["said"], "Dune (1984)")
+        self.assertEqual(turn["state"], Turn.WAITING)
+        self.assertEqual(turn["view"]["posts"][0]["item"]["media"]["title"], "Dune")
+        self.assertFalse(DiaryEntry.objects.exists())
+
+    def test_the_question_stays_open_when_the_turn_that_takes_the_pick_fails(self):
+        asked = self.ask_which_dune()
+
+        failed = self.send({"turn": asked["id"], "pick": 0}, Scripted(fails()))
+        retried = self.send({"turn": asked["id"], "pick": 0}, Scripted(words("ok"), lines=("ok",)))
+
+        self.assertEqual(kinds_of(failed), ["turn", "error"])
+        self.assertEqual(turn_of(retried)["said"], "Dune (2021)")
+
+    def test_a_pick_with_no_question_waiting_is_refused(self):
+        turn = turn_of(self.say("hi", words("hey")))
+
+        events = self.send({"turn": turn["id"], "pick": 0}, Scripted())
+
+        self.assertEqual(events, [{"type": "error", "message": history.NO_QUESTION}])
+
+    def test_words_instead_of_a_pick_close_the_question(self):
+        asked = self.ask_which_dune()
+
+        self.say("the 2021 one", words("ok"))
+
+        closing = ChatMessage.objects.filter(chat__is_guide=True, data__role="tool").last().data
+        self.assertEqual(closing["tool_call_id"], asked_call_id(asked))
+
+
+class ThreadTests(GuideTestCase):
+    """The thread reads back as it happened, with what became of each change."""
+
+    def test_the_thread_is_newest_turns_oldest_first_and_pages_back(self):
+        chat = Chat.objects.create(user=self.user, is_guide=True)
+        for number in range(25):
+            Turn.objects.create(chat=chat, said=f"message {number}", line="ok", done=True)
+        Turn.objects.create(chat=chat, said="cut short", done=False)
+
+        page = self.client.get(URL).json()
+        older = self.client.get(f"{URL}?before={page['turns'][0]['id']}").json()
+
+        self.assertEqual([turn["said"] for turn in page["turns"]], [f"message {number}" for number in range(5, 25)])
+        self.assertTrue(page["has_more"])
+        self.assertEqual([turn["said"] for turn in older["turns"]], [f"message {number}" for number in range(5)])
+        self.assertFalse(older["has_more"])
+        self.assertIsNone(older["opening"])
+
+    def test_a_saved_change_is_read_back_with_its_change_id_and_a_dropped_one_as_dropped(self):
+        saved = self.propose_log()
+        self.tap(saved)
+        dropped = self.propose_log(text="log it again")
+        self.tap(dropped, yes=False)
+
+        self.say("thanks", words("sure"))
+
+        results = [
+            message["content"]
+            for message in self.script.rounds[0]
+            if message.get("role") == "tool" and ('"saved"' in message["content"] or '"dropped"' in message["content"])
+        ]
+        change = Change.objects.get()
+        self.assertIn(f'"change_id": {change.pk}', results[0])
+        self.assertIn('"saved": true', results[0])
+        self.assertIn('"dropped": true', results[1])
+
+    def test_a_turn_that_never_finished_is_not_read_back(self):
+        chat = Chat.objects.create(user=self.user, is_guide=True)
+        Turn.objects.create(chat=chat, said="cut short", line="hm", done=False)
+
+        self.say("hi", words("hey"))
+
+        sent = [message.get("content") for message in self.script.rounds[0] if message.get("role") in ("user", "assistant")]
+        self.assertEqual(sent, ["hi"])
+
+
+class OpeningTests(GuideTestCase):
+    """The opening is made from data with no model, and fits the moment."""
+
+    def test_the_opening_needs_no_model_and_is_turn_zero(self):
+        with patch("ai.model_api.stream", side_effect=AssertionError("the opening called the model")):
+            page = self.client.get(URL).json()
+
+        first = page["opening"]
+        self.assertEqual(page["turns"], [])
+        self.assertFalse(page["has_more"])
+        self.assertEqual((first["id"], first["state"], first["created_at"]), (0, Turn.ANSWERED, None))
+        self.assertIn(first["line"], opening.FIRST_LINES)
+        self.assertLessEqual(len(first["replies"]), 3)
+        self.assertIsNone(first["view"])
+
+    def test_what_they_are_in_the_middle_of_is_held(self):
+        item = Item.objects.create(
+            source=Sources.HARDCOVER.value,
+            media_type=MediaTypes.BOOK.value,
+            media_id="1",
+            title="Dune",
+            image="https://example.com/dune.jpg",
+        )
+        Book.objects.create(user=self.user, item=item, status=Status.IN_PROGRESS.value)
+
+        first = self.client.get(URL).json()["opening"]
+
+        self.assertEqual(first["view"]["kind"], "titles")
+        self.assertEqual([row["media"]["title"] for row in first["view"]["titles"]], ["Dune"])
+
+
+class EndpointTests(GuideTestCase):
+    """Only people who turned AI on reach the guide, and what is sent is checked."""
+
+    def test_ai_must_be_on(self):
+        self.user.ai_enabled = False
+        self.user.save(update_fields=["ai_enabled"])
+        turn = Turn.objects.create(chat=Chat.objects.create(user=self.user, is_guide=True), said="x", done=True)
+
+        responses = [
+            self.client.get(URL),
+            self.client.post(URL, {"message": "hi"}, format="json"),
+            self.client.post(f"{URL}turns/{turn.pk}/check/", {"yes": True}, format="json"),
+            self.client.get(f"{URL}turns/{turn.pk}/titles/"),
+        ]
+
+        self.assertEqual({response.status_code for response in responses}, {status.HTTP_403_FORBIDDEN})
+
+    def test_what_is_sent_is_checked(self):
+        turn = turn_of(self.say("hi", words("hey")))
+        bad = [
+            self.client.post(URL, {}, format="json"),
+            self.client.post(URL, {"message": "x" * 4001}, format="json"),
+            self.client.post(URL, {"pick": 0}, format="json"),
+            self.client.post(URL, {"turn": True, "pick": 0}, format="json"),
+            self.client.post(f"{URL}turns/{turn['id']}/check/", {"yes": "yes"}, format="json"),
+            self.client.get(f"{URL}?before=soon"),
+            self.client.get(f"{URL}turns/{turn['id']}/titles/?page=0"),
+        ]
+
+        self.assertEqual({response.status_code for response in bad}, {status.HTTP_400_BAD_REQUEST})
+
+    def test_someone_elses_turn_is_not_found(self):
+        other = get_user_model().objects.create_user(username="other-user", password="strong-password-123", ai_enabled=True)
+        theirs = Turn.objects.create(chat=Chat.objects.create(user=other, is_guide=True), said="x", done=True)
+
+        responses = [
+            self.client.post(f"{URL}turns/{theirs.pk}/check/", {"yes": True}, format="json"),
+            self.client.get(f"{URL}turns/{theirs.pk}/titles/"),
+        ]
+
+        self.assertEqual({response.status_code for response in responses}, {status.HTTP_404_NOT_FOUND})
+
+    def test_the_stream_is_not_held_back(self):
+        with patch("ai.model_api.stream", Scripted(words("hey"))):
+            response = self.client.post(URL, {"message": "hi"}, format="json")
+            events_of(response)
+
+        self.assertEqual(response["Content-Type"], "text/event-stream")
+        self.assertEqual(response["X-Accel-Buffering"], "no")

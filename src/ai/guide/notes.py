@@ -1,0 +1,79 @@
+"""What the app tells his voice: what it did and what is on screen, in plain words.
+
+His voice only knows what these notes say (and what they said), so each one holds the
+facts he can lean on and nothing he could get wrong, such as a date or a count from
+memory.
+"""
+
+# How many titles a note names before it says how many more there are.
+NAMED = 5
+
+
+def title_of(media):
+    """Return a title's name as the app shows it."""
+    return media.get("display_title") or media.get("title") or "this"
+
+
+def named(names):
+    """Say a few names, then how many more: "heat, tenet, cure and 3 more"."""
+    names = list(names)
+    shown, rest = names[:NAMED], len(names) - NAMED
+    text = ", ".join(shown)
+    return f"{text} and {rest} more" if rest > 0 else text
+
+
+def shown(view):
+    """Say what the person sees under his words, from the view as sent."""
+    if not view:
+        return ""
+    return SHOWN.get(view["kind"], lambda _: "posters with a reason under each")(view)
+
+
+def shown_titles(view):
+    """Say a grid of titles: its first names and how many there are in all."""
+    names = [title_of(row["media"]) for row in view["titles"]]
+    what = "the wall of every title" if view.get("dense") else "posters"
+    return f"{what}: {named(names)} ({view['total']} in all)"
+
+
+# How each kind of view is said.
+SHOWN = {
+    "posts": lambda _: "a card of what will be saved, waiting for them to tap the green check",
+    "title": lambda view: f"the card for {title_of(view['title']['media'])}",
+    "titles": shown_titles,
+    "list": lambda view: f"their list {view['list'].get('name')}",
+    "choice": lambda _: "the titles to tap",
+}
+
+
+def answer_note(finish):
+    """Return the note for an answer: the facts, and what is on screen next to them."""
+    words = finish.facts.strip()
+    on_screen = shown(finish.view)
+    return f"{words} showing {on_screen}." if on_screen else words
+
+
+def suggest_note(finish):
+    """Return the note for suggestions: the ask, and each title with its reason."""
+    picks = [f"{title_of(row['media'])} ({row['why']})" for row in finish.view["suggestions"]]
+    asked = finish.facts.strip() or "they want something to start."
+    return f"{asked} showing these as posters to tap: {'; '.join(picks)}."
+
+
+def choice_note(finish):
+    """Return the note for a question: nothing is saved yet, and what to pick from."""
+    if finish.view is not None:
+        options = [f"{title_of(row['media'])} ({row['label']})" for row in finish.view["choices"]]
+        return f"not saved yet, need to know which: {', '.join(options)}. showing all of them to tap."
+    options = [reply["text"] for reply in finish.replies]
+    return f"not saved yet. {finish.facts.strip()} the choices, as words they can tap: {', '.join(options)}."
+
+
+def saved_note(outcomes, subjects):
+    """Return the note for the reaction after a save: what was saved, and more.
+
+    ``subjects`` are plain facts about each change (a rewatch, how far along a bar is),
+    worked out by the engine from the person's own data.
+    """
+    said = " ".join(outcome.summary.rstrip(".") + "." for outcome in outcomes if outcome.summary)
+    return " ".join(["saved.", said, *subjects]).strip()

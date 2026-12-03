@@ -3,6 +3,8 @@ from contextvars import ContextVar
 
 
 _external_rating_item_ids = ContextVar("external_rating_item_ids", default=None)
+# Whether a dry run is going: its writes happen inside a transaction that is rolled back.
+_dry_run = ContextVar("dry_run", default=False)
 
 
 class CalendarTriggerMixin:
@@ -17,6 +19,26 @@ def disable_fetch_releases():
     Applies for models using CalendarTriggerMixin.
     """
     return _DisableCalendarTriggers()
+
+
+@contextmanager
+def dry_run():
+    """Mark the code inside as a dry run: its writes are rolled back afterwards.
+
+    A write may run for real inside a transaction that is rolled back, to see what it
+    would do. Anything that would leave that transaction must stay put while this is
+    on: calendar reloads and pushes, which would announce a change that never happened.
+    """
+    token = _dry_run.set(True)
+    try:
+        yield
+    finally:
+        _dry_run.reset(token)
+
+
+def in_dry_run():
+    """Return whether the code running is a dry run, whose writes will be rolled back."""
+    return _dry_run.get()
 
 
 @contextmanager
