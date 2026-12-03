@@ -190,9 +190,10 @@ class ChangeTests(GuideTestCase):
         self.assertEqual(turn["state"], Turn.WAITING)
         self.assertEqual(turn["view"]["kind"], "title")
         self.assertEqual(DiaryEntry.objects.count(), 1, "nothing is taken back before the check")
-        self.tap(turn)
+        saved = self.tap(turn).json()["turn"]
         self.assertFalse(DiaryEntry.objects.exists())
         self.assertIsNotNone(Change.objects.get(turn_id=first["id"]).undone_at)
+        self.assertEqual(saved["replies"], [], "taking back a change doesn't offer to take it back")
 
 
 class TypeLockTests(GuideTestCase):

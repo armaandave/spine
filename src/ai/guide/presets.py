@@ -160,7 +160,8 @@ def saved_replies(outcomes):
 
     What follows is the table's, by what was saved (a log, progress, a status, a list).
     """
-    replies = [UNDO] if outcomes and all(outcome.undoable for outcome in outcomes) else []
+    undoable = outcomes and all(o.undoable and o.tool != "undo" for o in outcomes)
+    replies = [UNDO] if undoable else []
     after = {
         "log": "saved_log",
         "edit_log": "saved_log",
