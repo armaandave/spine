@@ -25,7 +25,7 @@ final class PostEngagementModel {
 
     private let repository: ActivityRepository
     private let onUnauthorized: () -> Void
-    private var isChangingLike = false
+    private(set) var isChangingLike = false
     private var hasLoadedComments = false
     /// Comments sent from this page: always in plain view, and kept if an older load lands after them.
     private var sentCommentIds = Set<Int>()
@@ -304,6 +304,9 @@ struct PostCommentsSection: View {
     let model: PostEngagementModel
     /// Spoiler logs keep their comments hidden until the page's reveal.
     var hidesComments = false
+    var showsCount = true
+    /// Opens someone's profile; nil pushes it from here.
+    var onOpenProfile: ((String) -> Void)?
 
     static func countText(_ count: Int) -> String {
         count == 1 ? "1 comment" : "\(count.formatted()) comments"
@@ -327,7 +330,7 @@ struct PostCommentsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if model.engagement.commentCount > 0 {
+            if showsCount, model.engagement.commentCount > 0 {
                 Text(Self.countText(model.engagement.commentCount))
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.56))
@@ -359,7 +362,8 @@ struct PostCommentsSection: View {
                 }
 
                 ForEach(model.visibleThreads(hidingOthers: hidesComments)) { thread in
-                    PostCommentThreadView(thread: thread, model: model)
+                    PostCommentThreadView(thread: thread, model: model, onOpenProfile: onOpenProfile)
+                        .transition(.scale(scale: 0.8, anchor: .bottomLeading).combined(with: .opacity))
                 }
             }
         }
@@ -373,6 +377,7 @@ private struct PostCommentThreadView: View {
 
     let thread: PostCommentThread
     let model: PostEngagementModel
+    let onOpenProfile: ((String) -> Void)?
 
     private var shownReplies: [PostComment] {
         model.expandedThreads.contains(thread.id)
@@ -414,6 +419,7 @@ private struct PostCommentThreadView: View {
         PostCommentRow(
             comment: comment,
             avatarSize: avatarSize,
+            onOpenProfile: onOpenProfile,
             onReply: { model.reply(to: comment) },
             onDelete: { Task { await model.delete(comment) } }
         )
@@ -424,6 +430,7 @@ private struct PostCommentThreadView: View {
 private struct PostCommentRow: View {
     let comment: PostComment
     let avatarSize: CGFloat
+    let onOpenProfile: ((String) -> Void)?
     let onReply: () -> Void
     let onDelete: () -> Void
 
@@ -437,10 +444,20 @@ private struct PostCommentRow: View {
 
     private var commentRow: some View {
         HStack(alignment: .top, spacing: 10) {
-            NavigationLink {
-                UserProfileDestination(username: comment.user.username)
-            } label: {
-                UserAvatar(urlString: comment.user.avatarUrl, size: avatarSize)
+            Group {
+                if let onOpenProfile {
+                    Button {
+                        onOpenProfile(comment.user.username)
+                    } label: {
+                        UserAvatar(urlString: comment.user.avatarUrl, size: avatarSize)
+                    }
+                } else {
+                    NavigationLink {
+                        UserProfileDestination(username: comment.user.username)
+                    } label: {
+                        UserAvatar(urlString: comment.user.avatarUrl, size: avatarSize)
+                    }
+                }
             }
             .buttonStyle(.plain)
             .accessibilityLabel(comment.user.username)
@@ -498,6 +515,8 @@ struct PostCommentBar: View {
 
     @Bindable var model: PostEngagementModel
     let isFocused: FocusState<Bool>.Binding
+    /// A list's comments leave the heart to the list's page.
+    var showsLike = true
 
     private var showsSend: Bool {
         model.canSend || model.isSending
@@ -536,7 +555,9 @@ struct PostCommentBar: View {
 
             GlassEffectContainer(spacing: 8) {
                 HStack(alignment: .bottom, spacing: 8) {
-                    likeButton
+                    if showsLike {
+                        likeButton
+                    }
 
                     TextField(model.replyingTo == nil ? "Add a comment…" : "Add a reply…", text: $model.draft, axis: .vertical)
                         .lineLimit(1...5)

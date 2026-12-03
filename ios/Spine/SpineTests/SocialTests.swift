@@ -20,6 +20,10 @@ final class SocialTests: XCTestCase {
             .progress(id: 17_592_186_784_123)
         )
         XCTAssertEqual(PushRoute(userInfo: ["route": ["kind": "list", "id": 3]]), .list(id: 3))
+        XCTAssertEqual(
+            PushRoute(userInfo: ["route": ["kind": "list", "id": 3, "comments": true]]),
+            .list(id: 3, showsComments: true)
+        )
         XCTAssertNil(PushRoute(userInfo: ["route": ["kind": "log"]]))
 
         let page = try JSONDecoder.api.decode(PagedResponse<AppNotification>.self, from: Data("""

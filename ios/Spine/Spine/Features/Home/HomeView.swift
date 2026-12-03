@@ -971,6 +971,8 @@ struct HomeView: View {
                         onSelectTab: onSelectTab,
                         onUnauthorized: onUnauthorized
                     )
+                case .list:
+                    EmptyView()
                 }
             }
             .navigationPage(.root)

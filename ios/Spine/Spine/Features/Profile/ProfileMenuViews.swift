@@ -1664,7 +1664,9 @@ private extension CustomListDetail {
             completion: completion,
             collaborators: collaborators,
             featured: featured,
-            canShare: canShare
+            canShare: canShare,
+            viewerHasLiked: viewerHasLiked,
+            commentCount: commentCount
         )
     }
 
@@ -1691,7 +1693,9 @@ private extension CustomListDetail {
             completion: completion,
             collaborators: collaborators,
             featured: featured,
-            canShare: canShare
+            canShare: canShare,
+            viewerHasLiked: viewerHasLiked,
+            commentCount: commentCount
         )
     }
 }
@@ -1705,6 +1709,13 @@ struct ProfileListDetailView: View {
     @State private var selectedPerson: PersonRef?
     @State private var isDeleteAlertPresented = false
     @State private var isSharing = false
+    /// The list's likes and comments.
+    @State private var engagement: PostEngagementModel
+    @State private var isShowingComments = false
+    /// The profile picked in the comments; it opens once they've closed.
+    @State private var pickedCommenter: CommenterSelection?
+    @State private var openedCommenter: CommenterSelection?
+    @Namespace private var commentsZoom
     @State private var topSafeAreaInset: CGFloat = 0
     @State private var statusBarHeight: CGFloat = 0
     @State private var listHeaderWidth: CGFloat = 0
@@ -1731,6 +1742,8 @@ struct ProfileListDetailView: View {
     private let selectedTab: AppTab
     private let onSelectTab: (AppTab) -> Void
     private let onUnauthorized: () -> Void
+    /// The list opens with its comments over it, as a notification about one of them does.
+    private let showsComments: Bool
     /// The featured card the list was opened from, for its metadata, live banner and source link.
     private let featured: FeaturedListCard?
 
@@ -1742,6 +1755,7 @@ struct ProfileListDetailView: View {
 
     init(
         listId: Int,
+        showsComments: Bool = false,
         featured: FeaturedListCard? = nil,
         profileRepository: ProfileRepository,
         listRepository: ListRepository,
@@ -1783,6 +1797,12 @@ struct ProfileListDetailView: View {
         self.onSelectTab = onSelectTab
         self.onUnauthorized = onUnauthorized
         self.featured = featured
+        _engagement = State(initialValue: PostEngagementModel(
+            post: .list(listId),
+            repository: activityRepository,
+            onUnauthorized: onUnauthorized
+        ))
+        self.showsComments = showsComments
         _viewModel = State(initialValue: ProfileListDetailViewModel(
             listId: listId,
             listRepository: listRepository,
@@ -1981,6 +2001,20 @@ struct ProfileListDetailView: View {
         .sheet(isPresented: $isSharing) {
             shareSheet
         }
+        .sheet(isPresented: $isShowingComments, onDismiss: {
+            openedCommenter = pickedCommenter
+            pickedCommenter = nil
+        }) {
+            ListCommentsSheet(model: engagement) { username in
+                pickedCommenter = CommenterSelection(username: username)
+                isShowingComments = false
+            }
+            .navigationTransition(.zoom(sourceID: ListActionsRow.commentsZoomID, in: commentsZoom))
+        }
+        // Back from a commenter's profile is back to the comments.
+        .pushDestination(item: $openedCommenter, onDismiss: { isShowingComments = true }) { commenter in
+            UserProfileDestination(username: commenter.username)
+        }
         .alert("Delete List?", isPresented: $isDeleteAlertPresented) {
             Button("Delete", role: .destructive) {
                 Task {
@@ -1996,6 +2030,20 @@ struct ProfileListDetailView: View {
         .task {
             if viewModel.list == nil {
                 await viewModel.load()
+                isShowingComments = showsComments && viewModel.list != nil
+            }
+            // Ready before the bubble is tapped.
+            if engagement.engagement.commentCount > 0 {
+                await engagement.loadCommentsIfNeeded()
+            }
+        }
+        .onChange(of: viewModel.list?.engagement) { _, loaded in
+            guard let loaded else { return }
+            // Counts that arrive with the list are just there; only likes and comments made here animate.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                engagement.seed(loaded)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .customListsDidChange)) { notification in
@@ -2132,9 +2180,14 @@ struct ProfileListDetailView: View {
         // The plate's place in the page; the live plate is drawn over it (`ProfileListPlateLayer`) so it can stop under
         // the top buttons and condense there. This copy is invisible but still takes touches, so a drag that starts on
         // the plate scrolls the page and its owner and tags open as before; VoiceOver reads it in the page's order.
-        return listPlate(list, scroll: nil)
+        let slot = listPlate(list, scroll: nil)
             .opacity(0.001)
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { listScroll.slotTop = $0 }
+
+        return VStack(alignment: .leading, spacing: CustomListHeaderLayout.actionsGap) {
+            slot
+            ProfileListActionsUnderPlate(scroll: listScroll, actions: actionsRow)
+        }
             .background {
                 // Under a backdrop: its blur behind the glass, as wide as the page, fading in as the backdrop fades out.
                 if let backdropURL, let lightURL = URL(string: backdropURL) {
@@ -2146,8 +2199,8 @@ struct ProfileListDetailView: View {
             }
             .padding(.horizontal, 14)
             .padding(.top, plateTop)
-            // With the stack's 14, the grid starts 24 under the plate.
-            .padding(.bottom, 10)
+            // With the stack's 14, the grid starts 18 under the buttons.
+            .padding(.bottom, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(alignment: .top) {
                 if let backdropURL {
@@ -2162,6 +2215,13 @@ struct ProfileListDetailView: View {
                 listHeaderWidth = size.width
                 listHeaderHeight = size.height
             }
+    }
+
+    private var actionsRow: ListActionsRow {
+        ListActionsRow(model: engagement, zoom: commentsZoom) {
+            engagement.actionErrorMessage = nil
+            isShowingComments = true
+        }
     }
 
     /// The list's art for its blurred top: the first cover; a people list's first photo.
@@ -2568,6 +2628,13 @@ struct ProfileListDetailView: View {
     }
 }
 
+/// Someone whose picture was tapped in a list's comments.
+private struct CommenterSelection: Identifiable {
+    let username: String
+
+    var id: String { username }
+}
+
 enum CustomListBackdropSelection {
     /// What the list header shows, in the media page's order: a backdrop, else a blurred cover.
     enum Artwork: Equatable {
@@ -2623,6 +2690,9 @@ enum CustomListHeaderLayout {
             ? BackdropLayout.topOffset
             : topSafeAreaInset + topControlTopPadding + topControlSize
     }
+
+    /// Between the plate and the heart and bubble under it.
+    static let actionsGap: CGFloat = 12
 
     /// How far the glass plate reaches up into the faded foot of a backdrop.
     static let plateOverlap: CGFloat = 32
@@ -2906,6 +2976,20 @@ private struct ProfileListPlate<Top: View, Below: View, Meta: View>: View {
         .glassEffect(.regular, in: shape)
         // The page is always dark; light glass would wash out the white text.
         .environment(\.colorScheme, .dark)
+    }
+}
+
+/// The heart and bubble fade as they slide under the plate, as what folds away in it does; otherwise they would come out
+/// above it, over the top buttons and the clock.
+private struct ProfileListActionsUnderPlate: View {
+    let scroll: ProfileListScroll
+    let actions: ListActionsRow
+
+    var body: some View {
+        let opacity = 1 - min(max((scroll.pastPin - 8) / 44, 0), 1)
+        actions
+            .opacity(opacity)
+            .allowsHitTesting(opacity > 0.5)
     }
 }
 
