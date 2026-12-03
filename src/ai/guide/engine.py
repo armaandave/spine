@@ -811,6 +811,15 @@ class Exchange:
             chips = replies.after_words(self.turn.pk)
         return chips
 
+    @staticmethod
+    def note_for(finish, about, trouble):
+        """Return the notes his voice is given for this ending."""
+        if finish.kind == "suggest":
+            return notes.suggest_note(finish, about)
+        if finish.kind == "ask":
+            return notes.choice_note(finish)
+        return notes.answer_note(finish, about, trouble=trouble)
+
     def end_with_finish(self, finish):
         """End the turn with an answer, suggestions or a question: show it, say it.
 
@@ -826,24 +835,19 @@ class Exchange:
         view = finish.view = plain(finish.view)
         trouble = finish.talk and view is None and bool(voice.in_trouble(self.text))
         chips = self.chips_for(finish, view, trouble)
-        about = self.finish_facts(finish)
-        if finish.kind == "suggest":
-            note = notes.suggest_note(finish, about)
-        elif finish.kind == "ask":
-            note = notes.choice_note(finish)
-        else:
-            note = notes.answer_note(finish, about, trouble=trouble)
+        note = self.note_for(finish, self.finish_facts(finish), trouble)
         wall = view is not None and view["kind"] == "titles" and view.get("dense")
         turn = self.turn
         turn.view, turn.held_ids, turn.replies = view, finish.held_ids, chips
         turn.held_stars = {str(pk): str(rating) for pk, rating in finish.stars.items() if rating is not None}
+        # A suggestion's posters go out bare: his line for each comes after.
+        later = why.begin(view, turn.said) if finish.kind == "suggest" and view is not None else None
+        if later is not None:
+            turn.view = why.bare(view)
         turn.line = finish.stand_in or (voice.TROUBLE_STAND_IN if trouble else STAND_INS.get(finish.kind, STAND_INS["answer"]))
         if self.superseded():
             yield {"type": "error", "message": failures.LOST}
             return
-        # A suggestion's posters go out bare: his line for each comes after.
-        later = why.begin(view, turn.said) if finish.kind == "suggest" and view is not None else None
-        turn.view = why.bare(view) if later else view
         self.finish_turn()
         if view is not None:
             yield {"type": "view", "view": turn.view}
