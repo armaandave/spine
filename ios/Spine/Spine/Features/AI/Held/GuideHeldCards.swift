@@ -33,7 +33,7 @@ enum GuideHeldCards {
         let cards = FeedEntries.make(
             items: posts.map(\.item), standing: GuideStandings(byItem: standings), now: now, calendar: calendar
         )
-        let isPending = state == .waiting || state == .dropped
+        let isPending = state == .waiting
         return zip(cards, posts).map { card, post in
             GuideRail(
                 card: spoken(isPending ? pending(card) : card, for: post, state: state),
@@ -57,13 +57,16 @@ enum GuideHeldCards {
     }
 
     /// What VoiceOver says: the day and the change, not the person's own name or the likes and comments a rail without
-    /// them doesn't show, and where a tap leads.
+    /// them doesn't show, and where a tap leads. A day's progress also says up to where it took them, which the card shows.
     private static func spoken(_ card: FeedCardModel, for post: GuidePost, state: GuideTurn.State) -> FeedCardModel {
         var card = card
+        var headlineWords = FeedCardPresenter.headlineWords(card.headline, item: post.item, pages: card.amountPages)
+        if case let .progress(_, tail?, _)? = card.headline {
+            headlineWords = [headlineWords, tail].compactMap { $0 }.joined(separator: ", ")
+        }
         card.accessibilityLabel = FeedCardPresenter.accessibilityLabel(
             username: "", dayLabel: card.dayLabel, title: card.title, tag: card.tag ?? card.seasonTag,
-            headlineWords: FeedCardPresenter.headlineWords(card.headline, item: post.item, pages: card.amountPages),
-            details: card.details, engagement: nil
+            headlineWords: headlineWords, details: card.details, engagement: nil
         )
         if post.isDraft {
             card.accessibilityHint = "Opens the title"

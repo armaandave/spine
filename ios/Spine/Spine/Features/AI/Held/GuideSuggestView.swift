@@ -3,9 +3,9 @@ import SwiftUI
 
 /// The suggestions he holds out: three posters side by side, as wide as the room lets them be, and the next one peeking in
 /// when there are more. A tap on one, or a swipe along the row, zooms into the carousel Home's Trending opens into (the
-/// same views, poses and haptics), holding every suggestion with his reason for each where Trending says who logged it. The
-/// poster in the middle opens its title. Close, or VoiceOver's escape, goes back to the row, which stands on the poster the
-/// carousel ended on.
+/// same views, poses and haptics), under which stands Home's own line for a title nobody you follow has logged: its kind and
+/// year. His reason for each is said by him, in the box. The poster in the middle opens its title. Close, or VoiceOver's
+/// escape, goes back to the row, which stands on the poster the carousel ended on.
 struct GuideSuggestView: View {
     let suggestions: [GuideSuggestion]
     let context: GuideOfferContext
@@ -61,6 +61,12 @@ struct GuideSuggestView: View {
         let hangsOpen = placedOpen || reduceMotion
         let rest = plan.rest(open: hangsOpen)
         let origin = plan.origin(open: hangsOpen)
+        // The poster the open carousel is on, for his line, which follows it.
+        let front = isOpen
+            ? state.focusID.flatMap { model.trendingTitle(id: $0) }.map {
+                GuideCarouselFront(mediaID: "\($0.media.id)", isMoving: state.isCarouselMoving)
+            }
+            : nil
         ZStack(alignment: .topLeading) {
             if plan.count > 0 {
                 // He holds the closed row, then the middle poster of the carousel it opens into, so the thing he moves is laid
@@ -100,6 +106,7 @@ struct GuideSuggestView: View {
         .environment(\.colorScheme, .dark)
         .sensoryFeedback(.impact(weight: .light), trigger: openTicks)
         .preference(key: GuideGlowKey.self, value: state.focusedMedia(model: model) ?? state.frontMedia(.trending, model: model))
+        .preference(key: GuideFrontKey.self, value: front)
         .onPreferenceChange(GuideHoldsKey.self) { holds in told.hold = holds.first }
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape) {
@@ -171,10 +178,12 @@ struct GuideSuggestView: View {
         }
     }
 
-    /// What the title block says under the name: his reason, in the place Trending puts the friends who logged it.
+    /// What the title block says under the name: Home's own line, the title's kind and year ("Movie · 2021"), in the place
+    /// Trending puts the friends who logged it.
     private func detail(for title: TrendingTitle) -> TrendingTileDetail {
         let base = TrendingTileModel.detail(for: title)
-        let note = notes[title.key]
+        let line = GuideHeldCards.caption(for: title.media)
+        let note = line.isEmpty ? nil : line
         return TrendingTileDetail(
             title: base.title,
             avatars: [],
