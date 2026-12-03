@@ -239,8 +239,8 @@ NUMBER = re.compile(r"\d+(?:\.\d+)?")
 # Words about the task that nobody says to a friend: a model that thinks out loud in its
 # answer says them ("wait, send just the text").
 ABOUT_THE_TASK = re.compile(
-    r"\b(?:send just|just the (?:text|line)|the (?:text|line|reply) itself|no label|rough notes|the notes"
-    r"|my instructions|the instructions|system prompt|the user|language model|as an ai)\b",
+    r"\b(?:send just|just the (?:text|line)|the (?:text|line|reply) itself|no label|rough notes|the notes?"
+    r"|i only know what|thinking:|my instructions|the instructions|system prompt|the user|language model|as an ai)\b",
     re.IGNORECASE,
 )
 # How a line sits in the dialogue box: about this many characters a line at 20 pt.
@@ -307,7 +307,9 @@ def clean(text, allowed=None):
     wrote is dropped too: the host sometimes puts one in front of a word.
     """
     text = DASHES.sub(", ", MARKUP.sub("", TAGS.sub("", unlabel(text or ""))))
-    return unlabel(" ".join(without_strays(text, allowed).split()).strip().strip('"').lower())
+    line = unlabel(" ".join(without_strays(text, allowed).split()).strip().strip('"').lower())
+    # A quote left open, or closed with none opened, is a slip: he doesn't quote.
+    return line.replace('"', "") if line.count('"') % 2 else line
 
 
 def marks_in(*texts):

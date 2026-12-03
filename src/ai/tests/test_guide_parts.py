@@ -366,6 +366,15 @@ class VoiceTests(TestCase):
         self.assertEqual(voice.clean(None), "")
         self.assertEqual(voice.clean_piece("**Oh** "), "oh ")
 
+    def test_a_quote_left_open_is_dropped_and_a_pair_stays(self):
+        self.assertEqual(voice.clean('omg come here. wuthering heights" is so tender'), "omg come here. wuthering heights is so tender")
+        self.assertEqual(voice.clean('he said "no" twice'), 'he said "no" twice')
+
+    def test_a_title_a_provider_wrapped_in_quotes_is_given_to_him_without_them(self):
+        self.assertEqual(notes.title_of({"title": "\u201cWuthering Heights\u201d"}), "Wuthering Heights")
+        self.assertEqual(notes.title_of({"title": '"Weird Al" Yankovic'}), '"Weird Al" Yankovic')
+        self.assertEqual(notes.title_of({"title": "Heat"}), "Heat")
+
     def test_the_voice_reads_its_rules_once_from_the_cache_then_the_talk_then_the_notes(self):
         messages = voice.messages_for([("hi", "hey"), ("log dune", "which one?")], "the 2021 one", "saved.")
 

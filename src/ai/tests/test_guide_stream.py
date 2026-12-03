@@ -89,7 +89,13 @@ class TaskTalkTests(SimpleTestCase):
     """Words about the task are never his line, unless they are the person's own."""
 
     def test_the_words_a_model_thinks_out_loud_in(self):
-        for line in ("wait, send just the text.", "here is the line itself", "per the notes, 4 stars", "the user wants a reply"):
+        for line in (
+            "wait, send just the text.",
+            "here is the line itself",
+            "per the notes, 4 stars",
+            "the user wants a reply",
+            "thinking: i only know what the note says, so keep it light.",
+        ):
             with self.subTest(line=line):
                 self.assertTrue(voice.about_the_task(line))
 

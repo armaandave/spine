@@ -10,7 +10,7 @@ is slow or down is left out for this turn: the turn never waits on it for long.
 import hashlib
 import json
 import logging
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import date, timedelta
 from itertools import chain, zip_longest
@@ -26,14 +26,18 @@ logger = logging.getLogger(__name__)
 
 CACHE_DAY = 60 * 60 * 24
 CACHE_KEY = "guide:discover:v1:"
-# How long a turn waits for all the providers it asked, in seconds. A late answer is
-# still cached for the next ask.
+# How long a turn waits for all the providers it asked in one look, in seconds. A late
+# answer is still cached for the next ask. All the looks of one suggestion together
+# are held to BUDGET.
 WAIT = 2.5
+BUDGET = 4.0
 REQUEST_TIMEOUT = 2.5
 # How far back "just came out" goes, and then how far when that finds too little.
 NEW_DAYS = (183, 548)
 # How many years back the first look goes, and the second.
 RECENT_YEARS = (8, 20)
+# When every look found too few, the widest goes through these pages of its list too.
+DEEP_PAGES = (2, 3, 4)
 # How many years back a kind's titles still count as recent, and for any other kind.
 NEWER_YEARS = {"book": 20, "manga": 15, "comic": 15, "music": 15, "game": 10}
 NEWER_YEARS_DEFAULT = 8
@@ -100,6 +104,8 @@ class Mood:
     rated: str = ""
     # TMDB genres that don't fit the feeling, left out.
     without: str = ""
+    # What they want, as he would say it.
+    wish: str = ""
 
 
 # A feeling they want to have, as TMDB's genres and tags say it.
@@ -111,6 +117,7 @@ MOODS = {
         ("Comedy", "Action", "Action & Adventure", "Adventure", "Animation", "Horror", "Fantasy", "Science Fiction", "Sci-Fi & Fantasy", "Kids", "Family"),
         keywords="156924|9872|370245",
         without="35|28|12|16|27|14|878|10751|10759|10762|10765",
+        wish="a good cry",
     ),
     "feel_good": Mood(
         "35|10751|10749|10402",
@@ -119,21 +126,25 @@ MOODS = {
         ("Horror", "Thriller", "War", "Crime", "Mystery"),
         keywords="383896|275276|319357",
         without="27|53|10752|80|9648",
+        wish="something that feels good",
     ),
     "family": Mood(
-        "35|12|10751|10749|14|16",
-        "35|10751|18",
-        ("Comedy", "Adventure", "Family", "Animation", "Fantasy", "Action & Adventure", "Kids", "Romance"),
-        ("Horror", "Thriller", "Crime", "War", "Mystery"),
+        "35|10751|16|10749",
+        "35|10751|16",
+        ("Comedy", "Family", "Animation", "Kids", "Romance"),
+        ("Horror", "Thriller", "Crime", "War", "Mystery", "Action", "Action & Adventure", "Science Fiction", "Sci-Fi & Fantasy", "War & Politics"),
         rated="PG-13",
-        without="27|53|80|10752|9648",
+        without="27|53|80|10752|9648|28|878|10759|10765|10768",
+        wish="something for the whole family",
     ),
     "mind_bending": Mood(
         "878|9648|53",
         "10765|9648",
         ("Science Fiction", "Sci-Fi & Fantasy", "Mystery", "Thriller"),
         ("Family", "Kids", "Animation"),
+        keywords="362567|374835|12565|275311|373440|326438|3307|10854|243230|174089|231173",
         without="10751|10762|16",
+        wish="something that bends the mind",
     ),
 }
 
@@ -291,11 +302,13 @@ def tmdb_query(kind, ask, stage):
     return query
 
 
-def tmdb_rows(kind, ask, stage):
+def tmdb_rows(kind, ask, stage, page=1):
     """Return TMDB's rows for films or shows in this look, cached for a day."""
     query = tmdb_query(kind, ask, stage)
     if query is None:
         return []
+    if page > 1:
+        query["page"] = page
     key = CACHE_KEY + hashlib.sha256(json.dumps([kind, query], sort_keys=True).encode()).hexdigest()
     found = cache.get(key)
     if found is None:
@@ -325,7 +338,7 @@ def tmdb_rows(kind, ask, stage):
 ANY_GENRES = ("Action", "Comedy", "Drama")
 
 
-def other_rows(kind, ask, stage):
+def other_rows(kind, ask, stage, page=1):
     """Return another provider's popular rows of a genre: anime, manga, games, books.
 
     They have no recent-first order, so the first look keeps what came out in the
@@ -337,19 +350,19 @@ def other_rows(kind, ask, stage):
     if mapped is None or ask.mood or ask.new or (ask.genre and ask.genre not in mapped):
         return []
     names = [mapped[ask.genre]] if ask.genre else list(ANY_GENRES) if kind in ("anime", "manga") else [None]
-    found = [row for chunk in zip_longest(*(provider_rows(kind, source, name) for name in names)) for row in chunk if row]
+    found = [row for chunk in zip_longest(*(provider_rows(kind, source, name, page) for name in names)) for row in chunk if row]
     if stage.bar == "recent":
         floor = stage.last.year - NEWER_YEARS.get(kind, NEWER_YEARS_DEFAULT)
         found = [row for row in found if row.day is None or row.day.year >= floor]
     return found
 
 
-def provider_rows(kind, source, genre):
+def provider_rows(kind, source, genre, page=1):
     """Return a provider's popular rows of a kind and genre, cached for a day."""
-    key = f"{CACHE_KEY}{kind}:{genre}"
+    key = f"{CACHE_KEY}{kind}:{genre}" + (f":{page}" if page > 1 else "")
     found = cache.get(key)
     if found is None:
-        body = services.discover(kind, source=source, genre=genre, page=1)
+        body = services.discover(kind, source=source, genre=genre, page=page)
         found = [
             {
                 "id": raw.get("media_id"),
@@ -384,10 +397,10 @@ def year_of(text):
     return date(int(text), 1, 1) if len(text) == len("1990") and text.isdigit() else None
 
 
-def rows_of(kind, ask, stage):
+def rows_of(kind, ask, stage, page=1):
     """Return one kind's rows for a look; a provider that fails has none."""
     try:
-        return tmdb_rows(kind, ask, stage) if kind in TMDB_KINDS else other_rows(kind, ask, stage)
+        return tmdb_rows(kind, ask, stage, page) if kind in TMDB_KINDS else other_rows(kind, ask, stage, page)
     except Exception:  # noqa: BLE001 - a provider that fails has no rows this turn.
         logger.warning("Discover for %s failed", kind, exc_info=True)
         return []
@@ -395,15 +408,15 @@ def rows_of(kind, ask, stage):
         connection.close()
 
 
-def rows(ask, stage):
-    """Return the rows of every kind asked for in this look, the kinds taking turns."""
-    futures = [_pool.submit(rows_of, kind, ask, stage) for kind in ask.kinds]
-    found = []
-    for future in futures:
-        try:
-            found.append(future.result(timeout=WAIT))
-        except Exception:  # noqa: BLE001 - late or failed: this kind has none this time.
-            found.append([])
+def rows(ask, stage, pages=(1,)):
+    """Return the rows of every kind asked for in this look, the kinds taking turns.
+
+    Each kind's pages are read at once, and its rows run page after page.
+    """
+    futures = [[_pool.submit(rows_of, kind, ask, stage, page) for page in pages] for kind in ask.kinds]
+    wait([future for group in futures for future in group], timeout=WAIT)
+    # What is not in by now is left out of this turn; it is cached for the next ask.
+    found = [[row for future in group if future.done() and not future.exception() for row in future.result()] for group in futures]
     return [row for row in chain.from_iterable(zip_longest(*found)) if row is not None]
 
 

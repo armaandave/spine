@@ -40,7 +40,7 @@ class PicksTestCase(TestCase):
         # Nor is one asked to fill in: these are about what their own rows give.
         self.asked = self.enterContext(patch("ai.guide.discover.rows", return_value=[]))
         self.enterContext(patch("ai.guide.discover.similar", return_value=[]))
-        self.enterContext(patch("ai.guide.picks.Chooser.acclaimed", return_value=[]))
+        self.acclaimed = self.enterContext(patch("ai.guide.picks.Chooser.acclaimed", autospec=True, return_value=[]))
 
     def movie(self, title, *, days_ago=400, minutes=120, rating=7.5, status=None, added=None, year=None):
         """Make a movie out ``days_ago`` days ago; track it when given a status."""

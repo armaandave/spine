@@ -6,8 +6,13 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from ai.guide import discover, picks
 from ai.tests.test_guide_picks import PicksTestCase
 from app.models import Item, ItemFilterFacet, MediaTypes, Sources, Status
+from lists.featured import registry
+from lists.models import CustomList, CustomListItem, FeaturedListSync
 
 TODAY = date(2026, 12, 3)
+REAL_ACCLAIMED = picks.Chooser.acclaimed
+# Titles with a number in them read as sequels, so these are named with letters.
+LETTERS = "ABCDEFGH"
 LOCAL_CACHE = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 
 
@@ -147,7 +152,7 @@ class RowsTests(SimpleTestCase):
             "tv": [row("Show A", 3, kind="tv")],
         }
 
-        def read(kind, _ask, _stage):
+        def read(kind, _ask, _stage, _page):
             if kind == "anime":
                 raise RuntimeError("down")
             return by_kind[kind]
@@ -208,7 +213,7 @@ class FeelingTests(PicksTestCase):
 
     def test_the_years_widen_until_there_are_enough_and_not_further(self):
         looks = {"recent": [row("Recent", 1)], "older": [row(f"Older {number}", 10 + number) for number in range(4)], "any": [row("Old", 99)]}
-        self.asked.side_effect = lambda _ask, stage: looks[stage.bar]
+        self.asked.side_effect = lambda _ask, stage, _pages: looks[stage.bar]
 
         self.assertEqual(self.sad(), ["Recent", "Older 0", "Older 1", "Older 2", "Older 3", "Old"])
         self.assertEqual([call.args[1].bar for call in self.asked.call_args_list], ["recent", "older", "any"])
@@ -221,7 +226,7 @@ class FeelingTests(PicksTestCase):
 
     def test_when_the_providers_have_too_few_the_greats_fill_in(self):
         self.asked.return_value = [row("Sad 1", 901)]
-        great = self.movie("Great", days_ago=1000)
+        great = self.movie("Great", days_ago=2000)
         with patch("ai.guide.picks.Chooser.acclaimed", return_value=[picks.Pick(great, picks.WORLD, [], -2.0)]) as acclaimed:
             found = self.sad()
 
@@ -234,6 +239,28 @@ class FeelingTests(PicksTestCase):
         self.asked.return_value = [row(f"Sad {number}", 900 + number) for number in range(1, 4)]
 
         self.assertNotIn("Funny", self.sad())
+
+    def plan(self, title, *genres):
+        """Put a title on their planning with these genres."""
+        item = self.movie(title, status=Status.PLANNING.value, added=60)
+        for name in genres:
+            ItemFilterFacet.objects.create(item=item, facet_type=ItemFilterFacet.FacetType.GENRE, value=name)
+        return item
+
+    def test_a_planned_title_is_offered_for_a_feeling_only_when_the_provider_says_it_fits(self):
+        fits, loose = self.plan("Sentimental Value", "Drama"), self.plan("Marty Supreme", "Drama")
+        self.asked.return_value = [row(f"Sad {number}", 900 + number) for number in range(1, 5)] + [row("Sentimental Value", fits.media_id)]
+
+        mood = discover.MOODS["sad"]
+        chosen = {title: source for title, source, _ in self.choose(mood="sad", genres=mood.names, avoid=mood.avoid)}
+
+        self.assertEqual(chosen["Sentimental Value"], picks.SHELF)
+        self.assertNotIn(loose.title, chosen)
+
+    def test_with_the_providers_silent_a_planned_title_of_the_feelings_genres_still_counts(self):
+        self.plan("Sentimental Value", "Drama")
+
+        self.assertIn("Sentimental Value", self.sad())
 
     def test_a_genre_their_own_rows_lack_is_asked_of_the_providers(self):
         self.asked.return_value = [row(f"Scary {number}", 900 + number, genres=("Horror",)) for number in range(1, 4)]
@@ -274,3 +301,79 @@ class FeelingTests(PicksTestCase):
         fits = {item.title: chooser.fresh_enough(Item.objects.get(pk=item.pk)) for item in (dated, old, yearly)}
 
         self.assertEqual(fits, {"Dated": True, "Old": False, "Yearly": True})
+
+
+class NeverEmptyTests(PicksTestCase):
+    """What to watch tonight is never empty, whatever they have seen or been shown."""
+
+    def setUp(self):
+        super().setUp()
+        self.canon = iter([definition.key for definition in registry.all_definitions() if definition.kind == "canon"])
+
+    def great(self, *items):
+        """Put these titles on a featured list that says what is great."""
+        key = next(self.canon)
+        custom_list = CustomList.objects.create(owner=self.user, name=f"Great {key}")
+        FeaturedListSync.objects.create(key=key, custom_list=custom_list)
+        for place, item in enumerate(items, 1):
+            CustomListItem.objects.create(custom_list=custom_list, item=item, position=place)
+
+    def test_someone_who_has_seen_every_trending_title_still_gets_three(self):
+        for rank in range(1, 6):
+            self.trend(self.movie(f"Trending {LETTERS[rank - 1]}", days_ago=200, status=Status.COMPLETED.value), rank)
+        self.asked.return_value = [row(f"Found {LETTERS[number]}", 900 + number) for number in range(1, 5)]
+
+        found = self.titles()
+
+        self.assertGreaterEqual(len(found), 3)
+        self.assertFalse([title for title in found if title.startswith("Trending")])
+
+    def test_with_a_provider_down_it_is_their_planning_then_the_well_loved_of_any_year(self):
+        for rank in range(1, 4):
+            self.trend(self.movie(f"Trending {LETTERS[rank - 1]}", days_ago=200, status=Status.COMPLETED.value), rank)
+        self.movie("Planned", status=Status.PLANNING.value, added=90)
+        self.great(*(self.movie(f"Loved {LETTERS[number]}", year=1990 + number, days_ago=9000 + number * 100) for number in range(5)))
+        self.acclaimed.side_effect = REAL_ACCLAIMED
+
+        found = self.titles()
+
+        self.assertIn("Planned", found)
+        self.assertEqual(len(found), 6)
+        self.assertTrue(all(title.startswith(("Planned", "Loved")) for title in found))
+
+    def test_when_all_that_is_new_to_them_was_shown_it_comes_back_best_first(self):
+        shown = [self.movie(f"Big {LETTERS[rank - 1]}", days_ago=200) for rank in range(1, 5)]
+        for rank, item in enumerate(shown, 1):
+            self.trend(item, rank)
+
+        found = self.titles(offered={item.pk for item in shown})
+
+        self.assertEqual(found, ["Big A", "Big B", "Big C", "Big D"])
+
+    def test_what_is_new_still_comes_before_what_comes_back(self):
+        items = [self.movie(f"Big {LETTERS[rank - 1]}", days_ago=200) for rank in range(1, 6)]
+        for rank, item in enumerate(items, 1):
+            self.trend(item, rank)
+
+        found = self.titles(offered={item.pk for item in items[:4]})
+
+        self.assertEqual(found[0], "Big E")
+        self.assertEqual(sorted(found), [f"Big {LETTERS[rank - 1]}" for rank in range(1, 6)])
+
+    def test_a_title_they_turned_down_never_comes_back(self):
+        items = [self.movie(f"Big {LETTERS[rank - 1]}", days_ago=200) for rank in range(1, 5)]
+        for rank, item in enumerate(items, 1):
+            self.trend(item, rank)
+
+        found = self.titles(skip={items[0].pk}, offered={item.pk for item in items[1:]})
+
+        self.assertEqual(found, ["Big B", "Big C", "Big D"])
+
+    def test_every_kind_in_the_picker_holds_three(self):
+        self.acclaimed.side_effect = REAL_ACCLAIMED
+        for kind in picks.SUGGESTED_TYPES:
+            self.great(*(Item.objects.create(source="tmdb", media_type=kind, media_id=f"{kind}{number}", title=f"{kind} {number}", image="x", release_year=2000 + number) for number in range(4)))
+
+        for kind in picks.SUGGESTED_TYPES:
+            with self.subTest(kind):
+                self.assertGreaterEqual(len(self.titles(kinds=[kind])), 3)

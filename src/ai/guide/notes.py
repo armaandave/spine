@@ -5,8 +5,12 @@ facts he can lean on and nothing he could get wrong, such as a date or a count f
 memory.
 """
 
+import re
+
 # How many titles a note names before it says how many more there are.
 NAMED = 5
+# A name a provider wrapped whole in quotation marks, which he would only drop or break.
+QUOTED = re.compile(r"^[\u201c\"](.+?)[\u201d\"]$")
 
 
 # How a status is said about a title the person has.
@@ -20,8 +24,8 @@ STANDING = {
 
 
 def title_of(media):
-    """Return a title's name as the app shows it."""
-    return media.get("display_title") or media.get("title") or "this"
+    """Return a title's name as the app shows it, without quotes it is wrapped in."""
+    return QUOTED.sub(r"\1", media.get("display_title") or media.get("title") or "this")
 
 
 def names_on(view):
@@ -183,6 +187,17 @@ def suggest_note(finish, facts=()):
         f"{asked} showing these as posters to tap, best first: {' | '.join(picks)}. "
         f"name {first}, the first one, as the one for tonight and say why it is special. name no other."
     )
+    if finish.repeats:
+        note += (
+            " these are all ones he showed before, since nothing new is left: say so lightly, never call them new."
+            if finish.repeats == len(rows)
+            else " some of these he showed before, only to fill it out: never call them new."
+        )
+    if finish.feeling:
+        note += (
+            f" they told him how they feel and want {finish.feeling}: start with a few warm words for that, "
+            f"as a friend would, then {first}."
+        )
     return with_facts(note, facts)
 
 

@@ -510,10 +510,26 @@ class SuggestTests(GuideTestCase):
         self.assertEqual(shown, {f"Planned {number}" for number in range(4)})
         self.assertTrue(all(row["why"] for row in turn["view"]["suggestions"]))
         self.assertEqual(turn["replies"], [{"text": "shorter ones"}, {"text": "scare me"}])
-        # What he suggested isn't offered again.
-        again = turn_of(self.say("something else", calls(tool_call("suggest")), words("nothing new"), lines=("sorry",)))
-        self.assertEqual(again["state"], Turn.ANSWERED)
-        self.assertIsNone(again["view"])
+        # All that is new to them was shown, so those come round again, and he is told.
+        again = turn_of(self.say("something else", calls(tool_call("suggest")), lines=("these again",)))
+        self.assertEqual(again["view"]["kind"], "suggest")
+        self.assertEqual({row["media"]["title"] for row in again["view"]["suggestions"]}, shown)
+        self.assertIn("these are all ones he showed before", self.script.notes[0])
+
+    def test_what_is_new_is_shown_before_what_was_shown_and_never_empty(self):
+        year = timezone.now().year
+        for number in range(8):
+            self.movie(f"p{number}", f"Planned {chr(65 + number)}", year=year, status=Status.PLANNING.value)
+
+        first = turn_of(self.say("what should i watch", calls(tool_call("suggest")), lines=("try the first",)))
+        second = turn_of(self.say("something else", calls(tool_call("suggest")), lines=("two more",)))
+
+        shown = [[row["media"]["title"] for row in turn["view"]["suggestions"]] for turn in (first, second)]
+        self.assertEqual(len(shown[0]), 6)
+        self.assertEqual(len(shown[1]), 6)
+        self.assertTrue(set(shown[0]) | set(shown[1]) >= {f"Planned {chr(65 + number)}" for number in range(8)})
+        self.assertEqual(set(shown[1][:2]), {f"Planned {chr(65 + number)}" for number in range(8)} - set(shown[0]))
+        self.assertIn("some of these he showed before", self.script.notes[0])
 
     def test_what_to_watch_leaves_out_games_and_what_to_play_leaves_out_films(self):
         year = timezone.now().year

@@ -77,6 +77,10 @@ class Finish:
     talk: bool = False
     # What he says when his own words can't be written, instead of the kind's.
     stand_in: str = ""
+    # A suggestion for a feeling: what they want, as he would say it ("a good cry").
+    feeling: str = ""
+    # How many titles of a suggestion were shown before, when all that is new was shown.
+    repeats: int = 0
 
 
 class Memory:
@@ -619,11 +623,14 @@ def suggest(context, args):
         max_minutes=tools.read_whole(args, "max_minutes", low=1),
         classic=bool(tools.read_flag(args, "classic")),
         years=(first_year, last_year) if first_year is not None or last_year is not None else None,
-        skip=memory.offered | {pk for pk in args.get("exclude") or [] if isinstance(pk, int)},
+        skip={pk for pk in args.get("exclude") or [] if isinstance(pk, int)},
+        offered=memory.offered,
         only=only,
         like=like,
     )
     if len(chosen) < picks.SUGGEST_MIN:
+        if only:
+            raise ToolError("There is none of that to offer. Tell them so in a few words.")
         raise ToolError("The providers gave nothing back just now. Tell them so in a few words, and offer to try again.")
     items = [pick.item for pick in chosen]
     summaries = scene.summaries(items)
@@ -633,6 +640,8 @@ def suggest(context, args):
         held_ids=[item.pk for item in items],
         facts=args.get("facts") or "",
         replies=read_replies(args),
+        feeling=discover.MOODS[mood].wish if mood else "",
+        repeats=len([item for item in items if item.pk in memory.offered]),
     )
     return {"done": "Shown. Your turn is over."}
 

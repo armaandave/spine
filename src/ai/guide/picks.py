@@ -295,19 +295,22 @@ class Chooser:
     """Everything one suggestion needs about the person and tonight, read once."""
 
     def __init__(
-        self, user, request, *, kinds, genres=None, max_minutes=None, classic=False, years=None, skip=(), now=None, genre=None, mood=None, new=False, avoid=(),
+        self, user, request, *, kinds, genres=None, max_minutes=None, classic=False, years=None, skip=(), offered=(), now=None, genre=None, mood=None, new=False, avoid=(),
     ):
         """Read who they are and what they know; ``kinds`` are the kinds to offer.
 
         ``years`` is a period they named, (first year, last year), either may be None.
         ``genre`` is the guide's name for ``genres``, as they are stored; ``mood`` is a
-        feeling they want, and ``new`` that they want what just came out.
+        feeling they want, and ``new`` that they want what just came out. ``skip`` are
+        titles they turned down, never offered; ``offered`` are the ones already shown,
+        which come back only when nothing else is left (``again``).
         """
         self.user, self.request = user, request
         self.kinds = [kind for kind in kinds if kind in user.get_enabled_media_types()]
         self.genres, self.max_minutes, self.classic, self.years = genres, max_minutes, classic, years
         self.genre, self.mood, self.new, self.avoid = genre, mood, new, tuple(avoid)
         self.skip = set(skip)
+        self.offered, self.again = set(offered), False
         self.today = user_calendar.today(user)
         self.zone = user_calendar.calendar_tz(user)
         local = (now or user_calendar.now()).astimezone(self.zone)
@@ -315,6 +318,13 @@ class Chooser:
         self.deadline = monotonic() + DETAIL_WAIT
         self._known = None
         self._fits = None
+        # Every title the providers' discover found for this ask, as (source, kind, id).
+        self.seen = set()
+
+    @property
+    def blocked(self):
+        """The titles not to offer: those turned down, and those shown unless spent."""
+        return self.skip if self.again else self.skip | self.offered
 
     @property
     def known(self):
@@ -335,7 +345,7 @@ class Chooser:
 
     def allowed(self, item):
         """Return whether a title may be offered: new to them, of a kind asked for."""
-        if item.pk in self.skip or key_of(item) in self.known or item.media_type not in self.kinds:
+        if item.pk in self.blocked or key_of(item) in self.known or item.media_type not in self.kinds:
             return False
         return not (self.max_minutes and item.runtime_minutes and item.runtime_minutes > self.max_minutes)
 
@@ -672,10 +682,16 @@ class Chooser:
             years=self.years,
             region=region,
         )
-        skipped = {key_of(item) for item in Item.objects.filter(pk__in=self.skip)}
+        skipped = {key_of(item) for item in Item.objects.filter(pk__in=self.blocked)}
         found = {}
-        for stage in discover.stages(ask, self.today):
-            for row in discover.rows(ask, stage):
+        stages = list(discover.stages(ask, self.today))
+        late = monotonic() + discover.BUDGET
+        # Every look, the years widening; then the widest, further down its list.
+        for stage, pages in [*((stage, (1,)) for stage in stages), (stages[-1], discover.DEEP_PAGES)]:
+            if monotonic() > late:
+                break
+            for row in discover.rows(ask, stage, pages):
+                self.seen.add(row.key)
                 if row.key not in self.known and row.key not in skipped:
                     found.setdefault(row.key, row)
             if len(found) >= want:
@@ -697,11 +713,12 @@ class Chooser:
         rows = Item.objects.filter(media_type__in=self.kinds, release_year__isnull=False, release_year__lte=self.today.year)
         rows = rows.annotate(lists=Count("customlistitem__custom_list", filter=great, distinct=True)).filter(lists__gte=1)
         found = [item for item in rows.order_by("-release_year", "-lists", "pk")[: want * 30] if self.allowed(item) and item.pk not in exclude]
-        wanted = genres or self.genres
-        if wanted:
-            facets = ItemFilterFacet.objects.filter(item__in=found, facet_type=ItemFilterFacet.FacetType.GENRE, value__in=wanted)
+        if genres:
+            facets = ItemFilterFacet.objects.filter(item__in=found, facet_type=ItemFilterFacet.FacetType.GENRE, value__in=genres)
             fits = set(facets.values_list("item_id", flat=True))
-            found = [item for item in found if item.pk in fits]
+        else:
+            fits = self.fits_genre(found)
+        found = [item for item in found if item.pk in fits]
         return [Pick(item, WORLD, [], -2.0 - place * 0.05) for place, item in enumerate(found[:want])]
 
     def similar(self, like):
@@ -748,8 +765,19 @@ def choose(user, request, *, kinds, only=None, like=None, **asked):
 
     ``only`` is one of SOURCES when their words ask for just that kind of pick, and
     ``like`` a (title, rating) when they name a title: then it is all like that title.
+    It is never short while anything is left: once all that is new to them has been
+    shown, what was shown comes back, the best first.
     """
     chooser = Chooser(user, request, kinds=kinds, **asked)
+    chosen = offer(chooser, only, like)
+    if len(chosen) < SUGGEST_MIN and chooser.offered:
+        chooser.again = True
+        chosen = offer(chooser, only, like)
+    return chosen
+
+
+def offer(chooser, only, like):
+    """Return one pass of picks from what the chooser may offer: see ``choose``."""
     only = LOVED if like else only
     pools = {
         SHELF: chooser.shelf() if only in (None, SHELF) else [],
@@ -763,10 +791,14 @@ def choose(user, request, *, kinds, only=None, like=None, **asked):
     if feeling and only in (None, WORLD):
         # A feeling, or what just came out, is something the charts can't say.
         pools[WORLD] = chooser.discovered(SUGGEST_MAX, lead=True)
+        if chooser.mood and chooser.seen:
+            # Their own rows only know genres; the provider's know the feeling.
+            for source in (SHELF, LOVED):
+                pools[source] = [pick for pick in pools[source] if key_of(pick.item) in chooser.seen]
     taken = set()
     queues = {}
     for source in SOURCES:
-        fresh = sorted((pick for pick in pools[source] if pick.item.pk not in taken), key=lambda pick: -pick.score)
+        fresh = sorted((pick for pick in pools[source] if pick.item.pk not in taken), key=lambda pick: (pick.item.pk in chooser.offered, -pick.score))
         queues[source] = deque(pick for pick in fresh if not (pick.item.pk in taken or taken.add(pick.item.pk)))
     queues[SHELF] = deque(one_older(queues[SHELF]))
     held = sum(len(queue) for queue in queues.values())
