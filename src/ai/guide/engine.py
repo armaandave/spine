@@ -65,6 +65,7 @@ ONE_ENDING = "Not run: a turn ends with one tool."
 WHICH_DAY = "Not run: they only pointed toward a day, so he asks which one first. Nothing more to do this turn."
 NOT_PROPOSED = "Nothing was proposed, because {tool} failed. Fix that and call every change again."
 PROPOSED = '{"proposed": true, "note": "Shown. It waits for their green check: your turn is over."}'
+LATER = '{"later": true, "note": "Not on this card, so not saved by its check. He says the rest comes after: call it again when they ask for it."}'
 # The fields of a turn the engine fills in, saved together when the turn ends.
 TURN_FIELDS = ("said", "line", "after", "view", "held_ids", "held_stars", "replies", "state", "media_type", "calls", "done", "trace")
 # The tool model doesn't think first: its moves are plain, and a round is faster.
@@ -195,7 +196,7 @@ class Exchange:
         """Make in code the moves a plain message settles; return if the turn ended."""
         if self.answer is not None:
             return False
-        if (yield from self.day_at_once(messages)):
+        if (yield from self.day_at_once(messages)) or (yield from self.rest_at_once(messages)):
             return True
         if (yield from self.when_at_once(messages)):
             return True
@@ -220,15 +221,30 @@ class Exchange:
         day = days.answered(self.text, offered, user_calendar.today(self.user))
         if day is None:
             return False
-        calls = [
-            prefetch.call_for(held["tool"], {**held["args"], **({"date": day.isoformat()} if held["tool"] == "log" else {})}, self.turn.pk, str(number))
-            for number, held in enumerate(pending["calls"])
-        ]
+        held = [{**call, "args": {**call["args"], **({"date": day.isoformat()} if call["tool"] == "log" else {})}} for call in pending["calls"]]
+        return (yield from self.propose_held(held, "day", messages))
+
+    def rest_at_once(self, messages):
+        """Propose what the last card had no room for, once they ask for the rest."""
+        later = history.left_over(self.chat, exclude=self.turn)
+        if not later or (self.text or "").strip().lower().rstrip(".!") != presets.REST["text"]:
+            return False
+        return (yield from self.propose_held(later, "rest", messages))
+
+    def propose_held(self, held, why, messages):
+        """Propose the changes an earlier turn held back; return if the turn ended.
+
+        They were read and checked against what they said then, so they run as they are.
+        """
+        calls = [prefetch.call_for(one["tool"], one["args"], self.turn.pk, str(number)) for number, one in enumerate(held)]
         asked = {"role": "assistant", "content": None, "tool_calls": calls}
         ChatMessage.objects.create(chat=self.chat, turn=self.turn, data=asked, model="code")
         messages.append(asked)
-        self.trace["at_once"] = "day"
-        return (yield from self.run_round(calls, messages))
+        self.trace["at_once"] = why
+        results = {}
+        proposed = self.propose([{**one, "id": call["id"]} for one, call in zip(held, calls, strict=True)], results)
+        self.save_results(calls, results, messages)
+        return (yield from self.end_round(proposed))
 
     def when_at_once(self, messages):
         """Answer "which month" or "which year" under a count in code; return if done.
@@ -614,18 +630,22 @@ class Exchange:
     def propose(self, changes, results):
         """Dry-run the round's changes together; return the Dry, filling in results."""
         started = monotonic()
-        self.calls = proposals.normalize(changes, self.user, self.text or "")
+        calls = proposals.normalize(changes, self.user, self.text or "")
         with tools.type_locked(self.media_type):
-            dry = proposals.dry_run(self.calls, scene=self.scene, chat=self.chat)
-        failed = dry.failed
+            dry = proposals.dry_run(calls, scene=self.scene, chat=self.chat)
+        self.calls, failed = dry.calls, dry.failed
         self.trace["tools"].append({"tool": "dry_run", "ms": round((monotonic() - started) * 1000), "failed": failed is not None})
-        for index, call in enumerate(changes):
+        shown = {number for call in dry.calls for number in proposals.ids_of(call)}
+        for change in changes:
+            number = change["id"]
             if failed is None:
-                results[call["id"]] = (PROPOSED, False)
-            elif index < len(dry.outcomes) and dry.outcomes[index] is failed:
-                results[call["id"]] = (failed.result, True)
+                results[number] = (PROPOSED if number in shown else LATER, False)
+            elif number in proposals.ids_of(failed.call):
+                results[number] = (failed.result, True)
             else:
-                results[call["id"]] = (NOT_PROPOSED.format(tool=failed.tool), True)
+                results[number] = (NOT_PROPOSED.format(tool=failed.tool), True)
+        if failed is None and dry.later:
+            self.trace["later"] = [{"tool": call["tool"], "args": call["args"]} for call in dry.later]
         return dry
 
     def save_results(self, calls, results, messages, *, deferred=None):
@@ -653,8 +673,15 @@ class Exchange:
         today = user_calendar.today(self.user)
         turn = self.turn
         dry.view = plain(dry.view)
-        turn.calls, turn.view, turn.held_ids = self.calls, dry.view, dry.held_ids
-        turn.state, turn.line = Turn.WAITING, presets.waiting_line(dry.outcomes, today, seed=turn.pk, said=self.text or "")
+        turn.calls, turn.view, turn.state = self.calls, dry.view, Turn.WAITING
+        turn.line = presets.waiting_line(
+            dry.outcomes,
+            today,
+            seed=turn.pk,
+            said=self.text or "",
+            later=bool(dry.later),
+            instead_of=dry.instead_of,
+        )
         turn.replies = presets.waiting_replies(dry.outcomes, self.text or "", today, others=self.memory.alternatives(self.calls))
         self.trace["reaction_at"] = time()
         voice.after_in_background(turn.pk, self.recent, turn.said, notes.saved_note(dry.outcomes, self.log_facts()))

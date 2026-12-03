@@ -199,16 +199,17 @@ class ChangeTests(GuideTestCase):
         self.assertFalse(DiaryEntry.objects.exists())
 
     def test_two_changes_save_together_or_not_at_all(self):
-        favorites = CustomList.objects.create(owner=self.user, name="Favorites")
-        both = calls(tool_call("log", title=ARRIVAL), tool_call("add_to_list", list_id=favorites.pk, title=ARRIVAL))
-        turn = turn_of(self.say("log arrival and put it on favorites", both))
+        heat = self.movie("949", "Heat", year=1995)
+        old = DiaryEntry.objects.create(user=self.user, item=heat, consumed_at=timezone.now(), rating=6)
+        both = calls(tool_call("log", title=ARRIVAL), tool_call("edit_log", log_id=old.pk, stars=4))
+        turn = turn_of(self.say("log arrival and make heat a 4", both))
         self.assertEqual(turn["state"], Turn.WAITING)
         self.assertIn(turn["line"], presets.BATCH_LINES)
         # The world changes between the card and the check.
-        favorites.delete()
+        old.delete()
 
         response = self.tap(turn)
-        self.say("why not", words("the list is gone"))
+        self.say("why not", words("the log is gone"))
 
         self.assertEqual(response.json()["turn"]["state"], Turn.DROPPED)
         self.assertEqual(response.json()["turn"]["line"], presets.CANT_SAVE)

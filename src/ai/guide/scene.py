@@ -279,6 +279,14 @@ class Scene:
         return {"item": item, "standing": standing}
 
 
+def show_of(item):
+    """Return the show a season or an episode belongs to; any other title as it is."""
+    if item.media_type not in SHOW_PARTS:
+        return item
+    show = Item.objects.filter(source=item.source, media_id=item.media_id, media_type=MediaTypes.TV.value).first()
+    return show or item
+
+
 def shows_of(ids):
     """Return the id of the title each Item is of: a season's or an episode's show."""
     rows = list(Item.objects.filter(pk__in=ids).values_list("pk", "media_type", "source", "media_id"))

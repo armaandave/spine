@@ -84,6 +84,12 @@ def pending_day(chat, *, exclude):
     return (last.trace or {}).get("day") or None if last is not None else None
 
 
+def left_over(chat, *, exclude):
+    """Return the changes the chat's last turn left for after its check, once saved."""
+    last = chat.turns.filter(done=True).exclude(pk=exclude.pk).order_by("-pk").first()
+    return (last.trace or {}).get("later") or [] if last is not None and last.state == Turn.SAVED else []
+
+
 def close_question(chat):
     """Return the result that closes the open question when words answer it, or None."""
     _, call = open_question(chat)
@@ -134,8 +140,8 @@ def read_back(turn, rows, *, latest=False):
     The latest turn, when it ended in a question, keeps what it read: the pick that
     answers it goes on with the rest of what they asked, and needs those ids.
     """
-    proposed = {call["id"]: index for index, call in enumerate(turn.calls) if call.get("id")}
-    changes = list(turn.changes.order_by("pk").values("pk", "summary")) if turn.state == Turn.SAVED else []
+    proposed = {number: call for call in turn.calls for number in proposals.ids_of(call)}
+    changes = {change.pk: change for change in turn.changes.all()} if turn.state == Turn.SAVED else {}
     questioned = any(call["function"]["name"] == ASK for data in rows for call in data.get("tool_calls") or [])
     reads = {} if latest and questioned else read_calls(rows)
     messages, waiting, asked = [], [], False
@@ -146,8 +152,8 @@ def read_back(turn, rows, *, latest=False):
             waiting = []
         message = data
         if role == "tool" and data.get("tool_call_id") in proposed:
-            content = proposal_result(turn, changes, proposed[data["tool_call_id"]])
-            message = {**data, "content": content}
+            change = changes.get(proposed[data["tool_call_id"]].get("change_id"))
+            message = {**data, "content": proposal_result(turn, change)}
         elif role == "tool" and data.get("tool_call_id") in reads:
             message = {**data, "content": READ_EARLIER}
         elif role == "assistant" and data.get("tool_calls"):
@@ -192,11 +198,15 @@ def stand_in(call_id):
     return {"role": "tool", "tool_call_id": call_id, "content": chat_loop.NOT_RUN}
 
 
-def proposal_result(turn, changes, index):
-    """Return what became of one proposed change, in the words the model reads."""
+def proposal_result(turn, change):
+    """Return what became of one proposed change, in the words the model reads.
+
+    ``change`` is what it saved, if it did: an undo saves none of its own.
+    """
     if turn.state == Turn.SAVED:
-        change = next((change for change in changes if change["pk"] == turn.calls[index].get("change_id")), None)
-        saved = {"saved": True, **({"change_id": change["pk"], "summary": change["summary"]} if change else {})}
+        saved = {"saved": True, **({"change_id": change.pk, "summary": change.summary} if change else {})}
+        if change is not None and change.undone_at is not None:
+            saved["undone"] = True
         return json.dumps(saved, ensure_ascii=False)
     if turn.state == Turn.DROPPED:
         failed = turn.trace.get("failed")

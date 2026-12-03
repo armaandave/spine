@@ -35,6 +35,8 @@ class Was:
     # The titles a list held, in order, and its card when an undo may take it away.
     titles: list = field(default_factory=list)
     card: dict | None = None
+    # What an undo takes back, by name: the title it was about, or the list it made.
+    name: str = ""
 
 
 def read(call, user, request, chat):
@@ -95,13 +97,30 @@ def listed(args, context):
 
 
 def undoing(args, context):
-    """Return the list an undo changes as it stands: its titles and its card."""
+    """Return what an undo takes back, by name, and the list it changes as it stands."""
     call = undone_call(tools.read_whole(args, "change_id", low=1), context.user)
-    list_id = call["args"].get("list_id") if call is not None else None
-    custom_list = CustomList.objects.filter(pk=list_id).first() if list_id is not None else None
-    if custom_list is None:
+    if call is None:
         return None
-    return Was(titles=titles_on(list_id), card=list_payload(custom_list, context.request, include_preview_items=True))
+    custom_list = CustomList.objects.filter(pk=call["args"].get("list_id")).first()
+    item = None if call["tool"] == "create_list" else title_of(call)
+    if item is not None:
+        name = f"{item.shown_title} ({item.release_year})" if item.release_year else item.shown_title
+    else:
+        name = custom_list.name if custom_list is not None else ""
+    if custom_list is None:
+        return Was(name=name)
+    card = list_payload(custom_list, context.request, include_preview_items=True)
+    return Was(name=name, titles=titles_on(custom_list.pk), card=card)
+
+
+def title_of(call):
+    """Return the title a call is about, as it is stored now, or None."""
+    tool, args = call["tool"], call["args"]
+    if tool == "edit_log":
+        entry = DiaryEntry.objects.filter(pk=args["log_id"]).select_related("item").first()
+        return entry.item if entry is not None else None
+    # Progress and status take a show whole: an anime's episode isn't a TV episode.
+    return find_item(tools.show_ref(args) if tool in ("update_progress", "set_status") else tools.title_ref(args))
 
 
 def undone_call(change_id, user):

@@ -14,22 +14,20 @@ from django.db import transaction
 from django.utils import timezone
 
 from ai import tools
-from ai.guide import days, failures, presets, was
-from ai.guide.scene import bar_number, plain
+from ai.guide import cards, days, failures, presets, was
+from ai.guide.scene import plain
 from ai.models import Change, Turn
 from api.serializers.common import find_item
 from app import mixins, user_calendar
-from app.models import DiaryEntry, Item, MediaTypes
-from lists.models import CustomList, CustomListItem
+from app.models import DiaryEntry
+from lists.models import CustomListItem
 
 logger = logging.getLogger(__name__)
 
 # The tools that change something; the rest only read.
 WRITES = frozenset(name for name, tool in tools.TOOLS.items() if not tool.read_only)
-LIST_TOOLS = ("create_list", "add_to_list", "remove_from_list", "move_in_list")
 # What a call says for the list a create_list in the same run makes: it has no id yet.
 NEW_LIST = "new"
-MAX_POSTS = 3
 NOTHING_WAITING = failures.SETTLED
 
 
@@ -42,7 +40,7 @@ class NothingWaitingError(Exception):
         super().__init__(NOTHING_WAITING)
 
 
-@dataclass
+@dataclass(eq=False)
 class Outcome:
     """What one call did: its result, why it failed if it did, and what it kept."""
 
@@ -68,11 +66,17 @@ class Outcome:
 
 @dataclass
 class Dry:
-    """A dry run's answer: each call's outcome, and the view if none failed."""
+    """A dry run's answer: the calls on the card, what each did, and the card.
 
-    outcomes: list = field(default_factory=list)
+    ``later`` are the calls that the card can't show with them, and ``instead_of`` names
+    what is taken back for what is on it.
+    """
+
+    calls: list
+    outcomes: list
     view: dict | None = None
-    held_ids: list = field(default_factory=list)
+    later: list = field(default_factory=list)
+    instead_of: str = ""
 
     @property
     def failed(self):
@@ -150,6 +154,7 @@ def normalize(calls, user, said=""):
     A log with no day is today's, whatever day the check comes on, and says so in
     ``assumed``; an undo with no change names the latest one it would undo. A day in
     what they said (``said``) settles an edit of a log against a new one (settle_day).
+    Stars or a heart beside a log of the same title are that log's.
     """
     normal = []
     today = user_calendar.today(user)
@@ -163,8 +168,28 @@ def normalize(calls, user, said=""):
             latest = Change.objects.filter(user=user, undone_at__isnull=True).order_by("-pk").first()
             if latest is not None:
                 args["change_id"] = latest.pk
+        log = log_of(args, normal) if tool == "rate" else None
+        if log is not None:
+            log["args"] |= args
+            log["also"] = [*log.get("also", ()), call.get("id")]
+            continue
         normal.append({**call, "tool": tool, "args": args, **({"assumed": assumed} if assumed else {})})
     return normal
+
+
+def log_of(rating, calls):
+    """Return the log among these calls that the stars or heart can be part of."""
+    for call in calls:
+        args = call["args"]
+        same = call["tool"] == "log" and args.get("episode") is None and args.get("season") == rating.get("season")
+        if same and rating.get("stars") != 0 and all(args.get(key, value) == value for key, value in rating.items()):
+            return call
+    return None
+
+
+def ids_of(call):
+    """Return the ids of the model's calls that this call is."""
+    return {call.get("id"), *call.get("also", ())}
 
 
 def made_list(call, made):
@@ -237,7 +262,7 @@ def not_out_yet(outcome, today):
     """Return why a title still to come can't be logged or rated, or "" when it can."""
     if outcome.tool not in NOT_OUT_TOOLS:
         return ""
-    item = item_of(outcome)
+    item = was.title_of(outcome.call)
     if item is None or item.release_date is None or item.release_date <= today:
         return ""
     day = item.release_date
@@ -245,16 +270,32 @@ def not_out_yet(outcome, today):
 
 
 def dry_run(calls, *, scene, chat):
-    """Run the calls for real, build what they would look like, then roll back.
+    """Return what the calls would do, and the card that shows all of it.
+
+    The check saves what is on the card and nothing else. When one card can't show
+    every call, the ones it leaves out wait for their next word (Dry.later), and the
+    card is drawn again as if they had never been asked for.
+    """
+    kept = calls
+    while len((dry := rehearse(kept, scene=scene, chat=chat)).calls) < len(kept):
+        kept = dry.calls
+    dry.later = [call for call in calls if not any(call is one for one in kept)]
+    return dry
+
+
+def rehearse(calls, *, scene, chat):
+    """Run the calls for real, draw them if one card shows them all, then roll back.
 
     Nothing leaves the transaction: the flag stops calendar reloads and pushes, which
     would otherwise fire for a change that never happens.
     """
-    dry = Dry()
     with timezone.override(user_calendar.calendar_tz(scene.user)), transaction.atomic(), mixins.dry_run():
-        dry.outcomes = run_calls(calls, scene=scene, chat=chat, note_was=True)
+        dry = Dry(calls, run_calls(calls, scene=scene, chat=chat, note_was=True))
         if dry.failed is None:
-            dry.view, dry.held_ids = build_view(dry.outcomes, scene, draft=True)
+            card = cards.fit(dry.outcomes, scene)
+            dry.calls = [call for call, outcome in zip(calls, dry.outcomes, strict=True) if outcome in card.shown]
+            if len(dry.calls) == len(calls):
+                dry.view, dry.instead_of = card.draw(scene, draft=True), card.instead_of
         transaction.set_rollback(True)
     return dry
 
@@ -302,13 +343,13 @@ def confirm(turn, *, scene):
             transaction.set_rollback(True)
             reason = failed.result if isinstance(failed.result, str) else "something changed in between."
         else:
-            view, locked.held_ids = build_view(outcomes, scene, draft=False)
+            view = cards.fit(outcomes, scene).draw(scene, draft=False)
             locked.view = plain(view)
             locked.calls = [saved_call(outcome) for outcome in outcomes]
             locked.state = Turn.SAVED
             locked.line = locked.after or presets.pick(presets.SAVED, locked.pk)
-            locked.replies = presets.saved_replies(outcomes, saved_media(view))
-            locked.save(update_fields=["calls", "view", "held_ids", "state", "line", "replies"])
+            locked.replies = presets.saved_replies(outcomes, saved_media(view), later=bool(locked.trace.get("later")))
+            locked.save(update_fields=["calls", "view", "state", "line", "replies"])
     if failed is not None:
         locked.state, locked.replies, locked.line = Turn.DROPPED, [], presets.CANT_SAVE
         locked.trace = {**locked.trace, "failed": reason}
@@ -348,142 +389,3 @@ def drop(turn):
 def drop_waiting(chat):
     """Drop every change of the chat that still waits, as a new message does."""
     Turn.objects.filter(chat=chat, state=Turn.WAITING).update(state=Turn.DROPPED, replies=[])
-
-
-# What the calls look like.
-
-
-def build_view(outcomes, scene, *, draft):
-    """Return the view the calls make, and the ids behind it, as the database is now.
-
-    The first call decides what he holds: posts for logs and progress, a title for stars
-    and statuses, a list for list changes. Others of the same kind join it.
-    """
-    subjects = [subject_of(outcome, scene) for outcome in outcomes]
-    kind = subjects[0][0]
-    same = [(outcome, subject) for outcome, (name, subject) in zip(outcomes, subjects, strict=True) if name == kind]
-    if kind == "posts":
-        posts = [
-            post_of(outcome, subject, scene, number, draft=draft)
-            for number, (outcome, subject) in enumerate(same[:MAX_POSTS], 1)
-        ]
-        return scene.posts_view(posts), []
-    if kind == "list":
-        return list_card([pair for pair in same if pair[1][0] == same[0][1][0]], scene, draft=draft), []
-    if kind == "title":
-        return scene.title_view(same[0][1]), []
-    return None, []
-
-
-def list_card(changes, scene, *, draft):
-    """Return a list with what these changes do to it marked, or None once it is gone.
-
-    What a change takes off is drawn where it stands until the check, never after. So
-    is a whole list that an undo takes away again.
-    """
-    list_id = changes[0][1][0]
-    before = changes[0][0].was if draft else None
-    custom_list = CustomList.objects.filter(pk=list_id).first()
-    if custom_list is not None:
-        changed = [item_id for _, (_, item_id) in changes if item_id is not None]
-        return scene.list_view(custom_list, changed, before.titles if before is not None else ())
-    if before is None:
-        return None
-    return {"kind": "list", "list": before.card, "ringed": [], "removed": [row["ref"]["item_id"] for row in before.card["preview_items"]]}
-
-
-def subject_of(outcome, scene):
-    """Return what a call is about, as (kind, subject): posts, a list or a title."""
-    tool, args = outcome.tool, outcome.args
-    if tool == "undo":
-        return undone_subject(outcome, scene.user)
-    if tool == "create_list":
-        return "list", (outcome.result["list_id"], None)
-    if tool in LIST_TOOLS:
-        return "list", (args["list_id"], item_of(outcome).pk)
-    item = whole_title(item_of(outcome))
-    if tool in ("log", "edit_log"):
-        return "posts", ("log", item, outcome.result["log_id"])
-    if tool in ("update_progress", "set_status"):
-        row = day_row(scene, item, user_calendar.today(scene.user), moved=tool == "set_status")
-        if row is not None:
-            return "posts", ("day", item, row)
-    return "title", item
-
-
-def undone_subject(outcome, user):
-    """Return what an undo is about, as it stands once it's undone."""
-    call = was.undone_call(outcome.args["change_id"], user)
-    original = Outcome(call, None, failed=False)
-    if original.tool == "create_list":
-        return "list", (call["args"]["list_id"], None)
-    if original.tool in LIST_TOOLS:
-        return "list", (call["args"]["list_id"], item_of(original).pk)
-    return "title", whole_title(item_of(original))
-
-
-def item_of(outcome):
-    """Return the title a call is about, as it is stored now."""
-    if outcome.tool == "edit_log":
-        return DiaryEntry.objects.select_related("item").get(pk=outcome.args["log_id"]).item
-    # Progress and status take a show whole: an anime's episode isn't a TV episode.
-    ref = tools.show_ref(outcome.args) if outcome.tool in ("update_progress", "set_status") else tools.title_ref(outcome.args)
-    return find_item(ref)
-
-
-def whole_title(item):
-    """Return the show a season or episode belongs to; any other title as it is."""
-    if item.media_type not in (MediaTypes.SEASON.value, MediaTypes.EPISODE.value):
-        return item
-    show = Item.objects.filter(source=item.source, media_id=item.media_id, media_type=MediaTypes.TV.value).first()
-    return show or item
-
-
-def day_row(scene, item, day, *, moved):
-    """Return the Activity row of the person's day on a title, or None when it has none.
-
-    A status move only has one when it's a move the feed shows (paused, dropped, picked
-    back up) or a start.
-    """
-    rows = [
-        row
-        for row in scene.calculation_rows([item.pk])
-        if row.log_id is None and row.day == day and (row.moves or row.started or not moved)
-    ]
-    return max(rows, key=lambda row: row.sort_key, default=None)
-
-
-def post_of(outcome, subject, scene, number, *, draft):
-    """Return one post: the feed's item for the log or day, and where its bar goes."""
-    kind, item, target = subject
-    if kind == "log":
-        row = next(row for row in scene.calculation_rows([item.pk]) if row.log_id == target)
-    else:
-        row = target
-    standing = standing_of(outcome) if kind == "day" else None
-    return scene.post(scene.feed_items([row])[0], draft=number if draft else None, standing=standing)
-
-
-def standing_of(outcome):
-    """Return where a progress save moved the bar: unit, before, after and length."""
-    if len(outcome.states) != 2 or outcome.tool != "update_progress":
-        return None
-    before, after = (state or {} for state in outcome.states)
-    now, was = after.get("progress") or {}, before.get("progress") or {}
-    unit = {"episode": "episodes", "page": "pages", "percent": "percent", "chapter": "chapters", "issue": "issues"}.get(
-        now.get("unit"),
-    )
-    if unit is None or now.get("value") is None:
-        return None
-    total = now.get("max")
-    # A game first saved in percent had hours before: there's no earlier place on that
-    # bar.
-    start = was.get("value") or 0 if was.get("unit") == now.get("unit") else 0
-    return {
-        "unit": unit,
-        "from": bar_number(start),
-        "to": bar_number(now["value"]),
-        "total": bar_number(total) if total else None,
-        "where": None,
-    }
-
