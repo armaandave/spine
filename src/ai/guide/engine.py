@@ -10,6 +10,7 @@ works, replies that steer a suggestion are shown at once (steer.py).
 
 import json
 import logging
+import re
 from concurrent.futures import FIRST_COMPLETED, wait
 from datetime import date
 from time import monotonic, sleep, time
@@ -231,11 +232,12 @@ class Exchange:
         pending = history.pending_day(self.chat, exclude=self.turn)
         if pending is None or not self.text:
             return False
-        offered = [date.fromisoformat(day) for day in pending["days"]]
-        day = days.answered(self.text, offered, user_calendar.today(self.user))
+        today = user_calendar.today(self.user)
+        asked = date.fromisoformat(pending.get("asked", today.isoformat()))
+        day = days.answered(self.text, [date.fromisoformat(day) for day in pending["days"]], today, asked)
         if day is None:
             return False
-        held = [{**call, "args": {**call["args"], **({"date": day.isoformat()} if call["tool"] == "log" else {})}} for call in pending["calls"]]
+        held = [{**call, "args": {**({"date": day.isoformat()} if call["tool"] == "log" else {}), **call["args"]}} for call in pending["calls"]]
         return (yield from self.propose_held(held, "day", messages))
 
     def reply_at_once(self, messages):
@@ -513,10 +515,21 @@ class Exchange:
         return self.memory.title_named()
 
     def pointing_toward_a_day(self, changes):
-        """Return the Vague they said, when a log here has only a pointer to a day."""
-        if not any(change["tool"] == "log" for change in changes):
+        """Return the Vague they said of the logs here, or None when no day is open."""
+        logs = [change["args"] for change in changes if change["tool"] == "log"]
+        if not logs:
             return None
-        return days.vague(self.pointing, user_calendar.today(self.user))
+        said = self.pointing
+        for review in filter(None, (args.get("review") for args in logs)):
+            # Words they want kept don't say when they watched it.
+            said = re.sub(re.escape(str(review)), " ", said, flags=re.IGNORECASE)
+        vague = days.vague(days.about(said, [self.name_of_title(args["title"]) for args in logs]), user_calendar.today(self.user))
+        return vague if vague is not None and any(self.day_is_open(args, vague) for args in logs) else None
+
+    def day_is_open(self, args, vague):
+        """Return whether a log's day is still to be asked, given the model's own."""
+        day = date.fromisoformat(args["date"]) if args.get("date") else None
+        return vague.leaves_open(day, user_calendar.today(self.user))
 
     def ask_which_day(self, vague, changes, calls, results, messages):
         """Ask which day instead of guessing one; return if the turn ended.
@@ -525,15 +538,17 @@ class Exchange:
         view, the likeliest days are replies, and the logs wait in the turn
         (day_at_once) for the day they pick. The check comes after, on the card.
         """
+        asked = [change for change in changes if change["tool"] == "log" and self.day_is_open(change["args"], vague)]
         held = [
-            {"tool": change["tool"], "args": {key: value for key, value in change["args"].items() if not (change["tool"] == "log" and key == "date")}}
+            {"tool": change["tool"], "args": {key: value for key, value in change["args"].items() if key != "date" or change not in asked}}
             for change in changes
         ]
         for call in calls:
             results[call["id"]] = (WHICH_DAY, True)
         self.save_results(calls, results, messages)
-        self.trace["day"] = {"phrase": vague.phrase, "days": [day.isoformat() for day in vague.days], "calls": held}
-        keys = list(dict.fromkeys(one["args"]["title"] for one in held if one["tool"] == "log"))
+        today = user_calendar.today(self.user)
+        self.trace["day"] = {"asked": today.isoformat(), "days": [day.isoformat() for day in vague.days], "calls": held}
+        keys = list(dict.fromkeys(change["args"]["title"] for change in asked))
         names = [self.name_of_title(key) for key in keys]
         options = " or ".join(f"{label} ({day:%B} {day.day})" for label, day in zip(vague.labels, vague.days, strict=True))
         facts_ = (

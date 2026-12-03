@@ -74,7 +74,8 @@ def plan(text, today=None):
     """Return the Plan for a whole, plain message, or None to leave it to the model.
 
     A log's day words that only point toward a day ("last weekend") aren't part of the
-    title: it is searched without them, and the engine asks which day.
+    title: it is searched without them, and the engine asks which day. A day alone
+    ("log friday") is left to the model, which knows what they were talking about.
     """
     text = " ".join((text or "").split())
     if not text or len(text) > 80:
@@ -87,7 +88,7 @@ def plan(text, today=None):
         found = pattern.match(logged if index == 0 else text)
         if found:
             title = found.group("title").strip(" .")
-            if len(title) < 2 or NOT_ONE.search(title):
+            if len(title) < 2 or NOT_ONE.search(title) or days.only_a_day(title):
                 return None
             plain_log = wanted_log(found) if index == 0 else None
             return Plan("search", {"query": title}, log=plain_log, read=READS.get(index))
