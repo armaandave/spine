@@ -9,7 +9,7 @@ the workflow in this file only. Testing a branch on the iPhone before it ships i
 
 | When | Say |
 | --- | --- |
-| Starting work | "New feature: <what>. New worktree and branch." |
+| Starting work | Just what you want, e.g. "Add a year filter to the diary." The chat opens its own worktree and branch. |
 | Trying it on the phone | "Test this on my iPhone." |
 | It's done | "Ship this." (Workflow A) |
 | A TestFlight build of what's shipped | "Make a TestFlight build." ("TestFlight builds") |
