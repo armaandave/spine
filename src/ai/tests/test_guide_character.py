@@ -169,11 +169,19 @@ class AfterWordsTests(SimpleTestCase):
     """Two things to say after words, each one he can do and each one fits."""
 
     def test_two_chips_that_fit_the_row_for_every_seed(self):
-        for seed in range(12):
+        for seed in range(60):
             with self.subTest(seed=seed):
                 chips = replies.after_words(seed)
                 self.assertEqual(len(chips), 2)
                 self.assertEqual(chips, replies.fit(chips))
+
+    def test_the_pairs_change_every_time_and_no_chip_is_in_them_all(self):
+        said = [tuple(chip["text"] for chip in replies.after_words(seed)) for seed in range(10)]
+
+        self.assertEqual(len(set(said)), 10)
+        for chip in replies.AFTER_WORDS:
+            with self.subTest(chip=chip):
+                self.assertLessEqual(sum(chip in pair for pair in said), 4)
 
 
 class EpisodeWordsTests(SimpleTestCase):
