@@ -265,19 +265,7 @@ struct MediaDiscoverView: View {
             } action: { _, offset in
                 scroll.offset = offset
             }
-            .scrollEdgeEffectHidden(true, for: .top)
-            // Posters slide under the plate and are gone at its top edge, so none show between it and the buttons.
-            .mask {
-                GeometryReader { proxy in
-                    VStack(spacing: 0) {
-                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                            .frame(height: DiscoverPlateLayout.fade)
-                        Rectangle()
-                    }
-                    .padding(.top, proxy.safeAreaInsets.top + DiscoverPlateLayout.plateTop)
-                    .ignoresSafeArea(edges: .top)
-                }
-            }
+            .modifier(LibraryPlateCleanTop(plateTop: DiscoverPlateLayout.plateTop))
 
             plate
                 .padding(.horizontal, 16)
@@ -478,8 +466,6 @@ private enum DiscoverPlateLayout {
     static let plateTop: CGFloat = 8
     /// The first row starts this far below the buttons: under the plate, after Library's gap.
     static let contentTop: CGFloat = plateTop + fullHeight + 16
-    /// Scrolled posters fade out over this much at the plate's top edge.
-    static let fade: CGFloat = 12
 }
 
 /// Goes in a toolbar item, which draws the glass around it; the frame keeps the whole circle tappable.

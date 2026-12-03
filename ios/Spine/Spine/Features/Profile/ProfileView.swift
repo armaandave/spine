@@ -749,7 +749,7 @@ struct ProfileView: View {
     private let onUnauthorized: () -> Void
     private let username: String?
     private let isPushedProfile: Bool
-    /// The AI tab has Library's place: Library and Planned open as pages here.
+    /// The AI tab has Library's place: Library opens as a page here.
     private let opensLibraryHere: Bool
 
     private var isOwnProfile: Bool {
@@ -1698,13 +1698,13 @@ struct ProfileView: View {
         .modifier(ProfileMenuGroupSurface(shape: shape))
     }
 
-    /// Library and Planned open the Library tab, or a Library page here when the AI tab has taken Library's place.
+    /// Library opens the Library tab, or a Library page here when the AI tab has taken Library's place.
     @ViewBuilder
-    private func libraryLink(_ shelf: LibraryShelf, title: String, count: Int?, showsDivider: Bool) -> some View {
+    private func libraryLink(title: String, count: Int?, showsDivider: Bool) -> some View {
         if opensLibraryHere {
             NavigationLink {
                 PushedLibraryView(
-                    shelf: shelf,
+                    shelf: .tracked,
                     mediaRepository: mediaRepository,
                     trackingRepository: trackingRepository,
                     diaryRepository: diaryRepository,
@@ -1721,7 +1721,7 @@ struct ProfileView: View {
             .buttonStyle(ProfileMenuRowButtonStyle())
         } else {
             Button {
-                onOpenLibrary(shelf)
+                onOpenLibrary(.tracked)
             } label: {
                 ProfileMenuRow(title: title, count: count, showsDivider: showsDivider)
             }
@@ -1745,7 +1745,7 @@ struct ProfileView: View {
             }
             .buttonStyle(ProfileMenuRowButtonStyle())
         case .library:
-            libraryLink(.tracked, title: destination.title, count: count, showsDivider: showsDivider)
+            libraryLink(title: destination.title, count: count, showsDivider: showsDivider)
         case .diary:
             if isOwnProfile {
                 Button {
@@ -1811,8 +1811,6 @@ struct ProfileView: View {
                 ProfileMenuRow(title: destination.title, count: count, showsDivider: showsDivider)
             }
             .buttonStyle(ProfileMenuRowButtonStyle())
-        case .planned:
-            libraryLink(.planning, title: destination.title, count: count, showsDivider: showsDivider)
         case .likes:
             NavigationLink {
                 ProfileLikesView(
@@ -2102,7 +2100,6 @@ enum ProfileMenuDestination: CaseIterable, Hashable {
     case activity
     case reviews
     case lists
-    case planned
     case likes
     case tags
     /// Your own profile only; its number is what you haven't seen yet.
@@ -2118,15 +2115,14 @@ enum ProfileMenuDestination: CaseIterable, Hashable {
         case .stats: "Stats"
         case .reviews: "Reviews"
         case .lists: "Lists"
-        case .planned: "Planned"
         case .likes: "Likes"
         case .tags: "Tags"
         }
     }
 
-    /// Library and Planned open the Library tab, which shows only your own titles; Notifications are only yours.
+    /// Library opens the Library tab, which shows only your own titles; Notifications are only yours.
     var opensForOtherUsers: Bool {
-        self != .library && self != .planned && self != .notifications
+        self != .library && self != .notifications
     }
 
     func count(from counts: ProfileCounts) -> Int? {
@@ -2138,7 +2134,6 @@ enum ProfileMenuDestination: CaseIterable, Hashable {
         case .stats: nil
         case .reviews: counts.reviews
         case .lists: counts.lists
-        case .planned: counts.plannedItems
         case .likes: counts.likedItems
         case .tags: counts.tags
         }
