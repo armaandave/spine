@@ -44,11 +44,15 @@ def arguments_of(call):
 
 
 def open_question(chat):
-    """Return the assistant message and ask call waiting for a pick, or (None, None)."""
-    last = chat.messages.filter(data__role="assistant").last()
+    """Return the assistant message and ask call waiting for a pick, or (None, None).
+
+    A pick still being answered leaves it open: a newer message ends that turn.
+    """
+    messages = chat.messages.filter(turn__done=True)
+    last = messages.filter(data__role="assistant").last()
     if last is None:
         return None, None
-    answered = {row.data.get("tool_call_id") for row in chat.messages.filter(pk__gt=last.pk)}
+    answered = {row.data.get("tool_call_id") for row in messages.filter(pk__gt=last.pk)}
     calls = last.data.get("tool_calls") or []
     call = next((call for call in calls if call["function"]["name"] == ASK and call["id"] not in answered), None)
     return (last, call) if call is not None else (None, None)
@@ -124,9 +128,9 @@ def pick_label(turn, pick):
 def history(chat, *, exclude):
     """Return the chat's latest finished turns as messages for the tool model.
 
-    They begin with something the person said: the model API refuses a result whose
-    call isn't there, and a turn that answered a question begins with one. When the
-    question is too far back to be read, what they picked is read as said.
+    The model API refuses a result whose call isn't there, and a turn that answered a
+    question begins with one. When the question is too far back to be read, or had an
+    answer already (two sent at once), what they picked is read as said.
     """
     turns = list(chat.turns.filter(done=True).exclude(pk=exclude.pk).order_by("-pk")[:HISTORY_TURNS])
     turns.reverse()
@@ -137,10 +141,12 @@ def history(chat, *, exclude):
         rows.setdefault(row.turn_id, []).append(row.data)
     messages = []
     for turn in turns:
-        messages += read_back(turn, rows.get(turn.pk, []), latest=turn is turns[-1])
-    if messages and messages[0]["role"] == "tool":
-        typed = len(messages) > 1 and messages[1]["role"] == "user"
-        messages[:1] = [] if typed else [{"role": "user", "content": turns[0].said}]
+        read = read_back(turn, rows.get(turn.pk, []), latest=turn is turns[-1])
+        asked = {call["id"] for message in messages[-1:] for call in message.get("tool_calls") or []}
+        if read and read[0]["role"] == "tool" and read[0]["tool_call_id"] not in asked:
+            typed = len(read) > 1 and read[1]["role"] == "user"
+            read[:1] = [] if typed else [{"role": "user", "content": turn.said}]
+        messages += read
     return messages
 
 

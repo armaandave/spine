@@ -26,8 +26,8 @@ def dry_run():
     """Mark the code inside as a dry run: its writes are rolled back afterwards.
 
     A write may run for real inside a transaction that is rolled back, to see what it
-    would do. Anything that would leave that transaction must stay put while this is
-    on: calendar reloads and pushes, which would announce a change that never happened.
+    would do. What doesn't wait for a transaction to commit must stay put while this is
+    on: a calendar reload, which is queued at once.
     """
     token = _dry_run.set(True)
     try:

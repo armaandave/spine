@@ -15,7 +15,6 @@ from django.conf import settings
 from django.db import transaction
 from django.views.decorators.debug import sensitive_variables
 
-from app.mixins import in_dry_run
 from social.models import PushDevice
 
 logger = logging.getLogger(__name__)
@@ -81,8 +80,7 @@ def notify(user, body, route):
     ``{"kind": "follow_requests"}``, or a post's ``{"kind": ..., "id": ...}`` where
     the kind is ``log``, ``progress`` or ``list``.
     """
-    # A dry run's change is rolled back: nobody is told about it.
-    if not is_configured() or in_dry_run():
+    if not is_configured():
         return
     # Imported here: the task module imports this one.
     from social.tasks import send_push  # noqa: PLC0415

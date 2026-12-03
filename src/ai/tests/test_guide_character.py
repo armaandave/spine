@@ -1,4 +1,6 @@
+import threading
 from datetime import UTC, date, datetime
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
@@ -7,7 +9,7 @@ from django.test import SimpleTestCase, TestCase
 from ai.guide import engine, facts, notes, replies, toolset, voice
 from ai.model_api import ModelError
 from ai.models import Turn
-from ai.tests.guide_support import calls, kinds_of, tool_call, turn_of, words
+from ai.tests.guide_support import Scripted, calls, kinds_of, tool_call, turn_of, words
 from ai.tests.test_guide import GuideTestCase
 from ai.tests.test_guide_counts import log
 from lists.models import CustomList, CustomListItem
@@ -153,6 +155,22 @@ class StreamedLineTests(GuideTestCase):
         self.assertEqual(self.streamed(events), "i live in here.")
         self.assertEqual(len(self.script.fallen_back), 1)
         self.assertEqual(len(self.script.notes), 1, "the voice was asked once, and the line didn't wait for a second try")
+
+    def test_a_voice_that_thinks_before_it_begins_is_beaten_by_the_tool_model(self):
+        thinking = threading.Event()
+        self.addCleanup(thinking.set)
+
+        class Thinking(Scripted):
+            def speak(self, messages):
+                thinking.wait(5)
+                return super().speak(messages)
+
+        script = Thinking(calls(tool_call("answer", hold="nothing", talk=True)), lines=("the voice, late",), fallback="i live in here.")
+        with patch.object(voice, "HEDGE_AFTER", 0.05):
+            events = self.send({"message": "who are you"}, script)
+
+        self.assertEqual(turn_of(events)["line"], "i live in here.")
+        self.assertEqual(len(script.fallen_back), 1)
 
     def test_a_voice_that_wrote_a_wrong_line_is_asked_again_and_not_replaced(self):
         events = self.talk("who are you", "you have 4711 films.", "i live in here.")

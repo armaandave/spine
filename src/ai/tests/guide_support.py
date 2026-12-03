@@ -5,6 +5,7 @@ import json
 
 from django.conf import settings
 
+from ai.guide import why
 from ai.model_api import ModelError, Reply
 
 _call_ids = itertools.count(1)
@@ -54,22 +55,29 @@ class Scripted:
     the voice was told in ``notes``. A script that runs out fails loudly, so a test
     can't pass by a model call it didn't plan. The tool model writing a line the voice
     couldn't (``model`` is the tool model's) says ``fallback`` when a test gives one,
-    and is down otherwise; what it was told is kept in ``fallen_back``.
+    and is down otherwise; what it was told is kept in ``fallen_back``. The voice asked
+    for the lines under a set of suggestions answers from ``whys`` (a list of the lines
+    for each title, a step that makes the text, or an error) and is down when it has
+    none; what it was asked is kept in ``asked``.
     """
 
-    def __init__(self, *steps, lines=(), fallback=None):
+    def __init__(self, *steps, lines=(), whys=(), fallback=None):
         """Keep the steps to play and the lines to say, each used once."""
         self.steps = list(steps)
         self.lines = list(lines)
+        self.whys = list(whys)
         self.fallback = fallback
         self.rounds = []
         self.notes = []
+        self.asked = []
         self.fallen_back = []
 
     def __call__(self, messages, tools, *, model=None, **extra):
         """Stream one model call, as ``model_api.stream`` does."""
         if tools is None and model == settings.AI_MODEL:
             return (yield from self.fall_back(messages))
+        if tools is None and why.ASK in messages[-1]["content"]:
+            return (yield from self.write_whys(messages))
         if tools is None:
             return (yield from self.speak(messages))
         self.rounds.append(list(messages))
@@ -88,6 +96,17 @@ class Scripted:
         for piece in self.fallback.split(" "):
             yield {"type": "text", "text": f"{piece} "}
         return Reply(model="fake-fallback", text=self.fallback, usage={"cost": 0}, finish="stop")
+
+    def write_whys(self, messages):
+        """Answer for the lines under suggestions: the next of ``whys``, or be down."""
+        self.asked.append(messages[-1]["content"])
+        step = self.whys.pop(0) if self.whys else ModelError("down")
+        step = step(messages) if callable(step) else step
+        if isinstance(step, Exception):
+            raise step
+        text = step if isinstance(step, str) else json.dumps({"lines": step})
+        yield {"type": "text", "text": text}
+        return Reply(model="fake-voice", text=text, usage={"cost": 0}, finish="length" if isinstance(step, Cut) else "stop")
 
     def speak(self, messages):
         """Say the next line piece by piece, and keep what the voice was told."""

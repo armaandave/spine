@@ -927,6 +927,7 @@ def run_case(case, *, user, model=None, fast_voice=False):
         stack.enter_context(patch("ai.guide.voice.threading", SimpleNamespace(Thread=SyncThread)))
         stack.enter_context(patch("ai.guide.voice.connection", MagicMock()))
         stack.enter_context(patch("ai.guide.voice.stream_line", voice_stream))
+        stack.enter_context(override_settings(AI_GUIDE_TRACE=True))
         if model:
             stack.enter_context(override_settings(AI_MODEL=model))
         for name, args in case.setup:

@@ -15,6 +15,7 @@ from concurrent.futures import FIRST_COMPLETED, wait
 from datetime import date
 from time import monotonic, sleep, time
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
@@ -36,6 +37,7 @@ from ai.guide import (
     thread,
     toolset,
     voice,
+    why,
 )
 from ai.guide.scene import Scene, is_empty, plain
 from ai.models import Chat, ChatMessage, Turn
@@ -75,6 +77,8 @@ WHICH_DAY = "Not run: they only pointed toward a day, so he asks which one first
 NOT_PROPOSED = "Nothing was proposed, because {tool} failed. Fix that and call every change again."
 PROPOSED = '{"proposed": true, "note": "Shown. It waits for their green check: your turn is over."}'
 LATER = '{"later": true, "note": "Not on this card, so not saved by its check. He says the rest comes after: call it again when they ask for it."}'
+# What a turn's trace is kept for, with settings.AI_GUIDE_TRACE off: the turns after it.
+KEPT_TRACE = ("day", "later", "reaction_at")
 # The fields of a turn the engine fills in, saved together when the turn ends.
 TURN_FIELDS = ("said", "line", "after", "view", "held_ids", "held_stars", "replies", "state", "media_type", "calls", "done", "trace")
 # The tool model doesn't think first: its moves are plain, and a round is faster.
@@ -133,8 +137,9 @@ def converse(user, request, *, text=None, asked=None, pick=None, media_type=None
         exchange = Exchange(user, request, chat, turn, text=text, answer=answer, greeting=greeting, original=original)
         yield from exchange.run()
     except Exception:
-        # Whatever broke, the app gets a line in his words and the half turn goes.
+        # Whatever broke, the app gets a line in his words and the turn goes.
         logger.exception("The guide's turn failed")
+        Turn.objects.filter(pk=turn.pk).delete()
         yield {"type": "error", "message": failures.LOST}
     finally:
         if not Turn.objects.filter(pk=turn.pk, done=True).exists():
@@ -174,6 +179,8 @@ class Exchange:
         self.lists_named = []
         # The lists their own words name.
         self.lists_said = their_lists.named(user, text)
+        # The replies that steered a suggestion while he thought, if any were shown.
+        self.steered = []
         self.trace = {"rounds": [], "tools": [], "usage": []}
 
     def run(self):
@@ -293,6 +300,7 @@ class Exchange:
         """
         due = quick.due() if quick is not None else None
         if due is not None:
+            self.steered = due
             yield {"type": "replies", "replies": due, "steer": True}
         args = {**first.args, "facts": ASKED_TO.get(first.args.get("to"), "")}
         call = prefetch.call_for("suggest", args, self.turn.pk)
@@ -408,6 +416,7 @@ class Exchange:
         while True:
             due = quick.due() if quick is not None else None
             if due is not None:
+                self.steered = due
                 yield {"type": "replies", "replies": due, "steer": True}
             if future.done():
                 break
@@ -474,7 +483,8 @@ class Exchange:
         """Return the changes these calls ask for, or None when one can't go on.
 
         One that can't be read, or that guesses between titles, goes back to the model
-        with the reason, as any call that fails does, and the others wait for it.
+        with the reason, as any call that fails does, and the others wait for it. What
+        they picked is never a guess.
         """
         if len(writes) > MOST_CHANGES:
             results.update({call["id"]: (TOO_MANY_CHANGES, True) for call in writes})
@@ -488,7 +498,7 @@ class Exchange:
                 changes.append({"tool": name, "args": args, "id": call["id"]})
             except tools.ToolError as error:
                 results[call["id"]], why = (str(error), True), NOT_PROPOSED.format(tool=name)
-        if not why and self.answer is None and self.guessing(changes, results):
+        if not why and self.text is not None and self.guessing(changes, results):
             why = GUESS_FIRST
         if not why:
             return changes
@@ -723,7 +733,8 @@ class Exchange:
     def end_with_proposal(self, dry):
         """End the turn with a change that waits: its card, a line, the green check.
 
-        His real reaction is written beside this, while the card waits for their tap.
+        It is saved before it is shown, so a phone that drops now still finds it. His
+        real reaction is written beside this, while the card waits for their tap.
         """
         if self.superseded():
             yield {"type": "error", "message": failures.LOST}
@@ -738,11 +749,13 @@ class Exchange:
             others=self.memory.alternatives(self.calls),
         )
         self.trace["reaction_at"] = time()
-        voice.after_in_background(turn.pk, self.recent, turn.said, notes.saved_note(dry.outcomes, self.log_facts()))
+        self.finish_turn()
+        voice.after_in_background(
+            turn.pk, self.recent, turn.said, notes.saved_note(dry.outcomes, self.log_facts()), notes.names_on(turn.view)
+        )
         yield {"type": "view", "view": turn.view}
         yield {"type": "replies", "replies": turn.replies, "steer": False}
         yield {"type": "line", "text": turn.line}
-        self.finish_turn()
         yield {"type": "turn_done", "turn": thread.turn_json(turn)}
 
     def log_facts(self):
@@ -787,6 +800,9 @@ class Exchange:
         if finish.counted is not None and view is not None and view.get("dense"):
             # What follows a count is known: the best of it, another kind, when.
             return replies.fallback(view, finish.counted)
+        if finish.kind == "suggest" and self.steered:
+            # What was shown while he thought stays, so nothing changes under a thumb.
+            return self.steered
         chips = replies.fit(finish.replies)
         if not chips and finish.kind != "ask":
             chips = replies.fallback(view)
@@ -795,8 +811,21 @@ class Exchange:
             chips = replies.after_words(self.turn.pk)
         return chips
 
+    @staticmethod
+    def note_for(finish, about, trouble):
+        """Return the notes his voice is given for this ending."""
+        if finish.kind == "suggest":
+            return notes.suggest_note(finish, about)
+        if finish.kind == "ask":
+            return notes.choice_note(finish)
+        return notes.answer_note(finish, about, trouble=trouble)
+
     def end_with_finish(self, finish):
-        """End the turn with an answer, suggestions or a question: show it, say it."""
+        """End the turn with an answer, suggestions or a question: show it, say it.
+
+        It is saved before it is shown, with a short line, and again with his own words:
+        a phone that drops in between still finds what he was holding.
+        """
         if is_empty(finish.view):
             # Nothing to show is no view: never a grid of no titles, only his words.
             finish.view, finish.held_ids, finish.counted = None, [], None
@@ -806,29 +835,35 @@ class Exchange:
         view = finish.view = plain(finish.view)
         trouble = finish.talk and view is None and bool(voice.in_trouble(self.text))
         chips = self.chips_for(finish, view, trouble)
-        about = self.finish_facts(finish)
-        if finish.kind == "suggest":
-            note = notes.suggest_note(finish, about)
-        elif finish.kind == "ask":
-            note = notes.choice_note(finish)
-        else:
-            note = notes.answer_note(finish, about, trouble=trouble)
+        note = self.note_for(finish, self.finish_facts(finish), trouble)
         wall = view is not None and view["kind"] == "titles" and view.get("dense")
         turn = self.turn
         turn.view, turn.held_ids, turn.replies = view, finish.held_ids, chips
         turn.held_stars = {str(pk): str(rating) for pk, rating in finish.stars.items() if rating is not None}
+        # A suggestion's posters go out bare: his line for each comes after.
+        later = why.begin(view, turn.said) if finish.kind == "suggest" and view is not None else None
+        if later is not None:
+            turn.view = why.bare(view)
+        turn.line = finish.stand_in or (voice.TROUBLE_STAND_IN if trouble else STAND_INS.get(finish.kind, STAND_INS["answer"]))
+        if self.superseded():
+            yield {"type": "error", "message": failures.LOST}
+            return
+        self.finish_turn()
         if view is not None:
-            yield {"type": "view", "view": view}
+            yield {"type": "view", "view": turn.view}
         if chips:
             yield {"type": "replies", "replies": chips, "steer": False}
         turn.line = yield from self.say(
             note,
-            finish.kind,
             count=view["total"] if wall else None,
             heading=view["heading"] if wall else "",
             names=notes.names_on(view),
-            stand_in=finish.stand_in or (voice.TROUBLE_STAND_IN if trouble else ""),
+            stand_in=turn.line,
         )
+        if later is not None:
+            turn.view = why.end(later, view)
+            if why.written(turn.view):
+                yield {"type": "view", "view": turn.view}
         self.finish_turn()
         yield {"type": "turn_done", "turn": thread.turn_json(turn)}
 
@@ -840,7 +875,7 @@ class Exchange:
         talk = not self.trace["tools"]
         yield from self.end_with_finish(toolset.Finish(kind="nothing", facts=text.strip(), talk=talk))
 
-    def say(self, note, kind, *, count=None, heading="", names=(), stand_in=""):
+    def say(self, note, *, count=None, heading="", names=(), stand_in=""):
         """Write his line with the voice model, yielding it as it comes.
 
         A sentence reaches the screen only once it is whole and the line so far is
@@ -876,16 +911,16 @@ class Exchange:
             if not line:
                 self.trace["voice_problem"] = again or problem
                 counted = (count, heading)
-                line = self.settled(rewritten, required, given, said, counted) or self.settled(written, required, given, said, counted)
+                line = self.settled(rewritten, required, given, said, counted, names) or self.settled(written, required, given, said, counted, names)
         if not line:
             self.trace["stand_in"] = True
-        line = line or stand_in or STAND_INS.get(kind, STAND_INS["answer"])
+        line = line or stand_in
         if not shown:
             yield {"type": "line", "text": line}
         return line
 
     @staticmethod
-    def settled(line, required, given, said, counted):
+    def settled(line, required, given, said, counted, names=()):
         """Return the line once he has been asked twice: the data's, or what's right.
 
         A sentence that says a number nobody gave him, praise for anybody, or something
@@ -894,7 +929,7 @@ class Exchange:
         """
         if required:
             return notes.count_line(*counted)
-        return voice.settle(line, said, given)
+        return voice.settle(line, said, given, names)
 
     def speak(self, note, *, by, stream, vet, required=None, given=()):
         """Run the voice once; show its sentences if ``stream``, each once it is right.
@@ -953,9 +988,9 @@ class Exchange:
         numbers = Exchange.number_problem(line, required, given)
         if numbers:
             return numbers
-        task = voice.about_the_task(line, said)
-        if task:
-            return f'write only what you would text them, with no "{task}" in it'
+        wrong = voice.not_a_line(line, said, names, given)
+        if wrong:
+            return wrong
         stock = voice.generic(line)
         if stock:
             return f'"{stock}" would be true of anybody: say one specific thing from the notes instead, or just react'
@@ -966,10 +1001,10 @@ class Exchange:
         return f"name {half} as written, not a short form" if half else ""
 
     def finish_turn(self):
-        """Save the turn as it ended."""
+        """Save the turn as it ended: from here on it is part of the thread."""
         self.trace["total_ms"] = round((monotonic() - self.started) * 1000)
         turn = self.turn
-        turn.trace = self.trace
+        turn.trace = self.trace if settings.AI_GUIDE_TRACE else {key: self.trace[key] for key in KEPT_TRACE if key in self.trace}
         turn.done = True
         # Not "after": his reaction is written beside the turn, kept by its own update.
         turn.save(update_fields=[field for field in TURN_FIELDS if field != "after"])

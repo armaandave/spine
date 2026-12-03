@@ -26,7 +26,6 @@ from ai.model_api import ModelError, Reply
 from ai.models import Change, Chat, Turn
 from app import mixins
 from app.models import Item, ItemCredit, MediaTypes, Sources
-from social import push
 
 TODAY = date(2026, 12, 3)
 
@@ -409,12 +408,28 @@ class ReactionTests(TestCase):
         self.enterContext(patch("ai.guide.voice.threading.Thread", SyncThread))
         self.enterContext(patch("ai.guide.voice.connection"))
 
-    def write(self, turn, text, note="saved. logged heat.", finish="stop"):
+    def write(self, turn, text, note="saved. logged heat.", finish="stop", names=()):
         """Write the reaction to a turn, the model saying ``text``."""
         with patch("ai.guide.voice.write_line", return_value=Reply(model="fake", text=text, finish=finish)):
-            voice.after_in_background(turn.pk, [], "log heat", note)
+            voice.after_in_background(turn.pk, [], "log heat", note, names)
         turn.refresh_from_db()
         return turn
+
+    def test_a_title_alone_or_a_label_is_not_a_reaction_and_the_stand_in_stays(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line=presets.SAVED[0])
+
+        alone = self.write(turn, "Heat.", names=["Heat"])
+        self.assertEqual((alone.after, alone.line), ("", presets.SAVED[0]))
+
+        labelled = self.write(turn, "thinking: which heat is this, the film or the song?", names=["Heat"])
+        self.assertEqual((labelled.after, labelled.line), ("", presets.SAVED[0]))
+
+    def test_a_reaction_after_a_title_alone_keeps_its_own_words(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line=presets.SAVED[0])
+
+        written = self.write(turn, "Heat. the diner scene still gets me", names=["Heat"])
+
+        self.assertEqual((written.after, written.line), ("the diner scene still gets me", "the diner scene still gets me"))
 
     def test_it_is_kept_on_a_turn_that_waits(self):
         turn = Turn.objects.create(chat=self.chat, state=Turn.WAITING)
@@ -422,7 +437,7 @@ class ReactionTests(TestCase):
         self.assertEqual(self.write(turn, "Oh that one hurts").after, "oh that one hurts")
 
     def test_it_replaces_the_stand_in_when_the_tap_came_first(self):
-        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line="done")
+        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line=presets.SAVED[0])
 
         written = self.write(turn, "oh that one hurts")
 
@@ -436,32 +451,38 @@ class ReactionTests(TestCase):
         self.assertEqual((written.after, written.line), ("oh that one hurts", "fair"))
 
     def test_one_that_talks_about_his_own_slip_leaves_the_stand_in(self):
-        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line="done")
+        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line=presets.SAVED[0])
 
         written = self.write(turn, "i made up parasite's 2 stars, my bad.")
 
-        self.assertEqual((written.after, written.line), ("", "done"))
+        self.assertEqual((written.after, written.line), ("", presets.SAVED[0]))
 
     def test_the_sentence_about_his_slip_goes_and_the_whole_one_after_it_stays(self):
-        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line="done")
+        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line=presets.SAVED[0])
 
         written = self.write(turn, "i made up parasite's 2 stars, my bad. heat holds up")
 
         self.assertEqual((written.after, written.line), ("heat holds up", "heat holds up"))
 
     def test_one_the_voice_was_cut_off_in_is_never_kept(self):
-        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line="done")
+        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line=presets.SAVED[0])
 
         written = self.write(turn, "oh that one hurts. the second ha", finish="length")
 
-        self.assertEqual((written.after, written.line), ("", "done"))
+        self.assertEqual((written.after, written.line), ("", presets.SAVED[0]))
 
     def test_one_too_long_for_the_box_is_its_first_whole_sentences_never_a_cut(self):
-        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line="done")
+        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line=presets.SAVED[0])
 
         written = self.write(turn, "oh that one hurts. the second half drags a lot but the ending makes up for every slow minute before it")
 
         self.assertEqual(written.after, "oh that one hurts.")
+
+    def test_its_words_are_not_written_to_the_logs(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.WAITING)
+
+        with self.assertNoLogs("ai.guide.voice", "INFO"):
+            self.write(turn, "oh that one hurts")
 
     def test_it_is_thrown_away_for_a_turn_that_was_dropped(self):
         turn = Turn.objects.create(chat=self.chat, state=Turn.DROPPED)
@@ -808,18 +829,6 @@ class DryRunGuardTests(TestCase):
         with patch("events.tasks.reload_calendar") as reload:
             item.fetch_releases(delay=False)
         reload.assert_called_once()
-
-    def test_a_dry_run_pushes_nobody(self):
-        with (
-            patch("social.push.is_configured", return_value=True),
-            patch("social.tasks.send_push") as send,
-            self.captureOnCommitCallbacks(execute=True),
-        ):
-            with mixins.dry_run():
-                push.notify(self.user, "a change that never happened", {"kind": "profile"})
-            push.notify(self.user, "a change that happened", {"kind": "profile"})
-
-        send.delay.assert_called_once_with(self.user.id, "a change that happened", {"kind": "profile"})
 
     def test_the_flag_is_off_again_after_the_dry_run(self):
         with mixins.dry_run():

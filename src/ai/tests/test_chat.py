@@ -273,3 +273,12 @@ class ChatEndpointTests(TestCase):
         response = self.client.post(URL, {"message": "Hi", "chat": theirs.pk}, format="json")
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_the_guides_chat_is_not_one_of_these(self):
+        self.user.ai_enabled = True
+        self.user.save(update_fields=["ai_enabled"])
+        guides = Chat.objects.create(user=self.user, is_guide=True)
+
+        response = self.client.post(URL, {"message": "Hi", "chat": guides.pk}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)

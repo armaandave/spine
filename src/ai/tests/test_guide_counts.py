@@ -344,6 +344,19 @@ class CountTurnTests(GuideTestCase):
         self.assertEqual(texts, ["the best ones", "and shows?", "which month"])
         self.assertLessEqual(sum(len(text) for text in texts), 34)
 
+    def test_a_count_up_to_a_day_begins_at_their_first_title_and_days_the_wrong_way_round_count_too(self):
+        counted = []
+
+        def note(messages):
+            counted.append(last_result(messages))
+            return words("10")(messages)
+
+        self.say("how many films by the end of last year", calls(tool_call("count", type="movie", to="2025-12-31")), note)
+        backwards = {"from": "2026-11-30", "to": "2026-11-01"}
+        self.say("how many films in november", calls(tool_call("count", type="movie", **backwards)), note)
+
+        self.assertEqual([found.get("titles") for found in counted], [4, 3])
+
     def test_which_month_is_told_from_the_months_without_asking_the_model(self):
         self.answer("6 films. november alone was 3")
 

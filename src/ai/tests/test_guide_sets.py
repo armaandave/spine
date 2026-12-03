@@ -150,6 +150,15 @@ class SetTests(GuideTestCase):
         self.assertEqual(turn["view"]["kind"], "choice")
 
 
+    def test_typing_past_an_open_question_is_no_leave_to_guess(self):
+        others = [self.movie("949", "Heat"), self.movie("1949", "Zodiac")]
+        options = [{"title": f"tmdb/movie/{film.media_id}"} for film in others]
+        self.say("log that crime one", calls(tool_call("ask", question="Which one?", options=options)))
+
+        self.say("log dune 5 stars", SEARCH_DUNE, self.logs(DUNE_2021), calls(tool_call("answer", hold="nothing", facts="x")))
+
+        self.assertIn("shares its name", str(last_result(self.script.rounds[2])))
+
     def test_both_or_every_said_of_something_else_names_no_set(self):
         options = [{"title": DUNE_2021}, {"title": DUNE_1984}]
         turn = turn_of(

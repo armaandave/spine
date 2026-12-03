@@ -17,7 +17,9 @@ NEVER_MIND = {"text": "never mind", "drop": True}
 UNDO = {"text": "undo that"}
 # Asks for what the card that was saved had no room for.
 REST = {"text": "and the rest"}
-SAVED = ("done", "saved", "got it", "all yours")
+# Said at the check when his reaction isn't written yet: never a receipt ("done", "got
+# it"), which the card already is, and always true of something that was just kept.
+SAVED = ("it's in. i'll keep it safe", "tucked in", "kept it. it's safe with me", "it's in the diary now")
 DROPPED = ("ok, forgot it", "no worries", "never mind then")
 # The longest a list's name gets in one of his lines.
 NAME_LIMIT = 28
@@ -124,7 +126,7 @@ def sets_line(outcomes, seed):
 
 # What a title's status is called when it is what it has now.
 STATUS_WAS = {
-    "planning": "its on your planning",
+    "planning": "it's on your planning",
     "in_progress": "you're in the middle of it",
     "paused": "you paused it",
     "dropped": "you dropped it",
@@ -165,19 +167,71 @@ FIXED_LINES = {
 }
 
 
-def waiting_line(outcomes, today, seed, said="", *, later=False, instead_of=""):
+def star_words(stars):
+    """Say stars the way a person gives them: "4 stars", "1 star"."""
+    return f"{number(stars)} {'star' if float(stars) == 1 else 'stars'}"
+
+
+def card_before(turn):
+    """Return the calls of the card this turn's message took down, or [].
+
+    A message that comes while a card waits drops it and puts up another ("4 stars",
+    then "and i loved it"). A card they tapped "never mind" on was dropped for good, and
+    is not the one this turn corrects.
+    """
+    from ai.models import Turn  # noqa: PLC0415
+
+    before = Turn.objects.filter(chat_id=turn.chat_id, pk__lt=turn.pk).order_by("-pk").first()
+    if before is None or before.state != Turn.DROPPED or before.line in DROPPED:
+        return []
+    return before.calls or []
+
+
+def corrected_line(before, outcomes, today):
+    """Say what they changed on the card that was up, or "" when this isn't that.
+
+    The new card is about what just changed ("now with a heart?", "4 stars and a
+    heart?"), never the log that is already saved, which the card before it said: it is
+    a log of the same title, and what differs is its stars, its heart or its day.
+    """
+    if len(before) != 1 or len(outcomes) != 1:
+        return ""
+    old, new = before[0], outcomes[0]
+    if old.get("tool") != "log" or new.tool != "log" or str(old["args"].get("title")).lower() != str(new.args.get("title")).lower():
+        return ""
+    then, now = old["args"], new.args
+    stars, hearted = now.get("stars"), bool(now.get("heart")) and not then.get("heart")
+    rated = bool(stars) and stars != then.get("stars")
+    if rated and hearted:
+        line = f"make it a {number(stars)} with a heart" if then.get("stars") else f"{star_words(stars)} and a heart"
+    elif rated:
+        line = f"make it a {number(stars)}" if then.get("stars") else star_words(stars)
+    else:
+        line = "now with a heart" if hearted else ""
+    if now.get("date") != then.get("date"):
+        words = day_words(date.fromisoformat(now["date"]), today)
+        line = f"{line}, {words}" if line else words
+    return f"{line}?" if line else ""
+
+
+def waiting_line(outcomes, today, seed, said="", *, later=False, instead_of="", before=None):
     """Return his line for a change that waits: short, lowercase, one thing to check.
 
     A change to something that is there says what it was ("you logged it tuesday with
     a 4. make it a 4.5?"), unless that doesn't fit the two lines of the dialogue box.
-    What the card doesn't show is said: what is taken back for it (``instead_of``), and
-    that there is more to come (``later``).
+    A card that replaces another (``before``, its calls) says what changed from it
+    instead. What the card doesn't show is said: what is taken back for it
+    (``instead_of``), and that there is more to come (``later``).
     """
     if instead_of:
         line = f"take {instead_of.lower()} back, this instead?"
         return line if voice.lines_in(line) <= voice.SHORT_LINES else "take that back, this instead?"
     rest = " then the rest." if later else ""
-    line = (sets_line(outcomes, seed) if len(outcomes) > 1 else "") or told(outcomes, today, seed, said, was=True)
+    line = (
+        corrected_line(before or [], outcomes, today)
+        or (sets_line(outcomes, seed) if len(outcomes) > 1 else "")
+        or told(outcomes, today, seed, said, was=True)
+    )
     if voice.lines_in(line + rest) > voice.SHORT_LINES:
         line = told(outcomes, today, seed, said, was=False)
     return line + rest
@@ -293,18 +347,24 @@ def progress_line(outcome, seed, *, was=True):
 
 
 def ticks_line(outcomes):
-    """Say several episodes of one title ticked together, or "" when it is none.
+    """Say several episodes, chapters or issues of one title ticked together, or "".
 
     "two more, up to 6?": how many, and the one they reach, with its season ("up to
-    s2 e3?") whenever that isn't the first.
+    s2 e3?") whenever that isn't the first; a book's parts say what they are ("up to
+    issue 9?").
     """
     args = [outcome.args for outcome in outcomes]
-    if not all(outcome.tool == "update_progress" and not call.get("catch_up") and call.get("episode") is not None for outcome, call in zip(outcomes, args, strict=True)):
+    if not all(outcome.tool == "update_progress" and not call.get("catch_up") for outcome, call in zip(outcomes, args, strict=True)):
         return ""
     if len({call.get("title") for call in args}) != 1:
         return ""
     last = args[-1]
-    where = episode_words(last).removeprefix("episode ")
+    if all(call.get("episode") is not None for call in args):
+        where = episode_words(last).removeprefix("episode ")
+    elif all(call.get("chapter") is not None for call in args):
+        where = f"{'issue' if tools.parse_title(last['title'])[1] == 'comic' else 'chapter'} {number(last['chapter'])}"
+    else:
+        return ""
     return f"{count_words(len(args))} more, up to {where}?"
 
 
@@ -323,7 +383,7 @@ def rating_line(args, was=None):
 
 def move_line(args, was=None):
     """Say the move on a list that waits, and the place the title has now."""
-    now = f"its number {was.place} now. " if was is not None and was.place else ""
+    now = f"it's number {was.place} now. " if was is not None and was.place else ""
     return f"{now}put it at {args.get('position')}?"
 
 

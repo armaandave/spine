@@ -17,7 +17,11 @@ logger = logging.getLogger(__name__)
 
 # Seconds to connect, and most to wait for the next piece of a reply.
 TIMEOUT = httpx.Timeout(90, connect=10)
+# Seconds an idle connection is kept for the next message: httpx alone keeps it for 5.
+KEPT_OPEN = 60
 MAX_TOKENS = 2000
+# Only hosts that keep nothing of what they are sent. A model that has none is refused.
+KEEPS_NOTHING = {"zdr": True}
 NO_ANSWER = "The AI didn't answer. Try again in a moment."
 NOT_SET_UP = "AI isn't set up on this server."
 
@@ -56,7 +60,7 @@ def warm_client():
     """Return the one client the guide's calls share, so none opens a new connection."""
     global _client  # noqa: PLW0603
     if _client is None:
-        _client = httpx.Client(timeout=TIMEOUT)
+        _client = httpx.Client(timeout=TIMEOUT, limits=httpx.Limits(keepalive_expiry=KEPT_OPEN))
     return _client
 
 
@@ -76,6 +80,7 @@ def stream(messages, tools, *, model=None, client=None, deadline=None, **extra):
         "stream": True,
         "stream_options": {"include_usage": True},
         "max_tokens": MAX_TOKENS,
+        "provider": KEEPS_NOTHING,
         **({"tools": tools} if tools else {}),
         **extra,
     }
@@ -88,12 +93,25 @@ def stream(messages, tools, *, model=None, client=None, deadline=None, **extra):
             timeout=TIMEOUT if deadline is None else until(deadline),
         ) as response:
             if response.status_code >= 400:
-                logger.warning("AI model %s answered %s: %s", model, response.status_code, response.read()[:500])
+                logger.warning("AI model %s answered %s: %s", model, response.status_code, reason(response.read()))
                 raise ModelError(NO_ANSWER)
             return (yield from read_stream(in_time(response.iter_lines(), model, deadline), model))
     except httpx.HTTPError as error:
         logger.warning("AI model %s failed: %s", model, error)
         raise ModelError(NO_ANSWER) from error
+
+
+def reason(body):
+    """Return why a host says it failed, for the log, and nothing else it sends back.
+
+    What comes beside the message can quote what people wrote: the words it flagged, or
+    the answer of the host behind it.
+    """
+    try:
+        error = json.loads(body)["error"]
+        return error["message"] if isinstance(error, dict) else error
+    except (ValueError, LookupError, TypeError):
+        return "no reason"
 
 
 def until(deadline):
@@ -160,7 +178,7 @@ def chunks(lines, model):
         except ValueError as error:
             raise ModelError(NO_ANSWER) from error
         if chunk.get("error"):
-            logger.warning("AI model %s stopped: %s", model, chunk["error"])
+            logger.warning("AI model %s stopped: %s", model, reason(data))
             raise ModelError(NO_ANSWER)
         yield chunk
 
