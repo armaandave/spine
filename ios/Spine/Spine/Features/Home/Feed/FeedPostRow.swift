@@ -488,7 +488,8 @@ struct FeedPostAuthor: View {
     }
 }
 
-/// The like and comment counts on a post's author line: a heart and a bubble, 9 pt, each with its number, 5 pt apart.
+/// The like and comment counts on a post's author line: a heart and a bubble, 9 pt, each with its number, 3 pt apart.
+/// Both are the counts' grey, the heart too when you like the post.
 struct FeedPostCounts: View {
     let engagement: PostEngagement
 
@@ -496,14 +497,14 @@ struct FeedPostCounts: View {
     private static let rim: CGFloat = 1
 
     var body: some View {
-        HStack(spacing: 5) {
-            HStack(spacing: 2.5) {
+        HStack(spacing: 3) {
+            HStack(spacing: 1.5) {
                 heart
                     .padding(Self.rim / 2)
                     .frame(width: Self.icon, height: Self.icon)
                 Text(FeedCountsPill.countText(engagement.likeCount))
             }
-            HStack(spacing: 2.5) {
+            HStack(spacing: 1.5) {
                 CommentBubbleShape()
                     .stroke(HomePlastinate.Ink.ink2, style: StrokeStyle(lineWidth: Self.rim, lineJoin: .round))
                     .padding(Self.rim / 2)
@@ -519,16 +520,15 @@ struct FeedPostCounts: View {
         .frame(height: HomeFeedSpec.countsHeight)
     }
 
-    /// A liked heart is filled; an unliked one is its outline.
+    /// A liked heart is filled; an unliked one is its outline. The fill and the outline are one shape, because the grey
+    /// is see-through and would be brighter where they overlap.
+    @ViewBuilder
     private var heart: some View {
-        ZStack {
-            if engagement.hasLiked {
-                HeartShape().fill(HomeDesign.Palette.heart)
-            }
-            HeartShape().stroke(
-                engagement.hasLiked ? HomeDesign.Palette.heart : HomePlastinate.Ink.ink2,
-                style: StrokeStyle(lineWidth: Self.rim, lineJoin: .round)
-            )
+        let outline = HeartShape().stroke(style: StrokeStyle(lineWidth: Self.rim, lineJoin: .round))
+        if engagement.hasLiked {
+            HeartShape().union(outline).fill(HomePlastinate.Ink.ink2)
+        } else {
+            outline.fill(HomePlastinate.Ink.ink2)
         }
     }
 }
