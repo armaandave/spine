@@ -31,6 +31,7 @@ from ai.guide import (
     proposals,
     replies,
     steer,
+    their_lists,
     thread,
     toolset,
     voice,
@@ -42,7 +43,6 @@ from app import user_calendar
 from app.db_threads import give_back_connections
 from app.models import Item
 from app.providers import services as provider_services
-from lists.models import CustomList
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +171,8 @@ class Exchange:
         self.calls = []
         # The lists the model's calls named, for a turn that ends in words about one.
         self.lists_named = []
+        # The lists their own words name.
+        self.lists_said = their_lists.named(user, text)
         self.trace = {"rounds": [], "tools": [], "usage": []}
 
     def run(self):
@@ -349,6 +351,7 @@ class Exchange:
             media_type=self.media_type,
             greeting=self.greeting,
             holding=holding,
+            lists=their_lists.told(self.lists_said),
         )
         messages = [*system, *history.history(self.chat, exclude=self.turn)]
         if self.answer is not None:
@@ -499,7 +502,7 @@ class Exchange:
         title the search found that their words name (the clear one, among namesakes).
         """
         for list_id in self.lists_named:
-            custom_list = CustomList.objects.filter(pk=list_id, owner=self.user).first()
+            custom_list = their_lists.changeable(self.user).filter(pk=list_id).first()
             if custom_list is not None:
                 return self.scene.list_view(custom_list)
         key = self.title_named()
@@ -557,17 +560,21 @@ class Exchange:
         return item.shown_title if item is not None else "it"
 
     def guessing(self, changes, results):
-        """Refuse the changes of a round that guess between titles; return if any did.
+        """Refuse the changes of a round that guess; return whether any did.
 
         A change to a title of a name more than one well known title shares, which the
         search didn't mark clear and their words don't point at, is a question first.
+        A place on a list they named is never taken for stars.
         """
         refused = False
         for change in changes:
             title, message = change["args"].get("title"), None
             if title:
                 message = toolset.refuse_guess(self.memory, title) or toolset.refuse_episode_guess(self.memory.said, change["args"])
-            if message and not self.just_shown(title):
+            if message and self.just_shown(title):
+                message = None
+            message = message or their_lists.refuse_place_as_stars(self.lists_said, self.text, change["args"])
+            if message:
                 results[change["id"]] = (message, True)
                 refused = True
         return refused

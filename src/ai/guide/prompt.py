@@ -58,13 +58,12 @@ Answering
 - When what they ask can't be done here, say so in the facts, and what can be."""
 
 
-def system_blocks(user, *, in_progress, media_type=None, greeting=None, holding=None):
+def system_blocks(user, *, in_progress, media_type=None, greeting=None, holding=None, lists=None):
     """Return the system message: the rules (cached), then today and what is new."""
     today = user_calendar.today(user)
     this_week, last_week = (f"{first} to {last}" for first, last in days.weeks(today))
     lines = [f"Today is {today:%A, %B} {today.day}, {today.year}. This week is {this_week}, and last week was {last_week}."]
-    if holding:
-        lines.append(holding)
+    lines += [line for line in (holding, lists) if line]
     if media_type:
         lines.append(
             f"They chose {media_type} for this message: every search and read here finds only {media_type}, "

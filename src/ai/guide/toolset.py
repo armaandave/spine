@@ -13,7 +13,16 @@ from datetime import date
 from time import monotonic, sleep
 
 from ai import tools
-from ai.guide import counts, discover, fame, picks, proposals, replies, voice
+from ai.guide import (
+    counts,
+    discover,
+    fame,
+    picks,
+    proposals,
+    replies,
+    their_lists,
+    voice,
+)
 from ai.guide.scene import shows_of
 from ai.tools import (
     TITLE,
@@ -31,7 +40,6 @@ from api.services import stats_scope, stats_v2
 from app import exposure, user_calendar
 from app.models import DiaryEntry
 from app.providers import services as provider_services
-from lists.models import CustomList
 
 # The longest an all-kinds search waits for the kinds that decide which title is meant
 # (fame.MUST_ANSWER), then shows what it has. Most answer within a second and a half.
@@ -376,7 +384,7 @@ def answer(context, args):
         finish.counted = source.counted
     elif hold == "list":
         list_id = tools.read_whole(args, "list_id", required=True, low=1)
-        custom_list = CustomList.objects.filter(pk=list_id, owner=context.user).first()
+        custom_list = their_lists.changeable(context.user).filter(pk=list_id).first()
         if custom_list is None:
             raise ToolError("That isn't one of their lists. Use my_lists.")
         finish.view = scene.list_view(custom_list)
@@ -494,7 +502,7 @@ def list_options(context, options):
     """
     rows = [option_summary(context, option) for option in options]
     named = named_list(context.memory.said)
-    owned = {fame.normalize_search_text(name) for name in CustomList.objects.filter(owner=context.user).values_list("name", flat=True)}
+    owned = {fame.normalize_search_text(name) for name in their_lists.changeable(context.user).values_list("name", flat=True)}
     new = [{"new_list": named.title()}] if named and fame.normalize_search_text(named) not in owned else []
     room = replies.MAX_TOTAL - (len(NEW_LIST) if new else 0)
     kept, used = [], 0
@@ -582,7 +590,7 @@ def option_summary(context, option):
     """Return what an option of a question looks like: a title's summary, or words."""
     if option.get("list_id") is not None:
         list_id = tools.read_whole(option, "list_id", required=True, low=1)
-        custom_list = CustomList.objects.filter(pk=list_id, owner=context.user).first()
+        custom_list = their_lists.changeable(context.user).filter(pk=list_id).first()
         if custom_list is None:
             raise ToolError("That isn't one of their lists. Use my_lists.")
         return {"kind": "list", "label": custom_list.name}
