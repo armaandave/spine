@@ -119,7 +119,17 @@ public final class Guide {
     /// he stands.
     public func place(head: CGPoint, height: CGFloat, animated: Bool) {
         sync()
+        if !engine.manual { GuideWarmup.begin(mark: engine.mark) }
         engine.place(centre: V2(head), height: Double(height), animated: animated)
+    }
+
+    /// Draw every kind of thing he is made of once, small and off screen, in slices a frame apart, so that none of them costs
+    /// a hitch when it first shows during his arrival (the spine, the arms and the fingertips each come in at a different
+    /// moment). Ask early (as the app starts, or the tab is prepared): the work is then done before the tab is ever opened.
+    /// A `Guide` that is placed asks for itself if nobody has, and its entrance waits for it, a second at most. Once per
+    /// process; asking again does nothing.
+    public static func prewarm(mark: @escaping @Sendable (CGRect) -> Path) {
+        GuideWarmup.begin(mark: GuideMark(shape: mark))
     }
 
     /// The things he holds from now on: new ones he reaches for, brings out and lets settle; gone ones he lets go of and

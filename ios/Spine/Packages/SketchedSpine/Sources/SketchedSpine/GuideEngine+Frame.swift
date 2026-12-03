@@ -119,7 +119,7 @@ extension GuideEngine {
             guard signal.d > 0 else { continue }
             // A typed letter's light is a smaller one. Its head is the end that leads: the lowest point going down, the highest
             // going up.
-            let length = (signal.heard ? 17 : 30) * u
+            let length = (signal.heard ? 20 : 30) * u
             var pts: [CGPoint] = []
             for j in 0 ... 6 {
                 let behind = length * Double(6 - j) / 6
@@ -131,7 +131,7 @@ extension GuideEngine {
             path.move(to: pts[0])
             for p in pts.dropFirst() { path.addLine(to: p) }
             f.spine.pulses.append(PulseDraw(
-                path: path, from: pts[0], to: pts[6], strength: signal.strength * fade, scale: signal.heard ? 0.7 : 1
+                path: path, from: pts[0], to: pts[6], strength: signal.strength * fade, scale: signal.heard ? 0.85 : 1
             ))
         }
 
@@ -159,7 +159,7 @@ extension GuideEngine {
     private func spinePoint(_ arc: Double, strand: Int, on spine: SpineDraw, curve: GuideCurve) -> CGPoint {
         guard strand >= 0, strand < spine.fibreLines.count else { return curve.point(arc).cg }
         let line = spine.fibreLines[strand]
-        let at = (spine.fibreTop - arc) / 2
+        let at = (spine.fibreTop - arc) / spine.fibreStep
         guard line.count > 1, at >= 0, at <= Double(line.count - 1) else { return curve.point(arc).cg }
         let i = min(Int(at), line.count - 2)
         let t = at - Double(i)

@@ -208,6 +208,9 @@ final class GuideEngine {
     static let dt = 1.0 / 240
     /// The longest stretch one call may catch up on.
     static let longest = 0.1
+    /// And while he is arriving (or something is coming out into his hands): a late frame must not make him skip, so after a
+    /// hitch he carries on from where he was, by about a frame and a half at 60 Hz, never by the length of the hitch.
+    static let longestWhileArriving = 0.04
     static let nodeCount = 40
     static let armNodes = 16
 
@@ -259,6 +262,8 @@ final class GuideEngine {
     var pivotVelocity = V2.zero
     var shakeT = -1.0
     var hasAppeared = false
+    /// How long his entrance has waited for the warm-up (`GuideWarmup`), in his own seconds.
+    var waitedForWarmup = 0.0
     var appearT = -1.0
     var greetT = -1.0
     /// How he comes in: the first time in a process, the light and then he is lowered into it; after that, quickly.
@@ -505,7 +510,15 @@ final class GuideEngine {
     func advance(by seconds: Double) {
         guard seconds.isFinite, seconds > 0 else { return }
         accumulator += min(seconds, 5)
-        if placed, !hasAppeared { startEntrance(Self.sessionHasEntered ? .short : .full) }
+        if placed, !hasAppeared {
+            // What he is drawn with is drawn once, off screen, before he appears, so no part of his arrival pays for the first
+            // time it is drawn; his entrance waits for that, never for long. With the clock in hand there is nothing to wait for.
+            if !manual, !GuideWarmup.isWarm, waitedForWarmup < GuideWarmup.longestWait {
+                waitedForWarmup += seconds
+            } else {
+                startEntrance(Self.sessionHasEntered ? .short : .full)
+            }
+        }
         var stepsLeft = 1300
         while accumulator >= Self.dt, stepsLeft > 0 {
             accumulator -= Self.dt
@@ -544,7 +557,8 @@ final class GuideEngine {
             }
             gap = 1.0 / 60
         }
-        advance(by: min(gap, Self.longest))
+        let arriving = appearT >= 0 || holds.contains { $0.phase == .entering }
+        advance(by: min(gap, arriving ? Self.longestWhileArriving : Self.longest))
         lastDate = date
     }
 

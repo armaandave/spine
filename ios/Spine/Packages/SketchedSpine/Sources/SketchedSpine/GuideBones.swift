@@ -6,11 +6,10 @@ import SwiftUI
 ///
 /// It is Home's spine (`HomeSpine`: the same anatomy and the same seeded numbers per bone, so no two are alike), only huge:
 /// a bell of a body, waisted and about as tall as it is wide (a bone's pitch is Home's, 1.95 half-widths), a short wing
-/// high on each side, and the drop below it, gone over in loose pencil passes that overlap and overshoot, a few searching
-/// strokes round it, and the short ticks down its shaded side and under its wing. It is drawn in line only (the nine
-/// fibres, the life of it, are the spine's own and run through it), so a bone is mostly dark inside. Every stroke is a thin
-/// ribbon that swells in the middle and tails off at both ends, the way a pencil line does, so a bone scales up with no
-/// stroke turning to a vector rule.
+/// high on each side, and the drop below it, gone over in loose pencil passes that overlap and overshoot, and a few searching
+/// strokes round it. It is drawn in line only (the nine fibres, the life of it, are the spine's own and run through it), so a
+/// bone is mostly dark inside. Every stroke is a thin ribbon that swells in the middle and tails off at both ends, the way a
+/// pencil line does, so a bone scales up with no stroke turning to a vector rule.
 final class GuideBoneArt: @unchecked Sendable {
     struct Layer {
         var path: Path
@@ -48,8 +47,9 @@ final class GuideBoneArt: @unchecked Sendable {
         let k = CGFloat(1.65 * scaleUp.squareRoot())
         // How heavy the pencil presses: a bone nearer the viewer is drawn a little bolder, never in proportion.
         let wk = CGFloat(1.4 * pow(scaleUp, 0.4))
-        // How far a stroke runs on past its end: the spurs that make a pencil outline a pencil's.
-        let spur = 1.6 * k
+        // How far a stroke runs on past its end: the spurs that make a pencil outline a pencil's. Short ones: a long one
+        // is a grey needle across the bone.
+        let spur = 0.6 * k
         var random = HomeSpine.Stream(seed: b.seed)
         let dense = HomeSpine.loop(HomeSpine.outline(b, &random), 8).map { HomeSpine.tilted($0, b) }
         var bodyPath = Path()
@@ -65,7 +65,6 @@ final class GuideBoneArt: @unchecked Sendable {
 
         var noise = HomeSpine.Stream(seed: b.seed &+ 7919)
         func r(_ lo: CGFloat, _ hi: CGFloat) -> CGFloat { lo + (hi - lo) * noise.next() }
-        func tilt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { HomeSpine.tilted(CGPoint(x: x, y: y), b) }
 
         // 1. The outline: Home's loose passes (one to every 4.5 points of half-width, five at least, so a big bone is as
         //    broken up as a small one), each gone over a second time down its middle (heavier on the side away from the
@@ -106,24 +105,6 @@ final class GuideBoneArt: @unchecked Sendable {
         }
         out.append(Layer(path: search, opacity: 0.4))
 
-        // 3. A few short diagonals down the side away from the light, and two ticks under its wing (Home's, at this size).
-        var ticks = Path()
-        let count = 2 + Int(noise.next() * 3)
-        let u0 = (-0.12 + noise.next() * 0.1) * h
-        for j in 0 ..< count {
-            let u = u0 + CGFloat(j) * (0.13 + r(0, 0.05)) * h
-            let v0 = (0.48 + r(0, 0.1)) * W
-            let length = (0.26 + r(0, 0.14)) * W
-            Self.ribbon(into: &ticks, [tilt(v0, u + 0.45 * length), tilt(v0 + length * 0.8, u - 0.15 * length)], width: 0.34 * wk, ends: 0.2)
-        }
-        let wing = b.uR + b.tR / 2
-        for j in 0 ..< 2 {
-            let v0 = (1.06 + CGFloat(j) * 0.18 + r(0, 0.06)) * W
-            Self.ribbon(
-                into: &ticks, [tilt(v0, (wing + 0.03) * h + 1.6 * k), tilt(v0 + 0.16 * W, (wing + 0.03) * h)], width: 0.34 * wk, ends: 0.2
-            )
-        }
-        out.append(Layer(path: ticks, opacity: 0.34))
         layers = out
         var painted = bodyPath.boundingRect
         for layer in out { painted = painted.union(layer.path.boundingRect) }
@@ -212,23 +193,61 @@ final class GuideBoneArt: @unchecked Sendable {
     // MARK: Drawing helpers
 
     /// The one ribbon every stroke is made with: a polygon along `points` that goes out down their left and back up their
-    /// right, `half(i)` from them at point `i`.
+    /// right, `half(i)` from them at point `i`. A bend never folds it: where the line turns tighter than the ribbon is wide
+    /// (the inside of a hook, a kink between two samples) the ribbon is only as wide as the bend lets it be, so its edge has
+    /// no loop there. A loop is a notch cut out of the stroke, and a row of them is a zipper down one side of it.
     static func ribbon(into path: inout Path, _ points: [CGPoint], half: (Int) -> CGFloat) {
         let n = points.count
         guard n >= 2 else { return }
+        // Each step's direction and length; a step of no length keeps the direction of the one before it (or, at the start,
+        // of the first that has some).
+        var direction = [CGPoint](repeating: CGPoint(x: 1, y: 0), count: n - 1)
+        var length = [CGFloat](repeating: 0, count: n - 1)
+        for i in 0 ..< n - 1 {
+            let dx = points[i + 1].x - points[i].x, dy = points[i + 1].y - points[i].y
+            length[i] = hypot(dx, dy)
+            if length[i] > 1e-9 {
+                direction[i] = CGPoint(x: dx / length[i], y: dy / length[i])
+            } else if i > 0 {
+                direction[i] = direction[i - 1]
+            }
+        }
+        if let first = length.firstIndex(where: { $0 > 1e-9 }) {
+            for i in 0 ..< first { direction[i] = direction[first] }
+        }
         var left: [CGPoint] = []
         var right: [CGPoint] = []
         left.reserveCapacity(n)
         right.reserveCapacity(n)
         for i in 0 ..< n {
-            let a = points[max(i - 1, 0)], b = points[min(i + 1, n - 1)]
-            var dx = b.x - a.x, dy = b.y - a.y
-            let l = max(hypot(dx, dy), 1e-6)
-            dx /= l
-            dy /= l
-            let h = half(i)
-            left.append(CGPoint(x: points[i].x - dy * h, y: points[i].y + dx * h))
-            right.append(CGPoint(x: points[i].x + dy * h, y: points[i].y - dx * h))
+            let before = direction[max(i - 1, 0)], after = direction[min(i, n - 2)]
+            // The turn here, as the cosine `c` of its angle. The offset goes along the bisector of the two normals, a
+            // `1 / cos(turn / 2)` times as far so the ribbon keeps its width round the corner (never more than twice, so
+            // a very sharp corner is cut off and not spiked).
+            let c = before.x * after.x + before.y * after.y
+            var nx = -(before.y + after.y), ny = before.x + after.x
+            let m = hypot(nx, ny)
+            if m < 1e-6 {
+                nx = -before.y
+                ny = before.x
+            } else {
+                nx /= m
+                ny /= m
+            }
+            let miter = min((2 / max(1 + c, 1e-6)).squareRoot(), 2)
+            // The inside of the bend reaches along the line by `half * tan(turn / 2)`; it must stay short of the middle of
+            // the shorter step either side, or it crosses the offset of its neighbour.
+            var h = half(i)
+            let tanHalf = ((1 - c) / max(1 + c, 1e-6)).squareRoot()
+            if tanHalf > 1e-6 {
+                var room = CGFloat.infinity
+                if i > 0, length[i - 1] > 1e-9 { room = min(room, 0.45 * length[i - 1]) }
+                if i < n - 1, length[i] > 1e-9 { room = min(room, 0.45 * length[i]) }
+                h = min(h, room / tanHalf)
+            }
+            h *= miter
+            left.append(CGPoint(x: points[i].x + nx * h, y: points[i].y + ny * h))
+            right.append(CGPoint(x: points[i].x - nx * h, y: points[i].y - ny * h))
         }
         path.move(to: left[0])
         for p in left.dropFirst() { path.addLine(to: p) }
