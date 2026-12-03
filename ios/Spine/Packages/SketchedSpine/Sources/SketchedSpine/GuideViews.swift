@@ -19,6 +19,11 @@ public struct GuideBack: View {
                 GuideDraw.back(frame, mark: mark, size: size, &c)
             }
         }
+        .background {
+            GeometryReader { proxy in
+                Color.clear.onChange(of: proxy.size, initial: true) { _, size in guide.stageSize = size }
+            }
+        }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

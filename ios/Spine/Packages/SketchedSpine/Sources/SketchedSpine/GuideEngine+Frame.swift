@@ -106,7 +106,7 @@ extension GuideEngine {
         f.spine = GuideSpineLayout.layout(
             curve: curve, u: u, slide: k.slide, dipShift: k.dipShift, cache: boneCache, top: 0, crown: toStage(V2(0, -0.5)).y,
             twist: { d in thinkAmp * sin(tau * d / lambda - k.coilPhase + .pi / 2) }, eye: eye, fibreSlide: k.flow,
-            widen: 1 + 0.35 * k.think
+            widen: 1 + 0.35 * k.think, width: stage.width
         )
         f.spine.alpha = k.spineAlpha
         f.spine.pulseTint = k.tint

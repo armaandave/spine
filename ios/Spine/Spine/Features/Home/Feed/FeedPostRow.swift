@@ -66,7 +66,7 @@ struct FeedPostRow: View, Equatable {
 ///
 /// Home draws it inside `FeedPostRow`, with the cord's branch running to it. A rail that stands alone (the AI tab's)
 /// takes its own insets: its layout is made with `FeedPostLayout.make(for:width:railLeft:railRight:)` for the width it
-/// has.
+/// has, and may be taller than its words, which then stand in the middle beside the poster (`minimumArtHeight`).
 struct FeedPostRail: View {
     /// What the line above the title says.
     enum Header: Equatable {
@@ -126,7 +126,7 @@ struct FeedPostRail: View {
                     username: model.username, avatarURL: model.avatarURL, dayLabel: model.dayLabel,
                     engagement: model.engagement
                 )
-                .padding(.top, HomeFeedSpec.railPaddingY)
+                .padding(.top, HomeFeedSpec.railPaddingY + layout.textInset)
                 .padding(.leading, layout.textLeft)
                 .padding(.trailing, layout.railRight + HomeFeedSpec.railPadding)
             }
@@ -150,7 +150,7 @@ struct FeedPostRail: View {
                     .padding(.top, padY)
                 textColumn
                     .padding(.leading, layout.textLeft - layout.railLeft)
-                    .padding(.top, padY)
+                    .padding(.top, padY + layout.textInset)
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .frame(height: layout.height, alignment: .top)

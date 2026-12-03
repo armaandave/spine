@@ -36,6 +36,9 @@ final class GuideBoneArt: @unchecked Sendable {
     let layers: [Layer]
     /// The outline's rough width and length, for placing the wings' strands.
     let extent: CGSize
+    /// How far to either side of its middle anything of the bone is drawn (wings, pencil and all), whichever side is further:
+    /// at the size it is drawn for.
+    let reach: CGFloat
 
     init(index: Int) {
         // Drawn at the size it has when the spine is at rest, so a stroke is the width it looks.
@@ -205,6 +208,9 @@ final class GuideBoneArt: @unchecked Sendable {
         ], 5), width: 0.42 * wk, ends: 0.1)
         out.append(Layer(path: edge, ink: .edge, opacity: 0.9))
         layers = out
+        var painted = bodyPath.boundingRect
+        for layer in out { painted = painted.union(layer.path.boundingRect) }
+        reach = max(-painted.minX, painted.maxX)
     }
 
     // MARK: Drawing helpers

@@ -98,12 +98,17 @@ extension GuideEngine {
         flowPhase += dt * (1.2 + 15 * thinkDial.x)
     }
 
-    /// The far body slides slowly (a bone's length in about twelve seconds) and, while he thinks, about four times as fast,
-    /// as if he were moving his weight in the dark. It comes up a few seconds after he has appeared, and goes when it is
-    /// switched off. With Reduce Motion it does not move.
+    /// The far body is for the dark of his thinking and nothing else: it comes up over `riseSeconds` once he has been thinking
+    /// for `thinkingDelay`, never with anything in his hands (the stage is not empty then) and never at rest, and goes in
+    /// `fallSeconds` the moment he stops, or is switched off. It slides slowly (a bone's length in about twelve seconds)
+    /// and, while he thinks, about four times as fast, as if he were moving his weight in the dark. With Reduce Motion it
+    /// comes and goes the same and does not move.
     func stepFarBody(_ dt: Double) {
-        let wanted = showsFarBody && (appearT < 0 || appearT > 0.9)
-        farGain.step(to: wanted ? 1 : 0, omega: 1.1, dt: dt)
+        let thinking = showsFarBody && mood == .thinking && (appearT < 0 || appearT > 0.9)
+        // The bones' images are made as soon as he starts to think, so they are there when the body comes up.
+        if thinking { _ = farBody.prepare(now: manual) }
+        let wanted = thinking && thinkT >= GuideFarBody.thinkingDelay && holds.isEmpty
+        farFade = clamp01(farFade + (wanted ? dt / GuideFarBody.riseSeconds : -dt / GuideFarBody.fallSeconds))
         if !reduceMotion { farSlide += farBody.idleRate * (1 + 3.5 * thinkDial.x) * dt }
     }
 }

@@ -194,6 +194,9 @@ struct HoldState {
     /// The stage changed what it knows of this thing (its place, say): it stays where it is and glides to the new place.
     mutating func update(_ new: Guide.Hold) {
         let before = anchorStage
+        // A thing whose place has changed is moving again, so its view ticks from the frame it is laid out at the new place:
+        // while it counted as settled the view stayed paused, and showed it at the new place without the glide for a frame.
+        if hold != new { settled = false }
         hold = new
         let n = Double(max(new.grips.count, 1))
         anchorUnit = V2(

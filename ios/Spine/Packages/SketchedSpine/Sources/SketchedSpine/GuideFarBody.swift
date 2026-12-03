@@ -44,6 +44,11 @@ final class GuideFarBody {
     nonisolated static let ownPitch = 26.2
     /// The seconds a bone takes to move one pitch while he idles.
     nonisolated static let idleSeconds = 12.0
+    /// It shows only while he thinks: it comes up over `riseSeconds` once he has been thinking for `thinkingDelay` seconds,
+    /// and is gone in `fallSeconds` from the moment he stops.
+    nonisolated static let thinkingDelay = 0.4
+    nonisolated static let riseSeconds = 0.7
+    nonisolated static let fallSeconds = 0.35
     /// Pixels to a unit in the images.
     nonisolated static let pixelsPerUnit = 1.0
 
@@ -253,7 +258,7 @@ extension GuideFarBody.Shape {
     /// An S that enters steeply at the top right, runs across behind him and drops away off the left a third of the way down.
     static let chosen = Self(
         path: [V2(430, -120), V2(410, -30), V2(355, 40), V2(270, 90), V2(190, 125), V2(110, 160), V2(50, 225), V2(10, 310), V2(-20, 400)],
-        times: 2.2, gap: 1.3, blur: 3, strength: 0.27, rim: 0.7, narrow: 0.85, centre: 0.5, shy: 0.4
+        times: 2.2, gap: 1.3, blur: 3, strength: 0.19, rim: 0.7, narrow: 0.85, centre: 0.5, shy: 0.4
     )
 }
 
