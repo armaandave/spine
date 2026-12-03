@@ -155,8 +155,8 @@ struct TrackingCardModel: Equatable {
     }
 }
 
-/// The Your Tracking card: your row in the Friends cards' form over a soft wash of the poster, Home's bar under it,
-/// and the Up next episode and an anime's next title inside the same card.
+/// The Your Tracking card: your row in the Friends cards' form on clear glass the page shows through, Home's bar under
+/// it, and the Up next episode and an anime's next title inside the same card.
 struct TrackingCard: View {
     struct UpNext {
         let pointer: TVEpisodePointer
@@ -172,9 +172,6 @@ struct TrackingCard: View {
     private static let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
 
     let model: TrackingCardModel
-    let posterURL: String?
-    /// The title's color, for a faint wash; nil until the poster's colors are known.
-    let tint: Color?
     let palette: MeterPalette
     let avatarURL: String?
     let onOpenDiary: (() -> Void)?
@@ -210,9 +207,9 @@ struct TrackingCard: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background { background }
-        .overlay { Self.shape.strokeBorder(.white.opacity(0.12), lineWidth: 0.5) }
-        .overlay(alignment: .top) { specular }
+        .glassEffect(.clear, in: Self.shape)
+        // The page is always dark; light glass would wash out the white text.
+        .environment(\.colorScheme, .dark)
     }
 
     // MARK: You
@@ -337,12 +334,14 @@ struct TrackingCard: View {
         Button(action: onUpdateProgress) {
             Text("Update")
                 .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.white)
                 .padding(.horizontal, 14)
                 .frame(height: 30)
+                // Not glass: the card is.
+                .background(.white.opacity(0.14), in: .capsule)
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .capsule)
         .accessibilityLabel("Update Progress")
     }
 
@@ -439,41 +438,6 @@ struct TrackingCard: View {
         Rectangle()
             .fill(.white.opacity(0.12))
             .frame(height: 0.5)
-            .accessibilityHidden(true)
-    }
-
-    /// The poster, blurred, under a dark shade and a faint wash of its own color.
-    private var background: some View {
-        ZStack {
-            BlurredArtBackground(
-                url: posterURL.flatMap(URL.init(string:)),
-                accentHex: nil,
-                style: .plate,
-                artOpacity: 0.55,
-                baseOpacity: 0
-            )
-            Color(red: 18 / 255, green: 18 / 255, blue: 17 / 255).opacity(0.58)
-            (tint ?? .clear).opacity(0.08)
-        }
-        .clipShape(Self.shape)
-        .accessibilityHidden(true)
-    }
-
-    /// The top edge's catch of light, as on a friend's card.
-    private var specular: some View {
-        Rectangle()
-            .fill(LinearGradient(
-                stops: [
-                    .init(color: .white.opacity(0), location: 0),
-                    .init(color: .white.opacity(0.75), location: 0.5),
-                    .init(color: .white.opacity(0), location: 1),
-                ],
-                startPoint: .leading,
-                endPoint: .trailing
-            ))
-            .frame(height: 1)
-            .padding(.horizontal, 20)
-            .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
 }

@@ -71,18 +71,21 @@ final class MediaListsTests: XCTestCase {
 
     // MARK: What shows
 
-    func testTheTitlePageShowsTheFirstOfEachKind() {
-        XCTAssertEqual(lists(featured: [1, 2, 3], community: [4, 5]).highlights.map(\.id), [1, 4])
-        XCTAssertEqual(lists(featured: [1, 2, 3]).highlights.map(\.id), [1, 2])
-        XCTAssertEqual(lists(community: [4, 5, 6]).highlights.map(\.id), [4, 5])
+    func testTheTitlePageShowsThreeWithOneOfTheCommunitys() {
+        XCTAssertEqual(lists(featured: [1, 2, 3], community: [4, 5]).highlights.map(\.id), [1, 2, 4])
+        // A kind with too few leaves room for the other.
+        XCTAssertEqual(lists(featured: [1], community: [4, 5, 6]).highlights.map(\.id), [1, 4, 5])
+        XCTAssertEqual(lists(featured: [1, 2, 3, 7]).highlights.map(\.id), [1, 2, 3])
+        XCTAssertEqual(lists(community: [4, 5, 6, 7]).highlights.map(\.id), [4, 5, 6])
+        XCTAssertEqual(lists(featured: [1], community: [4]).highlights.map(\.id), [1, 4])
         XCTAssertTrue(MediaLists().highlights.isEmpty)
     }
 
-    func testTheListsPageOpensFromThree() {
+    func testTheListsPageOpensFromFour() {
         XCTAssertFalse(lists(featured: [1]).hasMore)
-        XCTAssertFalse(lists(featured: [1], community: [4]).hasMore)
-        XCTAssertTrue(lists(featured: [1, 2], community: [4]).hasMore)
-        XCTAssertTrue(lists(featured: [1, 2, 3]).hasMore)
+        XCTAssertFalse(lists(featured: [1, 2], community: [4]).hasMore)
+        XCTAssertTrue(lists(featured: [1, 2], community: [4, 5]).hasMore)
+        XCTAssertTrue(lists(featured: [1, 2, 3, 7]).hasMore)
     }
 
     func testTheListsPageHasASideForEachKindThereIs() {

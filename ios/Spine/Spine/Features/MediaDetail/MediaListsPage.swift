@@ -12,7 +12,7 @@ struct MediaListsPresentation {
 
 /// Every list a title is in, over its page. The lit poster flies out of the title page's first rail into a glass plate,
 /// between how many featured lists there are and how many of the community's. Those two numbers are the switch, and the
-/// lists swipe sideways. Scrolling folds the plate to a slim bar; going back flies the poster home to its rail.
+/// lists swipe sideways. Scrolling folds the plate to a slim bar. Going back slides the whole page away, like any other.
 struct MediaListsPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -30,6 +30,8 @@ struct MediaListsPage: View {
     @State private var rise: CGFloat = 0
     @State private var posterFlight: CGFloat = 0
     @State private var glass: CGFloat = 0
+    /// How far the page has gone back, off to the right, 0 to 1.
+    @State private var leaving: CGFloat = 0
     @State private var hasOpened = false
     @State private var isClosing = false
 
@@ -47,18 +49,26 @@ struct MediaListsPage: View {
             let size = CGSize(width: proxy.size.width, height: proxy.size.height + safeArea.top + safeArea.bottom)
             // The back button's top: exactly over the title page's own.
             let top = safeArea.top + 6
+            let edge = LeavingPageShape(leaving: leaving)
 
             ZStack(alignment: .top) {
                 Group {
                     topArt
                         .frame(maxHeight: .infinity, alignment: .top)
-                        .background(HomeDesign.Palette.pageBackground)
+                        .clipShape(edge)
+                        .background {
+                            edge
+                                .fill(HomeDesign.Palette.pageBackground)
+                                // Off the screen until the page leaves, and gone by the time it has.
+                                .shadow(color: .black.opacity(0.5 * (1 - leaving)), radius: 20)
+                        }
                         .opacity(ground)
 
                     pages(kinds, size: size, headerHeight: top + MediaListsHeaderLayout.openBottom)
                         .opacity(rails)
 
                     fadeUnderBar(top: top)
+                        .clipShape(edge)
                         .opacity(rails)
 
                     MediaListsHeader(
@@ -78,6 +88,7 @@ struct MediaListsPage: View {
 
                 buttons
             }
+            .offset(x: leaving * size.width)
         }
         .gesture(BackSwipe(onMoved: swiped, onEnded: swipeEnded))
         // A second tap on Back goes through to the title page's own.
@@ -246,8 +257,6 @@ struct MediaListsPage: View {
 
     // MARK: Coming and going
 
-    private static var glide: Animation { .timingCurve(0.22, 1, 0.36, 1, duration: 0.6) }
-
     private func open() {
         // Not on the way back from a list.
         guard !hasOpened else { return }
@@ -257,56 +266,67 @@ struct MediaListsPage: View {
             withAnimation(.easeOut(duration: 0.2)) { (ground, rails) = (1, 1) }
             return
         }
+        let glide = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.6)
         flight.isAway = true
-        arrive()
-    }
-
-    private func arrive() {
         withAnimation(.easeOut(duration: 0.2)) { ground = 1 }
-        withAnimation(Self.glide) { (posterFlight, rise) = (1, 1) }
-        withAnimation(Self.glide.delay(0.14)) { glass = 1 }
+        withAnimation(glide) {
+            (posterFlight, rise) = (1, 1)
+        } completion: {
+            // The title's page is out of sight now, so its rail can have its poster back for when this page leaves.
+            flight.isAway = false
+        }
+        withAnimation(glide.delay(0.14)) { glass = 1 }
         withAnimation(.easeOut(duration: 0.34).delay(0.18)) { rails = 1 }
     }
 
+    /// The page slides off to the right, from wherever the finger has taken it.
     private func close() {
         guard !isClosing else { return }
         isClosing = true
-        guard !reduceMotion else {
+        flight.isAway = false
+        if reduceMotion, leaving == 0 {
             withAnimation(.easeOut(duration: 0.2)) {
                 (ground, rails) = (0, 0)
             } completion: {
                 onClosed()
             }
-            return
-        }
-        withAnimation(.easeOut(duration: 0.12)) { rails = 0 }
-        withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.2)) { glass = 0 }
-        withAnimation(.easeOut(duration: 0.26).delay(0.1)) { ground = 0 }
-        withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.55)) {
-            posterFlight = 0
-        } completion: {
-            flight.isAway = false
-            onClosed()
+        } else {
+            withAnimation(.easeOut(duration: max(0.18, 0.38 * (1 - leaving)))) {
+                leaving = 1
+            } completion: {
+                onClosed()
+            }
         }
     }
 
-    /// The finger takes the page back as it crosses the screen: the lists go first, then the plate, then the title's
-    /// page shows, and the poster is home at the far edge.
+    /// The finger takes the whole page back with it.
     private func swiped(_ travel: CGFloat) {
         guard !isClosing else { return }
-        ground = min(1, max(0, 1 - (travel - 0.18) / 0.47))
-        rails = max(0, 1 - travel / 0.22)
-        guard !reduceMotion else { return }
-        glass = max(0, 1 - travel / 0.36)
-        posterFlight = 1 - travel
+        if flight.isAway { flight.isAway = false }
+        leaving = travel
     }
 
     private func swipeEnded(goesBack: Bool) {
+        guard !isClosing else { return }
         if goesBack {
             close()
         } else {
-            arrive()
+            withAnimation(.smooth(duration: 0.35)) { leaving = 0 }
         }
+    }
+}
+
+/// The page's outline: the screen itself at rest, and with a screen's round corners from the moment it starts to leave.
+private struct LeavingPageShape: Shape {
+    var leaving: CGFloat
+
+    var animatableData: CGFloat {
+        get { leaving }
+        set { leaving = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        RoundedRectangle(cornerRadius: leaving > 0 ? 55 : 0, style: .continuous).path(in: rect)
     }
 }
 

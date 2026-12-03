@@ -185,11 +185,11 @@ struct MediaFriendsSection: View {
         let title = "Friends (\(count.formatted()))"
         if Self.linksToFullList(count: count) {
             Button(action: onSeeAll) {
-                HStack(spacing: 6) {
+                HStack(spacing: 3) {
                     SectionLabel(title: title)
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .heavy))
-                        .foregroundStyle(.white.opacity(0.42))
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.58))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 10)

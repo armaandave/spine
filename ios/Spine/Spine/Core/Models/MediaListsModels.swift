@@ -6,18 +6,16 @@ struct MediaLists: Decodable, Equatable {
     var featured = MediaListGroup()
     var community = MediaListGroup()
 
-    /// "Lists (15)".
     var count: Int { featured.count + community.count }
 
-    /// The two rails on the title's page: the best featured list and the first of the community's, or the first two of
-    /// the only kind there is.
+    /// The three rails on the title's page: the two best featured lists and the first of the community's. When one kind
+    /// has too few, the other fills in.
     var highlights: [MediaListRow] {
-        guard let best = featured.results.first else { return Array(community.results.prefix(2)) }
-        guard let first = community.results.first else { return Array(featured.results.prefix(2)) }
-        return [best, first]
+        let theirs = min(community.results.count, max(1, 3 - featured.results.count))
+        return Array(featured.results.prefix(3 - theirs) + community.results.prefix(theirs))
     }
 
-    /// From three lists, there are more than the title's page shows.
+    /// From four lists, there are more than the title's page shows.
     var hasMore: Bool { count > highlights.count }
 
     /// One side of the lists page: a number in its header, and the lists under it.

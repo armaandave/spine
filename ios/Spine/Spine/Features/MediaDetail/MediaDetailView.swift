@@ -2414,7 +2414,7 @@ private struct MediaDetailPageView: View {
     @State private var showsTitleLogo = true
     @State private var topSafeAreaInset: CGFloat = 0
     @State private var ratingPicker = MediaRatingPickerState()
-    @State private var albumBackdropTint: Color?
+    @State private var backdropTint: Color?
     @State private var viewerAvatarURL: String?
     @State private var didRunRailHandoff = false
     @State private var litPosterFlight = LitPosterFlight()
@@ -2505,8 +2505,8 @@ private struct MediaDetailPageView: View {
                 )
                     .spineContentTransition(value: contentPhase)
                     .background {
-                        if let albumBackdropTint {
-                            AlbumBackdrop(tint: albumBackdropTint)
+                        if let backdropTint {
+                            AlbumBackdrop(tint: backdropTint)
                                 .transition(.opacity)
                         }
                     }
@@ -3005,14 +3005,17 @@ private struct MediaDetailPageView: View {
         .task(id: viewModel.goodreadsPage) {
             await viewModel.loadGoodreadsRating()
         }
-        .task(id: albumArtworkURL) {
+        .task(id: backdropColorURL) {
             var tint: Color?
-            if let albumArtworkURL {
-                tint = await AlbumBackdropColor.load(url: albumArtworkURL)
+            if let backdropColorURL {
+                // An episode's still loads through `strips`, so it's downloaded once.
+                tint = await ref.mediaType == "episode"
+                    ? AlbumBackdropColor.load(url: backdropColorURL, through: SpineImagePipeline.strips)
+                    : AlbumBackdropColor.load(url: backdropColorURL)
             }
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: reduceMotion ? SpineMotion.reducedDuration : 0.45)) {
-                albumBackdropTint = tint
+                backdropTint = tint
             }
         }
         .onChange(of: viewModel.detail?.id) {
@@ -3053,11 +3056,14 @@ private struct MediaDetailPageView: View {
         )
     }
 
-    /// The image an album page takes its background color from, the one its hero draws; nil for every other
-    /// media type.
-    private var albumArtworkURL: URL? {
-        guard let detail = viewModel.detail, detail.ref.mediaType == "music" else { return nil }
-        return (detail.displayBackdropURL ?? detail.displayPosterURL).flatMap(URL.init(string:))
+    /// The picture the page takes its background color from: the one an album's or an episode's hero draws, any
+    /// other title's poster (its backdrop without one).
+    private var backdropColorURL: URL? {
+        guard let detail = viewModel.detail else { return nil }
+        let picture = detail.ref.mediaType == "music"
+            ? detail.displayBackdropURL ?? detail.displayPosterURL
+            : detail.episodeStillURL ?? detail.displayPosterURL ?? detail.displayBackdropURL
+        return picture.flatMap(URL.init(string:))
     }
 
     private func applyPendingPosterSave() {
@@ -3914,7 +3920,7 @@ private struct MediaDetailPageView: View {
             .padding(.top, resolvedTopSafeAreaInset + MediaDetailLayout.heroPosterTopOffset)
             .padding(.bottom, 18)
             .background {
-                HeroArtwork(detail: detail, fadesToTransparent: true)
+                HeroArtwork(detail: detail)
                     .offset(y: BackdropLayout.safeAreaCompensation(for: resolvedTopSafeAreaInset))
             }
 
@@ -5949,8 +5955,6 @@ private struct EpisodeHeroArtwork: View {
                     stops: [
                         .init(color: .clear, location: 0.25),
                         .init(color: .black.opacity(0.2), location: 0.5),
-                        .init(color: SpinePalette.pageBackground.opacity(0.72), location: 0.72),
-                        .init(color: SpinePalette.pageBackground, location: 1),
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -5963,6 +5967,18 @@ private struct EpisodeHeroArtwork: View {
                 )
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
+            // Fades out to the title's color behind the page.
+            .mask {
+                LinearGradient(
+                    stops: [
+                        .init(color: .white, location: 0.5),
+                        .init(color: .white.opacity(0.35), location: 0.72),
+                        .init(color: .clear, location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
         }
         .clipped()
         .accessibilityElement(children: .ignore)
@@ -6017,15 +6033,15 @@ struct HeroArtwork: View {
     private let artworkURL: URL?
     private let usesPosterFallback: Bool
     private let accentColor: Color
-    /// Fades out to whatever is behind it instead of into the page's near-black, so an album page's color
-    /// can continue below the hero.
+    /// Fades out to whatever is behind it instead of into the page's near-black, so a title's color can continue
+    /// below the hero.
     private let fadesToTransparent: Bool
 
-    init(detail: MediaDetail, fadesToTransparent: Bool = false) {
+    init(detail: MediaDetail) {
         artworkURL = URL(string: detail.displayBackdropURL ?? detail.displayPosterURL ?? "")
         usesPosterFallback = detail.displayBackdropURL == nil && detail.displayPosterURL != nil
         accentColor = Color(hex: detail.posterAccentColor) ?? SpinePalette.pageBackground
-        self.fadesToTransparent = fadesToTransparent
+        fadesToTransparent = true
     }
 
     init(artworkURL: URL?, accentColor: Color = SpinePalette.pageBackground) {
@@ -6217,14 +6233,15 @@ struct BackdropArtwork: View {
     }
 }
 
+/// A section's heading, on a title's page and on Profile.
 struct SectionLabel: View {
     let title: String
 
     var body: some View {
-        Text(title.uppercased())
-            .font(.system(size: 11, weight: .heavy))
-            .foregroundStyle(.white.opacity(0.62))
-            .tracking(0)
+        Text(title)
+            .font(HomePlastinate.Display.font(size: 12, weight: HomePlastinate.Text.friendsWeight))
+            .tracking(-0.2)
+            .foregroundStyle(.white.opacity(0.58))
     }
 }
 
@@ -6544,7 +6561,7 @@ private struct BookReadingHistorySection: View {
         if !dnfJourneys.isEmpty || book.undatedRead != nil {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    SectionLabel(title: "Reading History")
+                    SectionLabel(title: "Reading history")
                     Spacer()
                     if book.lifetimeReadCount > 0 {
                         Text("\(book.lifetimeReadCount) lifetime read\(book.lifetimeReadCount == 1 ? "" : "s")")
@@ -6758,9 +6775,8 @@ struct TrackingSummarySection: View {
 
     /// Where the title stood when today's part last changed, so progress made on this page lights up at once.
     @State private var baseline: Double?
-    /// The poster's colors when the server sent none, counted on this phone, and the title's color for the wash.
+    /// The poster's colors when the server sent none, counted on this phone.
     @State private var countedSwatches: [PosterSwatch]?
-    @State private var tint: Color?
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
@@ -6768,8 +6784,6 @@ struct TrackingSummarySection: View {
             // No section label: "You" on the card says whose it is.
             TrackingCard(
                 model: card,
-                posterURL: detail.displayPosterURL,
-                tint: tint,
                 palette: meterPalette,
                 avatarURL: avatarURL,
                 onOpenDiary: card.opensDiary ? onOpenDiaryEntry : nil,
@@ -6781,7 +6795,6 @@ struct TrackingSummarySection: View {
             .task(id: detail.displayPosterURL) {
                 let url = detail.displayPosterURL.flatMap(URL.init(string:))
                 countedSwatches = await PosterPaletteStore.homePicture.swatches(server: detail.posterPalette, url: url)
-                tint = countedSwatches.flatMap { HomeTitleTint.color(from: $0)?.color }
             }
             .onChange(of: current, initial: true) { captureBaseline() }
             .onChange(of: state != nil) { captureBaseline() }
@@ -7073,21 +7086,17 @@ private struct MediaFactsSection: View {
 
     var body: some View {
         if !rows.isEmpty {
-            VStack(alignment: .leading, spacing: 14) {
-                SectionLabel(title: "Details")
-
-                VStack(spacing: 0) {
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                        DetailFactRowView(
-                            row: row,
-                            showsDivider: index > 0,
-                            onPersonSelected: onPersonSelected,
-                            onCompanySelected: onCompanySelected
-                        )
-                    }
+            VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                    DetailFactRowView(
+                        row: row,
+                        showsDivider: index > 0,
+                        onPersonSelected: onPersonSelected,
+                        onCompanySelected: onCompanySelected
+                    )
                 }
-                .mediaDetailGroupSurface()
             }
+            .mediaDetailGroupSurface()
         }
     }
 }
@@ -8671,12 +8680,8 @@ private struct CreditSection: View {
     var body: some View {
         if !visiblePeople.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 12) {
-                    SectionLabel(title: title)
-                    Spacer(minLength: 0)
-                    if !cast.isEmpty && !crew.isEmpty {
-                        creditTabs
-                    }
+                if !cast.isEmpty && !crew.isEmpty {
+                    creditTabs
                 }
 
                 // Swapping identity per tab crossfades the two lists inside one card.
@@ -9396,11 +9401,11 @@ private struct RecommendationsSection: View {
                         Button {
                             onSelectSection(section)
                         } label: {
-                            HStack(spacing: 6) {
+                            HStack(spacing: 3) {
                                 SectionLabel(title: section.title)
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 9, weight: .heavy))
-                                    .foregroundStyle(.white.opacity(0.42))
+                                    .font(.system(size: 8, weight: .bold))
+                                    .foregroundStyle(.white.opacity(0.58))
                             }
                         }
                         .buttonStyle(.plain)

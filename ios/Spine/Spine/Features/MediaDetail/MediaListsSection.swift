@@ -1,17 +1,16 @@
 import SwiftUI
 
-/// The lit poster's way between the title page's first rail and the lists page.
+/// The lit poster's way from the title page's first rail to the lists page.
 @Observable
 final class LitPosterFlight {
-    /// Where it sits in the rail, in the window. Only read as it takes off and lands, so scrolling the page redraws
-    /// nothing.
+    /// Where it sits in the rail, in the window. Only read as it takes off, so scrolling the page redraws nothing.
     @ObservationIgnored var rail = CGRect.zero
-    /// It's on the lists page or on its way, so the rail keeps its place empty.
+    /// It's on its way, so the rail keeps its place empty.
     var isAway = false
 }
 
-/// The lists a title is in, last on its page: the best featured list and the first of the community's, as lit rails.
-/// From three lists the header opens them all.
+/// The lists a title is in, last on its page: the best featured ones and the first of the community's, three lit rails at
+/// most. From four lists a bar over them opens them all.
 struct MediaListsSection: View {
     let lists: MediaLists
     let poster: LitPoster
@@ -26,9 +25,15 @@ struct MediaListsSection: View {
         let rails = lists.highlights
         if !rails.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
-                header
+                if !lists.hasMore {
+                    SectionLabel(title: "Lists")
+                }
 
                 VStack(spacing: 10) {
+                    if lists.hasMore {
+                        allLists
+                    }
+
                     ForEach(rails) { row in
                         let isFirst = row.id == rails.first?.id
                         LitRailButton(
@@ -47,29 +52,34 @@ struct MediaListsSection: View {
         }
     }
 
-    @ViewBuilder
-    private var header: some View {
-        let title = "Lists (\(lists.count.formatted()))"
-        if lists.hasMore {
-            Button(action: onSeeAll) {
-                HStack(spacing: 6) {
-                    SectionLabel(title: title)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .heavy))
-                        .foregroundStyle(.white.opacity(0.42))
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 14)
-                .contentShape(Rectangle())
+    /// "Lists", then how many, as the first of the stack of glass.
+    private var allLists: some View {
+        Button(action: onSeeAll) {
+            HStack(spacing: 7) {
+                Text("Lists")
+                    .foregroundStyle(.white)
+                Spacer(minLength: 12)
+                Text(lists.count.formatted())
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.72))
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.42))
             }
-            .buttonStyle(.plain)
-            // A bigger tap target than the label, without moving the section.
-            .padding(.vertical, -14)
-            .accessibilityLabel("See all \(lists.count.formatted()) lists")
-            .accessibilityIdentifier("media-lists.see-all")
-        } else {
-            SectionLabel(title: title)
+            .font(.system(size: 15, weight: .semibold))
+            // The rails' own.
+            .padding(.leading, LitRailLayout.inset)
+            .padding(.trailing, 18)
+            .frame(height: 38)
+            // Taller to the finger than to the eye.
+            .contentShape(Rectangle().inset(by: -3))
         }
+        .buttonStyle(.plain)
+        .glassEffect(.clear.interactive(), in: .capsule)
+        // The page is always dark; light glass would wash out the white text.
+        .environment(\.colorScheme, .dark)
+        .accessibilityLabel("See all \(lists.count.formatted()) lists")
+        .accessibilityIdentifier("media-lists.see-all")
     }
 }
 

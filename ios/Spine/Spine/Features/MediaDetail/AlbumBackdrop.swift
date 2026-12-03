@@ -2,8 +2,8 @@ import Nuke
 import SwiftUI
 import UIKit
 
-/// The color behind an album page, taken from its cover the way Apple Music's album pages do it, but darker and
-/// calmer than Apple's so the cover stays the brightest thing on the page.
+/// The color behind a title's page, taken from its picture the way Apple Music's album pages do it, but darker and
+/// calmer than Apple's so the picture stays the brightest thing on the page.
 /// `nonisolated` (the app module defaults to `@MainActor`) so the pixel work runs off the main thread.
 nonisolated enum AlbumBackdropColor {
     nonisolated struct HSB: Equatable, Sendable {
@@ -21,13 +21,13 @@ nonisolated enum AlbumBackdropColor {
 
     private static let sampleSide = 32
 
-    /// The hero has usually shown the cover already, so its bytes come from the pipeline's disk cache, and the
+    /// The hero loads the same picture through the same `pipeline`, so its bytes are fetched once, and the
     /// thumbnail decodes straight to a few dozen pixels. `@concurrent` keeps it off the opening page's main thread.
     @concurrent
-    static func load(url: URL) async -> Color? {
+    static func load(url: URL, through pipeline: ImagePipeline = .shared) async -> Color? {
         var request = ImageRequest(url: url)
         request.thumbnail = ImageRequest.ThumbnailOptions(maxPixelSize: 64)
-        guard let image = try? await ImagePipeline.shared.image(for: request),
+        guard let image = try? await pipeline.image(for: request),
               let cgImage = image.cgImage,
               let dominant = dominant(in: cgImage)
         else { return nil }
@@ -126,8 +126,8 @@ nonisolated extension AlbumBackdropColor.HSB {
     }
 }
 
-/// The album color behind the whole page: solid down through the tracklist and details, then fading into the
-/// usual near-black over the last stretch, so the page ends like every other page.
+/// The title's color behind its whole page: solid down through the details, then fading into the usual near-black
+/// over the last stretch, so the page ends like every other page.
 struct AlbumBackdrop: View {
     private static let fadeLength: CGFloat = 640
 
