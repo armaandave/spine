@@ -313,11 +313,25 @@ final class GuideTests: XCTestCase {
         XCTAssertEqual(g.engine.time, time, accuracy: 1e-12)
     }
 
+    func testAThingAtRestAskingWithAnOldDateNeverMovesHimBack() {
+        let g = realClockGuide()
+        g.hold([card])
+        for i in 0 ..< 300 { _ = g.tick(t0.addingTimeInterval(Double(i) / 60)) }
+        XCTAssertLessThan(g.engine.appearT, 0, "he has arrived")
+        let before = g.engine.time
+        // Its timeline is paused, so a redraw of the view asks with the date it paused at.
+        _ = g.pose(card.id, at: t0.addingTimeInterval(2))
+        _ = g.tick(t0.addingTimeInterval(5))
+        XCTAssertLessThan(g.engine.appearT, 0, "he doesn't come in again")
+        XCTAssertEqual(g.engine.time - before, 1.0 / 60, accuracy: 0.01)
+    }
+
     func testAClockSetBackDoesNotFreezeHimUntilItCatchesUp() {
         let g = realClockGuide()
-        for i in 0 ..< 60 { _ = g.tick(t0.addingTimeInterval(Double(i) / 60)) }
+        let ahead = Date.now.addingTimeInterval(3600)
+        for i in 0 ..< 60 { _ = g.tick(ahead.addingTimeInterval(Double(i) / 60)) }
         let before = g.engine.time
-        let back = t0.addingTimeInterval(-3600)
+        let back = Date.now
         for i in 0 ..< 60 { _ = g.tick(back.addingTimeInterval(Double(i) / 60)) }
         XCTAssertGreaterThan(g.engine.time - before, 0.5, "he carries on from the new time at once")
     }

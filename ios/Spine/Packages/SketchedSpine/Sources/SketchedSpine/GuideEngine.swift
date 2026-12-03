@@ -506,8 +506,9 @@ final class GuideEngine {
             return
         }
         var gap = date.timeIntervalSince(last)
-        // The clock was set back: carry on from the new time.
-        if gap < 0 { lastDate = date }
+        // An earlier date comes from a view whose timeline is paused (a thing at rest, redrawn), and moves nothing. Only a
+        // phone whose clock was set back is behind for real: carry on from the new time.
+        if gap < 0, last.timeIntervalSinceNow > 1 { lastDate = date }
         // The same display frame, seen by another view.
         if gap < 0.002 { return }
         if gap > 1.0 {
