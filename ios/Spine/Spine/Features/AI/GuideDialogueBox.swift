@@ -48,6 +48,8 @@ struct GuideDialogueBox: View {
     /// and in that way (0: they only fade).
     var pull: CGFloat = 0
     var direction: CGFloat = 0
+    /// A finger is pulling the page: an answer under it is not tapped by that touch.
+    var isPulling = false
     /// What the page with this key is doing: its letters are coming out, its line is not finished, its line was said.
     var onTalking: (_ key: Int, _ talking: Bool) -> Void
     var onOpen: (_ key: Int, _ open: Bool) -> Void
@@ -103,10 +105,16 @@ struct GuideDialogueBox: View {
                 .offset(y: pull)
                 .opacity(1 - Double(min(abs(pull), 80)) / 160)
                 .transition(.guidePage(direction: direction))
+                .disabled(isPulling)
             }
         }
         .frame(maxWidth: .infinity)
         .frame(height: height, alignment: .top)
+        // His words slide through the box, out of it where the finger takes them, never over what is around it. A little
+        // room under it is left for the mark that sits on its bottom edge.
+        .mask {
+            RoundedRectangle(cornerRadius: HomeFeedSpec.railRadius, style: .continuous).padding(.bottom, -8)
+        }
         .background { GuideBoxSurface() }
         // Until the first page is in and he has come down to say it, there is no box to see.
         .opacity(page == nil || !canSpeak ? 0 : 1)

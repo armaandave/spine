@@ -150,6 +150,8 @@ struct GuideStageView: View {
                 .offset(y: isLeaving ? 0 : model.pull)
                 .modifier(GuideLeaving(isLeaving: isLeaving))
                 .allowsHitTesting(!isLeaving)
+                // A pull that began on a poster is not a tap on it.
+                .disabled(model.isPulling)
             }
         }
     }
@@ -232,7 +234,7 @@ struct GuideStageView: View {
             page: model.current, canSpeak: model.hasArrived, isActive: isActive, showsWords: model.flight == nil,
             replies: model.replies, showsReplies: !model.isKeyboardUp,
             showsLatest: model.current != nil && !model.isNewest, titles: model.heldTitles,
-            pull: model.boxPull, direction: reduceMotion ? 0 : model.pullDirection,
+            pull: model.boxPull, direction: reduceMotion ? 0 : model.pullDirection, isPulling: model.isPulling,
             onTalking: { key, talking in if key == model.currentKey { model.isTalking = talking } },
             onOpen: { key, open in if key == model.currentKey { model.isSpeaking = open } },
             onSpoke: { model.spoke($0) },

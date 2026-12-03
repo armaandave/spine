@@ -441,8 +441,9 @@ final class GuideStageModel {
     @ObservationIgnored private var pullBase: [Guide.Hold] = []
     @ObservationIgnored private var pullReset: Task<Void, Never>?
 
-    /// A finger is pulling the page up or down.
-    var isPulling: Bool { pullAxis == .vertical }
+    /// A finger is pulling the page up or down. Whatever is under it is not tapped by the same touch: a button gives its
+    /// tap to a finger let go within about seventy points of it, which a page's pull stays inside.
+    private(set) var isPulling = false
 
     /// The finger has moved by `translation` since it went down: once it is clearly going up or down, the page goes with
     /// it, what he holds and his words, and the spine slides through his body.
@@ -450,7 +451,10 @@ final class GuideStageModel {
         if pullAxis == nil {
             guard hypot(translation.width, translation.height) >= GuidePull.slop else { return }
             pullAxis = GuidePull.isVertical(translation) ? .vertical : .horizontal
-            if pullAxis == .vertical { pullReset?.cancel() }
+            if pullAxis == .vertical {
+                pullReset?.cancel()
+                isPulling = true
+            }
         }
         guard pullAxis == .vertical else { return }
         let finger = translation.height
@@ -471,6 +475,7 @@ final class GuideStageModel {
             return
         }
         pullAxis = nil
+        isPulling = false
         let finger = translation.height
         let hasPage = finger > 0 ? canGoBack : canGoForward
         // What he holds goes back to where it rests; he takes the difference into his hands first, so he lets go of it
