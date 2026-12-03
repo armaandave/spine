@@ -108,6 +108,11 @@ class StreamedLineTests(GuideTestCase):
         self.assertEqual(turn_of(events)["line"], "i live in here, always.")
         self.assertNotIn("\u200b", self.streamed(events))
 
+    def test_a_letter_with_an_accent_is_his_own_whoever_wrote_it_first(self):
+        events = self.talk("who are you", "bit of a clich\u00e9, i live in a spine. like a pok\u00e9mon.")
+
+        self.assertEqual(turn_of(events)["line"], "bit of a clich\u00e9, i live in a spine. like a pok\u00e9mon.")
+
     def test_a_mark_in_a_name_they_typed_is_said_back_as_it_is(self):
         events = self.talk("who is am\u00e9lie", "am\u00e9lie is a film. i like it.")
 
