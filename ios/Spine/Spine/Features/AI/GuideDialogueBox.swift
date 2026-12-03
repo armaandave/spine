@@ -122,8 +122,9 @@ struct GuideDialogueBox: View {
                     wordsRoom: wordsRoom, onTalking: onTalking, onOpen: onOpen, onSpoke: onSpoke, onReply: onReply,
                     onLatest: onLatest, onOpenTitle: onOpenTitle
                 )
-                .id(page.key)
                 .modifier(GuideBoxPulled(key: page.key, pull: pull, isPulling: isPulling))
+                // Outside the pull, so a page that leaves takes its own along.
+                .id(page.key)
                 .transition(.guidePage(direction: direction))
             }
         }
