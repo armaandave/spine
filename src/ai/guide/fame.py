@@ -48,6 +48,11 @@ KIND_WORDS = {
 }
 # Words that say they want a title other than the one he showed.
 OTHER = re.compile(r"\b(different|other|another|else|wrong|not that)\b", re.IGNORECASE)
+# Words that name a whole set of titles: all of them is every one, never a question.
+A_SET = re.compile(
+    r"\b(all (?:of )?(?:the|my|these|those)|both|every|each|the (?:whole|entire|complete) \w+|trilogy|saga|franchise)\b",
+    re.IGNORECASE,
+)
 YEAR = re.compile(r"\b(?:19|20)\d{2}\b")
 
 

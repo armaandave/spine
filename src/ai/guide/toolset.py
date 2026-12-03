@@ -9,6 +9,7 @@ that sees to that: it runs the writes as a dry run and waits for the green check
 
 import re
 from dataclasses import dataclass, field, replace
+from datetime import date
 from time import monotonic, sleep
 
 from ai import tools
@@ -40,6 +41,8 @@ SEARCH_FIRST_WAIT = 1.7
 SEARCH_RETRY_AFTER = 0.4
 SEARCH_RETRY_WITHIN = 3.0
 HOLDS = ("nothing", "title", "titles", "wall", "list")
+# What is left of a name or of their words once only letters and numbers count.
+WORDS = re.compile(r"[^a-z0-9]+")
 
 
 @dataclass
@@ -53,6 +56,8 @@ class Source:
     counted: object = None
     # What keeping the best (or worst) of a ranked read left out, for the heading.
     cut: str = ""
+    # Set when the days asked about were empty and these are the last seven: the newest.
+    newest: str = ""
 
 
 @dataclass
@@ -77,9 +82,14 @@ class Finish:
 class Memory:
     """What one turn's reads found, so views come from the database, not retyping."""
 
-    def __init__(self, scene, *, offered=(), said=""):
-        """Start empty for one turn; ``offered`` are the titles already suggested."""
+    def __init__(self, scene, *, offered=(), said="", week=None):
+        """Start empty for one turn; ``offered`` are the titles already suggested.
+
+        ``week`` is the stretch their words name loosely ("last week"), which a read
+        of their diary takes as its days whatever days the model passed.
+        """
         self.scene = scene
+        self.week = week
         self.sources = {}
         # Search results as the app's search sends them, by the id the tools use.
         self.rows = {}
@@ -123,6 +133,19 @@ class Memory:
         handle = f"r{len(self.sources) + 1}"
         self.sources[handle] = Source(ordered, total if total is not None else len(ordered), own, counted, cut)
         return handle
+
+    def title_named(self):
+        """Return the id of the one searched title their words name, or None."""
+        said = f" {WORDS.sub(' ', (self.said or '').lower()).strip()} "
+        named = {}
+        for key, row in self.rows.items():
+            name = WORDS.sub(" ", (row.get("display_title") or row.get("title") or "").lower()).strip()
+            if name and f" {name} " in said:
+                named[key] = len(name)
+        longest = [key for key, size in named.items() if size == max(named.values(), default=0)]
+        if len(longest) > 1:
+            longest = [key for key in longest if (signal := self.signals.get(key)) is not None and signal.clear]
+        return longest[0] if len(longest) == 1 else None
 
     def source(self, handle):
         """Return the list a handle names, or the newest one when none is named."""
@@ -191,15 +214,27 @@ def search(context, args):
     complete = not [kind for kind in not_searched or () if kind in fame.MUST_ANSWER]
     memory.signals.update(fame.assess(query, results, votes, complete=complete))
     rows = []
+    today = user_calendar.today(context.user)
     for row in results:
         found = brief(row)
         if memory.signals[found["id"]].clear:
             found["clear"] = True
+        if not_out_yet(row, today):
+            found["unreleased"] = True
         rows.append(found)
     found = {"results": rows}
     if not_searched:
         found["not_searched"] = not_searched
     return found
+
+
+def not_out_yet(row, today):
+    """Return the day a title comes out when that is still ahead of today, else None."""
+    try:
+        day = date.fromisoformat(str(row.get("release_date") or "")[:10])
+    except ValueError:
+        return None
+    return day if day > today else None
 
 
 def search_titles(context, query, media_type):
@@ -309,6 +344,8 @@ def answer(context, args):
         source = memory.source(tools.read_text(args, "result"))
         if source.cut:
             heading = f"{heading}, {source.cut}" if heading else source.cut.capitalize()
+        if source.newest:
+            finish.facts = f"{finish.facts} the days they asked about were empty: say so, then name the newest here, {source.newest}.".strip()
         finish.view = scene.titles_view(source.ids, total=source.total, heading=heading, dense=hold == "wall", stars=source.stars)
         finish.held_ids = source.ids
         finish.stars = source.stars
@@ -370,19 +407,76 @@ def ask(context, args):
         raise ToolError("To ask which list, every option is a list_id: the title goes in the change, not here.")
     if all(option.get("title") and not {"list_id", "season", "episode"} & option.keys() for option in options):
         refuse_needless(memory, options)
+        refuse_a_set(memory, options)
         options = fame.arrange(options, memory.rows, memory.signals, memory.said)
+        rows = [option_summary(context, option) for option in options]
+    elif "list_id" in options[0]:
+        options, rows = list_options(context, options)
     else:
         # Words to tap sit three in a row: the likeliest ones; they can say any other.
         options = options[: replies.MAX_REPLIES]
-    rows = [option_summary(context, option) for option in options]
+        rows = [option_summary(context, option) for option in options]
     finish = Finish(kind="ask", facts=question, options=options)
-    if all(row["kind"] == "title" for row in rows):
+    if rows and all(row["kind"] == "title" for row in rows):
         finish.view = scene.choice_view([row["media"] for row in rows])
     else:
         finish.replies = [{"text": row["label"], "pick": index} for index, row in enumerate(rows)]
-        finish.view = shared_card(context, options)
+        # The title the question is about stays in his hands: an episode's show, or the
+        # title they are adding when the question is which list.
+        finish.view = shared_card(context, options) or held_title(memory)
     memory.finish = finish
     return {"done": "Shown. Your turn is over: wait for their pick."}
+
+
+# Words that name a list: "to my comfort movies list", "on the horror list".
+LIST_NAMED = re.compile(r"\b(?:to|on|in|into|onto)\s+(?:my|the|a)\s+(?P<name>[\w'\u2019&-]+(?:\s+[\w'\u2019&-]+){0,4}?)\s+list\b", re.IGNORECASE)
+NEW_LIST = "new list"
+A_SET_ASKED = (
+    "They named a whole set ({words}): a question takes one pick, so never ask them to tap several. Search "
+    "the name, then call the change once for every title that is plainly in the set, all in one round, "
+    "each with what they said (the stars, the day). Leave out any that isn't out yet."
+)
+
+
+def refuse_a_set(memory, options):
+    """Refuse a question about which of several titles when they named all of them."""
+    found = fame.A_SET.search(memory.said or "")
+    if found is not None and len(options) > 1:
+        raise ToolError(A_SET_ASKED.format(words=found.group(0).lower()))
+
+
+def named_list(said):
+    """Return the list their words put a title on ("comfort movies"), or "" for none."""
+    found = LIST_NAMED.search(said or "")
+    return " ".join(found.group("name").split()) if found else ""
+
+
+def list_options(context, options):
+    """Return the lists to tap, each name whole, and a new one if theirs isn't there.
+
+    Each name is a chip, and a name too long for one is left out: a cut name reads as
+    another list, and they can say it. When their words name a list they don't have
+    ("my comfort movies list") the last chip makes it: the pick is that name.
+    """
+    rows = [option_summary(context, option) for option in options]
+    named = named_list(context.memory.said)
+    owned = {fame.normalize_search_text(name) for name in CustomList.objects.filter(owner=context.user).values_list("name", flat=True)}
+    new = [{"new_list": named.title()}] if named and fame.normalize_search_text(named) not in owned else []
+    room = replies.MAX_TOTAL - (len(NEW_LIST) if new else 0)
+    kept, used = [], 0
+    for option, row in zip(options, rows, strict=True):
+        fits = len(row["label"]) <= replies.MAX_LENGTH and used + len(row["label"]) <= room
+        if fits and len(kept) < replies.MAX_REPLIES - len(new):
+            kept.append((option, row))
+            used += len(row["label"])
+    kept += [(option, {"kind": "new_list", "label": NEW_LIST}) for option in new]
+    return [option for option, _ in kept], [row for _, row in kept]
+
+
+def held_title(memory):
+    """Return the card of the title their words name when a search found it, or None."""
+    key = memory.title_named()
+    return title_card(memory.scene, memory, key) if key else None
 
 
 def refuse_needless(memory, options):
@@ -415,7 +509,7 @@ def refuse_guess(memory, title):
     if signal is None or row is None or signal.clear or signal.same < 2:
         return None
     said = memory.said or ""
-    if fame.OTHER.search(said) or fame.points_at(row, said):
+    if fame.OTHER.search(said) or fame.A_SET.search(said) or fame.points_at(row, said):
         return None
     name = fame.name_of(row)
     for key, other in memory.rows.items():

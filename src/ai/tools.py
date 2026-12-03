@@ -926,6 +926,10 @@ def my_library(context, args):
     return answer
 
 
+# The days the diary falls back on when a week they said loosely is empty.
+LAST_DAYS = 7
+
+
 @tool(
     "my_diary",
     "Your diary",
@@ -950,56 +954,98 @@ def my_library(context, args):
 )
 def my_diary(context, args):
     """Read the person's logs through the diary's own filters."""
-    media_type = read_type(args)
-    start = read_date(args, "from", context.user)
-    end = read_date(args, "to", context.user)
-    min_stars = read_stars(args, "min_stars")
-    max_stars = read_stars(args, "max_stars")
+    start, end = read_date(args, "from", context.user), read_date(args, "to", context.user)
+    # A week they named ("last week") is those days, whatever days the model passed.
+    week = getattr(context.memory, "week", None)
+    if week is not None:
+        start, end = week.first, week.last
+    asked = read_whole(args, "limit", low=1)
+    filters, ranked = diary_filters(context, args, asked)
+    body = context.get("diary/", watched_from=start.isoformat() if start else None, watched_to=end.isoformat() if end else None, **filters)
+    fallback = last_days(context, filters) if not body.get("results") and week is not None and week.loose else None
+    body = fallback.body if fallback else body
+    results = body.get("results", [])
+    answer = {"count": body.get("count"), "logs": [log_row(entry) for entry in results[: read_limit(args)]]}
+    if fallback:
+        answer["note"] = (
+            f"nothing from {start} to {end}, so these are the last {LAST_DAYS} days instead, {fallback.first} to "
+            f"{fallback.last}. Head them 'Last {LAST_DAYS} days' and say in your facts that the week was empty."
+        )
+    if context.memory:
+        hold_diary(context, answer, results, body.get("count"), asked, ranked, fallback)
+    return answer
+
+
+def diary_filters(context, args, asked):
+    """Return the diary's filters for a read, and how it is ranked ("" for none)."""
+    min_stars, max_stars = read_stars(args, "min_stars"), read_stars(args, "max_stars")
     hearted = read_flag(args, "hearted")
     sort = read_choice(args, "sort", ("newest", "stars", "lowest"))
     # Unless they asked for a few ("top 10"), the guide holds a read ranked by stars as
     # best, worst or favorites: it reads them all and keeps what that means.
-    asked = read_whole(args, "limit", low=1)
     ranked = ""
     if context.memory and (not asked or asked >= MOST_RANKED):
         ranked = "worst" if sort == "lowest" else "favorites" if hearted else "best" if sort == "stars" else ""
     by_stars = sort in ("stars", "lowest") or bool(ranked)
-    body = context.get(
-        "diary/",
+    media_type = read_type(args)
+    filters = {
         # A show's logs include its seasons' and episodes'.
-        media_type=["tv", "season", "episode"] if media_type == "tv" else media_type,
-        watched_from=start.isoformat() if start else None,
-        watched_to=end.isoformat() if end else None,
+        "media_type": ["tv", "season", "episode"] if media_type == "tv" else media_type,
         # Stored ratings are doubled stars.
-        rating_min=min_stars * 2 if min_stars else None,
-        rating_max=max_stars * 2 if max_stars else None,
-        liked="true" if hearted else None,
-        has_review="true" if read_flag(args, "has_review") else None,
-        tag=read_text(args, "tag"),
-        q=read_text(args, "query"),
-        sort="your_rating" if by_stars else None,
-        direction=("asc" if sort == "lowest" else "desc") if by_stars else None,
-        page_size=MAX_LIMIT if ranked else read_limit(args),
-    )
-    results = body.get("results", [])
-    answer = {"count": body.get("count"), "logs": [log_row(entry) for entry in results[: read_limit(args)]]}
-    if context.memory:
-        # A title logged twice is held once, with the stars of the log that came first.
-        stars = {}
-        for entry in results:
-            stars.setdefault(entry["media"]["ref"]["item_id"], entry.get("rating"))
-        total = body.get("count")
-        if asked and total is not None:
-            # A few they asked for ("top 10") are all there are to hold.
-            total = min(total, asked)
-        answer["result"] = context.memory.remember(list(stars), total=total, stars=stars, ranked=ranked)
-        source = context.memory.sources[answer["result"]]
-        if source.cut:
-            # Say what was kept, so the line doesn't count the whole diary.
-            answer["count"] = source.total
-            answer["kept"] = f"held {source.total} {'title' if source.total == 1 else 'titles'}: {source.cut}"
-            answer["logs"] = answer["logs"][: source.total]
-    return answer
+        "rating_min": min_stars * 2 if min_stars else None,
+        "rating_max": max_stars * 2 if max_stars else None,
+        "liked": "true" if hearted else None,
+        "has_review": "true" if read_flag(args, "has_review") else None,
+        "tag": read_text(args, "tag"),
+        "q": read_text(args, "query"),
+        "sort": "your_rating" if by_stars else None,
+        "direction": ("asc" if sort == "lowest" else "desc") if by_stars else None,
+        "page_size": MAX_LIMIT if ranked else read_limit(args),
+    }
+    return filters, ranked
+
+
+@dataclass
+class LastDays:
+    """The last seven days, read when the week they said had nothing in it."""
+
+    body: dict
+    first: date
+    last: date
+    # The newest title of them and its weekday, for his line: "Past Lives, on Tuesday".
+    newest: str
+
+
+def last_days(context, filters):
+    """Return the LastDays with the same filters, or None when they hold nothing too."""
+    today = context.today()
+    first = today - timedelta(days=LAST_DAYS - 1)
+    body = context.get("diary/", watched_from=first.isoformat(), watched_to=today.isoformat(), **filters)
+    if not body.get("results"):
+        return None
+    newest = log_row(body["results"][0])
+    when = f", on {date.fromisoformat(newest['date']):%A}" if newest.get("date") else ""
+    return LastDays(body, first, today, f"{newest.get('title', 'one title')}{when}")
+
+
+def hold_diary(context, answer, results, total, asked, ranked, fallback):
+    """Keep a diary read's titles for the guide to hold, and say what was kept."""
+    # A title logged twice is held once, with the stars of the log that came first.
+    stars = {}
+    for entry in results:
+        stars.setdefault(entry["media"]["ref"]["item_id"], entry.get("rating"))
+    if asked and total is not None:
+        # A few they asked for ("top 10") are all there are to hold.
+        total = min(total, asked)
+    answer["result"] = context.memory.remember(list(stars), total=total, stars=stars, ranked=ranked)
+    source = context.memory.sources[answer["result"]]
+    if fallback:
+        source.newest = fallback.newest
+    if source.cut:
+        # Say what was kept, so the line doesn't count the whole diary.
+        answer["count"] = source.total
+        answer["kept"] = f"held {source.total} {'title' if source.total == 1 else 'titles'}: {source.cut}"
+        answer["logs"] = answer["logs"][: source.total]
 
 
 @tool(

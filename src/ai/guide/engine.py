@@ -10,7 +10,6 @@ works, replies that steer a suggestion are shown at once (steer.py).
 
 import json
 import logging
-import re
 from concurrent.futures import FIRST_COMPLETED, wait
 from datetime import date
 from time import monotonic, sleep, time
@@ -37,7 +36,7 @@ from ai.guide import (
     toolset,
     voice,
 )
-from ai.guide.scene import Scene, plain
+from ai.guide.scene import Scene, is_empty, plain
 from ai.models import Chat, ChatMessage, Turn
 from api.serializers.common import find_item
 from app import user_calendar
@@ -47,7 +46,6 @@ from lists.models import CustomList
 logger = logging.getLogger(__name__)
 
 # What stands between the words of a name and of a message when they are compared.
-WORDS = re.compile(r"[^a-z0-9]+")
 
 # Most rounds of tool calls in one turn; a model stuck in a loop stops here.
 MAX_ROUNDS = 6
@@ -152,7 +150,12 @@ class Exchange:
         self.pointing = text or original or ""
         self.media_type = turn.media_type or None
         self.scene = Scene(user, request)
-        self.memory = toolset.Memory(self.scene, offered=history.offered(chat), said=text or "")
+        self.memory = toolset.Memory(
+            self.scene,
+            offered=history.offered(chat),
+            said=text or "",
+            week=days.loose_week(text, user_calendar.today(user)),
+        )
         self.recent = history.recent_lines(chat, exclude=turn)
         self.started = monotonic()
         self.calls = []
@@ -433,16 +436,7 @@ class Exchange:
 
     def title_named(self):
         """Return the id of the one searched title their words name, or None."""
-        said = f" {WORDS.sub(' ', (self.text or '').lower()).strip()} "
-        named = {}
-        for key, row in self.memory.rows.items():
-            name = WORDS.sub(" ", (row.get("display_title") or row.get("title") or "").lower()).strip()
-            if name and f" {name} " in said:
-                named[key] = len(name)
-        longest = [key for key, size in named.items() if size == max(named.values(), default=0)]
-        if len(longest) > 1:
-            longest = [key for key in longest if (signal := self.memory.signals.get(key)) is not None and signal.clear]
-        return longest[0] if len(longest) == 1 else None
+        return self.memory.title_named()
 
     def pointing_toward_a_day(self, writes):
         """Return the Vague they said, when a log here has only a pointer to a day."""
@@ -704,6 +698,10 @@ class Exchange:
 
     def end_with_finish(self, finish):
         """End the turn with an answer, suggestions or a question: show it, say it."""
+        if is_empty(finish.view):
+            # Nothing to show is no view: never a grid of no titles, only his words.
+            finish.view, finish.held_ids, finish.counted = None, [], None
+            finish.kind = "nothing" if finish.kind in ("titles", "wall") else finish.kind
         if finish.kind == "nothing" and finish.view is None:
             finish.view = self.held_for_words()
         view = finish.view = plain(finish.view)

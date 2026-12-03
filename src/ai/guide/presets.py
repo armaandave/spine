@@ -61,13 +61,32 @@ def log_line(outcomes, today, seed, said="", *, was=True):
     day = date.fromisoformat(first.args["date"])
     words = day_words(day, today)
     if len(outcomes) > 1:
-        return pick((f"all {len(outcomes)}, {words}?", f"{len(outcomes)} of them, {words}?"), seed)
+        return several_logs(outcomes, words, seed)
     if was and first.was is not None and first.was.logs and not days.ANOTHER_TIME.search(said):
         there = log_there(first.was, today)
         return f"{there} already. another one?" if day == first.was.day else f"{there}. another, {words}?"
     if first.call.get("assumed") and words == "today":
         return pick(("today, right?", "today?", "this one, today?", "watched it today?"), seed)
     return pick((f"{words}?", f"{words}, right?"), seed)
+
+
+COUNT_WORDS = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+
+
+def several_logs(outcomes, words, seed):
+    """Say logs that wait together: "all three, 5 stars?" when they share the stars.
+
+    The stars they gave each are what they would check, so they come first; the day
+    comes with them only when it isn't today.
+    """
+    count = COUNT_WORDS[len(outcomes)] if len(outcomes) < len(COUNT_WORDS) else str(len(outcomes))
+    every = "both" if len(outcomes) == 2 else f"all {count}"
+    stars = {outcome.args.get("stars") for outcome in outcomes}
+    if len(stars) == 1 and None not in stars and float(next(iter(stars))):
+        value = float(next(iter(stars)))
+        said = f"{number(value)} {'star' if value == 1 else 'stars'}"
+        return f"{every}, {said}?" if words == "today" else f"{every}, {said}, {words}?"
+    return pick((f"{every}, {words}?", f"{count} of them, {words}?"), seed)
 
 
 # What a title's status is called when it is what it has now.
