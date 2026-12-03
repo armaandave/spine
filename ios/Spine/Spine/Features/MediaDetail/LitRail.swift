@@ -1,21 +1,20 @@
 import SwiftUI
 
-/// A title's poster as its page shows it, for the rails and the lists page it's lit in.
+/// A title's poster as its page shows it, for the rails it's lit in.
 struct LitPoster: Equatable {
     let url: String?
     let title: String
     let mediaType: String
     let orientation: PosterOrientation?
+}
 
+extension LitPoster {
     init(detail: MediaDetail) {
         url = detail.displayPosterURL
         title = detail.displayTitle
         mediaType = detail.ref.mediaType
         orientation = detail.posterOrientation
     }
-
-    /// An album's cover.
-    var isSquare: Bool { PosterSlot.usesSquareArtwork(mediaType: mediaType, orientation: orientation) }
 }
 
 /// Where a lit rail's posters sit: the list as if scrolled until this title is in the middle, or as near it as the
@@ -24,6 +23,22 @@ nonisolated enum LitRailLayout {
     static let posterWidth = PosterSlot.listRail.size.width
     static let spacing: CGFloat = 6
     static let inset: CGFloat = 16
+
+    // Top to bottom: the list's name, then the posters.
+    static let nameTop: CGFloat = 13
+    static let nameHeight: CGFloat = 24
+    static let nameToPosters: CGFloat = 12
+    static let postersBottom: CGFloat = 14
+
+    /// The whole rail, as tall as the tallest of its posters needs: albums are lower than films.
+    @MainActor
+    static func height(of row: MediaListRow, poster: LitPoster) -> CGFloat {
+        let others = row.items.enumerated().filter { $0.offset != row.index }.map { _, item in
+            PosterSlot.listRail.artworkSize(mediaType: item.ref.mediaType, orientation: item.posterOrientation).height
+        }
+        let lit = PosterSlot.listRail.artworkSize(mediaType: poster.mediaType, orientation: poster.orientation).height
+        return nameTop + nameHeight + nameToPosters + others.reduce(lit, max) + postersBottom
+    }
 
     /// The x of the first of the rail's own posters, which `before` others of the list come before.
     static func firstX(index: Int, before: Int, count: Int, width: CGFloat) -> CGFloat {
@@ -36,37 +51,28 @@ nonisolated enum LitRailLayout {
 }
 
 /// A list a title is in, as if scrolled to it: this title lit among the titles around it, which are dimmed, and where it
-/// stands. On the lists page a featured list glows in the title's own colors, one of the community's in those of its
-/// maker's picture; on the title's page the glass is clear.
+/// stands.
 struct LitRail: View {
     let row: MediaListRow
     let poster: LitPoster
     let viewerId: Int?
-    let glows: Bool
-    /// The lit poster has gone to the lists page, so its place is empty.
-    var isLitAway = false
-    /// Where the lit poster is in the window, as it moves.
-    var onLitMove: ((CGRect) -> Void)?
 
     private static let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: LitRailLayout.nameToPosters) {
             header
-                .frame(height: 24)
+                .frame(height: LitRailLayout.nameHeight)
                 .padding(.leading, LitRailLayout.inset)
                 .padding(.trailing, 18)
             posters
         }
-        .padding(.top, 13)
-        .padding(.bottom, 14)
+        .padding(.top, LitRailLayout.nameTop)
+        .padding(.bottom, LitRailLayout.postersBottom)
         .frame(maxWidth: .infinity, alignment: .leading)
         .clipShape(Self.shape)
         // Clear glass: regular glass lets only about a third of the light behind it through.
         .glassEffect(.clear, in: Self.shape)
-        .background {
-            if glows { glow }
-        }
         .contentShape(Self.shape)
         // The page is always dark; light glass would wash out the white text.
         .environment(\.colorScheme, .dark)
@@ -123,12 +129,7 @@ struct LitRail: View {
         return LitRailStrip(index: row.index, before: row.before, count: row.itemsCount) {
             // By place: an award can go to the same title more than once, and it's lit each time.
             ForEach(Array(row.items.enumerated()), id: \.offset) { index, item in
-                if index == row.index {
-                    lit
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onLitMove?($0) }
-                        .opacity(isLitAway ? 0 : 1)
-                        .zIndex(1)
-                } else if item.id == here {
+                if index == row.index || item.id == here {
                     lit
                         .zIndex(1)
                 } else {
@@ -154,45 +155,6 @@ struct LitRail: View {
             orientation: poster.orientation
         )
         .shadow(color: .black.opacity(0.45), radius: 9, y: 6)
-    }
-
-    /// The title's poster, or the maker's picture. A maker without one gives no color.
-    private var glow: some View {
-        LitRailGlow(
-            url: (row.owner == nil ? poster.url : row.owner?.avatarUrl).flatMap(URL.init(string:)),
-            brightness: row.owner == nil ? 0.095 : 0.175
-        )
-        .clipShape(Self.shape)
-    }
-}
-
-/// A picture's colors behind a rail's glass. They stay hidden until the picture's brightness is known, then fade in as
-/// strongly as makes every rail about equally bright, so a pale picture never washes out the white words.
-private struct LitRailGlow: View {
-    let url: URL?
-    let brightness: Double
-
-    @State private var measured: Double?
-
-    /// A picture measured before lights its rail at once, so rails don't light up one by one as they scroll in.
-    private var luma: Double? {
-        measured ?? url.flatMap { ArtLuma.remembered(key: $0.absoluteString) }
-    }
-
-    var body: some View {
-        BlurredArtBackground(
-            url: url,
-            accentHex: nil,
-            style: .card,
-            onMeasured: { measured = $0 },
-            artOpacity: luma.map { min(1, brightness / max($0, 0.01)) } ?? 0,
-            baseOpacity: 0
-        )
-        // The glass greys them a little.
-        .saturation(1.7)
-        .animation(.easeOut(duration: 0.35), value: luma)
-        // A new picture is measured afresh, so it never shows at the last one's strength.
-        .onChange(of: url) { measured = nil }
     }
 }
 

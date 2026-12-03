@@ -1,30 +1,56 @@
 import SwiftUI
 import UIKit
 
+/// A poster standing in the glass that holds its name.
+struct NamedPoster<Poster: View>: View {
+    let name: String
+    /// A second, quieter thing to say, such as how much of a season you've watched.
+    var note: String?
+    @ViewBuilder let poster: Poster
+
+    var body: some View {
+        VStack(spacing: -PosterNameplateLayout.tuck) {
+            poster
+                // The glass starts behind it, and shows through a poster that hasn't loaded.
+                .background(
+                    SpinePalette.pageBackground,
+                    in: RoundedRectangle(cornerRadius: PosterSlot.carousel.cornerRadius, style: .continuous).inset(by: 1)
+                )
+                .zIndex(1)
+            PosterNameplate(name: name, note: note)
+        }
+    }
+}
+
 /// A title's name under its poster, in glass: a "D" lying on its back, its flat side along the poster's bottom edge and
 /// its belly hanging below. The glass starts a little way up behind the poster, so the poster's rounded corners stand in
 /// it and the two are one piece.
-struct PosterNameplate: View {
+private struct PosterNameplate: View {
     let name: String
+    let note: String?
 
     typealias Layout = PosterNameplateLayout
 
     var body: some View {
-        let lines = Layout.lines(name)
+        let fitted = Layout.fit(name, note: note)
+        let rooms = Layout.rooms(lines: fitted.lines.count)
         VStack(spacing: 0) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                Text(line)
-                    .frame(maxWidth: Layout.lineWidths[index])
+            ForEach(Array(zip(fitted.lines, rooms).enumerated()), id: \.offset) { _, line in
+                let (text, room) = line
+                Text(text.words)
+                    .font(.system(size: Layout.fontSize * fitted.scale, weight: text.isNote ? .semibold : .bold))
+                    .foregroundStyle(.white.opacity(text.isNote ? 0.62 : 1))
+                    .lineLimit(1)
+                    .frame(maxWidth: room)
                     .frame(height: Layout.lineHeight)
             }
         }
-        .font(Font(Layout.font))
-        .foregroundStyle(.white)
-        .lineLimit(1)
-        .padding(.top, lines.count == 1 ? Layout.oneLineTop : Layout.twoLinesTop)
-        .frame(width: Layout.width, height: Layout.depth, alignment: .top)
+        .frame(width: Layout.width, height: Layout.nameHeight)
         .padding(.top, Layout.tuck)
+        .padding(.bottom, Layout.depth - Layout.nameHeight)
         .glassEffect(.clear, in: PosterNameplateShape(shoulder: Layout.tuck + Layout.shoulder))
+        // The page is always dark; light glass would wash out the white text.
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -57,34 +83,90 @@ nonisolated struct PosterNameplateShape: Shape {
     }
 }
 
-/// The nameplate's numbers, and how a name breaks into its lines.
+/// The nameplate's numbers, and how a name is set in it.
 nonisolated enum PosterNameplateLayout {
     /// As wide as the poster it hangs from.
     static let width = PosterSlot.carousel.size.width
     /// How far it hangs below the poster, and how far up behind the poster it starts.
-    static let depth: CGFloat = 46
+    static let depth: CGFloat = 52
     static let tuck: CGFloat = 12
     /// Its sides go on straight down for this much below the poster.
     static let shoulder: CGFloat = 4
+    /// The name is in the middle of this much of it, a little above the belly's end.
+    static let nameHeight: CGFloat = 43
 
-    static let lineHeight: CGFloat = 13
-    static let oneLineTop: CGFloat = 12
-    static let twoLinesTop: CGFloat = 7
-    /// The belly closes as it goes down, so the second line has less room than the first.
-    static let lineWidths: [CGFloat] = [84, 68]
+    static let fontSize: CGFloat = 11
+    static let lineHeight: CGFloat = 12.5
+    private static let scales: [CGFloat] = [1, 0.95, 0.9]
 
-    // Read-only once made.
-    nonisolated(unsafe) static let font = UIFont.systemFont(ofSize: 11, weight: .bold)
-
-    /// The name in one or two lines: as many words as fit on the first, and the rest on the second, which ends in "…"
-    /// when they don't.
-    static func lines(_ name: String) -> [String] {
-        func fits(_ text: String) -> Bool {
-            (text as NSString).size(withAttributes: [.font: font]).width <= lineWidths[0]
+    /// How wide each line can be when there are that many. The belly closes as it goes down.
+    static func rooms(lines: Int) -> [CGFloat] {
+        switch lines {
+        case ...1: [86]
+        case 2: [88, 78]
+        default: [90, 84, 70]
         }
-        let words = name.split(whereSeparator: \.isWhitespace).map(String.init)
-        var count = min(words.count, 1)
-        while count < words.count, fits(words[0 ... count].joined(separator: " ")) { count += 1 }
-        return [words.prefix(count), words.dropFirst(count)].map { $0.joined(separator: " ") }.filter { !$0.isEmpty }
+    }
+
+    struct Line: Equatable {
+        var words: String
+        var isNote = false
+    }
+
+    /// The name whole, and the note under it on lines of its own, as big as they fit, in as few lines as they can be.
+    /// What's too long even for three small lines ends in "…".
+    static func fit(_ name: String, note: String? = nil) -> (lines: [Line], scale: CGFloat) {
+        let parts = [Part(name, isNote: false), note.map { Part($0, isNote: true) }].compactMap(\.self)
+
+        /// As many words on each line as fit, and the rest on the last. The name leaves a line for the note.
+        func broken(_ rooms: [CGFloat]) -> (lines: [Line], fits: Bool) {
+            var lines: [Line] = []
+            var fits = true
+            for (index, part) in parts.enumerated() {
+                let last = rooms.count - (parts.count - index)
+                var next = 0
+                while next < part.words.count {
+                    let room = rooms[lines.count]
+                    let first = next
+                    var width = part.widths[first]
+                    next += 1
+                    while next < part.words.count, lines.count == last || width + part.space + part.widths[next] <= room {
+                        width += part.space + part.widths[next]
+                        next += 1
+                    }
+                    lines.append(Line(words: part.words[first ..< next].joined(separator: " "), isNote: part.isNote))
+                    fits = fits && width <= room
+                }
+            }
+            return (lines, fits)
+        }
+
+        for scale in scales {
+            for count in parts.count ... 3 {
+                let set = broken(rooms(lines: count).map { ($0 - 1) / scale })
+                // In fewer lines than it was measured for, it has less room than it was measured for.
+                if set.fits, set.lines.count == count { return (set.lines, scale) }
+            }
+        }
+        let smallest = scales[scales.count - 1]
+        return (broken(rooms(lines: 3).map { ($0 - 1) / smallest }).lines, smallest)
+    }
+
+    /// The name's or the note's words, each measured once at full size.
+    private struct Part {
+        let words: [String]
+        let widths: [CGFloat]
+        let space: CGFloat
+        let isNote: Bool
+
+        init(_ text: String, isNote: Bool) {
+            let font = UIFont.systemFont(ofSize: fontSize, weight: isNote ? .semibold : .bold)
+            func width(_ text: String) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
+            // "9 of 10 · E4 not watched" never starts a line with its dot.
+            words = text.replacingOccurrences(of: " ·", with: "\u{A0}·").split(separator: " ").map(String.init)
+            widths = words.map(width)
+            space = width(" ")
+            self.isNote = isNote
+        }
     }
 }

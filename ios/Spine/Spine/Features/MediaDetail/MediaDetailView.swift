@@ -2145,7 +2145,6 @@ struct MediaDetailView: View {
     @Namespace private var posterTransitionNamespace
     @State private var selectedID: MediaRef.ID?
     @State private var presentedPoster: PosterViewerItem?
-    @State private var presentedLists: MediaListsPresentation?
 
     private let ref: MediaRef
     private let browsingContext: MediaBrowsingContext?
@@ -2238,21 +2237,8 @@ struct MediaDetailView: View {
                     }
                 }
                 .ignoresSafeArea(edges: .top)
-                .scrollDisabled(isCovered)
-                .accessibilityHidden(isCovered)
-            }
-
-            if let presentedLists {
-                MediaListsPage(
-                    viewModel: presentedLists.viewModel,
-                    poster: presentedLists.poster,
-                    flight: presentedLists.flight,
-                    viewerId: currentUserId,
-                    selectedTab: selectedTab,
-                    onClosed: { self.presentedLists = nil },
-                    listPage: presentedLists.listPage
-                )
-                .transition(.identity)
+                .scrollDisabled(presentedPoster != nil)
+                .accessibilityHidden(presentedPoster != nil)
             }
 
             if let presentedPoster {
@@ -2265,12 +2251,9 @@ struct MediaDetailView: View {
             }
         }
         // The page draws its own Home and Search buttons beside its rail. A poster opened full screen takes the
-        // swipes until it closes, and so do the title's lists.
-        .navigationPage(.exploring, showsExplorationButtons: false, allowsSwipeBack: !isCovered)
+        // swipes until it closes.
+        .navigationPage(.exploring, showsExplorationButtons: false, allowsSwipeBack: presentedPoster == nil)
     }
-
-    /// A poster opened full screen or the title's lists are over the page.
-    private var isCovered: Bool { presentedPoster != nil || presentedLists != nil }
 
     private func selectedIndex(in context: MediaBrowsingContext) -> Int {
         context.refs.firstIndex(where: { $0.id == selectedID }) ?? 0
@@ -2297,7 +2280,6 @@ struct MediaDetailView: View {
             posterTransitionNamespace: posterTransitionNamespace,
             presentedPosterID: presentedPoster?.id,
             onOpenPoster: presentPoster,
-            onOpenLists: { presentedLists = $0 },
             onSelectTab: onSelectTab,
             onUnauthorized: onUnauthorized,
             onReturnToOriginSeason: onReturnToOriginSeason,
@@ -2417,7 +2399,6 @@ private struct MediaDetailPageView: View {
     @State private var backdropTint: Color?
     @State private var viewerAvatarURL: String?
     @State private var didRunRailHandoff = false
-    @State private var litPosterFlight = LitPosterFlight()
 
     private let mediaRepository: MediaRepository
     private let musicRepository: MusicRepository
@@ -2431,7 +2412,6 @@ private struct MediaDetailPageView: View {
     private let posterTransitionNamespace: Namespace.ID
     private let presentedPosterID: PosterViewerItem.ID?
     private let onOpenPoster: (PosterViewerItem) -> Void
-    private let onOpenLists: (MediaListsPresentation) -> Void
     private let onSelectTab: (AppTab) -> Void
     private let onUnauthorized: () -> Void
     private let onReturnToOriginSeason: (() -> Void)?
@@ -2456,7 +2436,6 @@ private struct MediaDetailPageView: View {
         posterTransitionNamespace: Namespace.ID,
         presentedPosterID: PosterViewerItem.ID?,
         onOpenPoster: @escaping (PosterViewerItem) -> Void,
-        onOpenLists: @escaping (MediaListsPresentation) -> Void,
         onSelectTab: @escaping (AppTab) -> Void = { _ in },
         onUnauthorized: @escaping () -> Void = {},
         onReturnToOriginSeason: (() -> Void)? = nil,
@@ -2478,7 +2457,6 @@ private struct MediaDetailPageView: View {
         self.posterTransitionNamespace = posterTransitionNamespace
         self.presentedPosterID = presentedPosterID
         self.onOpenPoster = onOpenPoster
-        self.onOpenLists = onOpenLists
         self.onSelectTab = onSelectTab
         self.onUnauthorized = onUnauthorized
         self.onReturnToOriginSeason = onReturnToOriginSeason
@@ -4635,20 +4613,10 @@ private struct MediaDetailPageView: View {
     }
 
     private func listsSection(_ detail: MediaDetail) -> some View {
-        let poster = LitPoster(detail: detail)
-        return MediaListsSection(
+        MediaListsSection(
             lists: viewModel.lists,
-            poster: poster,
+            poster: LitPoster(detail: detail),
             viewerId: currentUserId,
-            flight: litPosterFlight,
-            onSeeAll: {
-                onOpenLists(MediaListsPresentation(
-                    viewModel: viewModel,
-                    poster: poster,
-                    flight: litPosterFlight,
-                    listPage: listPage
-                ))
-            },
             listPage: listPage
         )
     }
@@ -5596,7 +5564,6 @@ private enum MediaDetailLayout {
     static let ratingPillVerticalPadding: CGFloat = 6
     static var ratingPillHeight: CGFloat { ratingBadgeSize + ratingPillVerticalPadding * 2 }
     static let recommendationPosterSize = CGSize(width: 100, height: 150)
-    static let seasonPosterSize = CGSize(width: 90, height: 135)
 }
 
 enum SpinePalette {
@@ -5610,7 +5577,7 @@ struct SpinePageBackground: View {
     }
 }
 
-struct CircleIconButton: View {
+private struct CircleIconButton: View {
     let systemName: String
     let label: String
     let action: () -> Void
@@ -8913,24 +8880,21 @@ private struct SeasonsSection: View {
             VStack(alignment: .leading, spacing: 14) {
                 SectionLabel(title: "Seasons")
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 12) {
+                    // Lazy and to the screen's edges for its glass, as the recommendations' rail is.
+                    LazyHStack(alignment: .top, spacing: 10) {
                         ForEach(cards) { card in
                             Button {
                                 onSelect(card)
                             } label: {
-                                TVSeasonCard(
-                                    card: card,
-                                    label: label(card),
-                                    width: MediaDetailLayout.seasonPosterSize.width,
-                                    hold: hold(card)
-                                )
+                                TVSeasonCard(card: card, label: label(card), hold: hold(card))
                             }
                             .buttonStyle(.plain)
                             .accessibilityHint("Opens \(card.title)")
-                            .frame(width: MediaDetailLayout.seasonPosterSize.width, alignment: .topLeading)
                         }
                     }
+                    .padding(.horizontal, 14)
                 }
+                .padding(.horizontal, -14)
             }
         }
     }
@@ -9420,37 +9384,35 @@ private struct RecommendationsSection: View {
                     Spacer()
                 }
 
-                GlassEffectContainer(spacing: 4) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(alignment: .top, spacing: 10) {
-                            ForEach(section.items) { item in
-                                Button {
-                                    onSelect(item)
-                                } label: {
-                                    card(item)
-                                        .frame(
-                                            width: MediaDetailLayout.recommendationPosterSize.width,
-                                            height: RelatedCardLayout.height(for: section.items),
-                                            alignment: .top
-                                        )
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(RelatedCardLayout.accessibilityLabel(item))
+                // Not in a glass container: it would draw the names' glass over the posters they hang from.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    // Lazy, as a whole rail of glass at once would hold up the page as it opens.
+                    LazyHStack(alignment: .top, spacing: 10) {
+                        ForEach(section.items) { item in
+                            Button {
+                                onSelect(item)
+                            } label: {
+                                card(item)
+                                    .frame(
+                                        width: MediaDetailLayout.recommendationPosterSize.width,
+                                        height: RelatedCardLayout.height(for: section.items),
+                                        alignment: .top
+                                    )
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(RelatedCardLayout.accessibilityLabel(item))
                         }
                     }
-                    // To the screen's edge, as the Friends rail goes: glass cut off short of it looks broken.
-                    .scrollClipDisabled()
+                    .padding(.horizontal, 14)
                 }
-                // The page is always dark; light glass would wash out the white text.
-                .environment(\.colorScheme, .dark)
+                // To the screen's edges: glass cut off short of them looks broken.
+                .padding(.horizontal, -14)
             }
         }
     }
 
-    /// The poster, standing in the glass that holds its name.
     private func card(_ item: MediaSummary) -> some View {
-        VStack(spacing: -PosterNameplateLayout.tuck) {
+        NamedPoster(name: item.displayTitle) {
             MediaArtwork(
                 url: item.displayPosterURL,
                 title: item.displayTitle,
@@ -9471,9 +9433,6 @@ private struct RecommendationsSection: View {
                         .padding(6)
                 }
             }
-            .zIndex(1)
-
-            PosterNameplate(name: item.displayTitle)
         }
     }
 }

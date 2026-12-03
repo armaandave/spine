@@ -13,7 +13,6 @@ enum PosterSlot {
     case listRail
     case hero
     case carousel
-    case seasonCard
     case logSheet
     case pickerGrid
     case tagGrid
@@ -51,8 +50,6 @@ enum PosterSlot {
             CGSize(width: 191, height: 286.5)
         case .carousel:
             CGSize(width: 100, height: 150)
-        case .seasonCard:
-            CGSize(width: 90, height: 135)
         case .logSheet:
             CGSize(width: 106, height: 159)
         case .pickerGrid:
