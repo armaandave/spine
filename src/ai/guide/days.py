@@ -165,6 +165,16 @@ def last_week(today):
     return [monday + timedelta(days=gap) for gap in (4, 5, 6)]
 
 
+def weeks(today):
+    """Return the first and last day of this week so far, and of the one before it.
+
+    The model is told both. People say "last week" loosely, so a read of either that
+    finds nothing gives the last seven days instead (tools.my_diary).
+    """
+    monday = today - timedelta(days=today.weekday())
+    return (monday, today), (monday - timedelta(days=7), monday - timedelta(days=1))
+
+
 # A week said in a question about the diary: "last week", "this week", "the past week".
 LOOSE_WEEK = re.compile(r"\b(?P<which>last|this|past)\s+week\b(?!\s+of\b)", re.IGNORECASE)
 RECENT_DAYS = 7
