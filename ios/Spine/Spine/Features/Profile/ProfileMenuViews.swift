@@ -1715,7 +1715,6 @@ struct ProfileListDetailView: View {
     /// The profile picked in the comments; it opens once they've closed.
     @State private var pickedCommenter: CommenterSelection?
     @State private var openedCommenter: CommenterSelection?
-    @Namespace private var commentsZoom
     @State private var topSafeAreaInset: CGFloat = 0
     @State private var statusBarHeight: CGFloat = 0
     @State private var listHeaderWidth: CGFloat = 0
@@ -2009,7 +2008,6 @@ struct ProfileListDetailView: View {
                 pickedCommenter = CommenterSelection(username: username)
                 isShowingComments = false
             }
-            .navigationTransition(.zoom(sourceID: ListActionsRow.commentsZoomID, in: commentsZoom))
         }
         // Back from a commenter's profile is back to the comments.
         .pushDestination(item: $openedCommenter, onDismiss: { isShowingComments = true }) { commenter in
@@ -2033,7 +2031,7 @@ struct ProfileListDetailView: View {
                 isShowingComments = showsComments && viewModel.list != nil
             }
             // Ready before the bubble is tapped.
-            if engagement.engagement.commentCount > 0 {
+            if let list = viewModel.list, list.commentCount > 0 {
                 await engagement.loadCommentsIfNeeded()
             }
         }
@@ -2180,14 +2178,9 @@ struct ProfileListDetailView: View {
         // The plate's place in the page; the live plate is drawn over it (`ProfileListPlateLayer`) so it can stop under
         // the top buttons and condense there. This copy is invisible but still takes touches, so a drag that starts on
         // the plate scrolls the page and its owner and tags open as before; VoiceOver reads it in the page's order.
-        let slot = listPlate(list, scroll: nil)
+        return listPlate(list, scroll: nil)
             .opacity(0.001)
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { listScroll.slotTop = $0 }
-
-        return VStack(alignment: .leading, spacing: CustomListHeaderLayout.actionsGap) {
-            slot
-            ProfileListActionsUnderPlate(scroll: listScroll, actions: actionsRow)
-        }
             .background {
                 // Under a backdrop: its blur behind the glass, as wide as the page, fading in as the backdrop fades out.
                 if let backdropURL, let lightURL = URL(string: backdropURL) {
@@ -2199,8 +2192,8 @@ struct ProfileListDetailView: View {
             }
             .padding(.horizontal, 14)
             .padding(.top, plateTop)
-            // With the stack's 14, the grid starts 18 under the buttons.
-            .padding(.bottom, 4)
+            // With the stack's 14, the grid starts 24 under the plate.
+            .padding(.bottom, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(alignment: .top) {
                 if let backdropURL {
@@ -2215,13 +2208,6 @@ struct ProfileListDetailView: View {
                 listHeaderWidth = size.width
                 listHeaderHeight = size.height
             }
-    }
-
-    private var actionsRow: ListActionsRow {
-        ListActionsRow(model: engagement, zoom: commentsZoom) {
-            engagement.actionErrorMessage = nil
-            isShowingComments = true
-        }
     }
 
     /// The list's art for its blurred top: the first cover; a people list's first photo.
@@ -2335,6 +2321,11 @@ struct ProfileListDetailView: View {
                     CompletionBar(progress: completion)
                         .accessibilityLabel("\(list.name) completion")
                 }
+            }
+        } actions: {
+            ListActionsRow(model: engagement) {
+                engagement.actionErrorMessage = nil
+                isShowingComments = true
             }
         }
     }
@@ -2691,9 +2682,6 @@ enum CustomListHeaderLayout {
             : topSafeAreaInset + topControlTopPadding + topControlSize
     }
 
-    /// Between the plate and the heart and bubble under it.
-    static let actionsGap: CGFloat = 12
-
     /// How far the glass plate reaches up into the faded foot of a backdrop.
     static let plateOverlap: CGFloat = 32
     /// The air between the top buttons and the plate when there's no backdrop.
@@ -2865,9 +2853,9 @@ private final class ProfileListScroll {
 }
 
 /// A list's glass plate, condensing like Library's: once it reaches the top buttons it stays under them and shrinks
-/// to a slim bar with only the name and the count row. The owner, description and tags fold away in the first third
-/// of the scroll and the name scales down to 0.62. Without `scroll` it is the plate at rest.
-private struct ProfileListPlate<Top: View, Below: View, Meta: View>: View {
+/// to a slim bar with only the name and the count row. The owner, description, tags, heart and comments fold away in the
+/// first third of the scroll and the name scales down to 0.62. Without `scroll` it is the plate at rest.
+private struct ProfileListPlate<Top: View, Below: View, Meta: View, Actions: View>: View {
     let scroll: ProfileListScroll?
     let name: String
     /// The description or tags; without either, nothing sits between the name and the count row.
@@ -2875,12 +2863,14 @@ private struct ProfileListPlate<Top: View, Below: View, Meta: View>: View {
     private let top: Top
     private let below: Below
     private let meta: Meta
+    private let actions: Actions
 
     /// Each part's own height, which it shrinks from.
     @State private var topHeight: CGFloat?
     @State private var nameHeight: CGFloat?
     @State private var belowHeight: CGFloat?
     @State private var metaHeight: CGFloat?
+    @State private var actionsHeight: CGFloat?
 
     init(
         scroll: ProfileListScroll?,
@@ -2888,7 +2878,8 @@ private struct ProfileListPlate<Top: View, Below: View, Meta: View>: View {
         hasBelow: Bool,
         @ViewBuilder top: () -> Top,
         @ViewBuilder below: () -> Below,
-        @ViewBuilder meta: () -> Meta
+        @ViewBuilder meta: () -> Meta,
+        @ViewBuilder actions: () -> Actions
     ) {
         self.scroll = scroll
         self.name = name
@@ -2896,6 +2887,7 @@ private struct ProfileListPlate<Top: View, Below: View, Meta: View>: View {
         self.top = top()
         self.below = below()
         self.meta = meta()
+        self.actions = actions()
     }
 
     /// How much the plate shrinks from full to slim, from its parts' own heights and the padding it drops.
@@ -2905,6 +2897,7 @@ private struct ProfileListPlate<Top: View, Below: View, Meta: View>: View {
             + (hasBelow ? belowHeight ?? 0 : 0)
             + (nameHeight ?? 0) * (1 - 0.62)
             + max(44 - meta, 0)
+            + (actionsHeight ?? 0)
             + (10 - 4) + (20 - 11) + (9 - 11)
     }
 
@@ -2966,6 +2959,14 @@ private struct ProfileListPlate<Top: View, Below: View, Meta: View>: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { metaHeight = $0 }
                 .frame(minHeight: LibraryPlateLayout.mix(44, 0, eased))
                 .padding(.top, LibraryPlateLayout.mix(10, 4, eased))
+
+            actions
+                .padding(.bottom, 9)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { actionsHeight = $0 }
+                .frame(height: actionsHeight.map { $0 * (1 - eased) }, alignment: .top)
+                .opacity(fold)
+                .allowsHitTesting(fold > 0)
         }
         .padding(.horizontal, 20)
         .padding(.top, LibraryPlateLayout.mix(20, 11, eased))
@@ -2976,20 +2977,6 @@ private struct ProfileListPlate<Top: View, Below: View, Meta: View>: View {
         .glassEffect(.regular, in: shape)
         // The page is always dark; light glass would wash out the white text.
         .environment(\.colorScheme, .dark)
-    }
-}
-
-/// The heart and bubble fade as they slide under the plate, as what folds away in it does; otherwise they would come out
-/// above it, over the top buttons and the clock.
-private struct ProfileListActionsUnderPlate: View {
-    let scroll: ProfileListScroll
-    let actions: ListActionsRow
-
-    var body: some View {
-        let opacity = 1 - min(max((scroll.pastPin - 8) / 44, 0), 1)
-        actions
-            .opacity(opacity)
-            .allowsHitTesting(opacity > 0.5)
     }
 }
 
