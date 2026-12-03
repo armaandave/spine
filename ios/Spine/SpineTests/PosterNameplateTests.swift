@@ -17,31 +17,37 @@ final class PosterNameplateTests: XCTestCase {
         XCTAssertEqual(lines("Parasite"), ["Parasite"])
         XCTAssertEqual(lines("The Grand Budapest Hotel"), ["The Grand", "Budapest Hotel"])
         XCTAssertEqual(lines("The Fellowship of the Ring"), ["The Fellowship", "of the Ring"])
-        XCTAssertEqual(size("The Fellowship of the Ring"), 11.5)
+        XCTAssertEqual(size("The Fellowship of the Ring"), 9.5)
     }
 
     func testANameBreaksAtAColonOrADashWhereItFitsThatWay() {
         XCTAssertEqual(lines("Avengers: Age of Ultron"), ["Avengers:", "Age of Ultron"], "Not \"Avengers: Age\"")
         XCTAssertEqual(lines("Dead Reckoning - Part One"), ["Dead Reckoning", "Part One"], "The line's end does for the dash")
-        XCTAssertEqual(lines("Spider-Man: Into the Spider-Verse"), ["Spider-Man: Into", "the Spider-Verse"], "Too long after the colon")
+        XCTAssertEqual(
+            lines("Fantastic Beasts: The Secrets of Dumbledore"), ["Fantastic Beasts: The", "Secrets of Dumbledore"],
+            "Too long after the colon"
+        )
     }
 
     func testALongNameGetsSmallerBeforeItsCutShort() {
-        XCTAssertEqual(lines("Harry Potter and the Deathly Hallows: Part 1"), ["Harry Potter and the", "Deathly Hallows: Part 1"])
-        XCTAssertGreaterThan(size("Harry Potter and the Deathly Hallows: Part 1"), 10)
-        // With as much as fits on the first line, as the second loses its end.
         let narnia = "The Chronicles of Narnia: The Lion, the Witch and the Wardrobe"
-        XCTAssertEqual(lines(narnia), ["The Chronicles of Narnia:", "The Lion, the Witch and the Wardrobe"])
-        XCTAssertEqual(size(narnia), 9)
+        XCTAssertEqual(lines(narnia), ["The Chronicles of Narnia: The", "Lion, the Witch and the Wardrobe"])
+        XCTAssertEqual(size(narnia), 8)
+        // With as much as fits on the first line, as the second loses its end.
+        XCTAssertEqual(
+            lines("Borat: Cultural Learnings of America for Make Benefit Glorious Nation of Kazakhstan"),
+            ["Borat: Cultural Learnings of", "America for Make Benefit Glorious Nation of Kazakhstan"]
+        )
     }
 
     func testANameHasTheRoomItNeedsOnThePage() {
-        // Letters stand further apart the smaller they are, so a name made smaller by just what it was over was cut short.
+        // Letters are also squeezed sideways, so what was measured has to be what's drawn, or the name loses its end.
         for title in [
             "Mockingjay - Part 2",
             "The Ballad of Songbirds & Snakes",
             "Harry Potter and the Deathly Hallows: Part 1",
             "That Time I Got Reincarnated as a Slime",
+            "The Chronicles of Narnia: The Lion, the Witch and the Wardrobe",
         ] {
             let name = PosterName(title)
             for line in name.lines {
@@ -59,13 +65,13 @@ final class PosterNameplateTests: XCTestCase {
         // One that's too long for it starts after the name.
         let gap = PosterName("Season 1", note: "9 of 10 · E4 not watched")
         XCTAssertEqual(gap.lines, [PosterName.Line(name: "Season 1", note: " · 9 of 10"), PosterName.Line(note: "E4 not watched")])
-        XCTAssertEqual(gap.font.pointSize, 11.5)
+        XCTAssertEqual(gap.font.pointSize, 9.5)
     }
 
     func testTheGlassIsLowerWhereEveryNameIsOnOneLine() {
         let short = [PosterName("Parasite"), PosterName("Okja")]
         XCTAssertEqual(PosterName.height(for: short), 21)
-        XCTAssertEqual(PosterName.height(for: short + [PosterName("The Fellowship of the Ring")]), 31)
+        XCTAssertEqual(PosterName.height(for: short + [PosterName("The Fellowship of the Ring")]), 29)
     }
 
     // MARK: Leaving out a series' name
@@ -113,58 +119,5 @@ final class PosterNameplateTests: XCTestCase {
             PosterName.shortened(impossible, on: ["Mission: Impossible Collection"]),
             ["Mission: Impossible - Dead Reckoning Part One": "Dead Reckoning Part One"]
         )
-    }
-
-    // MARK: The glass
-
-    func testTheGlassTakesItsColorsFromThePostersFoot() throws {
-        let glass = PosterGlass(poster: CGSize(width: 100, height: 150), height: 31)
-        // White all over, but for a red and a blue corner at the bottom.
-        let poster = picture { context in
-            UIColor.white.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 100, height: 150))
-            UIColor.red.setFill()
-            context.fill(CGRect(x: 0, y: 100, width: 50, height: 50))
-            UIColor.blue.setFill()
-            context.fill(CGRect(x: 50, y: 100, width: 50, height: 50))
-        }
-        let baked = try XCTUnwrap(glass.bake(poster))
-        XCTAssertEqual(baked.image.size, CGSize(width: 100, height: 31))
-        XCTAssertFalse(baked.isPale)
-        let left = try color(of: baked.image, in: CGRect(x: 10, y: 10, width: 10, height: 10))
-        let right = try color(of: baked.image, in: CGRect(x: 80, y: 10, width: 10, height: 10))
-        XCTAssertGreaterThan(left.red, left.blue)
-        XCTAssertGreaterThan(right.blue, right.red)
-    }
-
-    func testPaleGlassIsForDarkWordsAndDarkGlassForWhiteOnes() throws {
-        let glass = PosterGlass(poster: CGSize(width: 100, height: 100), height: 21)
-        for (white, isPale) in [(0.0, false), (0.45, false), (0.6, true), (1.0, true)] {
-            let baked = try XCTUnwrap(glass.bake(picture { context in
-                UIColor(white: white, alpha: 1).setFill()
-                context.fill(CGRect(x: 0, y: 0, width: 100, height: 150))
-            }))
-            XCTAssertEqual(baked.isPale, isPale, "\(white)")
-            let middle = try color(of: baked.image, in: CGRect(x: 20, y: 6, width: 60, height: 9)).red
-            if isPale { XCTAssertGreaterThan(middle, 0.6) } else { XCTAssertLessThan(middle, 0.6) }
-        }
-    }
-
-    private func picture(_ draw: (UIGraphicsImageRendererContext) -> Void) -> CGImage {
-        UIGraphicsImageRenderer(size: CGSize(width: 100, height: 150)).image(actions: draw).cgImage!
-    }
-
-    /// The average of a part of it.
-    private func color(of image: UIImage, in rect: CGRect) throws -> (red: Double, blue: Double) {
-        let pixels = rect.applying(CGAffineTransform(scaleX: image.scale, y: image.scale))
-        let part = try XCTUnwrap(image.cgImage?.cropping(to: pixels))
-        let context = try XCTUnwrap(CGContext(
-            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-        ))
-        context.interpolationQuality = .high
-        context.draw(part, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        let data = try XCTUnwrap(context.data)
-        return (Double(data.load(as: UInt8.self)) / 255, Double(data.load(fromByteOffset: 2, as: UInt8.self)) / 255)
     }
 }

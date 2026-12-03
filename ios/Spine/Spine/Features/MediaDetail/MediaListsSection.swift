@@ -24,29 +24,25 @@ struct MediaListsSection: View {
     var body: some View {
         let rails = lists.highlights
         if !rails.isEmpty {
-            VStack(alignment: .leading, spacing: 14) {
-                SectionLabel(title: "Lists")
-
-                VStack(spacing: 10) {
-                    ForEach(rails) { row in
-                        let isFirst = row.id == rails.first?.id
-                        LitRailButton(
-                            row: row,
-                            poster: poster,
-                            viewerId: viewerId,
-                            glows: false,
-                            isLitAway: isFirst && flight.isAway,
-                            onLitMove: isFirst ? { flight.rail = $0 } : nil
-                        ) {
-                            openedList = row
-                        }
+            VStack(spacing: 10) {
+                ForEach(rails) { row in
+                    let isFirst = row.id == rails.first?.id
+                    LitRailButton(
+                        row: row,
+                        poster: poster,
+                        viewerId: viewerId,
+                        glows: false,
+                        isLitAway: isFirst && flight.isAway,
+                        onLitMove: isFirst ? { flight.rail = $0 } : nil
+                    ) {
+                        openedList = row
                     }
+                }
 
-                    if lists.hasMore {
-                        otherLists(lists.count - rails.count)
-                            // Close under the last rail, which is in front of them.
-                            .padding(.top, -8)
-                    }
+                if lists.hasMore {
+                    otherLists(lists.count - rails.count)
+                        // Close under the last rail, which is in front of them.
+                        .padding(.top, -8)
                 }
             }
             .pushDestination(item: $openedList, destination: listPage)
