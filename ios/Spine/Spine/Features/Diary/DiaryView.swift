@@ -735,7 +735,7 @@ struct DiaryView: View {
 
     private func monthIndexScroll(diaryProxy: ScrollViewProxy) -> some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 header
                 mediaPicker
                 DiaryMonthIndex(monthSections: viewModel.monthSections) { sectionID in

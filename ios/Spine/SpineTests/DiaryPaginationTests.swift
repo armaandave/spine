@@ -138,6 +138,17 @@ final class DiaryPaginationTests: XCTestCase {
         XCTAssertEqual(updated[1].entries.map(\.id), [2, 4])
     }
 
+    func testMonthPostersAreDifferentAndStopAtTheLimit() throws {
+        let entries = try ["a", "b", "a", "c", "d"].enumerated().map { index, poster in
+            try diaryEntry(id: index, title: poster, customPosterURL: "https://example.com/\(poster).jpg")
+        }
+        let section = try XCTUnwrap(DiaryMonthSection.sections(from: entries).first)
+
+        XCTAssertEqual(section.posters(3).map(\.title), ["a", "b", "c"])
+        XCTAssertEqual(section.posters(9).map(\.title), ["a", "b", "c", "d"])
+        XCTAssertTrue(section.posters(0).isEmpty)
+    }
+
     private func diaryEntry(
         id: Int,
         title: String,

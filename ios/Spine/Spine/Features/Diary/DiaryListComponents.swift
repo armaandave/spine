@@ -79,42 +79,37 @@ struct DiaryEntryList<Destination: View>: View {
     }
 }
 
-/// Every month with logs, a card per year: tapping a month opens the diary there.
+/// Every month with logs, a card per year: tapping a month opens the diary there. For a lazy stack: each month is its
+/// own item, drawn as a slice of its year's card, so only the months near the screen load their posters.
 struct DiaryMonthIndex: View {
     let monthSections: [DiaryMonthSection]
     let onMonthHeaderTap: (String) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(DiaryYearGroup.groups(from: monthSections)) { group in
-                if let year = group.year {
-                    Text(year)
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(.white)
-                        .padding(.leading, 4)
-                        .padding(.bottom, 8)
-                        .accessibilityAddTraits(.isHeader)
-                }
+        ForEach(DiaryYearGroup.groups(from: monthSections)) { group in
+            if let year = group.year {
+                Text(year)
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.leading, 4)
+                    .padding(.bottom, 8)
+                    .accessibilityAddTraits(.isHeader)
+            }
 
-                VStack(spacing: 0) {
-                    ForEach(group.sections) { section in
-                        Button {
-                            onMonthHeaderTap(section.id)
-                        } label: {
-                            DiaryMonthIndexRow(
-                                section: section,
-                                showsSeparator: section.id != group.sections.last?.id
-                            )
-                        }
-                        .buttonStyle(DiaryRowButtonStyle())
-                        .accessibilityLabel(section.title)
-                        .accessibilityValue(section.entries.count == 1 ? "1 log" : "\(section.entries.count) logs")
-                        .accessibilityHint("Shows diary entries for all months")
-                        .id(section.id)
-                    }
+            ForEach(group.sections) { section in
+                let isLast = section.id == group.sections.last?.id
+                Button {
+                    onMonthHeaderTap(section.id)
+                } label: {
+                    DiaryMonthIndexRow(section: section, showsSeparator: !isLast)
                 }
-                .diaryCard()
-                .padding(.bottom, 22)
+                .buttonStyle(DiaryRowButtonStyle())
+                .accessibilityLabel(section.title)
+                .accessibilityValue(section.entries.count == 1 ? "1 log" : "\(section.entries.count) logs")
+                .accessibilityHint("Shows diary entries for all months")
+                .diaryCard(roundsTop: section.id == group.sections.first?.id, roundsBottom: isLast)
+                .padding(.bottom, isLast ? 22 : 0)
+                .id(section.id)
             }
         }
     }
@@ -147,25 +142,34 @@ struct DiaryYearGroup: Identifiable {
     }
 }
 
+/// A month's name, its posters and how many logs it has.
 private struct DiaryMonthIndexRow: View {
     let section: DiaryMonthSection
     let showsSeparator: Bool
+
+    /// As wide as "September", so every month's posters start in line.
+    @ScaledMetric(relativeTo: .body) private var nameWidth: CGFloat = 88
+    @ScaledMetric(relativeTo: .body) private var countWidth: CGFloat = 24
 
     var body: some View {
         HStack(spacing: 10) {
             Text(DiaryDateFormatter.monthName(from: section.titleDate) ?? section.title)
                 .font(.body)
                 .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(width: nameWidth, alignment: .leading)
 
-            Spacer(minLength: 8)
+            posters
 
             Text("\(section.entries.count)")
                 .font(.body)
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(0.5))
+                .frame(minWidth: countWidth, alignment: .trailing)
         }
         .padding(.horizontal, 16)
-        .frame(minHeight: 48)
+        .frame(minHeight: 55)
         .contentShape(Rectangle())
         .overlay(alignment: .bottom) {
             if showsSeparator {
@@ -173,6 +177,29 @@ private struct DiaryMonthIndexRow: View {
                     .padding(.leading, 16)
             }
         }
+    }
+
+    /// As many as fit, never one cut off.
+    private var posters: some View {
+        GeometryReader { proxy in
+            let slot = PosterSlot.diaryMonth
+            let spacing: CGFloat = 4
+            let count = max(0, Int((proxy.size.width + spacing) / (slot.size.width + spacing)))
+            HStack(spacing: spacing) {
+                ForEach(section.posters(count), id: \.displayPosterURL) { media in
+                    MediaArtwork(
+                        url: media.displayPosterURL,
+                        title: media.title,
+                        slot: slot,
+                        mediaType: media.ref.mediaType,
+                        orientation: media.posterOrientation,
+                        placeholderFill: .white.opacity(0.08)
+                    )
+                }
+            }
+            .frame(maxHeight: .infinity)
+        }
+        .frame(height: PosterSlot.diaryMonth.size.height)
     }
 }
 
@@ -408,10 +435,22 @@ struct DiaryMonthSection: Identifiable {
     var titleDate: String? {
         entries.first.flatMap { $0.consumedAt ?? $0.createdAt } ?? (id == "undated" ? nil : "\(id)-01")
     }
+
+    /// The month's first `limit` different posters: a title logged again, or a show's next episode, adds none.
+    func posters(_ limit: Int) -> [DiaryMedia] {
+        var seen = Set<String>()
+        var posters: [DiaryMedia] = []
+        for entry in entries {
+            guard posters.count < limit else { break }
+            guard let url = entry.media.displayPosterURL, !url.isEmpty, seen.insert(url).inserted else { continue }
+            posters.append(entry.media)
+        }
+        return posters
+    }
 }
 
-/// A month's title on a small tab that grows out of the top-leading corner of the month's card, in the card's
-/// fill: the card's corner is the tab's corner, and an inside curve takes the tab into the card's top edge. It stays
+/// A month's title on a half-oval tab that rises out of the top-leading corner of the month's card, in the card's
+/// fill: the card's side becomes the oval's, and an inside curve takes the oval into the card's top edge. It stays
 /// pinned while that month scrolls under it, with the card's top edge under it (`diaryCard(underTab:)`); with an
 /// action, a tap opens the month index.
 struct DiaryMonthHeader: View {
@@ -419,7 +458,7 @@ struct DiaryMonthHeader: View {
     var action: (() -> Void)? = nil
 
     /// The tab's height. A pinned month's card keeps its top edge this far below where headers pin.
-    static let height: CGFloat = 26
+    static let height: CGFloat = 52
 
     var body: some View {
         if let action {
@@ -449,7 +488,7 @@ struct DiaryMonthHeader: View {
     }
 
     private var label: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 10) {
             Text(title)
                 // One line, so the tab never wraps.
                 .lineLimit(1)
@@ -457,42 +496,42 @@ struct DiaryMonthHeader: View {
 
             if action != nil {
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .bold))
+                    .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(.white.opacity(0.45))
                     .accessibilityHidden(true)
             }
         }
-        .font(.system(size: 13, weight: .semibold))
+        .font(.system(size: 26, weight: .semibold))
         .foregroundStyle(.white)
-        .padding(.leading, 12)
-        .padding(.trailing, 9)
+        // The oval narrows towards its top, so the words sit low in it, with room on both sides.
+        .padding(.top, 12)
+        .padding(.horizontal, 30)
         .frame(height: Self.height)
     }
 }
 
-/// The month's tab, drawn in the frame of its words: a 10 pt corner on the leading side (the card's corner), a
-/// 9 pt corner on the trailing side, then an 8 pt inside curve past the frame into the card's top edge.
+/// The month's tab, drawn in the frame of its words: the top half of an oval, a little fuller than an ellipse so the
+/// words fit, then an inside curve past the frame into the card's top edge.
 struct DiaryMonthTabShape: Shape {
-    static let leadingRadius: CGFloat = 10
-    static let trailingRadius: CGFloat = 9
-    static let joinRadius: CGFloat = 8
+    static let joinRadius: CGFloat = 14
+    /// How far the oval's curves reach towards its frame's corners: 0.55 is an ellipse, 1 is square.
+    static let fullness: CGFloat = 0.6
 
     func path(in rect: CGRect) -> Path {
+        let reach = rect.width / 2 * Self.fullness
+        let joinTop = rect.maxY - Self.joinRadius
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + Self.leadingRadius))
-        path.addArc(
-            tangent1End: CGPoint(x: rect.minX, y: rect.minY),
-            tangent2End: CGPoint(x: rect.minX + Self.leadingRadius, y: rect.minY),
-            radius: Self.leadingRadius
+        path.addCurve(
+            to: CGPoint(x: rect.midX, y: rect.minY),
+            control1: CGPoint(x: rect.minX, y: rect.maxY - rect.height * Self.fullness),
+            control2: CGPoint(x: rect.midX - reach, y: rect.minY)
         )
-        path.addLine(to: CGPoint(x: rect.maxX - Self.trailingRadius, y: rect.minY))
-        path.addArc(
-            tangent1End: CGPoint(x: rect.maxX, y: rect.minY),
-            tangent2End: CGPoint(x: rect.maxX, y: rect.minY + Self.trailingRadius),
-            radius: Self.trailingRadius
+        path.addCurve(
+            to: CGPoint(x: rect.maxX, y: joinTop),
+            control1: CGPoint(x: rect.midX + reach, y: rect.minY),
+            control2: CGPoint(x: rect.maxX, y: joinTop - (joinTop - rect.minY) * Self.fullness)
         )
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - Self.joinRadius))
         path.addArc(
             tangent1End: CGPoint(x: rect.maxX, y: rect.maxY),
             tangent2End: CGPoint(x: rect.maxX + Self.joinRadius, y: rect.maxY),
