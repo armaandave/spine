@@ -1,30 +1,32 @@
+import CoreGraphics
 import Foundation
 import Observation
 
-/// The Spine chat on a title's page: which title it's about, and where its opening or closing has got to. The page's bar
-/// (`SpineDock`) and the chat over it (`AskSpineView`) each move by `phase`, so the Spine one lets go of is the one
-/// the other takes over.
+/// The Spine chat on a title's page: which title it's about, and whether it's up. The page's bar (`SpineDock`), its poster
+/// and the chat over it (`AskSpineView`) each follow `phase`, so the chat takes over Spine and the poster exactly where
+/// the page has them, and gives them back there.
 @MainActor
 @Observable
 final class AskSpineModel {
     enum Phase {
         case closed
-        /// Spine reels the rail's buttons into its circle.
-        case pulling
-        /// The chat is up, or coming up: Spine is out of its circle.
         case open
-        /// Spine flies back to its circle. When it's there the chat goes and the buttons come out.
+        /// Spine and the poster are on their way back to their places on the page.
         case leaving
     }
 
-    /// How long Spine takes to fly back.
-    static let leavingDuration = 0.42
+    /// Until both are back, to the point.
+    static let leavingDuration = 0.52
 
     private(set) var phase = Phase.closed
     /// Apart from `phase`, so the page under the chat changes twice, not at every step.
     private(set) var isPresented = false
     private(set) var subject: SpineSubject?
     private(set) var chat: AIChatViewModel?
+    /// Where each page's poster is on the screen.
+    @ObservationIgnored var posterFrames: [MediaRef.ID: CGRect] = [:]
+    /// With Reduce Motion the chat fades over the page, which keeps its own Spine and poster.
+    @ObservationIgnored private var flies = true
     /// Each title's chat stays while its page does: closing it to look at the page doesn't end it.
     @ObservationIgnored private var chats: [MediaRef.ID: AIChatViewModel] = [:]
 
@@ -40,33 +42,28 @@ final class AskSpineModel {
         chats[subject.ref.id] = chat
         self.chat = chat
         self.subject = subject
+        flies = !reduceMotion
+        phase = .open
         isPresented = true
-        step(to: .pulling, then: .open, after: reduceMotion ? 0 : RailPull.duration)
     }
 
-    func close(reduceMotion: Bool) {
+    func close() {
         guard phase == .open else { return }
-        step(to: .leaving, then: .closed, after: reduceMotion ? 0.2 : Self.leavingDuration)
+        phase = .leaving
+        Task {
+            try? await Task.sleep(for: .seconds(flies ? Self.leavingDuration : 0.2))
+            phase = .closed
+            isPresented = false
+        }
     }
 
     /// Whether this title's buttons are inside Spine's circle.
     func holdsRail(of refID: MediaRef.ID) -> Bool {
-        phase != .closed && subject?.ref.id == refID
+        phase == .open && subject?.ref.id == refID
     }
 
-    /// Whether Spine is out of this title's circle, drawn by the chat instead.
+    /// Whether the chat has this title's Spine and poster.
     func isOut(of refID: MediaRef.ID) -> Bool {
-        (phase == .open || phase == .leaving) && subject?.ref.id == refID
-    }
-
-    private func step(to first: Phase, then second: Phase, after seconds: Double) {
-        phase = first
-        Task {
-            try? await Task.sleep(for: .seconds(seconds))
-            phase = second
-            if second == .closed {
-                isPresented = false
-            }
-        }
+        phase != .closed && flies && subject?.ref.id == refID
     }
 }

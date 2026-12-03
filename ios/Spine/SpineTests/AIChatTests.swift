@@ -204,7 +204,6 @@ final class AIChatTests: XCTestCase {
             year: "2022",
             posterURL: nil,
             posterOrientation: nil,
-            posterAspectRatio: 2 / 3,
             accentHex: nil,
             isFinished: isFinished,
             status: status

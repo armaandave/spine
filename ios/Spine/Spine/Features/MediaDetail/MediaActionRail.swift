@@ -51,8 +51,6 @@ enum RailHandoff: Equatable {
 /// Spine reeling the title page's rail into its own circle, buttons and glass, or letting it out again.
 struct RailPull: Equatable {
     static let circleSize: CGFloat = 58
-    /// How long reeling in takes: the chat opens as it ends.
-    static let duration = 0.28
 
     var isIn = false
     /// From the rail's middle to the middle of Spine's circle.
@@ -60,7 +58,8 @@ struct RailPull: Equatable {
 
     static func animation(isIn: Bool, reduceMotion: Bool) -> Animation? {
         if reduceMotion { return nil }
-        return isIn ? .timingCurve(0.5, 0, 0.35, 1, duration: duration) : .spring(duration: 0.6, bounce: 0.26)
+        // Out again as Spine gets back to its circle.
+        return isIn ? .timingCurve(0.5, 0, 0.35, 1, duration: 0.28) : .spring(duration: 0.5, bounce: 0.2).delay(0.24)
     }
 }
 
@@ -158,7 +157,7 @@ struct ActionRail: View {
         .animation(RailPull.animation(isIn: pull.isIn, reduceMotion: reduceMotion), value: pull.isIn)
         // Gone only once it lies under Spine's circle, and back before it leaves.
         .opacity(pull.isIn ? 0 : 1)
-        .animation(.linear(duration: 0.08).delay(pull.isIn && !reduceMotion ? 0.2 : 0), value: pull.isIn)
+        .animation(.linear(duration: 0.08).delay(reduceMotion ? 0 : 0.2), value: pull.isIn)
         .allowsHitTesting(!pull.isIn)
         .onAppear {
             pressHaptics.prepare()

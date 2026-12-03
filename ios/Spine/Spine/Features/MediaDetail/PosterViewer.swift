@@ -21,7 +21,7 @@ struct PosterViewerItem: Identifiable, Equatable {
         aspectRatio = Self.resolvedAspectRatio(for: detail)
     }
 
-    static func resolvedAspectRatio(for detail: MediaDetail) -> CGFloat {
+    private static func resolvedAspectRatio(for detail: MediaDetail) -> CGFloat {
         if let aspectRatio = detail.posterAspectRatio,
            aspectRatio.isFinite,
            aspectRatio > 0 {

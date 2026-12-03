@@ -2308,6 +2308,19 @@ private struct AskSpineHost: ViewModifier {
     }
 }
 
+/// The page's poster, for the Spine chat to take from its place and put back: it says where it is, and steps aside while
+/// the chat has it. A modifier of its own for the same reason as `AskSpineHost`.
+private struct AskSpinePoster: ViewModifier {
+    let model: AskSpineModel
+    let refID: MediaRef.ID
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(model.isOut(of: refID) ? 0 : 1)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.posterFrames[refID] = $0 }
+    }
+}
+
 // Keep content evaluation outside the page's presentation-modifier stack.
 // Calling a computed view here eagerly overflowed the 1 MB iPhone main-thread stack.
 private struct MediaDetailScrollContent<Hero: View, Content: View>: View {
@@ -4295,6 +4308,7 @@ private struct MediaDetailPageView: View {
             orientation: detail.posterOrientation
         )
         .shadow(color: .black.opacity(0.48), radius: 22, y: 12)
+        .modifier(AskSpinePoster(model: askSpine, refID: detail.ref.id))
 
         if presentedPosterID == detail.ref.id {
             Color.clear

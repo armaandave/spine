@@ -7,8 +7,6 @@ struct SpineSubject: Equatable {
     let year: String?
     let posterURL: String?
     let posterOrientation: PosterOrientation?
-    /// width / height
-    let posterAspectRatio: CGFloat
     let accentHex: String?
     let isFinished: Bool
     let status: String?
@@ -30,7 +28,6 @@ extension SpineSubject {
             year: TrendingTileModel.year(from: detail.releaseDate),
             posterURL: detail.displayPosterURL,
             posterOrientation: detail.posterOrientation,
-            posterAspectRatio: PosterViewerItem.resolvedAspectRatio(for: detail),
             accentHex: detail.posterAccentColor,
             isFinished: isFinished,
             status: status
