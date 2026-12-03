@@ -154,7 +154,7 @@ nonisolated enum ClosedRowPull {
 }
 
 /// Sends a closed tile's heading off the top right behind its posters as the page scrolls (`ClosedRowPull.heading`): only
-/// an offset and an opacity. Under Reduce Motion the posters stay in their row, and the heading only fades.
+/// an offset and an opacity. Under Reduce Motion the posters stay in their row, and the heading scrolls away with them.
 struct HeadingPull: ViewModifier {
     let glow: HomeGlowModel
 
@@ -162,9 +162,9 @@ struct HeadingPull: ViewModifier {
 
     func body(content: Content) -> some View {
         let layout = HomeHeaderLayout(width: glow.screenWidth, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
-        let pull = ClosedRowPull.heading(scroll: glow.scrollOffset, layout: layout)
+        let pull = ClosedRowPull.heading(scroll: reduceMotion ? 0 : glow.scrollOffset, layout: layout)
         content
-            .offset(y: reduceMotion ? 0 : -pull.lift)
+            .offset(y: -pull.lift)
             .opacity(pull.opacity)
     }
 }
