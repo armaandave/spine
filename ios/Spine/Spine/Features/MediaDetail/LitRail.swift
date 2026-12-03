@@ -36,11 +36,13 @@ nonisolated enum LitRailLayout {
 }
 
 /// A list a title is in, as if scrolled to it: this title lit among the titles around it, which are dimmed, and where it
-/// stands. A featured list glows in the title's own colors, one of the community's in those of its maker's picture.
+/// stands. On the lists page a featured list glows in the title's own colors, one of the community's in those of its
+/// maker's picture; on the title's page the glass is clear.
 struct LitRail: View {
     let row: MediaListRow
     let poster: LitPoster
     let viewerId: Int?
+    let glows: Bool
     /// The lit poster has gone to the lists page, so its place is empty.
     var isLitAway = false
     /// Where the lit poster is in the window, as it moves.
@@ -62,7 +64,9 @@ struct LitRail: View {
         .clipShape(Self.shape)
         // Clear glass: regular glass lets only about a third of the light behind it through.
         .glassEffect(.clear, in: Self.shape)
-        .background { glow }
+        .background {
+            if glows { glow }
+        }
         .contentShape(Self.shape)
         // The page is always dark; light glass would wash out the white text.
         .environment(\.colorScheme, .dark)

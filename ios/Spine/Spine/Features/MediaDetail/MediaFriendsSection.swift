@@ -120,28 +120,9 @@ extension [MediaFriend] {
 
 struct MediaFriendsSection: View {
     let ref: MediaRef
-    /// The poster the page shows: a soft wash of the title's color sits behind the rail.
-    var posterURL: String?
     let friends: [MediaFriend]
     let onSeeAll: () -> Void
     let onSelect: (MediaFriend) -> Void
-
-    @State private var tint: Color?
-
-    init(
-        ref: MediaRef,
-        posterURL: String? = nil,
-        friends: [MediaFriend],
-        onSeeAll: @escaping () -> Void,
-        onSelect: @escaping (MediaFriend) -> Void
-    ) {
-        self.ref = ref
-        self.posterURL = posterURL
-        self.friends = friends
-        self.onSeeAll = onSeeAll
-        self.onSelect = onSelect
-        _tint = State(initialValue: MediaPageTint.known(posterURL))
-    }
 
     /// From three friends the rail needs a swipe to see them all, so the header opens the full list.
     static func linksToFullList(count: Int) -> Bool { count >= 3 }
@@ -165,17 +146,9 @@ struct MediaFriendsSection: View {
                     .scrollTargetBehavior(.viewAligned)
                     .scrollClipDisabled()
                 }
-                .background { FriendsRailWash(tint: tint) }
             }
             // The page is always dark; light-mode glass would wash out the white text.
             .environment(\.colorScheme, .dark)
-            .task(id: posterURL) {
-                tint = MediaPageTint.known(posterURL)
-                if tint == nil {
-                    let loaded = await MediaPageTint.load(posterURL)
-                    withAnimation(.easeInOut(duration: 0.4)) { tint = loaded }
-                }
-            }
         }
     }
 
@@ -321,45 +294,9 @@ struct MediaFriendsListView: View {
     }
 }
 
-/// A very soft wash of the title's color behind the rail, for the glass to bend: three ellipses, extended 48 pt above
-/// and below. Nothing when the poster gave no color. Kept quiet on purpose (a louder one was far too strong).
-private struct FriendsRailWash: View {
-    let tint: Color?
-
-    var body: some View {
-        if let tint {
-            GeometryReader { geometry in
-                // The board's box: the rail's width plus the page's 14 pt gutters, 240 tall from 48 above.
-                let width = geometry.size.width + 28
-                let height: CGFloat = 240
-                ZStack {
-                    blob(tint, radii: CGSize(width: 150, height: 96), at: CGPoint(x: width * 0.14, y: height * 0.50), alpha: 0.114)
-                    blob(tint, radii: CGSize(width: 170, height: 110), at: CGPoint(x: width * 0.52, y: height * 0.42), alpha: 0.066)
-                    blob(tint, radii: CGSize(width: 150, height: 100), at: CGPoint(x: width * 0.92, y: height * 0.58), alpha: 0.090)
-                }
-                .frame(width: width, height: height)
-                .offset(x: -14, y: -48)
-            }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        }
-    }
-
-    private func blob(_ tint: Color, radii: CGSize, at center: CGPoint, alpha: Double) -> some View {
-        EllipticalGradient(
-            colors: [tint.opacity(alpha), tint.opacity(0)],
-            center: .center,
-            startRadiusFraction: 0,
-            endRadiusFraction: 0.5
-        )
-        .frame(width: radii.width * 2, height: radii.height * 2)
-        .position(center)
-    }
-}
-
 /// One glass card per friend: photo and name, their marks, then what they wrote, when they logged, or how far they are.
-/// In the rail every card is 104 tall and only as wide as it needs: up to 244 with a short review, up to 117 with just
-/// the photo, name and marks. On the full list it is the page's width with all of it.
+/// In the rail every card is 73 tall and only as wide as it needs: up to 244 with a line of their review, up to 117 with
+/// just the photo, name and marks. On the full list it is the page's width with all of it.
 private struct MediaFriendCard: View {
     let friend: MediaFriend
     let ref: MediaRef
@@ -367,7 +304,7 @@ private struct MediaFriendCard: View {
     let onSelect: () -> Void
 
     private static let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-    private static let railHeight: CGFloat = 104
+    private static let railHeight: CGFloat = 73
 
     var body: some View {
         Button(action: onSelect) {
@@ -385,22 +322,21 @@ private struct MediaFriendCard: View {
         if isCompact {
             switch friend.railCard(for: ref) {
             case let .review(title, text, isSpoiler):
-                CappedWidth(maxWidth: 244 - 32) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        topRow(marks: railMarks, avatarSize: 32, nameSize: 14, markSize: 11)
+                CappedWidth(maxWidth: 244 - 28) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        topRow(marks: railMarks, avatarSize: 30, nameSize: 13, markSize: 10)
                         if isSpoiler {
-                            lineView(.review(title: title, text: text))
+                            railReview(title: title, text: text)
                                 .blur(radius: 5)
                                 .accessibilityElement(children: .ignore)
                                 .accessibilityLabel("Review contains spoilers")
                         } else {
-                            lineView(.review(title: title, text: text))
+                            railReview(title: title, text: text)
                         }
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 13)
-                .frame(height: Self.railHeight, alignment: .top)
+                .padding(.horizontal, 14)
+                .frame(height: Self.railHeight)
             case let .slim(note):
                 slimCard(note: note)
             }
@@ -427,8 +363,8 @@ private struct MediaFriendCard: View {
     private func slimCard(note: String?) -> some View {
         let marks = railMarks
         return CappedWidth(maxWidth: 117 - 24) {
-            VStack(spacing: 6) {
-                UserAvatar(urlString: friend.user.avatarUrl, size: 36)
+            VStack(spacing: 3) {
+                UserAvatar(urlString: friend.user.avatarUrl, size: 28)
                 Text(friend.user.displayName)
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(.white)
@@ -452,11 +388,24 @@ private struct MediaFriendCard: View {
                             .accessibilityLabel(friend.diaryEntryId == nil ? ref.trackingStatusLabel("Completed") : "Logged")
                     }
                 }
-                .frame(height: 14)
+                .frame(height: 12)
             }
         }
         .padding(.horizontal, 12)
         .frame(height: Self.railHeight)
+    }
+
+    /// Their review on one line, its title first; the whole of it is on the full list and their log.
+    private func railReview(title: String?, text: String) -> some View {
+        let words = Text(text).foregroundStyle(.white.opacity(0.84))
+        let line = if let title {
+            Text("\(Text(title).bold().foregroundStyle(.white.opacity(0.94)))  \(words)")
+        } else {
+            words
+        }
+        return line
+            .font(.system(size: 13, weight: .medium))
+            .lineLimit(1)
     }
 
     /// The top edge's catch of light: white in the middle, clear at both ends, 20 pt in from the corners.
@@ -482,7 +431,7 @@ private struct MediaFriendCard: View {
     private func topRow(marks: FriendCardMarks, avatarSize: CGFloat, nameSize: CGFloat, markSize: CGFloat) -> some View {
         HStack(spacing: avatarSize < 40 ? 10 : 12) {
             UserAvatar(urlString: friend.user.avatarUrl, size: avatarSize)
-            VStack(alignment: .leading, spacing: avatarSize < 40 ? 3 : 4) {
+            VStack(alignment: .leading, spacing: avatarSize < 40 ? 1 : 4) {
                 Text(friend.user.displayName)
                     .font(.system(size: nameSize, weight: .bold))
                     .foregroundStyle(.white)
@@ -492,7 +441,7 @@ private struct MediaFriendCard: View {
                 }
             }
         }
-        .frame(height: max(avatarSize, 34), alignment: .leading)
+        .frame(height: avatarSize, alignment: .leading)
     }
 
     /// The stars as glyphs, then a heart, the rewatch arrow and the spoiler eye: the app's own glowing marks.
@@ -527,35 +476,28 @@ private struct MediaFriendCard: View {
     private func lineView(_ line: FriendCardLine) -> some View {
         switch line {
         case let .review(title, text):
-            // In the rail, two lines at most, title included; the whole review is on the full list and their log.
             VStack(alignment: .leading, spacing: 0) {
                 if let title {
                     Text(title)
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(.white.opacity(0.94))
-                        .lineLimit(isCompact ? 1 : nil)
-                        .frame(height: isCompact ? 18 : nil, alignment: .topLeading)
                 }
                 Text(text)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.white.opacity(0.84))
-                    .lineLimit(isCompact ? (title == nil ? 2 : 1) : nil)
             }
             .lineSpacing(2)
-            .fixedSize(horizontal: false, vertical: !isCompact)
-            .frame(height: isCompact ? 36 : nil, alignment: .topLeading)
+            .fixedSize(horizontal: false, vertical: true)
         case let .plain(text):
             Text(text)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.white.opacity(0.58))
                 .lineLimit(1)
-                .frame(height: isCompact ? 36 : nil, alignment: .topLeading)
         case let .detail(text):
             Text(text)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.white.opacity(0.72))
                 .lineLimit(1)
-                .frame(height: isCompact ? 36 : nil, alignment: .topLeading)
         case let .status(word, progress):
             HStack(spacing: 0) {
                 Text(word)
@@ -568,7 +510,6 @@ private struct MediaFriendCard: View {
                 }
             }
             .lineLimit(1)
-            .frame(height: isCompact ? 36 : nil, alignment: .topLeading)
         }
     }
 }

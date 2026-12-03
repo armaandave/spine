@@ -3005,13 +3005,10 @@ private struct MediaDetailPageView: View {
         .task(id: viewModel.goodreadsPage) {
             await viewModel.loadGoodreadsRating()
         }
-        .task(id: backdropColorURL) {
+        .task(id: backdropColorSource) {
             var tint: Color?
-            if let backdropColorURL {
-                // An episode's still loads through `strips`, so it's downloaded once.
-                tint = await ref.mediaType == "episode"
-                    ? AlbumBackdropColor.load(url: backdropColorURL, through: SpineImagePipeline.strips)
-                    : AlbumBackdropColor.load(url: backdropColorURL)
+            if let backdropColorSource {
+                tint = await AlbumBackdropColor.load(backdropColorSource)
             }
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: reduceMotion ? SpineMotion.reducedDuration : 0.45)) {
@@ -3056,14 +3053,19 @@ private struct MediaDetailPageView: View {
         )
     }
 
-    /// The picture the page takes its background color from: the one an album's or an episode's hero draws, any
-    /// other title's poster (its backdrop without one).
-    private var backdropColorURL: URL? {
+    /// The picture at the top of the page, whose color the page carries on in: an album's cover, an episode's still, a
+    /// title's backdrop, or its blurred poster without one. The shapes are about what each is cropped to.
+    private var backdropColorSource: AlbumBackdropColor.Source? {
         guard let detail = viewModel.detail else { return nil }
-        let picture = detail.ref.mediaType == "music"
-            ? detail.displayBackdropURL ?? detail.displayPosterURL
-            : detail.episodeStillURL ?? detail.displayPosterURL ?? detail.displayBackdropURL
-        return picture.flatMap(URL.init(string:))
+        func source(_ picture: String?, footAspect: CGFloat? = nil, usesStrips: Bool = false) -> AlbumBackdropColor.Source? {
+            picture.flatMap(URL.init(string:)).map {
+                AlbumBackdropColor.Source(url: $0, footAspect: footAspect, usesStrips: usesStrips)
+            }
+        }
+        if detail.ref.mediaType == "music" { return source(detail.displayBackdropURL ?? detail.displayPosterURL) }
+        return source(detail.episodeStillURL, footAspect: 0.84, usesStrips: true)
+            ?? source(detail.displayBackdropURL, footAspect: 1.94, usesStrips: true)
+            ?? source(detail.displayPosterURL, footAspect: 0.66)
     }
 
     private func applyPendingPosterSave() {
@@ -3858,8 +3860,7 @@ private struct MediaDetailPageView: View {
                 .padding(.bottom, 8)
                 .padding(.top, resolvedTopSafeAreaInset + heroPosterTopOffset(for: detail))
                 .background {
-                    ZStack(alignment: .top) {
-                        HeroArtwork(detail: detail)
+                    Group {
                         if let backdropURL = backdropURLString(for: detail) {
                             GeometryReader { proxy in
                                 // The picture starts under the status bar and ends where the strip always has; the
@@ -3874,6 +3875,8 @@ private struct MediaDetailPageView: View {
                                         openBackdropPicker(for: detail)
                                     }
                             }
+                        } else {
+                            HeroArtwork(detail: detail)
                         }
                     }
                     .offset(y: BackdropLayout.safeAreaCompensation(for: resolvedTopSafeAreaInset))
@@ -4620,7 +4623,6 @@ private struct MediaDetailPageView: View {
     private func friendsSection(_ detail: MediaDetail) -> some View {
         MediaFriendsSection(
             ref: detail.ref,
-            posterURL: detail.displayPosterURL,
             friends: viewModel.friends,
             onSeeAll: { isFriendsListPresented = true }
         ) { friend in
@@ -6151,7 +6153,7 @@ struct HeroArtwork: View {
 /// `pictureTop` down the frame, under the status bar, and still ends at the frame's bottom: it is cropped wider than
 /// 3:2 to fit, so no more of it goes under the poster than before. A busy top gets no strip, and the picture fills the
 /// frame as it always has. Either way the status bar's shade sits over the whole frame and the picture fades out over
-/// its own lower part.
+/// its own lower part, into a melt of its own colors that runs on below the frame (`BackdropMelt`).
 struct BackdropArtwork: View {
     let urlString: String
     var pictureTop: CGFloat = 0
@@ -6189,11 +6191,10 @@ struct BackdropArtwork: View {
                 }
             }
         }
-        .clipped()
     }
 
-    /// The picture, the status bar's shade over the whole frame, and the picture fading out over its own lower part,
-    /// the picture starting `top` down the frame and `pictureHeight` tall.
+    /// The picture, the status bar's shade over the whole frame, and the picture fading out over its own lower part into
+    /// its melt, the picture starting `top` down the frame and `pictureHeight` tall.
     private func layers<Picture: View>(
         top: CGFloat,
         pictureHeight: CGFloat,
@@ -6230,18 +6231,23 @@ struct BackdropArtwork: View {
                 .frame(height: pictureHeight)
             }
         }
+        .background(alignment: .top) {
+            BackdropMelt(url: URL(string: urlString), pictureHeight: pictureHeight)
+                .offset(y: top + pictureHeight * BackdropMeltProcessor.start)
+        }
     }
 }
 
 /// A section's heading, on a title's page and on Profile.
 struct SectionLabel: View {
     let title: String
+    var color: Color = .white
 
     var body: some View {
         Text(title)
             .font(HomePlastinate.Display.font(size: 12, weight: HomePlastinate.Text.friendsWeight))
             .tracking(-0.2)
-            .foregroundStyle(.white.opacity(0.58))
+            .foregroundStyle(color)
     }
 }
 

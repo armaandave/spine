@@ -141,7 +141,7 @@ struct MediaListsPage: View {
                     .frame(height: headerHeight)
 
                 ForEach(rows) { row in
-                    LitRailButton(row: row, poster: poster, viewerId: viewerId) {
+                    LitRailButton(row: row, poster: poster, viewerId: viewerId, glows: true) {
                         openedList = row
                     }
                 }

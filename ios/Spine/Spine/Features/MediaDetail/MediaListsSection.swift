@@ -40,6 +40,7 @@ struct MediaListsSection: View {
                             row: row,
                             poster: poster,
                             viewerId: viewerId,
+                            glows: false,
                             isLitAway: isFirst && flight.isAway,
                             onLitMove: isFirst ? { flight.rail = $0 } : nil
                         ) {
@@ -88,13 +89,21 @@ struct LitRailButton: View {
     let row: MediaListRow
     let poster: LitPoster
     let viewerId: Int?
+    let glows: Bool
     var isLitAway = false
     var onLitMove: ((CGRect) -> Void)?
     let onOpen: () -> Void
 
     var body: some View {
         Button(action: onOpen) {
-            LitRail(row: row, poster: poster, viewerId: viewerId, isLitAway: isLitAway, onLitMove: onLitMove)
+            LitRail(
+                row: row,
+                poster: poster,
+                viewerId: viewerId,
+                glows: glows,
+                isLitAway: isLitAway,
+                onLitMove: onLitMove
+            )
         }
         .buttonStyle(CustomListRailButtonStyle())
         .accessibilityLabel(row.spokenLabel(viewerId: viewerId))

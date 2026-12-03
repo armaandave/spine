@@ -2272,7 +2272,7 @@ private struct ProfileSection<Content: View>: View {
     }
 
     private var sectionTitle: some View {
-        SectionLabel(title: title)
+        SectionLabel(title: title, color: .white.opacity(0.58))
     }
 }
 
