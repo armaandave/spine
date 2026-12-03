@@ -13,6 +13,8 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from rest_framework.utils.encoders import JSONEncoder
 
 from ai import api_calls, tools
+from ai.guide import facts
+from ai.guide.replies import kind_of
 from api.serializers.common import (
     media_summary_from_item,
     prime_viewer_state,
@@ -22,7 +24,7 @@ from api.services import activity, activity_rows, diary
 from api.services import media as media_service
 from api.views.lists import LIST_PREVIEW_ITEM_LIMIT, list_payload
 from app import exposure
-from app.models import DiaryEntry, Item, MediaTypes
+from app.models import DiaryEntry, Item, ItemCredit, MediaTypes
 from lists.models import CustomListItem
 
 # Most titles a grid sends: the rest open behind "+N" a page at a time.
@@ -245,11 +247,12 @@ class Scene:
 
     def choice_view(self, summaries):
         """Return two to six titles to pick from, each with what tells them apart."""
+        if len({choice_label(summary) for summary in summaries}) < len(summaries):
+            name_makers(summaries)
+        rows = zip(summaries, choice_labels(summaries), strict=True)
         return {
             "kind": "choice",
-            "choices": [
-                {"pick": index, "media": summary, "label": choice_label(summary)} for index, summary in enumerate(summaries)
-            ],
+            "choices": [{"pick": index, "media": summary, "label": label} for index, (summary, label) in enumerate(rows)],
         }
 
     def suggest_view(self, entries):
@@ -312,11 +315,39 @@ def titles_on(list_id):
     return list(rows.values_list("item_id", flat=True))
 
 
-def choice_label(summary):
-    """Say what tells a title from the others with its name: "2021 · Movie"."""
-    kind = KIND_NAMES.get((summary.get("ref") or {}).get("media_type"), "")
+def name_makers(summaries):
+    """Add who made each of these titles, as a search row says it, when that's known."""
+    media_service.with_made_by(summaries)
+    unnamed = {summary["ref"]["item_id"]: summary for summary in summaries if not summary.get("made_by")}
+    for credit in ItemCredit.objects.filter(item__in=unnamed, role__in=facts.MAKER_ROLES).order_by("order"):
+        unnamed[credit.item_id].setdefault("made_by", []).append(credit.name)
+
+
+def choice_labels(summaries):
+    """Say what tells each title from the others with its name: "2021 · Movie".
+
+    Two of one year and kind are told apart by who made them, or by how far they are in
+    each, whichever leaves the fewest alike.
+    """
+    told = [[choice_label(summary, more(summary)) for summary in summaries] for more in (lambda _: "", maker_of, place_of)]
+    return max(told, key=lambda labels: len(set(labels)))
+
+
+def choice_label(summary, more=""):
+    """Say a title's year and one thing more, its kind when nothing else is known."""
     year = summary.get("year") or str(summary.get("release_date") or "")[:4]
-    return " · ".join(str(part) for part in (year, kind) if part)
+    return " · ".join(str(part) for part in (year, more or KIND_NAMES.get(kind_of(summary), "")) if part)
+
+
+def maker_of(summary):
+    """Return who made a title, as a search names them, or ""."""
+    return next(iter(summary.get("made_by") or []), "")
+
+
+def place_of(summary):
+    """Return how far they are in a title, or its shelf: "Iss. 5", "Planning", or ""."""
+    state = summary.get("user_state") or {}
+    return progress_of(kind_of(summary), state)[1] or state.get("status") or ""
 
 
 def progress_of(kind, state):

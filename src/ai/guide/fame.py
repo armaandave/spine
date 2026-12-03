@@ -11,6 +11,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
+from ai.guide.replies import kind_of
 from ai.tools import title_id
 from app.providers.search_rank import normalize_search_text
 
@@ -71,11 +72,6 @@ class Signal:
 def name_of(row):
     """Return a title's name as searches compare them: no case, accents or marks."""
     return normalize_search_text(row.get("display_title") or row.get("title"))
-
-
-def kind_of(row):
-    """Return the kind of a search row."""
-    return (row.get("ref") or {}).get("media_type")
 
 
 def tracked(row):
