@@ -343,7 +343,7 @@ class AnswerTests(GuideTestCase):
         )
         turn = turn_of(events)
 
-        self.assertEqual(kinds_of(events), ["turn", "view", "replies", "line", "line", "turn_done"])
+        self.assertEqual(kinds_of(events), ["turn", "view", "replies", "line", "turn_done"])
         self.assertEqual(turn["state"], Turn.ANSWERED)
         self.assertEqual(turn["view"]["kind"], "title")
         self.assertEqual(turn["view"]["title"]["media"]["ref"]["item_id"], item.pk)

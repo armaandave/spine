@@ -752,30 +752,35 @@ class Exchange:
     def say(self, note, kind, *, count=None, heading="", names=(), stand_in=""):
         """Write his line with the voice model, yielding it as it comes.
 
-        A line that is empty, says a number the notes didn't give him, runs past its
-        box, or half-names a title on screen is written once more with a reminder.
+        A sentence reaches the screen only once it is whole and the line so far is
+        right: not empty, no number the notes didn't give him, no stock praise, no
+        talk about the task, inside its box, and no half-named title on screen. So the
+        words shown are the line, always. A first try with nothing right in it is
+        written once more with a reminder; with nothing right again, the first try is
+        cut back to what is, or the stand-in is the line.
+
         ``count`` is a number the line has to say (the wall of a "how many"): such a
-        line isn't shown piece by piece, so a wrong one never reaches the screen, and
-        when the second try is wrong too, the line comes from the data. A line that was
-        shown and then rewritten is only right in the turn that ends: the app trusts
-        that over the pieces.
+        line isn't shown piece by piece, and when the second try is wrong too, the line
+        comes from the data.
         """
         required = None if count is None else {str(count)}
         said = self.turn.said
         given = (note, said, *(text for pair in self.recent for text in pair))
         note = f"{note} {voice.budget_note(said)}"
-        first, shown = yield from self.speak(note, stream=required is None)
-        line, problem = first, self.problem_with(first, required, given, said, names)
-        if problem:
-            line, more = yield from self.speak(f"{note} ({problem})", stream=False)
-            shown = shown or more
-            problem = self.problem_with(line, required, given, said, names)
-            if problem:
-                self.trace["voice_problem"] = problem
+
+        def vet(line):
+            return self.problem_with(line, None, given, said, names)
+
+        line, problem, written = yield from self.speak(note, stream=required is None, vet=vet, required=required, given=given)
+        shown = bool(line) and required is None
+        if not line:
+            line, again, rewritten = yield from self.speak(
+                f"{note} ({problem or 'write a line'})", stream=False, vet=vet, required=required, given=given
+            )
+            if not line:
+                self.trace["voice_problem"] = again or problem
                 counted = (count, heading)
-                # Words already on screen are not swapped for "say that again?": the
-                # first try, cut back to what is right, is the line.
-                line = self.settled(line, required, given, said, counted) or self.settled(first, required, given, said, counted)
+                line = self.settled(rewritten, required, given, said, counted) or self.settled(written, required, given, said, counted)
         line = line or stand_in or STAND_INS.get(kind, STAND_INS["answer"])
         if not shown:
             yield {"type": "line", "text": line}
@@ -785,63 +790,76 @@ class Exchange:
     def settled(line, required, given, said, counted):
         """Return the line once he has been asked twice: the data's, or what's right.
 
-        The clauses that say a number nobody gave him, or praise for anybody, are cut,
-        and so is whatever runs past the box: a short true line, never a wrong one.
+        The clauses that say a number nobody gave him, praise for anybody, or something
+        about the task are cut, and so is whatever runs past the box: a short true line,
+        never a wrong one.
         """
         if required:
             return notes.count_line(*counted)
-        clauses = [clause for clause in voice.CLAUSE_END.split(line or "") if not voice.invented_numbers(clause, *given)]
+        clauses = [
+            clause
+            for clause in voice.CLAUSE_END.split(line or "")
+            if not voice.invented_numbers(clause, *given) and not voice.about_the_task(clause, said)
+        ]
         return voice.trim_to_fit(voice.without_generic(" ".join(clauses)), said)
 
-    def speak(self, note, *, stream):
-        """Run the voice once; show its pieces if ``stream``. Returns (line, shown).
+    def speak(self, note, *, stream, vet, required=None, given=()):
+        """Run the voice once; show its sentences if ``stream``, each once it is right.
 
-        ``shown`` is the words that went to the screen, "" when none did. No mark that
-        neither the notes nor they wrote goes out, in a piece or in the line.
+        Returns (line, problem, written): the words that were right, and when the line
+        stopped short or never began, what was wrong; ``written`` is all it wrote, for
+        a last cut. What goes to the screen is the line, word for word. With a number
+        the line must say (``required``), a line without it is no line.
         """
         pieces = voice.stream_line(self.recent, self.turn.said, note)
         started = monotonic()
         self.trace.setdefault("voice_notes", []).append(note[:700])
         marks = voice.marks_in(note, self.turn.said, *(text for pair in self.recent for text in pair))
-        lead = voice.Lead()
-        showing, shown = stream, ""
-
-        def visible(text):
-            """Return the part of a piece to show: nothing once a tag has begun."""
-            nonlocal showing
-            if "<" in text:
-                text, showing = text.split("<")[0], False
-            return text if showing else ""
-
+        gate = voice.Gate(vet, marks)
+        reply = None
         try:
-            while True:
-                text = visible(lead.feed(voice.clean_piece(next(pieces)["text"], marks)))
-                if text:
-                    shown += text
-                    yield {"type": "line", "text": text}
+            while not gate.done:
+                words = gate.feed(next(pieces)["text"])
+                if words and stream:
+                    yield {"type": "line", "text": words}
         except StopIteration as done:
             reply = done.value
-        text = visible(lead.release()) if lead.holding else ""
-        if text:
-            shown += text
-            yield {"type": "line", "text": text}
+        else:
+            # A line that went wrong ends here: no reason to wait for the rest of it.
+            pieces.close()
+        words = gate.finish()
+        if words and stream:
+            yield {"type": "line", "text": words}
         self.trace["voice_ms"] = round((monotonic() - started) * 1000) + self.trace.get("voice_ms", 0)
         self.trace["voice_usage"] = reply.usage if reply else None
-        self.trace.setdefault("voice_raw", []).append(reply.text[:300] if reply else None)
-        return (voice.clean(reply.text, marks) if reply else ""), shown
+        self.trace.setdefault("voice_raw", []).append(gate.raw[:300])
+        line, problem = gate.line, gate.problem
+        if required and line:
+            problem = self.problem_with(line, required, given, self.turn.said)
+            line = "" if problem else line
+        return line, problem, gate.written()
+
+    @staticmethod
+    def number_problem(line, required, given):
+        """Say what is wrong with the numbers in a line, or "" when nothing is."""
+        invented = voice.invented_numbers(line, *given)
+        if invented:
+            written = ", ".join(voice.written_as(line, invented))
+            return f"leave out these numbers, they are not in the notes: {written}. say it without a number"
+        missing = sorted(required - voice.numbers_in(line)) if required else []
+        return f"say the number {', '.join(missing)} in the line" if missing else ""
 
     @staticmethod
     def problem_with(line, required, given, said="", names=()):
         """Say what is wrong with a line in a few words, or "" when nothing is."""
         if not line:
             return "write a line"
-        invented = voice.invented_numbers(line, *given)
-        if invented:
-            written = ", ".join(voice.written_as(line, invented))
-            return f"leave out these numbers, they are not in the notes: {written}. say it without a number"
-        missing = sorted(required - voice.numbers_in(line)) if required else []
-        if missing:
-            return f"say the number {', '.join(missing)} in the line"
+        numbers = Exchange.number_problem(line, required, given)
+        if numbers:
+            return numbers
+        task = voice.about_the_task(line, said)
+        if task:
+            return f'"{task}" is about this note, not something you would text them: write only what you say to them'
         stock = voice.generic(line)
         if stock:
             return f'"{stock}" would be true of anybody: say one specific thing from the notes instead, or just react'
