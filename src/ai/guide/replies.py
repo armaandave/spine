@@ -93,6 +93,10 @@ OTHER_COUNTED = {
     "game": "and films?",
     "music": "and films?",
 }
+# What they tap under a count to be told when it was, and what each asks about.
+WHICH_MONTH = "which month"
+WHICH_YEAR = "which year"
+WHEN = {WHICH_MONTH: "month", WHICH_YEAR: "year"}
 # What to ask for next, by the kind of title that was put down.
 WHAT_NEXT = {
     "movie": "pick for me",
@@ -356,18 +360,22 @@ def title_replies(media):
     return ["plan it", "log it", more_like(media)]
 
 
+def after_when(kind):
+    """Return what they'd say after being told which month: the best, another kind."""
+    return ["the best ones", OTHER_COUNTED.get(kind) or "just films"]
+
+
 def after_count(kind, counted):
     """Return what they'd say after a count: the best of it, another kind, then when.
 
     Each is something he can do with the stretch just counted: the best of those titles,
-    the same count for another kind, and the biggest month (or year, for all time).
+    the same count for another kind, and the biggest month (year, for a longer one).
     ``counted`` says how long the stretch was; without it only another kind is offered.
     """
-    other = OTHER_COUNTED.get(kind) or "just films"
     if counted is None:
-        return [other]
-    when = "which year" if counted.all_time else "which month" if counted.months > 1 else None
-    return ["the best ones", other, *([when] if when else [])]
+        return [OTHER_COUNTED.get(kind) or "just films"]
+    when = WHICH_YEAR if counted.by_year else WHICH_MONTH if counted.months > 1 else None
+    return [*after_when(kind), *([when] if when else [])]
 
 
 def grid_replies(view, counted=None):

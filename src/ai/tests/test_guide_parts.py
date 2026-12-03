@@ -130,7 +130,7 @@ class RepliesTests(TestCase):
         self.assertEqual(texts("movie", this_year), ["the best ones", "and shows?", "which month"])
         self.assertEqual(texts("tv", this_year), ["the best ones", "and films?", "which month"])
         self.assertEqual(texts("movie", Counted(months=1)), ["the best ones", "and shows?"])
-        self.assertEqual(texts("movie", Counted(months=40, all_time=True)), ["the best ones", "and shows?", "which year"])
+        self.assertEqual(texts("movie", Counted(months=40, by_year={"2025": 4, "2026": 6})), ["the best ones", "and shows?", "which year"])
 
     def test_no_reply_points_at_nothing_or_at_a_menu(self):
         for text in ("more like this", "like that", "show my stats", "my stats", "stats", "this one", "that one"):

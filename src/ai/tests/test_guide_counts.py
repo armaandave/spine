@@ -7,7 +7,7 @@ from django.test import SimpleTestCase, TestCase
 from ai.guide import counts, facts, voice
 from ai.model_api import Reply
 from ai.models import Turn
-from ai.tests.guide_support import calls, last_result, tool_call, turn_of
+from ai.tests.guide_support import calls, last_result, tool_call, turn_of, words
 from ai.tests.test_guide import GuideTestCase
 from api.services import stats_scope
 from app.models import DiaryEntry, Item, MediaTypes, Movie, Sources, Status
@@ -91,14 +91,21 @@ class CountedFactsTests(TestCase):
         counted = self.read()
 
         self.assertEqual(counted.by_month, {"2026-03": 1, "2026-10": 1, "2026-11": 3, "2026-12": 1})
-        self.assertEqual((counted.months, counted.all_time), (4, False))
+        self.assertEqual((counted.months, counted.by_year), (4, {}))
 
-    def test_all_of_time_has_no_pace_and_is_marked(self):
+    def test_all_of_time_has_no_pace(self):
         scope = stats_scope.build_scope(self.user, self.user, {"media_type": "movie", "start_date": "all", "end_date": "all"})
         counted = counts.read(scope, scope.titles.count(), None, None, TODAY)
 
-        self.assertTrue(counted.all_time)
         self.assertFalse([note for note in counted.notes if "last year" in note])
+
+    def test_a_stretch_of_more_than_a_year_is_counted_by_the_year_not_the_month(self):
+        scope = stats_scope.build_scope(self.user, self.user, {"media_type": "movie", "start_date": "all", "end_date": "all"})
+
+        with patch("ai.guide.counts.MAX_MONTHS", 3):
+            counted = counts.read(scope, scope.titles.count(), None, None, TODAY)
+
+        self.assertEqual((counted.by_month, counted.by_year), ({}, {"2025": 4, "2026": 6}))
 
     def test_a_stretch_that_is_not_this_year_so_far_has_no_pace(self):
         counted = self.read(start="2026-11-01", end="2026-11-30")
@@ -171,6 +178,58 @@ class BiggestMonthTests(SimpleTestCase):
     def test_a_biggest_month_with_too_few_titles_or_nothing_to_compare_is_not_said(self):
         self.assertEqual(counts.biggest_month(self.months(2, 1), TODAY), [])
         self.assertEqual(counts.biggest_month(self.months(5), TODAY), [])
+
+
+class WhenFactsTests(SimpleTestCase):
+    """"Which month" is told from the count's own months: every number is one to say."""
+
+    def facts(self, by_month=None, by_year=None, kind="movie"):
+        """Return the facts for what a count found, on a day in december."""
+        return counts.when_facts({"by_month": by_month, "by_year": by_year}, TODAY, kind)
+
+    def test_the_biggest_month_what_came_next_the_fewest_and_the_one_still_going(self):
+        said = self.facts({"2026-09": 5, "2026-10": 12, "2026-11": 7, "2026-12": 2})
+
+        self.assertEqual(
+            said,
+            "they asked which month had the most films. october had the most, with 12. "
+            "november came next, with 7. september had the fewest, with 5. "
+            "december is still going, with 2 so far.",
+        )
+
+    def test_months_that_tie_are_named_and_so_is_how_many_when_it_is_a_lot(self):
+        three = self.facts({"2026-09": 5, "2026-10": 9, "2026-11": 9, "2026-12": 9})
+        many = self.facts({f"2026-{month:02d}": 16 for month in range(1, 8)} | {"2026-08": 14})
+
+        self.assertIn("october, november and december tied for the most, with 9 each.", three)
+        self.assertIn("7 months tied for the most, with 16 each: january, february", many)
+        self.assertIn("august had the fewest, with 14.", many)
+
+    def test_a_month_with_nothing_in_it_is_not_there_so_the_fewest_is_not_named(self):
+        said = self.facts({"2026-01": 5, "2026-03": 2, "2026-04": 9, "2026-05": 6})
+
+        self.assertIn("april had the most, with 9.", said)
+        self.assertNotIn("fewest", said)
+
+    def test_a_month_of_another_year_says_its_year(self):
+        said = self.facts({"2025-12": 2, "2026-01": 9, "2026-02": 3, "2026-03": 6}, kind="tv")
+
+        self.assertIn("they asked which month had the most shows.", said)
+        self.assertIn("december 2025 had the fewest, with 2.", said)
+
+    def test_the_years_of_a_long_stretch_are_told_the_same_way(self):
+        said = self.facts(by_year={"2023": 13, "2024": 10, "2025": 12, "2026": 150})
+
+        self.assertEqual(
+            said,
+            "they asked which year had the most films. 2026 had the most, with 150. "
+            "2023 came next, with 13. 2024 had the fewest, with 10. "
+            "2026 is still going, with 150 so far.",
+        )
+
+    def test_one_month_is_all_of_it_and_no_count_is_nothing_to_tell(self):
+        self.assertIn("all 4 were in march.", self.facts({"2026-03": 4}))
+        self.assertIsNone(self.facts())
 
 
 class SinceTests(SimpleTestCase):
@@ -281,6 +340,55 @@ class CountTurnTests(GuideTestCase):
         texts = [reply["text"] for reply in turn["replies"]]
         self.assertEqual(texts, ["the best ones", "and shows?", "which month"])
         self.assertLessEqual(sum(len(text) for text in texts), 34)
+
+    def test_which_month_is_told_from_the_months_without_asking_the_model(self):
+        self.answer("6 films. november alone was 3")
+
+        events = self.say("which month", lines=("november, 3 of them",))
+        turn = turn_of(events)
+
+        self.assertEqual((turn["state"], turn["line"], turn["view"]), (Turn.ANSWERED, "november, 3 of them", None))
+        self.assertEqual([reply["text"] for reply in turn["replies"]], ["the best ones", "and shows?"])
+        self.assertEqual(self.script.rounds, [], "the model wasn't asked")
+        self.assertIn("they asked which month had the most films. november had the most, with 3.", self.script.notes[0])
+        self.assertIn("december is still going, with 1 so far.", self.script.notes[0])
+        self.assertNotIn("say the count", self.script.notes[0], "the line need not say the number")
+
+    def test_which_year_is_told_from_the_years_of_a_stretch_longer_than_a_year(self):
+        def show_the_wall(messages):
+            wall = tool_call("answer", hold="wall", result=last_result(messages)["result"], heading="films", facts="10 films")
+            return Reply(model="fake", tool_calls=[wall])
+
+        with patch("ai.guide.counts.MAX_MONTHS", 3):
+            first = turn_of(self.say("how many films have i seen", calls(tool_call("count", type="movie")), show_the_wall, lines=("10 films",)))
+            events = self.say("which year", lines=("2026, by far",))
+
+        self.assertEqual([reply["text"] for reply in first["replies"]], ["the best ones", "and shows?", "which year"])
+        self.assertEqual(turn_of(events)["line"], "2026, by far")
+        self.assertEqual(self.script.rounds, [])
+        self.assertIn("they asked which year had the most films. 2026 had the most, with 6. 2025 came next, with 4.", self.script.notes[0])
+
+    def test_it_is_the_same_when_typed_with_a_question_mark(self):
+        self.answer("6 films. november alone was 3")
+
+        turn = turn_of(self.say("Which month?", lines=("november, 3 of them",)))
+
+        self.assertEqual(turn["line"], "november, 3 of them")
+        self.assertEqual(self.script.rounds, [])
+
+    def test_which_month_with_no_count_above_goes_to_the_model_as_any_message(self):
+        turn = turn_of(self.say("which month", words("which month for what?"), lines=("which month for what?",)))
+
+        self.assertEqual(turn["line"], "which month for what?")
+        self.assertEqual(len(self.script.rounds), 1)
+
+    def test_which_month_after_something_else_goes_to_the_model_too(self):
+        self.answer("6 films. november alone was 3")
+        self.say("hi there", words("hey"), lines=("hey",))
+
+        self.say("which month", words("of what?"), lines=("of what?",))
+
+        self.assertEqual(len(self.script.rounds), 1)
 
     def test_a_stock_line_is_written_again_with_the_reason(self):
         events = self.answer("6 films this year, thats a real watching habit", "6 films. november alone was 3")

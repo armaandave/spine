@@ -513,10 +513,27 @@ def replies_lead_on(run):
 
 
 def line_names_a_month(run):
-    """Check his line names a month of the year."""
+    """Check his line names a month of the year, in full or short."""
     months = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december")
+    words = set(re.findall(r"[a-z]+", run.last()["line"].lower()))
+    named = any(month in words or month[:3] in words for month in months)
+    return None if named else f"line names no month: {run.last()['line']!r}"
+
+
+def line_names_a_year(run):
+    """Check his line names a year, or says this year."""
     line = run.last()["line"].lower()
-    return None if any(month in line for month in months) else f"line names no month: {line!r}"
+    return None if re.search(r"\b(19|20)\d\d\b|this year", line) else f"line names no year: {line!r}"
+
+
+def offers_reply(text):
+    """Check one of the replies on screen is this."""
+
+    def check(run):
+        texts = [reply["text"] for reply in run.last()["replies"]]
+        return None if text in texts else f"replies {texts} lack {text!r}"
+
+    return check
 
 
 def first_reply(*options):
@@ -1058,6 +1075,11 @@ REVIEW = (
         (wall_says_count("movie", "2026-01-01", "2026-12-31"), says_a_true_thing, replies_lead_on, saved_nothing),
     ),
     GuideCase("count-which-month", ("how many films this year", "which month"), (at(1, line_names_a_month), at(1, saved_nothing))),
+    GuideCase(
+        "count-which-year",
+        ("how many films have i watched", "which year"),
+        (at(0, offers_reply("which year")), at(1, line_names_a_year), at(1, saved_nothing)),
+    ),
     GuideCase("count-best-ones", ("how many films this year", "the best ones"), (at(1, view_is("titles")), at(1, saved_nothing))),
     GuideCase(
         "count-and-shows",

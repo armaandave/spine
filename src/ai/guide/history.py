@@ -184,6 +184,21 @@ def last_view(chat, *, exclude):
     return view if isinstance(view, dict) else None
 
 
+def last_count(chat, *, exclude, offered):
+    """Return the arguments of the count his last turn made, if it offered ``offered``.
+
+    A reply under a count ("which month") is about that count: its days and kind.
+    """
+    last = chat.turns.filter(done=True).exclude(pk=exclude.pk).order_by("-pk").first()
+    if last is None or offered not in [reply.get("text") for reply in last.replies or []]:
+        return None
+    for row in chat.messages.filter(turn=last, data__role="assistant").order_by("-pk"):
+        for call in row.data.get("tool_calls") or []:
+            if call["function"]["name"] == "count":
+                return chat_loop.call_arguments(call)
+    return None
+
+
 def medias_of(view):
     """Return the titles a view shows, as the app's summaries with their refs."""
     kind = (view or {}).get("kind")

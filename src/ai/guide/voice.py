@@ -263,6 +263,13 @@ def invented_numbers(line, *given):
     return sorted(number for number in numbers_in(line) - allowed if number not in ("1", "2"))
 
 
+def written_as(line, numbers):
+    """Return how the line writes these numbers, as it wrote them: "six", "200"."""
+    tokens = re.findall(r"\d+(?:\.\d+)?|[a-z]+", (line or "").lower())
+    found = [token for token in tokens if str(NUMBER_WORDS.get(token, token)) in numbers]
+    return list(dict.fromkeys(found))
+
+
 def generic(line):
     """Return the stock praise a line says, or "" when it says something of its own."""
     found = GENERIC.search((line or "").replace("'", "").replace("\u2019", ""))

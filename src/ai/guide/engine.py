@@ -19,6 +19,7 @@ from django.utils import timezone
 from ai import chat as chat_loop
 from ai import model_api, tools
 from ai.guide import (
+    counts,
     facts,
     failures,
     history,
@@ -146,14 +147,8 @@ class Exchange:
         """Yield the turn's events: the tool model's rounds, then how the turn ended."""
         messages = self.start_messages()
         quick = self.steering()
-        first = prefetch.plan(self.text) if self.answer is None else None
-        if first is not None and first.tool == "suggest":
-            if (yield from self.suggest_at_once(first, messages, quick)):
-                return
-        elif first is not None:
-            self.search_at_once(first, messages)
-            if (yield from self.call_at_once(first, messages)):
-                return
+        if (yield from self.moves_in_code(messages, quick)):
+            return
         for _ in range(MAX_ROUNDS):
             future = steer.POOL.submit(self.model_round, messages)
             try:
@@ -175,6 +170,42 @@ class Exchange:
             if ended:
                 return
         yield {"type": "error", "message": TOO_MANY_STEPS}
+
+    def moves_in_code(self, messages, quick):
+        """Make in code the moves a plain message settles; return if the turn ended."""
+        if self.answer is not None:
+            return False
+        if (yield from self.when_at_once(messages)):
+            return True
+        first = prefetch.plan(self.text)
+        if first is None:
+            return False
+        if first.tool == "suggest":
+            return (yield from self.suggest_at_once(first, messages, quick))
+        self.search_at_once(first, messages)
+        return (yield from self.call_at_once(first, messages))
+
+    def when_at_once(self, messages):
+        """Answer "which month" or "which year" under a count in code; return if done.
+
+        The count is read again, as the model would, and the months (or years) it had
+        are the facts, with nothing held: the wall is already above. The model is left
+        out: it showed the wall again, and the line then had to say the count, not the
+        month. Typed in other words than the reply's, it goes to the model as usual.
+        """
+        text = (self.text or "").strip().lower().rstrip("?. ")
+        args = history.last_count(self.chat, exclude=self.turn, offered=text) if text in replies.WHEN else None
+        if args is None:
+            return False
+        call = prefetch.call_for("count", args, self.turn.pk)
+        output, failed = self.run_tool(call)
+        said = None if failed else counts.when_facts(output, user_calendar.today(self.user), args.get("type"))
+        if said is None:
+            return False
+        self.save_first(call, output, messages, failed=False)
+        chips = replies.as_replies(replies.after_when(args.get("type")))
+        yield from self.end_with_finish(toolset.Finish(kind="nothing", facts=said, replies=chips))
+        return True
 
     def suggest_at_once(self, first, messages, quick):
         """Answer a plain ask for a suggestion in code; return whether the turn ended.
@@ -646,7 +677,8 @@ class Exchange:
             return "write a line"
         invented = voice.invented_numbers(line, *given)
         if invented:
-            return f"leave out these numbers, they are not in the notes: {', '.join(invented)}"
+            written = ", ".join(voice.written_as(line, invented))
+            return f"leave out these numbers, they are not in the notes: {written}. say it without a number"
         missing = sorted(required - voice.numbers_in(line)) if required else []
         if missing:
             return f"say the number {', '.join(missing)} in the line"

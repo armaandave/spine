@@ -21,9 +21,12 @@ from app.models import Item
 MIN_MONTH = 3
 # Months that share the most titles are named together up to this many.
 MAX_TIED = 3
+# The fewest is only named when at least this many other months (years) were over.
+MIN_COMPARED = 2
 # A title logged this many times in the stretch is the one they came back to.
 MIN_TIMES = 2
-# The longest a stretch is that the model is handed a month by month breakdown of.
+# The longest a stretch is that the model is handed a month by month breakdown of,
+# a year by year one being what a longer stretch gets.
 MAX_MONTHS = 13
 # What a stretch's kind of title is called, once it isn't "titles".
 KIND_WORDS = {"movie": "films", "tv": "shows", "anime": "anime", "book": "books", "game": "games"}
@@ -33,11 +36,12 @@ KIND_WORDS = {"movie": "films", "tv": "shows", "anime": "anime", "book": "books"
 class Counted:
     """What a count knows: how long its stretch was, and what is worth saying."""
 
-    # The months that have a title in them, and whether the stretch is all of time.
+    # The months that have a title in them.
     months: int = 0
-    all_time: bool = False
-    # Titles per month ("2026-11": 31), for a stretch short enough to read that way.
+    # Titles per month ("2026-11": 31) for a stretch short enough to read that way,
+    # and titles per year ("2025": 118) for a longer one.
     by_month: dict = field(default_factory=dict)
+    by_year: dict = field(default_factory=dict)
     # True sentences for the voice, best first.
     notes: list = field(default_factory=list)
 
@@ -71,6 +75,19 @@ def month_name(year, month, today):
     return name if year == today.year else f"{name} {year}"
 
 
+def by_year(months):
+    """Return how many titles each year had, from the titles of its months."""
+    years = defaultdict(set)
+    for (year, _), ids in months.items():
+        years[year] |= ids
+    return {str(year): len(ids) for year, ids in sorted(years.items())}
+
+
+def joined(names):
+    """Return names as a person lists them: "a", "a and b", "a, b and c"."""
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+
+
 def biggest_month(months, today):
     """Say which month had the most titles, when there are others and a few of them.
 
@@ -86,7 +103,60 @@ def biggest_month(months, today):
     names = [month_name(year, month, today) for year, month in top]
     if len(names) == 1:
         return [f"{names[0]} was their biggest month, with {most}."]
-    return [f"{', '.join(names[:-1])} and {names[-1]} tied for their biggest month, with {most} each."]
+    return [f"{joined(names)} tied for their biggest month, with {most} each."]
+
+
+def most_and_fewest(rows, current, unit, *, whole):
+    """Say which month (or year) had the most titles, what came next, and the fewest.
+
+    ``rows`` has what each is called ("march", "2025") and how many titles it had,
+    oldest first. ``current`` is the one still going: it isn't over, so it can't be the
+    fewest.
+    ``whole`` is whether none was left out between the first and the last (one with
+    nothing in it isn't in a count), since the fewest is only known then. Every number a
+    line may say is in the words, how many of them tied included.
+    """
+    if len(rows) == 1:
+        ((name, number),) = rows.items()
+        return f"all {number} were in {name}."
+    most = max(rows.values())
+    top = [name for name, number in rows.items() if number == most]
+    if len(top) == 1:
+        said = [f"{top[0]} had the most, with {most}."]
+        runner_up = max(number for number in rows.values() if number < most)
+        second = [name for name, number in rows.items() if number == runner_up]
+        if len(second) == 1:
+            said.append(f"{second[0]} came next, with {runner_up}.")
+    elif len(top) <= MAX_TIED:
+        said = [f"{joined(top)} tied for the most, with {most} each."]
+    else:
+        said = [f"{len(top)} {unit}s tied for the most, with {most} each: {joined(top)}."]
+    over = {name: number for name, number in rows.items() if name != current}
+    fewest = min(over.values(), default=most)
+    low = [name for name, number in over.items() if number == fewest]
+    if whole and fewest < most and len(low) == 1 and len(over) > MIN_COMPARED:
+        said.append(f"{low[0]} had the fewest, with {fewest}.")
+    if current in rows:
+        said.append(f"{current} is still going, with {rows[current]} so far.")
+    return " ".join(said)
+
+
+def when_facts(found, today, kind):
+    """Return the facts for "which month" or "which year" from a count, or None."""
+    words = KIND_WORDS.get(kind, "titles")
+    if found.get("by_month"):
+        unit = "month"
+        months = {(int(key[:4]), int(key[5:])): number for key, number in found["by_month"].items()}
+        rows = {month_name(*key, today): number for key, number in months.items()}
+        current = month_name(today.year, today.month, today)
+        ordinals = [year * 12 + month for year, month in months]
+    elif found.get("by_year"):
+        unit, rows, current = "year", dict(found["by_year"]), str(today.year)
+        ordinals = [int(year) for year in rows]
+    else:
+        return None
+    said = most_and_fewest(rows, current, unit, whole=max(ordinals) - min(ordinals) + 1 == len(ordinals))
+    return f"they asked which {unit} had the most {words}. {said}"
 
 
 def pace(scope, total, start, end, today):
@@ -138,9 +208,11 @@ def most_logged(scope):
 def read(scope, total, start, end, today):
     """Return what a count knows: its months and its true specifics."""
     months = by_month(scope)
-    counted = Counted(months=len(months), all_time=scope.is_all_time)
+    counted = Counted(months=len(months))
     if len(months) <= MAX_MONTHS:
         counted.by_month = {f"{year}-{month:02d}": len(ids) for (year, month), ids in sorted(months.items())}
+    else:
+        counted.by_year = by_year(months)
     counted.notes = [
         *biggest_month(months, today),
         *pace(scope, total, start, end, today),

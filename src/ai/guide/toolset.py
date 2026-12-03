@@ -233,6 +233,8 @@ def count(context, args):
     }
     if counted.by_month:
         found["by_month"] = counted.by_month
+    if counted.by_year:
+        found["by_year"] = counted.by_year
     return found
 
 
@@ -573,8 +575,8 @@ GUIDE_ONLY = [
         "count",
         "Count titles",
         "How many titles they finished in a stretch of time, as Stats counts them, with the titles kept to hold as "
-        "the wall, and how many titles each month had (by_month) for a stretch of about a year. Leave both days "
-        "out for all time; leave only `to` out for through today.",
+        "the wall, and how many titles each month (by_month) or, for a longer stretch, each year (by_year) had. "
+        "Leave both days out for all time; leave only `to` out for through today.",
         {
             "type": choice(TYPES, "Only this kind. Leave out for every kind."),
             "from": string('First day, like "2026-01-01".'),
