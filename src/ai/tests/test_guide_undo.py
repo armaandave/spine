@@ -4,9 +4,10 @@ from unittest.mock import MagicMock, patch
 from celery.app.task import Task
 
 from ai.models import Turn
-from ai.tests.guide_support import calls, tool_call, turn_of, words
+from ai.tests.guide_support import Scripted, calls, tool_call, turn_of, words
 from ai.tests.test_guide import GuideTestCase
 from app.models import DiaryEntry
+from app.tests.tv_fixtures import FakeTVProvider, make_show
 from lists.models import CustomList, CustomListItem
 
 HEAT, ZODIAC, ARRIVAL = "tmdb/movie/949", "tmdb/movie/1949", "tmdb/movie/329865"
@@ -78,3 +79,16 @@ class UndoneChangeTests(UndoTestCase):
         saved = self.tap(turn).json()["turn"]
         self.assertEqual((saved["state"], saved["view"]), (Turn.SAVED, None))
         self.assertFalse(CustomList.objects.exists())
+
+    def test_undo_that_takes_back_all_the_last_check_saved_with_no_model(self):
+        with FakeTVProvider() as fake:
+            show = f"tmdb/tv/{make_show(fake, seasons={1: 10}).media_id}"
+            self.save("episode 1", tool_call("update_progress", title=show, season=1, episode=1))
+            self.save("two more", *[tool_call("update_progress", title=show, season=1, episode=number) for number in (2, 3)])
+
+            turn = turn_of(self.send({"message": "undo that"}, Scripted()))
+            saved = self.tap(turn).json()["turn"]
+
+        self.assertEqual((turn["state"], turn["line"]), (Turn.WAITING, "take both back?"))
+        self.assertEqual([view["title"]["standing"]["to"] for view in (turn["view"], saved["view"])], [1, 1])
+        self.assertEqual([result.get("undone") for result in self.results()], [None, True, True, None])

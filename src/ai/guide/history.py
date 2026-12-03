@@ -11,7 +11,7 @@ what it said before. A turn that never finished is never read back.
 import json
 
 from ai import chat as chat_loop
-from ai.guide import failures, proposals
+from ai.guide import failures, presets, proposals
 from ai.models import Turn
 from ai.tools import title_id
 
@@ -75,19 +75,29 @@ def said_in(turn_id):
     return Turn.objects.filter(pk=turn_id).values_list("said", flat=True).first() if turn_id else None
 
 
+def last_turn(chat, exclude):
+    """Return the chat's last finished turn before this one, or None."""
+    return chat.turns.filter(done=True).exclude(pk=exclude.pk).order_by("-pk").first()
+
+
 def pending_day(chat, *, exclude):
     """Return the "which day?" the chat's last turn asked, as it saved it, or None.
 
     Only the very last turn counts: anything they said since has gone on from it.
     """
-    last = chat.turns.filter(done=True).exclude(pk=exclude.pk).order_by("-pk").first()
+    last = last_turn(chat, exclude)
     return (last.trace or {}).get("day") or None if last is not None else None
 
 
-def left_over(chat, *, exclude):
-    """Return the changes the chat's last turn left for after its check, once saved."""
-    last = chat.turns.filter(done=True).exclude(pk=exclude.pk).order_by("-pk").first()
-    return (last.trace or {}).get("later") or [] if last is not None and last.state == Turn.SAVED else []
+def asked_after_save(chat, text, *, exclude):
+    """Return the changes a reply under the chat's last save asks for, or none.
+
+    They are what its card had no room for, or all that its check saved taken back.
+    """
+    last = last_turn(chat, exclude)
+    if last is None or last.state != Turn.SAVED or {"text": text} not in last.replies:
+        return []
+    return {presets.REST["text"]: last.trace.get("later", []), presets.UNDO["text"]: [{"tool": "undo", "args": {}}]}.get(text, [])
 
 
 def close_question(chat):
@@ -217,7 +227,7 @@ def proposal_result(turn, change):
 
 def last_view(chat, *, exclude):
     """Return the view his last finished turn put on screen, or None."""
-    last = chat.turns.filter(done=True).exclude(pk=exclude.pk).order_by("-pk").first()
+    last = last_turn(chat, exclude)
     view = last.view if last is not None else None
     return view if isinstance(view, dict) else None
 
@@ -227,7 +237,7 @@ def last_count(chat, *, exclude, offered):
 
     A reply under a count ("which month") is about that count: its days and kind.
     """
-    last = chat.turns.filter(done=True).exclude(pk=exclude.pk).order_by("-pk").first()
+    last = last_turn(chat, exclude)
     if last is None or offered not in [reply.get("text") for reply in last.replies or []]:
         return None
     for row in chat.messages.filter(turn=last, data__role="assistant").order_by("-pk"):

@@ -698,16 +698,17 @@ class ProposalTests(TestCase):
         self.assertEqual(calls[1]["args"]["date"], "2026-11-30")
         self.assertNotIn("assumed", calls[1])
 
-    def test_an_undo_with_no_change_names_the_latest_one_not_yet_undone(self):
-        chat = Chat.objects.create(user=self.user, is_guide=True)
-        Change.objects.create(user=self.user, chat=chat, tool="log", summary="old", undone_at=None)
-        latest = Change.objects.create(user=self.user, chat=chat, tool="log", summary="new")
-        undone = Change.objects.create(user=self.user, chat=chat, tool="log", summary="taken back")
-        Change.objects.filter(pk=undone.pk).update(undone_at=undone.created_at)
+    def test_an_undo_with_no_change_is_one_of_each_the_last_check_saved(self):
+        chat, other = Chat.objects.create(user=self.user, is_guide=True), Chat.objects.create(user=self.user)
+        first, last, taken_back = (Turn.objects.create(chat=chat) for _ in range(3))
+        made = [Change.objects.create(user=self.user, chat=chat, turn=turn, tool="log", summary="x") for turn in (first, last, last, taken_back)]
+        Change.objects.filter(pk=made[3].pk).update(undone_at=made[3].created_at)
+        # An agent's change, or one from the app's other chat, is never this chat's.
+        Change.objects.create(user=self.user, chat=other, tool="log", summary="x")
 
-        calls = proposals.normalize([{"tool": "undo", "args": {}}], self.user)
+        calls = proposals.normalize([{"tool": "undo", "args": {}}], self.user, chat=chat)
 
-        self.assertEqual(calls[0]["args"]["change_id"], latest.pk)
+        self.assertEqual([call["args"]["change_id"] for call in calls], [made[2].pk, made[1].pk])
 
     def test_the_writes_are_the_tools_that_change_something(self):
         self.assertTrue({"log", "rate", "set_status", "update_progress", "create_list", "add_to_list", "undo"} <= proposals.WRITES)

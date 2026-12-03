@@ -148,13 +148,14 @@ def settle_day(tool, args, said, user, today):
     return tool, args
 
 
-def normalize(calls, user, said=""):
+def normalize(calls, user, said="", chat=None):
     """Return the calls as the check will run them, with nothing left to read later.
 
     A log with no day is today's, whatever day the check comes on, and says so in
-    ``assumed``; an undo with no change names the latest one it would undo. A day in
-    what they said (``said``) settles an edit of a log against a new one (settle_day).
-    Stars or a heart beside a log of the same title are that log's.
+    ``assumed``; an undo with no change is one of each change the chat's last check
+    saved, the newest first. A day in what they said (``said``) settles an edit of a log
+    against a new one (settle_day). Stars or a heart beside a log of the same title are
+    that log's.
     """
     normal = []
     today = user_calendar.today(user)
@@ -164,10 +165,9 @@ def normalize(calls, user, said=""):
         if tool == "log" and not tools.read_text(args, "date"):
             args["date"] = today.isoformat()
             assumed.append("date")
-        if tool == "undo" and not args.get("change_id"):
-            latest = Change.objects.filter(user=user, undone_at__isnull=True).order_by("-pk").first()
-            if latest is not None:
-                args["change_id"] = latest.pk
+        if tool == "undo" and not args.get("change_id") and (saved := last_saved(user, chat)):
+            normal += [{**call, "args": {"change_id": change_id}} for change_id in saved]
+            continue
         log = log_of(args, normal) if tool == "rate" else None
         if log is not None:
             log["args"] |= args
@@ -175,6 +175,13 @@ def normalize(calls, user, said=""):
             continue
         normal.append({**call, "tool": tool, "args": args, **({"assumed": assumed} if assumed else {})})
     return normal
+
+
+def last_saved(user, chat):
+    """Return the ids of the changes the chat's last check saved, the newest first."""
+    changes = Change.objects.filter(user=user, chat=chat, undone_at__isnull=True).order_by("-pk")
+    latest = changes.first()
+    return [] if latest is None else list(changes.filter(turn=latest.turn_id).values_list("pk", flat=True))
 
 
 def log_of(rating, calls):

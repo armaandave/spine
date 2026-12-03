@@ -196,7 +196,7 @@ class Exchange:
         """Make in code the moves a plain message settles; return if the turn ended."""
         if self.answer is not None:
             return False
-        if (yield from self.day_at_once(messages)) or (yield from self.rest_at_once(messages)):
+        if (yield from self.day_at_once(messages)) or (yield from self.reply_at_once(messages)):
             return True
         if (yield from self.when_at_once(messages)):
             return True
@@ -224,12 +224,13 @@ class Exchange:
         held = [{**call, "args": {**call["args"], **({"date": day.isoformat()} if call["tool"] == "log" else {})}} for call in pending["calls"]]
         return (yield from self.propose_held(held, "day", messages))
 
-    def rest_at_once(self, messages):
-        """Propose what the last card had no room for, once they ask for the rest."""
-        later = history.left_over(self.chat, exclude=self.turn)
-        if not later or (self.text or "").strip().lower().rstrip(".!") != presets.REST["text"]:
-            return False
-        return (yield from self.propose_held(later, "rest", messages))
+    def reply_at_once(self, messages):
+        """Propose what a reply under the last save asks for; return if the turn ended.
+
+        "and the rest" and "undo that" are his own words, and what they mean is known.
+        """
+        held = history.asked_after_save(self.chat, (self.text or "").strip().lower(), exclude=self.turn)
+        return bool(held) and (yield from self.propose_held(held, "reply", messages))
 
     def propose_held(self, held, why, messages):
         """Propose the changes an earlier turn held back; return if the turn ended.
@@ -630,7 +631,7 @@ class Exchange:
     def propose(self, changes, results):
         """Dry-run the round's changes together; return the Dry, filling in results."""
         started = monotonic()
-        calls = proposals.normalize(changes, self.user, self.text or "")
+        calls = proposals.normalize(changes, self.user, self.text or "", self.chat)
         with tools.type_locked(self.media_type):
             dry = proposals.dry_run(calls, scene=self.scene, chat=self.chat)
         self.calls, failed = dry.calls, dry.failed
