@@ -61,5 +61,6 @@ def check(user, request, turn, *, yes):
 
 def titles_page(user, request, turn, page):
     """Return one page of everything behind a turn's grid, as the "+N" page reads it."""
-    stars = {int(pk): rating for pk, rating in turn.held_stars.items()}
+    # Turns once kept a log with no stars as "None".
+    stars = {int(pk): rating for pk, rating in turn.held_stars.items() if rating != "None"}
     return Scene(user, request).titles_page(turn.held_ids, page, stars=stars)

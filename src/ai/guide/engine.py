@@ -725,7 +725,7 @@ class Exchange:
         wall = view is not None and view["kind"] == "titles" and view.get("dense")
         turn = self.turn
         turn.view, turn.held_ids, turn.replies = view, finish.held_ids, chips
-        turn.held_stars = {str(pk): str(rating) for pk, rating in finish.stars.items()}
+        turn.held_stars = {str(pk): str(rating) for pk, rating in finish.stars.items() if rating is not None}
         if view is not None:
             yield {"type": "view", "view": view}
         if chips:

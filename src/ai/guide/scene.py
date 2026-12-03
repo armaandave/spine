@@ -22,7 +22,7 @@ from api.services import activity, activity_rows
 from api.services import media as media_service
 from api.views.lists import LIST_PREVIEW_ITEM_LIMIT, list_payload
 from app import exposure
-from app.models import Item
+from app.models import Item, MediaTypes
 from lists.models import CustomListItem
 
 # Most titles a grid sends: the rest open behind "+N" a page at a time.
@@ -74,6 +74,7 @@ def plain(value):
     return json.loads(json.dumps(value, cls=JSONEncoder))
 
 
+SHOW_PARTS = (MediaTypes.SEASON.value, MediaTypes.EPISODE.value)
 # What each view that is a row of titles keeps them in.
 ROWS = {"titles": "titles", "posts": "posts", "suggest": "suggestions", "choice": "choices"}
 
@@ -276,6 +277,15 @@ class Scene:
         if draft is not None:
             item = {**item, "id": -draft, "created_at": None, "object": {**item["object"], "id": 0}}
         return {"item": item, "standing": standing}
+
+
+def shows_of(ids):
+    """Return the id of the title each Item is of: a season's or an episode's show."""
+    rows = list(Item.objects.filter(pk__in=ids).values_list("pk", "media_type", "source", "media_id"))
+    parts = {pk: (source, media_id) for pk, kind, source, media_id in rows if kind in SHOW_PARTS}
+    shows = Item.objects.filter(media_type=MediaTypes.TV.value, media_id__in={media_id for _, media_id in parts.values()})
+    named = {(source, media_id): pk for pk, source, media_id in shows.values_list("pk", "source", "media_id")} if parts else {}
+    return {pk: named.get(parts.get(pk), pk) for pk, *_ in rows}
 
 
 def titles_on(list_id):

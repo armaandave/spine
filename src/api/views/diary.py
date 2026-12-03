@@ -129,6 +129,7 @@ class DiaryListView(APIView):
         )
         if streaming is not None:
             response.data["streaming"] = streaming
+        response.data.update(filter_service.every_row(entries, request.query_params, "item_id", "rating"))
         return response
 
     def post(self, request):

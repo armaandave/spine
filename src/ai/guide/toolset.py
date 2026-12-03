@@ -14,6 +14,7 @@ from time import monotonic, sleep
 
 from ai import tools
 from ai.guide import counts, fame, picks, proposals, replies
+from ai.guide.scene import shows_of
 from ai.tools import (
     TITLE,
     TYPES,
@@ -28,7 +29,7 @@ from api.serializers.common import find_item
 from api.services import media as media_service
 from api.services import stats_scope, stats_v2
 from app import exposure, user_calendar
-from app.models import DiaryEntry, Item, MediaTypes
+from app.models import DiaryEntry
 from app.providers import services as provider_services
 from lists.models import CustomList
 
@@ -112,16 +113,14 @@ class Memory:
                 return signal.same - 1
         return 0
 
-    def remember(self, ids, total, *, stars=None, counted=None, ranked=""):
+    def remember(self, ids, *, stars=None, counted=None, ranked=""):
         """Keep the titles a read found; return the handle ``answer`` names them by.
 
-        A read ranked by stars (``ranked``: best, worst or favorites) keeps only what
-        that means, at most MOST_RANKED titles, and remembers what it left out.
+        Seasons and episodes are their show, held once. A read ranked by stars
+        (``ranked``: best, worst or favorites) keeps only what that means, at most
+        MOST_RANKED titles, and remembers what it left out.
         """
-        shows = {}
-        for item in self.scene.items_in_order(ids):
-            show = whole(item)
-            shows.setdefault(item.pk, show.pk)
+        shows = shows_of(ids)
         ordered = list(dict.fromkeys(shows[pk] for pk in ids if pk in shows))
         own = {}
         for pk, rating in (stars or {}).items():
@@ -129,9 +128,8 @@ class Memory:
         cut = ""
         if ranked:
             ordered, cut = ranked_cut(ordered, own, ranked)
-            total = len(ordered)
         handle = f"r{len(self.sources) + 1}"
-        self.sources[handle] = Source(ordered, total if total is not None else len(ordered), own, counted, cut)
+        self.sources[handle] = Source(ordered, len(ordered), own, counted, cut)
         return handle
 
     def title_named(self):
@@ -185,14 +183,6 @@ def ranked_cut(ids, stars, ranked):
     if not kept and ranked in ("best", "worst"):
         return rated[:FEW_RANKED], f"your {'lowest' if ranked == 'worst' else 'highest'} rated"
     return kept, words
-
-
-def whole(item):
-    """Return the title a season or an episode belongs to; any other title as it is."""
-    if item.media_type not in (MediaTypes.SEASON.value, MediaTypes.EPISODE.value):
-        return item
-    show = Item.objects.filter(source=item.source, media_id=item.media_id, media_type=MediaTypes.TV.value).first()
-    return show or item
 
 
 # Reading.
@@ -299,7 +289,7 @@ def count(context, args):
     dated = start is not None or end is not None
     first = (start or today.replace(month=1, day=1)) if dated else None
     counted = counts.read(scope, len(ids), first, (end or today) if dated else None, today)
-    handle = context.memory.remember(ids, total=len(ids), counted=counted)
+    handle = context.memory.remember(ids, counted=counted)
     shown = {media_type: rows.get(media_type, {"titles": 0, "logs": 0})} if media_type else rows
     found = {
         "result": handle,
