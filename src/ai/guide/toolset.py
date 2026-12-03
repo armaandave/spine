@@ -87,14 +87,14 @@ class Finish:
 class Memory:
     """What one turn's reads found, so views come from the database, not retyping."""
 
-    def __init__(self, scene, *, offered=(), said="", week=None):
+    def __init__(self, scene, *, offered=(), said="", weeks=()):
         """Start empty for one turn; ``offered`` are the titles already suggested.
 
-        ``week`` is the stretch their words name loosely ("last week"), which a read
-        of their diary takes as its days whatever days the model passed.
+        ``weeks`` are the days of this week and the last: a read of exactly one of them
+        that finds nothing gives the last seven days instead.
         """
         self.scene = scene
-        self.week = week
+        self.weeks = weeks
         self.sources = {}
         # Search results as the app's search sends them, by the id the tools use.
         self.rows = {}

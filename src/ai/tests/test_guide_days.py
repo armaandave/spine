@@ -109,29 +109,15 @@ class VagueDaysTests(SimpleTestCase):
         self.assertEqual(days.split_off("watched heat", TODAY), ("watched heat", None))
 
 
-class LooseWeekTests(SimpleTestCase):
-    """A week said in a question about the diary is the days it stands for."""
+class WeeksTests(SimpleTestCase):
+    """A week is monday to sunday: this one so far, and the whole one before it."""
 
-    def stretch(self, said, today=TODAY):
-        found = days.loose_week(said, today)
-        return found and (found.first.isoformat(), found.last.isoformat(), found.loose)
+    def test_they_are_this_week_so_far_and_last_week_whole(self):
+        monday, last = date(2026, 11, 30), (date(2026, 11, 23), date(2026, 11, 29))
 
-    def test_last_week_is_monday_to_sunday_before_this_one(self):
-        self.assertEqual(self.stretch("what did i watch last week"), ("2026-11-23", "2026-11-29", True))
-        self.assertEqual(self.stretch("what did i watch last week", date(2026, 11, 30)), ("2026-11-23", "2026-11-29", True))
-        self.assertEqual(self.stretch("what did i watch last week", date(2026, 12, 6)), ("2026-11-23", "2026-11-29", True))
-
-    def test_this_week_is_monday_to_today(self):
-        self.assertEqual(self.stretch("what did i play this week"), ("2026-11-30", "2026-12-03", True))
-        self.assertEqual(self.stretch("what did i play this week", date(2026, 11, 30)), ("2026-11-30", "2026-11-30", True))
-
-    def test_the_past_week_is_the_last_seven_days_and_is_not_loose(self):
-        self.assertEqual(self.stretch("anything good the past week"), ("2026-11-27", "2026-12-03", False))
-
-    def test_other_words_are_no_week(self):
-        for said in ("what did i watch last weekend", "the last week of october", "last month", "what did i watch", "weekly"):
-            with self.subTest(said=said):
-                self.assertIsNone(self.stretch(said))
+        for today in (monday, TODAY, SUNDAY):
+            with self.subTest(today=today):
+                self.assertEqual(days.weeks(today), ((monday, today), last))
 
 
 class AnsweredDayTests(SimpleTestCase):

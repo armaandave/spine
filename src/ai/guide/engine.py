@@ -155,7 +155,7 @@ class Exchange:
             self.scene,
             offered=history.offered(chat),
             said=text or "",
-            week=days.loose_week(text, user_calendar.today(user)),
+            weeks=days.weeks(user_calendar.today(user)),
         )
         self.recent = history.recent_lines(chat, exclude=turn)
         self.started = monotonic()

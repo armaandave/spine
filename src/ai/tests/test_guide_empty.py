@@ -74,17 +74,15 @@ class LastWeekTests(GuideTestCase):
         self.assertNotIn("note", result)
         self.assertEqual(turn["view"]["total"], 2)
 
-    def test_the_week_they_name_decides_the_days_not_the_days_the_model_passed(self):
-        result, turn = self.read("what did i watch last week", **{"from": "2026-11-27", "to": "2026-12-03"})
+    def test_the_model_is_told_which_days_the_weeks_are_and_its_own_days_are_read(self):
+        log(self.user, "Heat", date(2026, 10, 9), 5, media_id=3)
 
-        self.assertIn("nothing from 2026-11-23 to 2026-11-29", result["note"])
-        self.assertEqual(turn["view"]["total"], 2)
+        october, _ = self.read("was october better than last week", **{"from": "2026-10-01", "to": "2026-10-31"})
+        everything, _ = self.read("remind me of my best films, i have time off this week")
 
-    def test_the_past_week_is_the_last_seven_days_and_never_widened(self):
-        result, _ = self.read("what did i watch the past week", **{"from": "2026-11-01", "to": "2026-11-02"})
-
-        self.assertNotIn("note", result)
-        self.assertEqual(result["count"], 2)
+        self.assertEqual([october["count"], everything["count"]], [1, 3])
+        told = self.script.rounds[0][0]["content"][1]["text"]
+        self.assertIn("This week is 2026-11-30 to 2026-12-03, and last week was 2026-11-23 to 2026-11-29.", told)
 
     def test_other_empty_stretches_are_not_widened(self):
         result, turn = self.read("what did i watch in october", **{"from": "2026-10-01", "to": "2026-10-31"})

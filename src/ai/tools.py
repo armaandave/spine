@@ -928,7 +928,7 @@ def every_title(context):
     return "true" if context.memory else None
 
 
-# The days the diary falls back on when a week they said loosely is empty.
+# The days the guide falls back on when this week or the last has nothing in it.
 LAST_DAYS = 7
 
 
@@ -957,14 +957,12 @@ LAST_DAYS = 7
 def my_diary(context, args):
     """Read the person's logs through the diary's own filters."""
     start, end = read_date(args, "from", context.user), read_date(args, "to", context.user)
-    # A week they named ("last week") is those days, whatever days the model passed.
-    week = getattr(context.memory, "week", None)
-    if week is not None:
-        start, end = week.first, week.last
     asked = read_whole(args, "limit", low=1)
     filters, ranked = diary_filters(context, args, asked)
     body = context.get("diary/", watched_from=start.isoformat() if start else None, watched_to=end.isoformat() if end else None, **filters)
-    fallback = last_days(context, filters) if not body.get("results") and week is not None and week.loose else None
+    # People say "last week" loosely: one with nothing in it gives the last seven days.
+    loose = (start, end or context.today()) in getattr(context.memory, "weeks", ())
+    fallback = last_days(context, filters) if loose and not body.get("results") else None
     body = fallback.body if fallback else body
     results = body.get("results", [])
     answer = {"count": body.get("count"), "logs": [log_row(entry) for entry in results[: read_limit(args)]]}
