@@ -21,7 +21,7 @@ from ai.tests.guide_support import (
     turn_of,
     words,
 )
-from app.models import Book, DiaryEntry, Item, MediaTypes, Movie, Sources, Status
+from app.models import Book, DiaryEntry, Game, Item, MediaTypes, Movie, Sources, Status
 from lists.models import CustomList
 
 URL = "/api/v1/ai/guide/"
@@ -327,6 +327,27 @@ class SuggestTests(GuideTestCase):
         again = turn_of(self.say("something else", calls(tool_call("suggest")), words("nothing new"), lines=("sorry",)))
         self.assertEqual(again["state"], Turn.ANSWERED)
         self.assertIsNone(again["view"])
+
+    def test_what_to_watch_leaves_out_games_and_what_to_play_leaves_out_films(self):
+        year = timezone.now().year
+        for number in range(3):
+            self.movie(f"f{number}", f"Film {number}", year=year, status=Status.PLANNING.value)
+            game = Item.objects.create(
+                source=Sources.IGDB.value,
+                media_type=MediaTypes.GAME.value,
+                media_id=str(number),
+                title=f"Game {number}",
+                image="https://example.com/game.jpg",
+                release_year=year,
+            )
+            Game.objects.create(user=self.user, item=game, status=Status.PLANNING.value)
+
+        def shown(to):
+            turn = turn_of(self.say(f"what should i {to}", calls(tool_call("suggest", to=to))))
+            return {row["media"]["title"] for row in turn["view"]["suggestions"]}
+
+        self.assertEqual(shown("watch"), {"Film 0", "Film 1", "Film 2"})
+        self.assertEqual(shown("play"), {"Game 0", "Game 1", "Game 2"})
 
     def test_a_message_that_asks_nothing_gets_no_steering_replies(self):
         events = self.say("log arrival 4.5", calls(tool_call("log", title=ARRIVAL, stars=4.5)))

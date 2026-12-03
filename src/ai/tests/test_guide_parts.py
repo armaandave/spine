@@ -341,12 +341,16 @@ class NotesTests(TestCase):
         self.assertEqual(note, "a thriller. showing these as posters to tap: Heat (big this week); Tenet (on your planning for a while).")
 
     def test_a_question_says_nothing_is_saved_yet(self):
-        view = {"kind": "choice", "choices": [{"media": {"title": "Dune"}, "label": "2021 · Movie"}, {"media": {"title": "Dune"}, "label": "1984 · Movie"}]}
+        planned = {"title": "Dune", "user_state": {"status": "Planning"}}
+        view = {
+            "kind": "choice",
+            "choices": [{"media": planned, "label": "2021 \u00b7 Movie"}, {"media": {"title": "Dune"}, "label": "1984 \u00b7 Movie"}],
+        }
 
         note = notes.choice_note(toolset.Finish(kind="ask", view=view))
 
         self.assertTrue(note.startswith("not saved yet"))
-        self.assertIn("Dune (2021 · Movie), Dune (1984 · Movie)", note)
+        self.assertIn("Dune (2021 \u00b7 Movie, on their planning), Dune (1984 \u00b7 Movie)", note)
 
     def test_a_question_in_words_says_what_stays_on_screen(self):
         card = {"kind": "title", "title": {"media": {"title": "Severance"}}}

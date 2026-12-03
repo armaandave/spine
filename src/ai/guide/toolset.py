@@ -338,6 +338,7 @@ def suggest(context, args):
     memory = context.memory
     scene = memory.scene
     media_type = tools.read_type(args)
+    to = tools.read_choice(args, "to", TO_KINDS)
     genre = (tools.read_text(args, "genre") or "").lower()
     max_minutes = tools.read_whole(args, "max_minutes", low=1)
     classic = bool(tools.read_flag(args, "classic"))
@@ -347,6 +348,7 @@ def suggest(context, args):
     picks = candidates(
         context.user,
         media_type=media_type,
+        kinds=TO_KINDS.get(to),
         genres=GENRES.get(genre),
         max_minutes=max_minutes,
         classic=classic,
@@ -366,13 +368,17 @@ def suggest(context, args):
     return {"done": "Shown. Your turn is over."}
 
 
-def candidates(user, *, media_type, genres, max_minutes, classic, skip):
-    """Return up to SUGGEST_MAX (Item, why): new to them, newest first, theirs first."""
+def candidates(user, *, media_type, kinds, genres, max_minutes, classic, skip):
+    """Return up to SUGGEST_MAX (Item, why): new to them, newest first, theirs first.
+
+    ``media_type`` is the one kind asked for, ``kinds`` the kinds a verb stands for
+    ("watch"); with neither, every kind they have on.
+    """
     today = user_calendar.today(user)
     zone = user_calendar.calendar_tz(user)
     floor = today.year - RECENT_YEARS
     enabled = user.get_enabled_media_types()
-    kinds = [media_type] if media_type else [kind for kind in SUGGESTED_TYPES if kind in enabled]
+    kinds = [media_type] if media_type else [kind for kind in kinds or SUGGESTED_TYPES if kind in enabled]
     known = known_keys(user)
     own = planned(user, kinds)
     lists, _ = trending.newest_lists()
@@ -399,6 +405,13 @@ def candidates(user, *, media_type, genres, max_minutes, classic, skip):
 
 
 SUGGESTED_TYPES = ("movie", "tv", "anime", "game", "book", "manga", "comic", "music")
+# The kinds each thing a person does with a title stands for.
+TO_KINDS = {
+    "watch": ("movie", "tv", "anime"),
+    "read": ("book", "manga", "comic"),
+    "play": ("game",),
+    "listen": ("music",),
+}
 
 
 def planned(user, kinds):
@@ -546,6 +559,7 @@ GUIDE_ONLY = [
         "any what should I watch, read, play or listen to.",
         {
             "type": choice(TYPES, "Only this kind. Leave out for every kind."),
+            "to": choice(tuple(TO_KINDS), "What they want to do: watch, read, play or listen. Leave out if they don't say."),
             "genre": choice(tuple(GENRES), "Only this genre, when they ask for a mood that is one."),
             "max_minutes": integer("Only titles at most this long, when they say short.", minimum=1),
             "classic": {"type": "boolean", "description": "true only when they ask for classics or older things."},

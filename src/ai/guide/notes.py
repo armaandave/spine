@@ -9,9 +9,25 @@ memory.
 NAMED = 5
 
 
+# How a status is said about a title the person has.
+STANDING = {
+    "Planning": "on their planning",
+    "In progress": "they're in the middle of it",
+    "Completed": "they finished it",
+    "Paused": "they paused it",
+    "Dropped": "they dropped it",
+}
+
+
 def title_of(media):
     """Return a title's name as the app shows it."""
     return media.get("display_title") or media.get("title") or "this"
+
+
+def standing_of(media):
+    """Say where the person stands on a title, from their own data, or nothing."""
+    state = media.get("user_state") or {}
+    return STANDING.get(state.get("status"), "they've logged it" if state.get("diary_count") else "")
 
 
 def named(names):
@@ -64,7 +80,10 @@ def choice_note(finish):
     """Return the note for a question: nothing is saved yet, and what to pick from."""
     view = finish.view
     if view is not None and view["kind"] == "choice":
-        options = [f"{title_of(row['media'])} ({row['label']})" for row in view["choices"]]
+        options = []
+        for row in view["choices"]:
+            standing = standing_of(row["media"])
+            options.append(f"{title_of(row['media'])} ({row['label']}{', ' + standing if standing else ''})")
         return f"not saved yet, need to know which: {', '.join(options)}. showing all of them to tap."
     options = [reply["text"] for reply in finish.replies]
     held = f" showing {shown(view)}." if view else ""
