@@ -378,7 +378,9 @@ def put_up(turn, dry, said, today, *, later, others=0):
     """
     turn.state, turn.view = Turn.WAITING, plain(dry.view)
     turn.calls = [{**call, "was": was.kept(outcome.was)} for call, outcome in zip(dry.calls, dry.outcomes, strict=True)]
-    turn.line = presets.waiting_line(dry.outcomes, today, seed=turn.pk, said=said, later=later, instead_of=dry.instead_of)
+    turn.line = presets.waiting_line(
+        dry.outcomes, today, seed=turn.pk, said=said, later=later, instead_of=dry.instead_of, before=presets.card_before(turn)
+    )
     turn.replies = presets.waiting_replies(dry.outcomes, said, today, others=others)
 
 
