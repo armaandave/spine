@@ -8,7 +8,7 @@ real reaction is written at the same time by the voice model and said once it's 
 import zlib
 from datetime import date, timedelta
 
-from ai.guide import failures, replies
+from ai.guide import days, failures, replies, voice
 from ai.guide.replies import MAX_REPLIES, as_replies, fit
 from lists.models import CustomList
 
@@ -52,20 +52,49 @@ def number(value):
     return str(int(value)) if value.is_integer() else str(value)
 
 
-def log_line(outcomes, today, seed):
-    """Say the log that waits: the day, and whether it is today by default."""
+def log_there(was, today):
+    """Say the log that is there: "you logged it tuesday with a 4"."""
+    stars = f" with a {number(was.stars)}" if was.stars else ""
+    return f"you logged it {day_words(was.day, today)}{stars}"
+
+
+def log_line(outcomes, today, seed, said="", *, was=True):
+    """Say the log that waits: the day, and whether it is today by default.
+
+    A title they have logged says so ("you logged it tuesday with a 4. another,
+    yesterday?"), unless they said it was another time.
+    """
     first = outcomes[0]
-    words = day_words(date.fromisoformat(first.args["date"]), today)
+    day = date.fromisoformat(first.args["date"])
+    words = day_words(day, today)
     if len(outcomes) > 1:
         return pick((f"all {len(outcomes)}, {words}?", f"{len(outcomes)} of them, {words}?"), seed)
+    if was and first.was is not None and first.was.logs and not days.ANOTHER_TIME.search(said):
+        there = log_there(first.was, today)
+        return f"{there} already. another one?" if day == first.was.day else f"{there}. another, {words}?"
     if first.call.get("assumed") and words == "today":
         return pick(("today, right?", "today?", "this one, today?", "watched it today?"), seed)
     return pick((f"{words}?", f"{words}, right?"), seed)
 
 
-def status_line(args, seed):
-    """Say the status move that waits."""
-    status = str(args.get("status", "")).lower().replace(" ", "_")
+# What a title's status is called when it is what it has now.
+STATUS_WAS = {
+    "planning": "its on your planning",
+    "in_progress": "you're in the middle of it",
+    "paused": "you paused it",
+    "dropped": "you dropped it",
+    "completed": "you finished it",
+}
+
+
+def status_key(status):
+    """Return a status as the tools spell it: "In progress" is "in_progress"."""
+    return str(status or "").lower().replace(" ", "_")
+
+
+def status_line(args, seed, was=None):
+    """Say the status move that waits, with the status it has now when it has one."""
+    status = status_key(args.get("status"))
     lines = {
         "dropped": ("drop it?", "done with it?"),
         "paused": ("pause it?", "take a break from it?"),
@@ -73,7 +102,11 @@ def status_line(args, seed):
         "in_progress": ("start it?", "so you're on it now?"),
         "completed": ("mark it done?", "finished it?"),
     }
-    return pick(lines[status], seed) if status in lines else "this?"
+    ask = pick(lines[status], seed) if status in lines else "this?"
+    now = status_key(was.status) if was is not None else ""
+    if now in STATUS_WAS and now != status:
+        return f"{STATUS_WAS[now]}. {ask}"
+    return ask
 
 
 # What he asks of several changes that aren't all logs.
@@ -87,54 +120,104 @@ FIXED_LINES = {
 }
 
 
-def waiting_line(outcomes, today, seed):
-    """Return his line for a change that waits: short, lowercase, one thing to check."""
+def waiting_line(outcomes, today, seed, said=""):
+    """Return his line for a change that waits: short, lowercase, one thing to check.
+
+    A change to something that is there says what it was ("you logged it tuesday with
+    a 4. make it a 4.5?"), unless that doesn't fit the two lines of the dialogue box.
+    """
+    line = told(outcomes, today, seed, said, was=True)
+    return line if voice.lines_in(line) <= voice.SHORT_LINES else told(outcomes, today, seed, said, was=False)
+
+
+def told(outcomes, today, seed, said, *, was):
+    """Say the change that waits, with what it was when ``was`` and it is known."""
     first = outcomes[0]
     tool, args = first.tool, first.args
+    there = first.was if was and len(outcomes) == 1 else None
     if all(outcome.tool == "log" for outcome in outcomes):
-        return log_line(outcomes, today, seed)
+        return log_line(outcomes, today, seed, said, was=was)
     if len(outcomes) > 1:
         return pick(BATCH_LINES, seed)
+    if tool == "edit_log" and there is not None and there.day is not None:
+        return edit_line(args, there, today)
     if tool in FIXED_LINES:
         return pick(FIXED_LINES[tool], seed)
     says = {
-        "update_progress": lambda: progress_line(args, seed),
-        "set_status": lambda: status_line(args, seed),
-        "rate": lambda: rating_line(args),
+        "update_progress": lambda: progress_line(args, seed, there),
+        "set_status": lambda: status_line(args, seed, there),
+        "rate": lambda: rating_line(args, there),
         "create_list": lambda: f"new list, {tidy(args.get('name'))}?",
         "add_to_list": lambda: list_line(args, seed),
-        "move_in_list": lambda: f"put it at {args.get('position')}?",
+        "move_in_list": lambda: move_line(args, there),
     }
     return says.get(tool, lambda: "this?")()
+
+
+# The most changes to a log that a line says one by one.
+MOST_ASKS = 2
+
+
+def edit_line(args, was, today):
+    """Say an edit of a log, and the log that is there.
+
+    "you logged it tuesday with a 4. make it a 4.5?" names the day and the stars it
+    has now, then what changes.
+    """
+    asks, stars = [], args.get("stars")
+    if stars is not None and float(stars) != (was.stars or 0):
+        asks.append("take the stars off" if float(stars) == 0 else f"make it a {number(stars)}")
+    if "heart" in args and bool(args["heart"]) != was.hearted:
+        asks.append("add a heart" if args["heart"] else "take the heart off")
+    if args.get("date") and date.fromisoformat(args["date"]) != was.day:
+        asks.append(f"move it to {day_words(date.fromisoformat(args['date']), today)}")
+    if args.get("rewatch"):
+        asks.append("mark it a rewatch")
+    there = log_there(was, today)
+    if not asks:
+        # Something more than the stars, a heart or the day changes, or nothing does.
+        more = set(args) - {"log_id", "stars", "heart", "date"}
+        return f"{there}. change it?" if more else f"{there}, already like that. keep it?"
+    line = f"{there}. {' and '.join(asks)}?"
+    fits = len(asks) <= MOST_ASKS and voice.lines_in(line) <= voice.SHORT_LINES
+    return line if fits else f"{there}. change it?"
 
 
 # How far along a save says it is: the argument, and how it reads.
 PROGRESS_LINES = (("pages", "page {}?"), ("chapter", "chapter {}?"), ("percent", "{}%?"), ("hours", "{} hours in?"))
 
 
-def progress_line(args, seed):
+def progress_line(args, seed, was=None):
     """Say the progress that waits: the episode, the page, the chapter, the percent."""
+    now = f"you're at {was.progress}. " if was is not None and was.progress else ""
     episode = args.get("episode")
     if episode is not None:
         if args.get("catch_up"):
-            return f"everything up to episode {episode}?"
-        return pick((f"episode {episode}?", f"episode {episode}, right?"), seed)
+            return f"{now}everything up to episode {episode}?"
+        return now + pick((f"episode {episode}?", f"episode {episode}, right?"), seed)
     for key, text in PROGRESS_LINES:
         if args.get(key) is not None:
-            return text.format(number(args[key]) if key in ("percent", "hours") else args[key])
-    return "up to there?"
+            return now + text.format(number(args[key]) if key in ("percent", "hours") else args[key])
+    return f"{now}up to there?"
 
 
-def rating_line(args):
-    """Say the stars or heart that wait."""
+def rating_line(args, was=None):
+    """Say the stars or heart that wait, and the stars they have now if they change."""
     stars, heart = args.get("stars"), args.get("heart")
+    now = f"you gave it a {number(was.stars)}. " if was is not None and was.stars and stars is not None and float(stars) != was.stars else ""
     if stars and heart:
-        return f"{number(stars)} stars and a heart?"
+        return f"{now}make it a {number(stars)} with a heart?" if now else f"{number(stars)} stars and a heart?"
     if stars:
-        return f"{number(stars)} stars?"
+        return f"{now}make it a {number(stars)}?" if now else f"{number(stars)} stars?"
     if stars is not None and float(stars) == 0:
-        return "take the stars off?"
+        return f"{now}take the stars off?"
     return "heart it?" if heart else "take the heart off?"
+
+
+def move_line(args, was=None):
+    """Say the move on a list that waits, and the place the title has now."""
+    now = f"its number {was.place} now. " if was is not None and was.place else ""
+    return f"{now}put it at {args.get('position')}?"
 
 
 def list_line(args, seed):
@@ -149,18 +232,32 @@ def list_line(args, seed):
 
 
 DIFFERENT_ONE = {"text": "a different one"}
+EDIT_OLD = {"text": "edit the old one"}
+
+
+def new_log_words(said):
+    """Say that it is a new log, with the day they named when it fits one chip."""
+    words = days.phrase(said)
+    options = [f"new log, {words}", f"log {words}"] if words else []
+    return next(text for text in [*options, "new log"] if len(text) <= replies.MAX_LENGTH)
 
 
 def waiting_replies(outcomes, said, today, others=0):
     """Return the replies for a waiting change: what they'd fix, and never mind.
 
     A title he picked for them, out of several of the same name, offers "a different
-    one" first. A log whose day was assumed offers yesterday; a log of "the weekend"
-    offers the other day of it.
+    one" first. A log of a title they have logged offers to edit the old one, and an
+    edit of a log offers a new log (the day they named): the other way their words
+    may be read comes first. A log whose day was assumed offers yesterday; a log of
+    "the weekend" offers the other day of it.
     """
     replies = [DIFFERENT_ONE] if others else []
     first = outcomes[0]
+    if first.tool == "edit_log" and len(outcomes) == 1 and first.was is not None:
+        replies.append({"text": new_log_words(said)})
     if first.tool == "log" and len(outcomes) == 1:
+        if first.was is not None and first.was.logs and not days.ANOTHER_TIME.search(said):
+            replies.append(EDIT_OLD)
         day = date.fromisoformat(first.args["date"])
         if "weekend" in said.lower() and day.weekday() in (5, 6):
             other = day + timedelta(days=1) if day.weekday() == 5 else day - timedelta(days=1)

@@ -16,6 +16,7 @@ from ai.guide import (
     toolset,
     voice,
 )
+from ai.guide.counts import Counted
 from app.models import Item, MediaTypes, Sources
 
 KINDS = ("movie", "tv", "anime", "book", "manga", "comic", "game", "music")
@@ -35,17 +36,24 @@ class ReplyFitTests(SimpleTestCase):
     """Three replies sit in one row, so each is short and the three together are too."""
 
     def test_a_reply_that_is_too_long_is_dropped_not_squeezed(self):
-        self.assertEqual(replies.clean(["what should i watch tonight", "pick me something"]), ["pick me something"])
+        self.assertEqual(replies.clean(["what should i watch tonight", "pick me something", "pick for me"]), ["pick for me"])
 
-    def test_three_replies_together_fit_in_forty_two_characters(self):
+    def test_three_replies_together_fit_in_thirty_four_characters_or_two_are_sent(self):
         self.assertEqual(
             replies.fit_texts(["something short", "something chill", "something light"]),
             ["something short", "something chill"],
         )
         self.assertEqual(
             replies.fit_texts(["something short", "something chill", "hidden gem"]),
-            ["something short", "something chill", "hidden gem"],
+            ["something short", "something chill"],
         )
+        self.assertEqual(
+            replies.fit_texts(["something short", "make me laugh", "co-op"]),
+            ["something short", "make me laugh", "co-op"],
+        )
+        # The overflows the app showed: neither row fits three any more.
+        self.assertEqual(replies.fit_texts(["one more episode", "pick for me", "films this year"]), ["one more episode", "pick for me"])
+        self.assertEqual(replies.fit_texts(["shorter ones", "funnier ones", "more like the bear"]), ["shorter ones", "funnier ones"])
 
     def test_a_long_title_is_said_the_way_a_person_would_or_left_out(self):
         said = {
@@ -57,9 +65,9 @@ class ReplyFitTests(SimpleTestCase):
             said,
             {
                 "Heat": "more like heat",
-                "Arrival": "more like arrival",
+                "Arrival": "like arrival",
                 "Severance": "like severance",
-                "The Bear": "more like the bear",
+                "The Bear": "like the bear",
                 "The Last of Us": "more like it",
                 "Dune: Part Two": "more like dune",
                 "Everything Everywhere All at Once": "more like it",
@@ -76,6 +84,7 @@ class ReplyFitTests(SimpleTestCase):
         fitted = replies.fit(chips)
 
         self.assertEqual([chip["text"] for chip in fitted], ["season 1 episode", "s2 e1", "log it again"])
+        assert_row(self, [chip["text"] for chip in fitted])
         self.assertEqual([chip.get("pick") for chip in fitted], [0, 1, None])
 
     def test_picks_too_wide_together_are_shortened_together_to_fit_the_row(self):
@@ -83,13 +92,13 @@ class ReplyFitTests(SimpleTestCase):
 
         texts = [chip["text"] for chip in replies.fit([{"text": name, "pick": number} for number, name in enumerate(names)])]
 
-        self.assertEqual(texts, ["Anime and manga", "Best of 2025", "Books that"])
+        self.assertEqual(texts, ["Anime", "Best of 2025", "Books that"])
         assert_row(self, texts)
 
     def test_a_name_cut_to_a_chip_never_ends_on_a_word_that_needs_the_next(self):
         names = ["Games of a lifetime", "Anime and manga to start with", "Books that rewired me", "Comfort shows"]
 
-        self.assertEqual([replies.tighten(name) for name in names], ["Games", "Anime and manga", "Books that rewired", "Comfort shows"])
+        self.assertEqual([replies.tighten(name) for name in names], ["Games", "Anime and manga", "Books that", "Comfort shows"])
 
     def test_a_never_mind_stays_when_the_others_give_way(self):
         chips = [{"text": "a reply that is far too long"}, {"text": "yesterday"}, {"text": "never mind", "drop": True}]
@@ -97,21 +106,23 @@ class ReplyFitTests(SimpleTestCase):
         self.assertEqual([chip["text"] for chip in replies.fit(chips)], ["yesterday", "never mind"])
 
     def test_the_opening_gives_way_to_a_long_show_name_and_keeps_a_short_one(self):
-        slots = [["pick me something", "pick for me"], ["films this year", "whats planned", "my planning"]]
+        slots = [["pick for me", "pick one"], ["films this year", "whats planned", "my planning"]]
 
-        long_show = replies.choose([["one more severance", "one more episode"], *slots])
+        long_show = replies.choose([["one more severance", "one more episode", "next episode"], *slots])
         short_show = replies.choose([["one more ozark"], *slots])
 
-        self.assertEqual(long_show, ["one more severance", "pick for me", "whats planned"])
-        self.assertEqual(short_show, ["one more ozark", "pick me something", "my planning"])
+        self.assertEqual(long_show, ["next episode", "pick for me", "my planning"])
+        self.assertEqual(short_show, ["one more ozark", "pick one", "my planning"])
         for texts in (long_show, short_show):
             assert_row(self, texts)
 
-    def test_every_reply_he_can_build_himself_fits_in_a_row(self):
+    def test_every_steering_bucket_fits_in_a_row(self):
         for hour in range(24):
             for kind in (*KINDS, None):
                 with self.subTest(hour=hour, kind=kind):
                     assert_row(self, [chip["text"] for chip in replies.bucket(kind, hour)])
+
+    def test_every_answer_reply_fits_in_a_row(self):
         for kind in KINDS:
             for status in STATUSES:
                 for title in TITLES:
@@ -126,6 +137,12 @@ class ReplyFitTests(SimpleTestCase):
                     for view in views:
                         with self.subTest(kind=kind, status=status, title=title, view=view["kind"]):
                             assert_row(self, [chip["text"] for chip in replies.fallback(view)])
+
+    def test_every_reply_after_a_save_fits_in_a_row(self):
+        for kind in KINDS:
+            for status in STATUSES:
+                for title in TITLES:
+                    media = {"title": title, "ref": {"media_type": kind}, "user_state": {"status": status} if status else {}}
                     for tool in ("log", "edit_log", "rate", "update_progress", "set_status", "create_list"):
                         outcome = proposals.Outcome(
                             {"tool": tool, "args": {"status": status or "completed", "stars": 4}},
@@ -134,7 +151,16 @@ class ReplyFitTests(SimpleTestCase):
                         )
                         with self.subTest(kind=kind, tool=tool, title=title):
                             assert_row(self, [chip["text"] for chip in presets.saved_replies([outcome], media)])
-        for texts in (replies.WHAT_NEXT.values(), replies.OTHER_WATCHED.values()):
+
+    def test_every_reply_after_a_count_fits_in_a_row(self):
+        for kind in KINDS:
+            held = {"media": {"ref": {"media_type": kind}}}
+            for counted in (None, Counted(months=1), Counted(months=11), Counted(months=40, all_time=True)):
+                with self.subTest(kind=kind, counted=counted):
+                    assert_row(self, [chip["text"] for chip in replies.fallback({"kind": "titles", "dense": True, "titles": [held]}, counted)])
+
+    def test_the_words_that_stand_for_what_next_fit_one_chip(self):
+        for texts in (replies.WHAT_NEXT.values(), replies.OTHER_COUNTED.values()):
             for text in texts:
                 self.assertLessEqual(len(text), replies.MAX_LENGTH, text)
 
@@ -170,17 +196,18 @@ class OpeningRepliesTests(TestCase):
         return [chip["text"] for chip in opening.replies_for(self.user, items, hour=21, today=date(2026, 12, 3))]
 
     def test_a_show_they_are_in_is_one_more_of_it_when_the_name_fits(self):
-        found = self.texts([self.show("Severance")])
+        found = self.texts([self.show("Ozark")])
 
-        self.assertEqual(found, ["one more severance", "pick for me", "whats planned"])
+        self.assertEqual(found, ["one more ozark", "pick one", "my planning"])
         assert_row(self, found)
 
     def test_a_name_with_an_article_is_not_said_and_a_long_one_gives_way(self):
-        self.assertEqual(self.texts([self.show("The Bear")])[0], "one more episode")
-        self.assertEqual(self.texts([self.show("The Last of Us Part II")])[0], "one more episode")
+        self.assertEqual(self.texts([self.show("Severance")]), ["next episode", "pick for me", "my planning"])
+        self.assertEqual(self.texts([self.show("The Bear")])[0], "next episode")
+        self.assertEqual(self.texts([self.show("The Last of Us Part II")])[0], "next episode")
 
     def test_with_nothing_in_progress_it_asks_for_a_pick_and_what_is_planned(self):
-        self.assertEqual(self.texts([]), ["pick me something", "whats planned"])
+        self.assertEqual(self.texts([]), ["pick for me", "whats planned"])
 
 
 class FailureWordsTests(SimpleTestCase):

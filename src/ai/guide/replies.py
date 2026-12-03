@@ -7,10 +7,11 @@ really do. Never a menu item ("my lists", "add to a list", "last year"). The mai
 may offer some with its answer; each is checked here, and when none is fit these are
 built from the view, so they name the title and fit the kind.
 
-Three replies sit in one row on a 375 pt phone, so each is 18 characters or fewer (the
-ones written here aim for 16) and the three together 42 or fewer. A long title is said
-the way a person would shorten it, or left out ("more like it"); a reply that still
-doesn't fit is dropped, never squeezed.
+Three replies sit in one row on a 375 pt phone, so each is 16 characters or fewer and
+the three together 34 or fewer: when they don't fit, two are sent, and a reply that
+still doesn't fit is dropped, never squeezed. A long title is said the way a person
+would shorten it, or left out ("more like it"). None points at nothing ("more like
+this") or at a menu ("show my stats"); after an answer each leads somewhere from it.
 """
 
 import re
@@ -19,8 +20,8 @@ MAX_REPLIES = 3
 MAX_WORDS = 4
 MAX_WORD_LENGTH = 13
 # What fits three in a row on a 375 pt phone: one reply, and the three together.
-MAX_LENGTH = 18
-MAX_TOTAL = 42
+MAX_LENGTH = 16
+MAX_TOTAL = 34
 # The least a label may be cut to when the picks together are too wide for the row.
 MIN_LABEL = 8
 
@@ -57,6 +58,9 @@ FILLER = frozenset(
         "top rated",
     },
 )
+# Replies that point at nothing the app can find ("more like this": like what?) and
+# menu items nobody says ("show my stats").
+VAGUE = re.compile(r"\blike (this|that|these|those)\b|\b(this|that) one\b|\bstats?\b|\bstatistics\b", re.IGNORECASE)
 # Things the app can't do, so no reply may ask for them.
 CANT_DO = re.compile(
     r"where to|stream|trailer|netflix|buy|download|share|remind|schedule|subscribe|rent|showtime"
@@ -78,13 +82,22 @@ PUNCTUATION = re.compile(r"[?!,;:\"]")
 DANGLING = frozenset({"a", "an", "the", "of", "to", "and", "or", "in", "on", "at", "for", "with", "my", "me", "your"})
 # Kinds watched, so "short" is a runtime and "funnier" is a genre.
 WATCHED = frozenset({"movie", "tv", "anime"})
-# What a person says to look at the other kind of what they watch.
-OTHER_WATCHED = {"movie": "what about shows", "tv": "what about movies", "anime": "what about shows"}
+# What a person says to ask for the same count of another kind, by the kind counted.
+OTHER_COUNTED = {
+    "movie": "and shows?",
+    "tv": "and films?",
+    "anime": "and films?",
+    "book": "and films?",
+    "manga": "and books?",
+    "comic": "and books?",
+    "game": "and films?",
+    "music": "and films?",
+}
 # What to ask for next, by the kind of title that was put down.
 WHAT_NEXT = {
-    "movie": "pick me something",
-    "tv": "pick me something",
-    "anime": "pick me something",
+    "movie": "pick for me",
+    "tv": "pick for me",
+    "anime": "pick for me",
     "book": "pick me a book",
     "manga": "pick me a book",
     "comic": "pick me a book",
@@ -94,13 +107,14 @@ WHAT_NEXT = {
 ARTICLE = re.compile(r"^(the|a|an)\s+")
 
 # What a suggestion's steering replies are, by kind of title and time of day: two chips
-# for the hour, then two that always fit.
+# for the hour, then two that always fit. The three together fit in 34 characters for
+# every hour, so a person sees all of them.
 CORE = {
-    "movies": ["something short", "new stuff"],
-    "tv": ["something short", "new stuff"],
-    "anime": ["short anime", "new this season"],
-    "books": ["a quick read", "new release"],
-    "games": ["something short", "new release"],
+    "movies": ["short ones", "new stuff"],
+    "tv": ["short ones", "new stuff"],
+    "anime": ["short anime", "airing now"],
+    "books": ["quick read", "new ones"],
+    "games": ["short ones", "new ones"],
     "music": ["new music", "an album"],
     "all": ["a movie", "a show"],
 }
@@ -108,8 +122,8 @@ BY_HOUR = {
     "morning": {
         "movies": ["feel good", "make me laugh"],
         "tv": ["something light", "make me laugh"],
-        "anime": ["something light", "feel good"],
-        "books": ["something light", "a page turner"],
+        "anime": ["feel good", "something light"],
+        "books": ["something light", "page turner"],
         "games": ["something chill", "quick session"],
         "music": ["to wake up", "upbeat"],
         "all": ["something light", "feel good"],
@@ -118,7 +132,7 @@ BY_HOUR = {
         "movies": ["feel good", "hidden gem"],
         "tv": ["a binge", "hidden gem"],
         "anime": ["a binge", "hidden gem"],
-        "books": ["a page turner", "hidden gem"],
+        "books": ["page turner", "hidden gem"],
         "games": ["a long one", "hidden gem"],
         "music": ["to focus", "hidden gem"],
         "all": ["hidden gem", "feel good"],
@@ -127,7 +141,7 @@ BY_HOUR = {
         "movies": ["make me laugh", "hidden gem"],
         "tv": ["a binge", "make me laugh"],
         "anime": ["a binge", "hidden gem"],
-        "books": ["a page turner", "hidden gem"],
+        "books": ["page turner", "hidden gem"],
         "games": ["a long one", "co-op"],
         "music": ["to cook to", "hidden gem"],
         "all": ["make me laugh", "hidden gem"],
@@ -270,6 +284,8 @@ def clean(options, *, media_type=None, limit=MAX_REPLIES):
             continue
         if len(text) > MAX_LENGTH or any(len(word) > MAX_WORD_LENGTH for word in words) or CANT_DO.search(text):
             continue
+        if VAGUE.search(text):
+            continue
         if media in OTHER_KINDS and re.search(OTHER_KINDS[media], text):
             continue
         if any(text in other or other in text for other in kept):
@@ -303,9 +319,10 @@ def say_with(title, *templates):
     """Fill the first template that fits one chip with a name of the title, or None.
 
     ``templates`` have a ``{}`` for the name, best first ("more like {}", "like {}").
+    The whole name comes before a shortened one: "like the bear", not "more like bear".
     """
-    for template in templates:
-        for name in names_of(title):
+    for name in names_of(title):
+        for template in templates:
             text = template.format(name)
             if len(text) <= MAX_LENGTH:
                 return text
@@ -339,14 +356,27 @@ def title_replies(media):
     return ["plan it", "log it", more_like(media)]
 
 
-def grid_replies(view):
+def after_count(kind, counted):
+    """Return what they'd say after a count: the best of it, another kind, then when.
+
+    Each is something he can do with the stretch just counted: the best of those titles,
+    the same count for another kind, and the biggest month (or year, for all time).
+    ``counted`` says how long the stretch was; without it only another kind is offered.
+    """
+    other = OTHER_COUNTED.get(kind) or "just films"
+    if counted is None:
+        return [other]
+    when = "which year" if counted.all_time else "which month" if counted.months > 1 else None
+    return ["the best ones", other, *([when] if when else [])]
+
+
+def grid_replies(view, counted=None):
     """Return what they'd say after a grid or the wall of a count, by what it holds."""
     found = [(held.get("media") or {}) for held in view.get("titles") or []]
     kinds = {kind_of(media) for media in found} - {None}
     kind = next(iter(kinds)) if len(kinds) == 1 else None
     if view.get("dense"):
-        other = OTHER_WATCHED.get(kind) or (None if kind else "just the movies")
-        return ["which did i love", *([other] if other else [])]
+        return after_count(kind, counted)
     statuses = {(media.get("user_state") or {}).get("status") for media in found}
     status = next(iter(statuses)) if len(statuses) == 1 else None
     if status == "Planning":
@@ -359,16 +389,20 @@ def grid_replies(view):
 
 
 def suggest_replies(view):
-    """Return what they'd say after suggestions: shorter, lighter, or more of one."""
+    """Return what they'd say after suggestions: shorter, more of the first, funnier.
+
+    "More like" the first names a title, so it leads somewhere; "funnier ones" is last
+    because it is the one to go when the three are too wide for the row.
+    """
     found = [(row.get("media") or {}) for row in view.get("suggestions") or []]
     kinds = {kind_of(media) for media in found} - {None}
     top = more_like(found[0]) if found else "more like it"
     if kinds and kinds <= WATCHED:
-        return ["shorter ones", "funnier ones", top]
+        return ["shorter ones", top, "funnier ones"]
     return ["different ones", top]
 
 
-def fallback(view):
+def fallback(view, counted=None):
     """Return the replies built from what an answer shows (none when none fit)."""
     if view is None:
         return []
@@ -376,7 +410,7 @@ def fallback(view):
     if kind == "title":
         texts = title_replies(view["title"]["media"])
     elif kind == "titles":
-        texts = grid_replies(view)
+        texts = grid_replies(view, counted)
     elif kind == "suggest":
         texts = suggest_replies(view)
     elif kind == "list":

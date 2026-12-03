@@ -375,3 +375,111 @@ class TonightTests(PicksTestCase):
         self.assertTrue(reasons["Old"].startswith("the longest on your planning, since"))
         self.assertEqual(reasons["Newest"], "you only just added it")
         self.assertTrue(reasons["Newer"].startswith("on your planning since"))
+
+
+class NewerTests(PicksTestCase):
+    """Newer is the recommendation: nothing over about eight years old unless asked."""
+
+    OLD = 365 * 12
+
+    def test_the_next_in_a_series_and_a_recommendation_are_only_offered_when_new(self):
+        matrix = self.movie("The Matrix", year=1999, days_ago=9000)
+        reloaded = self.movie("The Matrix Reloaded", days_ago=self.OLD * 2)
+        series = MediaSeries.objects.create(source="tmdb", series_id="4", media_type="movie", name="Matrix")
+        MediaSeriesItem.objects.create(series=series, item=matrix, position=1)
+        MediaSeriesItem.objects.create(series=series, item=reloaded, position=2)
+        old_rec = self.movie("Nine years old", days_ago=365 * 9, rating=8.0)
+        new_rec = self.movie("Seven years old", days_ago=365 * 7, rating=8.0)
+        self.love(matrix, stars=4.5)
+        self.pages[matrix.media_id] = {
+            "related": {"recommendations": [{"media_id": item.media_id, "release_date": item.release_date.isoformat()} for item in (old_rec, new_rec)]},
+        }
+        for item in (old_rec, new_rec):
+            self.pages[item.media_id] = {"details": {}}
+
+        self.assertEqual(self.titles(only=picks.LOVED), ["Seven years old"])
+        self.assertEqual(set(self.titles(only=picks.LOVED, classic=True)), {"Seven years old", "Nine years old", "The Matrix Reloaded"})
+
+    def test_a_named_period_offers_only_that_period(self):
+        matrix = self.movie("The Matrix", year=1999, days_ago=9000)
+        ninety_five = self.movie("Ninety five", year=1995, days_ago=11000, status=Status.PLANNING.value)
+        recent = self.movie("Recent", days_ago=300, status=Status.PLANNING.value)
+        self.love(matrix)
+
+        self.assertEqual(self.titles(only=picks.SHELF, years=(1990, 1999)), ["Ninety five"])
+        self.assertEqual(self.titles(only=picks.SHELF, years=(2020, None)), ["Recent"])
+        self.assertEqual(ninety_five.release_year, 1995)
+        self.assertEqual(recent.pk, Item.objects.get(title="Recent").pk)
+
+    def test_one_older_title_from_their_planning_is_allowed_and_never_first(self):
+        for number in range(3):
+            self.movie(f"Old planned {number}", days_ago=self.OLD, status=Status.PLANNING.value, added=500 + number)
+        for number in range(3):
+            self.movie(f"New planned {number}", days_ago=300, status=Status.PLANNING.value, added=20 + number)
+
+        titles = self.titles()
+
+        self.assertEqual(sum(title.startswith("Old planned") for title in titles), 1)
+        self.assertFalse(titles[0].startswith("Old planned"))
+
+    def test_an_older_planning_title_with_nothing_else_is_second_when_there_is_a_second(self):
+        self.movie("Old planned", days_ago=self.OLD, status=Status.PLANNING.value, added=500)
+        self.trend(self.movie("Big", days_ago=200), 1)
+
+        self.assertEqual(self.titles(), ["Big", "Old planned"])
+
+    def test_asking_for_older_things_lets_their_planning_run_as_it_is(self):
+        for number in range(3):
+            self.movie(f"Old planned {number}", days_ago=self.OLD, status=Status.PLANNING.value, added=500 + number)
+
+        self.assertEqual(len(self.titles(classic=True)), 3)
+        self.assertEqual(len(self.titles()), 1)
+
+    def test_a_title_everyone_is_on_is_left_out_when_it_is_poorly_rated(self):
+        self.trend(self.movie("Poor", days_ago=200, rating=6.1), 1)
+        self.trend(self.movie("Good", days_ago=200, rating=7.6), 2)
+        self.trend(self.movie("Unrated near the top", days_ago=200, rating=None), 3)
+        self.trend(self.movie("Unrated far down", days_ago=200, rating=None), 4)
+        for rank in range(5, 9):
+            self.trend(self.movie(f"Filler {rank}", days_ago=200, rating=7.1), rank)
+
+        found = self.titles(only=picks.WORLD)
+
+        self.assertNotIn("Poor", found)
+        self.assertIn("Good", found)
+
+
+class EarlierFilmTests(PicksTestCase):
+    """A sequel is offered only when the film right before it is one they have seen."""
+
+    def page_of(self, item, *entries):
+        """Put a provider page that lists a collection's films, as the provider does."""
+        self.pages[item.media_id] = {
+            "details": {"series_id": 7, "release_date": item.release_date.isoformat()},
+            "related": {"Saga": [{"media_id": other.media_id, "release_date": other.release_date.isoformat()} for other in entries]},
+            "providers": {"US": {"flatrate": [NETFLIX]}},
+        }
+
+    def saga(self):
+        films = [self.movie(f"Saga {number}", days_ago=1500 - number * 300, rating=7.5) for number in range(1, 4)]
+        for film in films:
+            self.page_of(film, *films)
+        return films
+
+    def test_the_first_of_four_is_not_enough_for_the_fourth(self):
+        first, second, third = self.saga()
+        fourth = self.movie("Saga 4", days_ago=200, rating=7.5)
+        self.page_of(fourth, first, second, third, fourth)
+        self.trend(fourth, 1)
+        self.love(first, stars=3, days_ago=900)
+
+        self.assertEqual(self.titles(only=picks.WORLD), [])
+
+    def test_the_film_right_before_it_seen_is_enough(self):
+        first, second, third = self.saga()
+        fourth = self.movie("Saga 4", days_ago=200, rating=7.5)
+        self.page_of(fourth, first, second, third, fourth)
+        self.trend(fourth, 1)
+        self.love(third, stars=3, days_ago=900)
+
+        self.assertEqual(self.titles(only=picks.WORLD), ["Saga 4"])

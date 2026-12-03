@@ -14,7 +14,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from ai import tools
-from ai.guide import failures, presets
+from ai.guide import days, failures, presets, was
 from ai.guide.scene import bar_number, plain
 from ai.models import Change, Turn
 from api.serializers.common import find_item
@@ -52,6 +52,8 @@ class Outcome:
     summary: str = ""
     states: tuple = ()
     undoable: bool = True
+    # What the call found there before it ran (was.Was), for his line while it waits.
+    was: object = None
 
     @property
     def tool(self):
@@ -78,21 +80,61 @@ class Dry:
         return next((outcome for outcome in self.outcomes if outcome.failed), None)
 
 
-def normalize(calls, user):
+# What a log changes, and so what an edit of one needs at least one of.
+LOG_FIELDS = ("stars", "heart", "review", "tags", "spoilers")
+# The kinds a log can be a second time on another day.
+RELOGGED = tools.SINGLE_TYPES | tools.COMPLETION_TYPES
+
+
+def settle_day(tool, args, said, user, today):
+    """Return the change their words support best: an edit of a day's log, or a new one.
+
+    A day in their words decides it. A log of that title on that day is the one to
+    change; with none on it, they most likely watched it that day, and it is a new log.
+    The model may guess either way, and the other reading is offered as a reply.
+    """
+    day = days.pointed(said, today)
+    if day is None or tool not in ("log", "edit_log"):
+        return tool, args
+    try:
+        if tool == "edit_log":
+            entry = DiaryEntry.objects.filter(pk=tools.read_whole(args, "log_id", low=1), user=user).select_related("item").first()
+            item = entry.item if entry is not None else None
+        else:
+            item = find_item(tools.title_ref(args))
+    except tools.ToolError:
+        return tool, args
+    if item is None or item.media_type not in RELOGGED:
+        return tool, args
+    # The days they logged it, as the person's own calendar days.
+    with timezone.override(user_calendar.calendar_tz(user)):
+        logged = {tools.day_text(moment): pk for pk, moment in DiaryEntry.objects.filter(user=user, item=item).values_list("pk", "consumed_at")}
+    changes = {key: args[key] for key in LOG_FIELDS if key in args}
+    if tool == "edit_log" and not tools.read_text(args, "date") and day.isoformat() not in logged and not days.NAMES_A_LOG.search(said):
+        title = tools.title_id({"source": item.source, "media_type": item.media_type, "media_id": item.media_id})
+        return "log", {"title": title, "date": day.isoformat(), "rewatch": True, **changes}
+    if tool == "log" and day.isoformat() in logged and changes and not days.ANOTHER_TIME.search(said):
+        return "edit_log", {"log_id": logged[day.isoformat()], **changes}
+    return tool, args
+
+
+def normalize(calls, user, said=""):
     """Return the calls as the check will run them, with nothing left to read later.
 
     A log with no day is today's, whatever day the check comes on, and says so in
     ``assumed``; an undo with no change names the latest one it would undo; a list
-    named in quotes, as a model sometimes types it, is the list.
+    named in quotes, as a model sometimes types it, is the list. A day in what they
+    said (``said``) settles an edit of a log against a new one (settle_day).
     """
     normal = []
+    today = user_calendar.today(user)
     for call in calls:
-        tool, args = call["tool"], dict(call.get("args") or {})
+        tool, args = settle_day(call["tool"], dict(call.get("args") or {}), said, user, today)
         assumed = []
         if isinstance(args.get("list_id"), str):
             args["list_id"] = args["list_id"].strip(" \"'")
         if tool == "log" and not tools.read_text(args, "date"):
-            args["date"] = user_calendar.today(user).isoformat()
+            args["date"] = today.isoformat()
             assumed.append("date")
         if tool == "undo" and not args.get("change_id"):
             latest = Change.objects.filter(user=user, undone_at__isnull=True).order_by("-pk").first()
@@ -123,11 +165,12 @@ def already_listed(call):
     return item is not None and CustomListItem.objects.filter(custom_list_id=int(args["list_id"]), item=item).exists()
 
 
-def run_calls(calls, *, scene, chat, turn=None):
+def run_calls(calls, *, scene, chat, turn=None, note_was=False):
     """Run the calls in order as the person and stop at the first that fails.
 
     A title added to "new" goes on the list a create_list before it made, which is how
-    "make a list with heat and zodiac" is one proposal and one tap.
+    "make a list with heat and zodiac" is one proposal and one tap. With ``note_was``
+    each outcome keeps what its call found there before it ran.
     """
     outcomes, made = [], None
     for planned in calls:
@@ -135,6 +178,7 @@ def run_calls(calls, *, scene, chat, turn=None):
         if already_listed(call):
             outcomes.append(Outcome(call, ALREADY_LISTED, failed=True))
             break
+        found = was.read(call, scene.user, scene.request, chat) if note_was else None
         context = tools.Context(user=scene.user, request=scene.request, chat=chat, turn=turn)
         result, failed = tools.run(
             call["tool"],
@@ -145,7 +189,7 @@ def run_calls(calls, *, scene, chat, turn=None):
             turn=turn,
             context=context,
         )
-        outcomes.append(Outcome(call, result, failed, context.summary, context.states, not context.cant_undo))
+        outcomes.append(Outcome(call, result, failed, context.summary, context.states, not context.cant_undo, found))
         if failed:
             break
         if call["tool"] == "create_list" and isinstance(result, dict):
@@ -161,7 +205,7 @@ def dry_run(calls, *, scene, chat):
     """
     dry = Dry()
     with timezone.override(user_calendar.calendar_tz(scene.user)), transaction.atomic(), mixins.dry_run():
-        dry.outcomes = run_calls(calls, scene=scene, chat=chat)
+        dry.outcomes = run_calls(calls, scene=scene, chat=chat, note_was=True)
         if dry.failed is None:
             dry.view, dry.held_ids = build_view(dry.outcomes, scene, draft=True)
         transaction.set_rollback(True)

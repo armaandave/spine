@@ -19,6 +19,7 @@ from ai.guide import (
     toolset,
     voice,
 )
+from ai.guide.counts import Counted
 from ai.guide.scene import Scene, choice_label, progress_of, stars_text
 from ai.model_api import ModelError, Reply
 from ai.models import Change, Chat, Turn
@@ -47,10 +48,12 @@ class RepliesTests(TestCase):
             "where to stream",
             "one two three four five",
             "supercalifragilistic",
-            "Something like it",
+            "Like heat",
+            "More like this",
+            "Show my stats",
         ]
 
-        self.assertEqual(replies.clean(options), ["log it", "something like it"])
+        self.assertEqual(replies.clean(options), ["log it", "like heat"])
 
     def test_at_most_three_are_kept(self):
         self.assertEqual(replies.clean(["one", "two", "three", "four"]), ["one", "two", "three"])
@@ -66,7 +69,7 @@ class RepliesTests(TestCase):
         night = replies.bucket("movie", 22)
         morning = replies.bucket(None, 9)
 
-        self.assertEqual([reply["text"] for reply in night], ["scare me", "something short", "new stuff"])
+        self.assertEqual([reply["text"] for reply in night], ["scare me", "short ones", "new stuff"])
         self.assertEqual([reply["text"] for reply in morning], ["something light", "a movie", "a show"])
 
     def test_the_hour_belongs_to_one_part_of_the_day(self):
@@ -110,10 +113,28 @@ class RepliesTests(TestCase):
         self.assertEqual(texts(grid("tv", "In progress")), ["closest to done"])
         self.assertEqual(texts(grid("game", "Dropped")), ["pick one back up"])
         self.assertEqual(texts(grid("movie", "Completed")), ["which did i love", "my favorites"])
-        self.assertEqual(texts(grid("movie", "Completed", dense=True)), ["which did i love", "what about shows"])
-        self.assertEqual(texts(grid("book", "Completed", dense=True)), ["which did i love"])
+        self.assertEqual(texts(grid("movie", "Completed", dense=True)), ["and shows?"])
+        self.assertEqual(texts(grid("book", "Completed", dense=True)), ["and films?"])
         mixed = {"kind": "titles", "dense": True, "titles": [grid("movie", "Completed")["titles"][0], grid("tv", "Completed")["titles"][0]]}
-        self.assertEqual(texts(mixed), ["which did i love", "just the movies"])
+        self.assertEqual(texts(mixed), ["just films"])
+
+    def test_a_count_is_followed_by_what_leads_somewhere_from_it(self):
+        def wall(kind):
+            held = {"media": {"ref": {"media_type": kind}, "user_state": {"status": "Completed"}}}
+            return {"kind": "titles", "dense": True, "titles": [held]}
+
+        def texts(kind, counted):
+            return [reply["text"] for reply in replies.fallback(wall(kind), counted)]
+
+        this_year = Counted(months=11)
+        self.assertEqual(texts("movie", this_year), ["the best ones", "and shows?", "which month"])
+        self.assertEqual(texts("tv", this_year), ["the best ones", "and films?", "which month"])
+        self.assertEqual(texts("movie", Counted(months=1)), ["the best ones", "and shows?"])
+        self.assertEqual(texts("movie", Counted(months=40, all_time=True)), ["the best ones", "and shows?", "which year"])
+
+    def test_no_reply_points_at_nothing_or_at_a_menu(self):
+        for text in ("more like this", "like that", "show my stats", "my stats", "stats", "this one", "that one"):
+            self.assertEqual(replies.clean([text]), [], text)
 
     def test_suggestions_and_lists_are_followed_in_their_words_too(self):
         def suggestions(*kinds):
@@ -122,7 +143,7 @@ class RepliesTests(TestCase):
         def texts(view):
             return [reply["text"] for reply in replies.fallback(view)]
 
-        self.assertEqual(texts(suggestions("movie", "tv")), ["shorter ones", "funnier ones", "more like heat"])
+        self.assertEqual(texts(suggestions("movie", "tv")), ["shorter ones", "more like heat"])
         self.assertEqual(texts(suggestions("book")), ["different ones", "more like heat"])
         self.assertEqual(texts({"kind": "list"}), ["add something", "take one off"])
         self.assertEqual([texts({"kind": "posts"}), texts({"kind": "choice"}), texts(None)], [[], [], []])
@@ -142,7 +163,7 @@ class RepliesTests(TestCase):
         self.assertEqual(texts([outcome("log")], heat), ["undo that", "rate it", "more like heat"])
         self.assertEqual(texts([outcome("update_progress", episode=4)], severance), ["undo that", "and the next one"])
         self.assertEqual(texts([outcome("update_progress", pages=250)], {"ref": {"media_type": "book"}}), ["undo that", "finished it"])
-        self.assertEqual(texts([outcome("set_status", status="dropped")], severance), ["undo that", "pick me something"])
+        self.assertEqual(texts([outcome("set_status", status="dropped")], severance), ["undo that", "pick for me"])
         self.assertEqual(texts([outcome("create_list", name="Comfort")], None), ["undo that", "add something"])
         self.assertEqual(texts([outcome("log"), outcome("log")], heat), ["undo that"])
 
@@ -179,7 +200,7 @@ class SteerTests(TestCase):
         with patch("ai.model_api.stream", side_effect=AssertionError("a plain ask called the model")):
             quick = steer.start("what should i watch tonight", "movie", 22)
 
-        self.assertEqual([reply["text"] for reply in quick.due()], ["scare me", "something short", "new stuff"])
+        self.assertEqual([reply["text"] for reply in quick.due()], ["scare me", "short ones", "new stuff"])
         self.assertIsNone(quick.due(), "replies are never shown twice")
 
     @override_settings(AI_FAST_MODEL="")
@@ -222,7 +243,7 @@ class SteerTests(TestCase):
             due = quick.due()
             quick.future.result(timeout=5)
 
-        self.assertEqual([reply["text"] for reply in due], ["scare me", "something short", "new stuff"])
+        self.assertEqual([reply["text"] for reply in due], ["scare me", "short ones", "new stuff"])
         self.assertIsNone(quick.due(), "its late replies never swap under a finger")
 
     def test_unfit_replies_from_the_small_model_fall_back_to_the_bucket(self):
@@ -236,7 +257,7 @@ class SteerTests(TestCase):
                 quick = steer.start("anything like severance", "tv", 22)
                 quick.future.result(timeout=5)
                 due = quick.due()
-            self.assertEqual([reply["text"] for reply in due], ["scare me", "something short", "new stuff"], body)
+            self.assertEqual([reply["text"] for reply in due], ["scare me", "short ones", "new stuff"], body)
 
     def test_a_failing_small_model_falls_back_to_the_bucket(self):
         def down(messages, tools, **extra):

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field, replace
 from time import monotonic, sleep
 
 from ai import tools
-from ai.guide import fame, picks, proposals, replies
+from ai.guide import counts, fame, picks, proposals, replies
 from ai.tools import (
     TITLE,
     TYPES,
@@ -49,6 +49,8 @@ class Source:
     ids: list
     total: int
     stars: dict = field(default_factory=dict)
+    # What a count knows about its stretch (counts.Counted), or None for any other read.
+    counted: object = None
 
 
 @dataclass
@@ -63,6 +65,7 @@ class Finish:
     # A question waits for their pick: the options as they were shown.
     options: list = field(default_factory=list)
     stars: dict = field(default_factory=dict)
+    counted: object = None
 
 
 class Memory:
@@ -93,7 +96,7 @@ class Memory:
                 return signal.same - 1
         return 0
 
-    def remember(self, ids, total, *, stars=None):
+    def remember(self, ids, total, *, stars=None, counted=None):
         """Keep the titles a read found; return the handle ``answer`` names them by."""
         shows = {}
         for item in self.scene.items_in_order(ids):
@@ -104,7 +107,7 @@ class Memory:
         for pk, rating in (stars or {}).items():
             own.setdefault(shows.get(pk, pk), rating)
         handle = f"r{len(self.sources) + 1}"
-        self.sources[handle] = Source(ordered, total if total is not None else len(ordered), own)
+        self.sources[handle] = Source(ordered, total if total is not None else len(ordered), own, counted)
         return handle
 
     def source(self, handle):
@@ -214,9 +217,13 @@ def count(context, args):
     scope = stats_scope.build_scope(context.user, context.user, params, request=context.request)
     rows = {row["media_type"]: row for row in stats_v2.media_type_rows(scope)}
     ids = wall_ids(scope)
-    handle = context.memory.remember(ids, total=len(ids))
+    today = user_calendar.today(context.user)
+    dated = start is not None or end is not None
+    first = (start or today.replace(month=1, day=1)) if dated else None
+    counted = counts.read(scope, len(ids), first, (end or today) if dated else None, today)
+    handle = context.memory.remember(ids, total=len(ids), counted=counted)
     shown = {media_type: rows.get(media_type, {"titles": 0, "logs": 0})} if media_type else rows
-    return {
+    found = {
         "result": handle,
         "titles": sum(row["titles"] for row in shown.values()),
         "logs": sum(row["logs"] for row in shown.values()),
@@ -224,6 +231,9 @@ def count(context, args):
         "from": start.isoformat() if start else None,
         "to": end.isoformat() if end else None,
     }
+    if counted.by_month:
+        found["by_month"] = counted.by_month
+    return found
 
 
 def wall_ids(scope):
@@ -254,6 +264,7 @@ def answer(context, args):
         finish.view = scene.titles_view(source.ids, total=source.total, heading=heading, dense=hold == "wall", stars=source.stars)
         finish.held_ids = source.ids
         finish.stars = source.stars
+        finish.counted = source.counted
     elif hold == "list":
         list_id = tools.read_whole(args, "list_id", required=True, low=1)
         custom_list = CustomList.objects.filter(pk=list_id, owner=context.user).first()
@@ -441,6 +452,7 @@ def suggest(context, args):
     if genre and genre not in GENRES:
         raise ToolError(f"genre must be one of: {', '.join(GENRES)}.")
     only = tools.read_choice(args, "only", picks.SOURCES)
+    first_year, last_year = (tools.read_whole(args, key, low=1800) for key in ("from_year", "to_year"))
     like = liked_title(context, args)
     kinds = [media_type] if media_type else list(TO_KINDS.get(to) or picks.SUGGESTED_TYPES)
     chosen = picks.choose(
@@ -450,6 +462,7 @@ def suggest(context, args):
         genres=GENRES.get(genre),
         max_minutes=tools.read_whole(args, "max_minutes", low=1),
         classic=bool(tools.read_flag(args, "classic")),
+        years=(first_year, last_year) if first_year is not None or last_year is not None else None,
         skip=memory.offered | {pk for pk in args.get("exclude") or [] if isinstance(pk, int)},
         only=only,
         like=like,
@@ -535,10 +548,11 @@ REPLIES = {
     "items": {"type": "string"},
     "description": "Up to three short things they would really say next, in their own words and about what "
     'is on screen: "log it again", "more like heat", "shorter ones", "what about shows". One to four '
-    "lowercase words, each something you can do, each 16 characters or fewer and all three together 42 or "
-    'fewer: they sit in one row on a phone. Name a long title as a person would ("more like it") or leave '
-    'it out. Never a menu item ("my lists", "add to a list", "last year", "newer") and never filler like '
-    "thanks. Leave out when none fit.",
+    "lowercase words, each something you can do, each 16 characters or fewer and all three together 34 or "
+    'fewer: they sit in one row on a phone, so send two when three are too wide. Name a long title as a '
+    'person would ("like it") or leave it out. Never a menu item ("my lists", "add to a list", "last year", '
+    '"newer", "show my stats"), never a pointer to nothing ("more like this") and never filler like thanks. '
+    "Each leads somewhere from your answer. Leave out when none fit.",
 }
 
 GUIDE_ONLY = [
@@ -559,7 +573,8 @@ GUIDE_ONLY = [
         "count",
         "Count titles",
         "How many titles they finished in a stretch of time, as Stats counts them, with the titles kept to hold as "
-        "the wall. Leave both days out for all time; leave only `to` out for through today.",
+        "the wall, and how many titles each month had (by_month) for a stretch of about a year. Leave both days "
+        "out for all time; leave only `to` out for through today.",
         {
             "type": choice(TYPES, "Only this kind. Leave out for every kind."),
             "from": string('First day, like "2026-01-01".'),
@@ -593,14 +608,18 @@ GUIDE_ONLY = [
         "Suggest",
         "End the turn with three to six titles worth starting, each with a reason of its own, picked for tonight: "
         "one from their planning, one like something they loved lately, one everyone is on, only what is out and "
-        "can be watched now, never anything they've seen, dropped or started, nothing already offered. Use it for "
-        'any what should I watch, read, play or listen to. For "like heat" pass like with its id from search.',
+        "can be watched now, never anything they've seen, dropped or started, nothing already offered. Newer "
+        "titles come first: nothing older than about eight years unless they ask for classics or older things "
+        "(classic) or name a period (from_year, to_year). Use it for any what should I watch, read, play or "
+        'listen to. For "like heat" pass like with its id from search.',
         {
             "type": choice(TYPES, "Only this kind. Leave out for every kind."),
             "to": choice(tuple(TO_KINDS), "What they want to do: watch, read, play or listen. Leave out if they don't say."),
             "genre": choice(tuple(GENRES), "Only this genre, when they ask for a mood that is one."),
             "max_minutes": integer("Only titles at most this long, when they say short.", minimum=1),
             "classic": {"type": "boolean", "description": "true only when they ask for classics or older things."},
+            "from_year": integer("Only titles from this year on, when they name a period: the 90s is 1990 to 1999.", minimum=1800),
+            "to_year": integer("Only titles up to this year, when they name a period.", minimum=1800),
             "only": choice(
                 picks.SOURCES,
                 "Leave out for the usual mix: one from their planning (shelf), one like something they loved lately "

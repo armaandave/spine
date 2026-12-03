@@ -376,7 +376,7 @@ class AnswerTests(GuideTestCase):
         )
 
         self.assertEqual(turn_of(offered)["replies"], [{"text": "log it again"}])
-        self.assertEqual(turn_of(none_fit)["replies"], [{"text": "log it again"}, {"text": "more like arrival"}])
+        self.assertEqual(turn_of(none_fit)["replies"], [{"text": "log it again"}, {"text": "like arrival"}])
 
     def test_a_grid_is_what_the_read_found_and_the_rest_pages_behind_it(self):
         for number in range(30):
@@ -485,7 +485,7 @@ class SuggestTests(GuideTestCase):
 
         events = self.say(
             "what should i watch tonight",
-            calls(tool_call("suggest", facts="something to watch tonight", replies=["something shorter", "scare me"])),
+            calls(tool_call("suggest", facts="something to watch tonight", replies=["shorter ones", "scare me"])),
             lines=("try the first",),
         )
         turn = turn_of(events)
@@ -497,7 +497,7 @@ class SuggestTests(GuideTestCase):
         shown = {row["media"]["title"] for row in turn["view"]["suggestions"]}
         self.assertEqual(shown, {f"Planned {number}" for number in range(4)})
         self.assertTrue(all(row["why"] for row in turn["view"]["suggestions"]))
-        self.assertEqual(turn["replies"], [{"text": "something shorter"}, {"text": "scare me"}])
+        self.assertEqual(turn["replies"], [{"text": "shorter ones"}, {"text": "scare me"}])
         # What he suggested isn't offered again.
         again = turn_of(self.say("something else", calls(tool_call("suggest")), words("nothing new"), lines=("sorry",)))
         self.assertEqual(again["state"], Turn.ANSWERED)

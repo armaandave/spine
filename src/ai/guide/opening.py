@@ -155,7 +155,7 @@ def replies_for(user, items, *, hour, today):
         name = next(iter(replies.names_of(episodic.shown_title)), "")
         named = f"one more {name}" if name and not replies.ARTICLE.match(name) else ""
         slots.append([named, "one more episode", "next episode"])
-    slots.append(["pick me something", "pick for me"])
+    slots.append(["pick for me", "pick one"])
     films = DiaryEntry.objects.filter(user=user, item__media_type=MediaTypes.MOVIE.value)
     this_year = films.filter(consumed_at__year=today.year).exists()
     slots.append(["films this year", "whats planned", "my planning"] if this_year else ["whats planned", "my planning"])
