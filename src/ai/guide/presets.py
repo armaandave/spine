@@ -150,7 +150,7 @@ def told(outcomes, today, seed, said, *, was):
     if all(outcome.tool == "log" for outcome in outcomes):
         return log_line(outcomes, today, seed, said, was=was)
     if len(outcomes) > 1:
-        return pick(BATCH_LINES, seed)
+        return ticks_line(outcomes) or pick(BATCH_LINES, seed)
     if tool == "edit_log" and there is not None and there.day is not None:
         return edit_line(args, there, today)
     if tool in FIXED_LINES:
@@ -200,17 +200,42 @@ PROGRESS_LINES = (("pages", "page {}?"), ("chapter", "chapter {}?"), ("percent",
 
 
 def progress_line(args, seed, was=None):
-    """Say the progress that waits: the episode, the page, the chapter, the percent."""
-    now = f"you're at {was.progress}. " if was is not None and was.progress else ""
+    """Say the progress that waits: the episode, the page, the chapter, the percent.
+
+    An episode is just the episode: where they are is the bar's to show, not "4/62".
+    """
     episode = args.get("episode")
     if episode is not None:
         if args.get("catch_up"):
-            return f"{now}everything up to episode {episode}?"
-        return now + pick((f"episode {episode}?", f"episode {episode}, right?"), seed)
+            season = args.get("season")
+            return f"everything up to {f'season {season}, ' if season and season > 1 else ''}episode {episode}?"
+        return pick((f"episode {episode}?", f"episode {episode}, right?"), seed)
+    now = f"you're at {was.progress}. " if was is not None and was.progress else ""
     for key, text in PROGRESS_LINES:
         if args.get(key) is not None:
             return now + text.format(number(args[key]) if key in ("percent", "hours") else args[key])
     return f"{now}up to there?"
+
+
+# How many episodes a line says in words.
+COUNT_WORDS = ("", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
+
+
+def ticks_line(outcomes):
+    """Say several episodes of one title ticked together, or "" when it is none.
+
+    "two more, up to 6?": how many, and the one they reach.
+    """
+    args = [outcome.args for outcome in outcomes]
+    if not all(outcome.tool == "update_progress" and not call.get("catch_up") and call.get("episode") is not None for outcome, call in zip(outcomes, args, strict=True)):
+        return ""
+    if len({call.get("title") for call in args}) != 1:
+        return ""
+    count, last = len(args), args[-1]
+    more = COUNT_WORDS[count] if count < len(COUNT_WORDS) else str(count)
+    first_season = args[0].get("season")
+    where = f"season {last['season']} episode {last['episode']}" if last.get("season") not in (None, first_season) else str(last["episode"])
+    return f"{more} more, up to {where}?"
 
 
 def rating_line(args, was=None):
