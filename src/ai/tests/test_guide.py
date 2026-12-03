@@ -48,6 +48,7 @@ class GuideTestCase(TestCase):
         self.enterContext(patch("api.serializers.common.resolved_item_backdrop_urls", return_value=(None, None)))
         # His reaction to a save is written beside the turn: these tests say it by hand.
         self.reaction = self.enterContext(patch("ai.guide.voice.after_in_background"))
+        self.enterContext(patch("ai.guide.proposals.REACTION_WAIT", 0))
         self.script = None
 
     def movie(self, media_id, title, *, year=None, status=None):
@@ -131,6 +132,26 @@ class ChangeTests(GuideTestCase):
         saved = self.tap(turn).json()["turn"]
 
         self.assertEqual(saved["line"], "oh that one hurts")
+
+    def test_a_tap_that_comes_before_his_reaction_waits_for_it(self):
+        turn = self.propose_log()
+        self.assertTrue(Turn.objects.get(pk=turn["id"]).trace["reaction_at"])
+
+        def lands(_seconds):
+            Turn.objects.filter(pk=turn["id"]).update(after="oh that one hurts")
+
+        with patch("ai.guide.proposals.REACTION_WAIT", 2), patch("ai.guide.proposals.sleep", lands):
+            saved = self.tap(turn).json()["turn"]
+
+        self.assertEqual(saved["line"], "oh that one hurts")
+
+    def test_a_reaction_that_never_lands_leaves_the_stand_in(self):
+        turn = self.propose_log()
+
+        with patch("ai.guide.proposals.REACTION_WAIT", 0.1):
+            saved = self.tap(turn).json()["turn"]
+
+        self.assertIn(saved["line"], presets.SAVED)
 
     def test_never_mind_drops_the_change_and_saves_nothing(self):
         turn = self.propose_log()
@@ -255,7 +276,7 @@ class AnswerTests(GuideTestCase):
         )
 
         self.assertEqual(turn_of(offered)["replies"], [{"text": "log it again"}])
-        self.assertEqual(turn_of(none_fit)["replies"], [{"text": "log it again"}, {"text": "something like it"}])
+        self.assertEqual(turn_of(none_fit)["replies"], [{"text": "log it again"}, {"text": "more like arrival"}])
 
     def test_a_grid_is_what_the_read_found_and_the_rest_pages_behind_it(self):
         for number in range(30):

@@ -329,11 +329,11 @@ class Exchange:
         turn.calls, turn.view, turn.held_ids = self.calls, dry.view, dry.held_ids
         turn.state, turn.line = Turn.WAITING, presets.waiting_line(dry.outcomes, today, seed=turn.pk)
         turn.replies = presets.waiting_replies(dry.outcomes, self.text or "", today, others=self.memory.alternatives(self.calls))
+        self.trace["reaction_at"] = time()
         voice.after_in_background(turn.pk, self.recent, turn.said, notes.saved_note(dry.outcomes, self.log_facts()))
         yield {"type": "view", "view": dry.view}
         yield {"type": "replies", "replies": turn.replies, "steer": False}
         yield {"type": "line", "text": turn.line}
-        self.trace["card_at"] = time()
         self.finish_turn()
         yield {"type": "turn_done", "turn": thread.turn_json(turn)}
 

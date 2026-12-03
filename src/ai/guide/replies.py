@@ -1,10 +1,11 @@
-"""The ready-made replies under his line: checked in code, with a table as backup.
+"""The ready-made replies under his line: checked in code, built from what is on screen.
 
-A reply is what the person would tap to say next, so it is one to four lowercase words
-and something the app can really do (log it, rate it, plan it, drop it, a suggestion, a
-look at their diary). The main model may offer some with its answer; each is checked
-here, and when none is fit the table says what usually follows what is on screen. These
-rules and tables are the ones measured in spine-notes/ai-chat/round-2/fast/RESULTS.md.
+A reply is what the person would tap to say next, in their own words: one to four
+lowercase words about the thing in front of them ("log it again", "more like heat",
+"just the short ones", "which did i love most", "what about shows"), and something the
+app can really do. Never a menu item ("my lists", "add to a list", "last year"). The
+main model may offer some with its answer; each is checked here, and when none is fit
+these are built from the view, so they name the title and fit the kind.
 """
 
 import re
@@ -37,6 +38,13 @@ FILLER = frozenset(
         "tell me",
         "yeah",
         "yep",
+        # Menu items: nobody says these, they tap them.
+        "my lists",
+        "add to a list",
+        "last year",
+        "something new",
+        "add titles",
+        "top rated",
     },
 )
 # Things the app can't do, so no reply may ask for them.
@@ -56,23 +64,20 @@ OTHER_KINDS = {
 }
 PUNCTUATION = re.compile(r"[?!,;:\"]")
 
-# What usually follows what is on screen, by the screen's kind.
-AFTER = {
-    "saved_log": ["something like it", "add to a list"],
-    "card_unsaved": ["plan it", "log it", "something newer"],
-    "card_tracked": ["log it again", "something like it"],
-    "card_planned": ["log it", "something like it"],
-    "card_planned_to_start": ["start it", "something like it"],
-    "card_next": ["watched the next one", "pause it"],
-    "card_going": ["finished it", "pause it"],
-    "card_paused": ["pick it back up", "drop it"],
-    "card_dropped": ["pick it back up", "something like it"],
-    "progress_saved": ["whats next"],
-    "stat": ["top rated", "last year"],
-    "shelf_saved": ["what else is planned", "something new"],
-    "list_made": ["add titles", "my lists"],
-    "suggestions": ["newer", "shorter", "funnier"],
-    "grid": ["my lists", "last year"],
+# Kinds watched, so "short" is a runtime and "funnier" is a genre.
+WATCHED = frozenset({"movie", "tv", "anime"})
+# What a person says to look at the other kind of what they watch.
+OTHER_WATCHED = {"movie": "what about shows", "tv": "what about movies", "anime": "what about shows"}
+# What to ask for next, by the kind of title that was put down.
+WHAT_NEXT = {
+    "movie": "what should i watch",
+    "tv": "what should i watch",
+    "anime": "what should i watch",
+    "book": "what should i read",
+    "manga": "what should i read",
+    "comic": "what should i read",
+    "game": "what should i play",
+    "music": "something to listen to",
 }
 
 # What a suggestion's steering replies are, by kind of title and time of day: two chips
@@ -184,31 +189,85 @@ def clean(options, *, media_type=None, limit=MAX_REPLIES):
     return kept[:limit]
 
 
-def card_after(media):
-    """Say which row of the table fits a title card, by where they stand on it."""
+def short_name(media):
+    """Return a title as a reply says it: up to two words before any colon, or None."""
+    name = (media.get("display_title") or media.get("title") or "").lower()
+    name = re.split(r"\s+[:\u2013\u2014-]\s+|:\s*", name)[0]
+    name = " ".join(PUNCTUATION.sub("", name).split())
+    words = name.split()
+    fits = 1 <= len(words) <= 2 and all(len(word) <= MAX_WORD_LENGTH for word in words)
+    return name if fits else None
+
+
+def more_like(media):
+    """Say they want more of a title: "more like heat", or "something like it"."""
+    name = short_name(media or {})
+    return f"more like {name}" if name else "something like it"
+
+
+def kind_of(media):
+    """Return the kind of a title's summary."""
+    return (media.get("ref") or {}).get("media_type")
+
+
+def title_replies(media):
+    """Return what they'd say after a title's card, by where they stand on it."""
     state = media.get("user_state") or {}
-    kind = (media.get("ref") or {}).get("media_type")
+    kind = kind_of(media)
     status = state.get("status")
     if status == "In progress":
-        return "card_next" if kind in ("tv", "anime") else "card_going"
+        return ["watched the next one" if kind in ("tv", "anime") else "finished it", "pause it"]
     if status == "Planning":
-        return "card_planned" if kind in ("movie", "music") else "card_planned_to_start"
+        return ["log it" if kind in ("movie", "music") else "start it", more_like(media)]
     if status in ("Paused", "Dropped"):
-        return f"card_{status.lower()}"
-    return "card_tracked" if status or state.get("diary_count") else "card_unsaved"
+        return ["pick it back up", "drop it" if status == "Paused" else more_like(media)]
+    if status or state.get("diary_count"):
+        return ["log it again", more_like(media)]
+    return ["plan it", "log it", more_like(media)]
+
+
+def grid_replies(view):
+    """Return what they'd say after a grid or the wall of a count, by what it holds."""
+    found = [(held.get("media") or {}) for held in view.get("titles") or []]
+    kinds = {kind_of(media) for media in found} - {None}
+    kind = next(iter(kinds)) if len(kinds) == 1 else None
+    if view.get("dense"):
+        other = OTHER_WATCHED.get(kind) or (None if kind else "just the movies")
+        return ["which did i love most", *([other] if other else [])]
+    statuses = {(media.get("user_state") or {}).get("status") for media in found}
+    status = next(iter(statuses)) if len(statuses) == 1 else None
+    if status == "Planning":
+        return ["what should i start", *(["just the short ones"] if kinds and kinds <= WATCHED else [])]
+    if status == "In progress":
+        return ["which is nearly done"]
+    if status in ("Paused", "Dropped"):
+        return ["pick one back up"]
+    return ["which did i love most", "just my favorites"]
+
+
+def suggest_replies(view):
+    """Return what they'd say after suggestions: shorter, lighter, or more of one."""
+    found = [(row.get("media") or {}) for row in view.get("suggestions") or []]
+    kinds = {kind_of(media) for media in found} - {None}
+    top = more_like(found[0]) if found else "something like it"
+    if kinds and kinds <= WATCHED:
+        return ["something shorter", "something funnier", top]
+    return ["something different", top]
 
 
 def fallback(view):
-    """Return the table's replies for what an answer shows (none when none fit)."""
+    """Return the replies built from what an answer shows (none when none fit)."""
     if view is None:
         return []
     kind = view["kind"]
     if kind == "title":
-        return as_replies(AFTER[card_after(view["title"]["media"])])
-    if kind == "titles":
-        return as_replies(AFTER["stat" if view.get("dense") else "grid"])
-    if kind == "suggest":
-        return as_replies(AFTER["suggestions"])
-    if kind == "list":
-        return as_replies(AFTER["list_made"])
-    return []
+        texts = title_replies(view["title"]["media"])
+    elif kind == "titles":
+        texts = grid_replies(view)
+    elif kind == "suggest":
+        texts = suggest_replies(view)
+    elif kind == "list":
+        texts = ["add something", "take one off"]
+    else:
+        return []
+    return as_replies(texts[:MAX_REPLIES])

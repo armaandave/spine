@@ -529,9 +529,11 @@ REPLIES = {
     "type": "array",
     "maxItems": replies.MAX_REPLIES,
     "items": {"type": "string"},
-    "description": "Up to three short things they would really say next, each one to four lowercase words "
-    "and something the app can do (log it, rate it, plan it, drop it, a suggestion, a look at their diary). "
-    "Never filler like thanks. Leave out when none fit.",
+    "description": "Up to three short things they would really say next, in their own words and about what "
+    'is on screen: "log it again", "more like heat", "just the short ones", "which did i love most", '
+    '"what about shows". One to four lowercase words, each something you can do. Never a menu item '
+    '("my lists", "add to a list", "last year", "newer") and never filler like thanks. '
+    "Leave out when none fit.",
 }
 
 GUIDE_ONLY = [

@@ -8,7 +8,8 @@ real reaction is written at the same time by the voice model and said once it's 
 import zlib
 from datetime import date, timedelta
 
-from ai.guide.replies import AFTER, MAX_REPLIES, as_replies
+from ai.guide import replies
+from ai.guide.replies import MAX_REPLIES, as_replies
 from lists.models import CustomList
 
 NEVER_MIND = {"text": "never mind", "drop": True}
@@ -159,22 +160,39 @@ def waiting_replies(outcomes, said, today, others=0):
     return [*replies, NEVER_MIND]
 
 
-def saved_replies(outcomes):
+def saved_replies(outcomes, media=None):
     """Return the replies after a save: undo when it can be put back, then what follows.
 
-    What follows is the table's, by what was saved (a log, progress, a status, a list).
+    What follows is in their words and about the title that was saved (``media``, its
+    summary): more like it, the next episode, what to start next. A log with no stars
+    offers to rate it.
     """
     undoable = outcomes and all(o.undoable and o.tool != "undo" for o in outcomes)
-    replies = [UNDO] if undoable else []
-    after = {
-        "log": "saved_log",
-        "edit_log": "saved_log",
-        "rate": "saved_log",
-        "update_progress": "progress_saved",
-        "set_status": "shelf_saved",
-        "create_list": "list_made",
-    }.get(outcomes[0].tool) if outcomes else None
-    return [*replies, *as_replies(AFTER.get(after, []))][:MAX_REPLIES]
+    first = outcomes[0] if outcomes else None
+    follow = after_save(first, media or {}) if first is not None and len(outcomes) == 1 else []
+    return [*([UNDO] if undoable else []), *as_replies(follow)][:MAX_REPLIES]
+
+
+def after_save(first, media):
+    """Return what they'd say after this one saved change, as plain texts."""
+    tool, args = first.tool, first.args
+    if tool == "create_list":
+        return ["add something to it"]
+    if not media:
+        return []
+    kind = replies.kind_of(media)
+    more = replies.more_like(media)
+    status = str(args.get("status", "")).lower()
+    follow = {
+        "log": ["rate it", more] if not args.get("stars") else [more],
+        "edit_log": [more],
+        "rate": [more],
+        "update_progress": ["and the next one"] if kind in ("tv", "anime") else ["finished it"],
+        "set_status": [more] if status == "completed" else [],
+    }
+    if tool == "set_status" and status in ("paused", "dropped"):
+        return [replies.WHAT_NEXT.get(kind, "something like it")]
+    return follow.get(tool, [])
 
 
 def weekday_back(today, name):

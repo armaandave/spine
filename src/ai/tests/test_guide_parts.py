@@ -77,29 +77,74 @@ class RepliesTests(TestCase):
             {0: "night", 4: "night", 5: "morning", 10: "morning", 11: "day", 16: "day", 17: "evening", 20: "evening", 21: "night", 23: "night"},
         )
 
-    def test_the_table_says_what_follows_what_is_on_screen(self):
+    def test_a_title_card_is_followed_by_what_they_would_say_about_that_title(self):
         def texts(view):
             return [reply["text"] for reply in replies.fallback(view)]
 
-        def card(kind, status):
-            return {"kind": "title", "title": {"media": {"ref": {"media_type": kind}, "user_state": {"status": status}}}}
+        def card(kind, status, title="Heat"):
+            media = {"title": title, "ref": {"media_type": kind}, "user_state": {"status": status}}
+            return {"kind": "title", "title": {"media": media}}
 
-        tracked = card("movie", "Completed")
-        new = {"kind": "title", "title": {"media": {"user_state": None}}}
+        new = {"kind": "title", "title": {"media": {"title": "Dune: Part Two", "user_state": None}}}
 
-        self.assertEqual(texts(tracked), replies.AFTER["card_tracked"])
-        self.assertEqual(texts(new), replies.AFTER["card_unsaved"])
-        self.assertEqual(texts(card("movie", "Planning")), replies.AFTER["card_planned"])
-        self.assertEqual(texts(card("game", "Planning")), replies.AFTER["card_planned_to_start"])
-        self.assertEqual(texts(card("tv", "In progress")), replies.AFTER["card_next"])
-        self.assertEqual(texts(card("book", "In progress")), replies.AFTER["card_going"])
-        self.assertEqual(texts(card("tv", "Paused")), replies.AFTER["card_paused"])
-        self.assertEqual(texts(card("movie", "Dropped")), replies.AFTER["card_dropped"])
-        self.assertEqual(texts({"kind": "titles", "dense": True}), replies.AFTER["stat"])
-        self.assertEqual(texts({"kind": "titles", "dense": False}), replies.AFTER["grid"])
-        self.assertEqual(texts({"kind": "suggest"}), replies.AFTER["suggestions"])
-        self.assertEqual(texts({"kind": "list"}), replies.AFTER["list_made"])
+        self.assertEqual(texts(card("movie", "Completed")), ["log it again", "more like heat"])
+        self.assertEqual(texts(new), ["plan it", "log it", "more like dune"])
+        self.assertEqual(texts(card("movie", "Planning")), ["log it", "more like heat"])
+        self.assertEqual(texts(card("game", "Planning", "Elden Ring")), ["start it", "more like elden ring"])
+        self.assertEqual(texts(card("tv", "In progress")), ["watched the next one", "pause it"])
+        self.assertEqual(texts(card("book", "In progress")), ["finished it", "pause it"])
+        self.assertEqual(texts(card("tv", "Paused")), ["pick it back up", "drop it"])
+        self.assertEqual(texts(card("movie", "Dropped")), ["pick it back up", "more like heat"])
+        self.assertEqual(texts(card("movie", "Completed", "Everything Everywhere All at Once"))[1], "something like it")
+
+    def test_a_grid_or_wall_is_followed_by_what_fits_what_it_holds(self):
+        def grid(kind, status, *, dense=False):
+            held = {"media": {"ref": {"media_type": kind}, "user_state": {"status": status}}}
+            return {"kind": "titles", "dense": dense, "titles": [held]}
+
+        def texts(view):
+            return [reply["text"] for reply in replies.fallback(view)]
+
+        self.assertEqual(texts(grid("movie", "Planning")), ["what should i start", "just the short ones"])
+        self.assertEqual(texts(grid("book", "Planning")), ["what should i start"])
+        self.assertEqual(texts(grid("tv", "In progress")), ["which is nearly done"])
+        self.assertEqual(texts(grid("game", "Dropped")), ["pick one back up"])
+        self.assertEqual(texts(grid("movie", "Completed")), ["which did i love most", "just my favorites"])
+        self.assertEqual(texts(grid("movie", "Completed", dense=True)), ["which did i love most", "what about shows"])
+        self.assertEqual(texts(grid("book", "Completed", dense=True)), ["which did i love most"])
+        mixed = {"kind": "titles", "dense": True, "titles": [grid("movie", "Completed")["titles"][0], grid("tv", "Completed")["titles"][0]]}
+        self.assertEqual(texts(mixed), ["which did i love most", "just the movies"])
+
+    def test_suggestions_and_lists_are_followed_in_their_words_too(self):
+        def suggestions(*kinds):
+            return {"kind": "suggest", "suggestions": [{"media": {"title": "Heat", "ref": {"media_type": kind}}} for kind in kinds]}
+
+        def texts(view):
+            return [reply["text"] for reply in replies.fallback(view)]
+
+        self.assertEqual(texts(suggestions("movie", "tv")), ["something shorter", "something funnier", "more like heat"])
+        self.assertEqual(texts(suggestions("book")), ["something different", "more like heat"])
+        self.assertEqual(texts({"kind": "list"}), ["add something", "take one off"])
         self.assertEqual([texts({"kind": "posts"}), texts({"kind": "choice"}), texts(None)], [[], [], []])
+
+    def test_nothing_they_would_tap_is_a_menu_item(self):
+        for text in ("my lists", "add to a list", "last year", "add titles", "top rated", "something new"):
+            self.assertEqual(replies.clean([text]), [], text)
+
+    def test_what_follows_a_save_is_about_the_title_that_was_saved(self):
+        heat = {"title": "Heat", "ref": {"media_type": "movie"}}
+        severance = {"title": "Severance", "ref": {"media_type": "tv"}}
+
+        def texts(outcomes, media):
+            return [reply["text"] for reply in presets.saved_replies(outcomes, media)]
+
+        self.assertEqual(texts([outcome("log", stars=4.5)], heat), ["undo that", "more like heat"])
+        self.assertEqual(texts([outcome("log")], heat), ["undo that", "rate it", "more like heat"])
+        self.assertEqual(texts([outcome("update_progress", episode=4)], severance), ["undo that", "and the next one"])
+        self.assertEqual(texts([outcome("update_progress", pages=250)], {"ref": {"media_type": "book"}}), ["undo that", "finished it"])
+        self.assertEqual(texts([outcome("set_status", status="dropped")], severance), ["undo that", "what should i watch"])
+        self.assertEqual(texts([outcome("create_list", name="Comfort")], None), ["undo that", "add something to it"])
+        self.assertEqual(texts([outcome("log"), outcome("log")], heat), ["undo that"])
 
 
 FAST_MODEL = "fake/fast"
@@ -288,6 +333,65 @@ class VoiceTests(TestCase):
         self.assertEqual(system["content"][0]["cache_control"], {"type": "ephemeral"})
         self.assertEqual([message["role"] for message in messages[1:]], ["user", "assistant", "user", "assistant", "user"])
         self.assertEqual(messages[-1]["content"], "the 2021 one\n<app>saved.</app>")
+
+
+class SyncThread:
+    """Runs a thread's work at once, where the test is, so its writes can be read."""
+
+    def __init__(self, target, *, daemon):
+        """Keep what to run."""
+        self.target = target
+        self.daemon = daemon
+
+    def start(self):
+        """Run it."""
+        self.target()
+
+
+class ReactionTests(TestCase):
+    """His reaction to a save is written beside the card and kept on the turn."""
+
+    def setUp(self):
+        user = get_user_model().objects.create_user(username="reaction-user", password="strong-password-123")
+        self.chat = Chat.objects.create(user=user, is_guide=True)
+        self.enterContext(patch("ai.guide.voice.threading.Thread", SyncThread))
+        self.enterContext(patch("ai.guide.voice.connection"))
+
+    def write(self, turn, text, note="saved. logged heat."):
+        """Write the reaction to a turn, the model saying ``text``."""
+        with patch("ai.guide.voice.write_line", return_value=Reply(model="fake", text=text)):
+            voice.after_in_background(turn.pk, [], "log heat", note)
+        turn.refresh_from_db()
+        return turn
+
+    def test_it_is_kept_on_a_turn_that_waits(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.WAITING)
+
+        self.assertEqual(self.write(turn, "Oh that one hurts").after, "oh that one hurts")
+
+    def test_it_replaces_the_stand_in_when_the_tap_came_first(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line="done")
+
+        written = self.write(turn, "oh that one hurts")
+
+        self.assertEqual((written.after, written.line), ("oh that one hurts", "oh that one hurts"))
+
+    def test_it_leaves_a_line_that_was_already_his_reaction_alone(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.SAVED, line="fair")
+
+        written = self.write(turn, "oh that one hurts")
+
+        self.assertEqual((written.after, written.line), ("oh that one hurts", "fair"))
+
+    def test_it_is_thrown_away_for_a_turn_that_was_dropped(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.DROPPED)
+
+        self.assertEqual(self.write(turn, "oh that one hurts").after, "")
+
+    def test_it_is_thrown_away_when_it_says_a_number_the_notes_never_gave(self):
+        turn = Turn.objects.create(chat=self.chat, state=Turn.WAITING)
+
+        self.assertEqual(self.write(turn, "heat runs 170 minutes").after, "")
 
 
 class OpeningTests(TestCase):

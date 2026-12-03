@@ -35,7 +35,7 @@ Finding and changing
 Answering
 - Read what you need, then answer. Name what to hold; never type posters, stars, years or counts, because he fills them in from their data.
 - facts are plain and true, from what the tools returned: what they asked and what the data says, in a sentence or two. Leave out trivia from memory (dates, episode counts, who makes what now). Only mention the plot of what the diary says they finished.
-- replies are up to three short things they would really say next, each something he can do. Leave them out when none fit.
+- replies are up to three short things they would really say next, in their own words and about what is on screen ("log it again", "more like heat", "just the short ones", "which did i love most", "what about shows"). Never a menu item ("my lists", "add to a list", "last year", "newer"). Each is something you can do. Leave them out when none fit.
 - A question about their diary is answered from it. A question about a title they haven't tracked is answered from its page (get_title).
 - When what they ask can't be done here, say so in the facts, and what can be."""
 

@@ -216,17 +216,23 @@ def write_line(recent, said, note, *, model=None):
 def after_in_background(turn_id, recent, said, note):
     """Write his reaction to a save while the card waits, and keep it on the turn.
 
-    It runs beside the turn: nothing on the way to the green check waits for it, and the
-    check says what is ready by then.
+    It runs beside the turn: nothing on the way to the green check waits for it. The
+    check says it when it is there (and waits a moment for it when it isn't), and a
+    reaction that comes after a quick tap replaces the stand-in line on the turn. One
+    that says a number the notes never gave is thrown away like any other line.
     """
+    from ai.guide import presets  # noqa: PLC0415
     from ai.models import Turn  # noqa: PLC0415
+
+    given = (note, said, *(text for pair in recent for text in pair))
 
     def work():
         try:
             reply = write_line(recent, said, note)
             line = clean(reply.text) if reply else ""
-            if line:
-                Turn.objects.filter(pk=turn_id, state=Turn.WAITING).update(after=line)
+            if line and not invented_numbers(line, *given):
+                Turn.objects.filter(pk=turn_id, state__in=(Turn.WAITING, Turn.SAVED)).update(after=line)
+                Turn.objects.filter(pk=turn_id, state=Turn.SAVED, line__in=presets.SAVED).update(line=line)
         except Exception:  # A reaction that fails leaves the stand-in: never a broken turn.
             logger.exception("The guide's reaction failed")
         finally:

@@ -8,6 +8,7 @@ all in one transaction, so a change either saves whole or not at all.
 
 import logging
 from dataclasses import dataclass, field
+from time import sleep, time
 
 from django.db import transaction
 from django.utils import timezone
@@ -131,6 +132,28 @@ def dry_run(calls, *, scene, chat):
     return dry
 
 
+# How long a tap on the check waits for his reaction, still being written, and how
+# long after it started a reaction is still worth waiting for.
+REACTION_WAIT = 1.5
+REACTION_BUDGET = 4.0
+
+
+def await_reaction(turn):
+    """Give his reaction a moment to land when the check is tapped before it has.
+
+    It is written beside the card, so by a normal tap it is on the turn. The wait is
+    bounded: a reaction that isn't there by then leaves the short stand-in.
+    """
+    started = (turn.trace or {}).get("reaction_at")
+    if turn.after or not started or not REACTION_WAIT:
+        return
+    deadline = min(time() + REACTION_WAIT, started + REACTION_BUDGET)
+    while time() < deadline:
+        sleep(0.05)
+        if Turn.objects.filter(pk=turn.pk).exclude(after="").exists():
+            return
+
+
 def confirm(turn, *, scene):
     """Run the turn's waiting calls for real in one transaction; return it as saved.
 
@@ -140,6 +163,7 @@ def confirm(turn, *, scene):
     kept on the turn for the model to read. His line is his reaction when it was ready
     by now, and a short one when it wasn't.
     """
+    await_reaction(turn)
     with timezone.override(user_calendar.calendar_tz(scene.user)), transaction.atomic():
         locked = Turn.objects.select_for_update().select_related("chat").get(pk=turn.pk)
         if locked.state != Turn.WAITING:
@@ -154,13 +178,24 @@ def confirm(turn, *, scene):
             locked.view = plain(view)
             locked.state = Turn.SAVED
             locked.line = locked.after or presets.pick(presets.SAVED, locked.pk)
-            locked.replies = presets.saved_replies(outcomes)
+            locked.replies = presets.saved_replies(outcomes, saved_media(view))
             locked.save(update_fields=["view", "held_ids", "state", "line", "replies"])
     if failed is not None:
         locked.state, locked.replies, locked.line = Turn.DROPPED, [], presets.CANT_SAVE
         locked.trace = {**locked.trace, "failed": reason}
         locked.save(update_fields=["state", "replies", "line", "trace"])
     return locked
+
+
+def saved_media(view):
+    """Return the summary of the title a saved view is about, or None."""
+    if view is None:
+        return None
+    if view["kind"] == "title":
+        return view["title"]["media"]
+    if view["kind"] == "posts" and view["posts"]:
+        return view["posts"][0]["item"]["media"]
+    return None
 
 
 def drop(turn):
