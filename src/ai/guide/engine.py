@@ -152,7 +152,12 @@ class Exchange:
         self.pointing = text or original or ""
         self.media_type = turn.media_type or None
         self.scene = Scene(user, request)
-        self.memory = toolset.Memory(self.scene, offered=history.offered(chat), said=text or "")
+        self.memory = toolset.Memory(
+            self.scene,
+            offered=history.offered(chat),
+            said=text or "",
+            week=days.loose_week(text, user_calendar.today(user)),
+        )
         self.recent = history.recent_lines(chat, exclude=turn)
         self.started = monotonic()
         self.calls = []

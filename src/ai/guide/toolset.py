@@ -79,9 +79,14 @@ class Finish:
 class Memory:
     """What one turn's reads found, so views come from the database, not retyping."""
 
-    def __init__(self, scene, *, offered=(), said=""):
-        """Start empty for one turn; ``offered`` are the titles already suggested."""
+    def __init__(self, scene, *, offered=(), said="", week=None):
+        """Start empty for one turn; ``offered`` are the titles already suggested.
+
+        ``week`` is the stretch their words name loosely ("last week"), which a read
+        of their diary takes as its days whatever days the model passed.
+        """
         self.scene = scene
+        self.week = week
         self.sources = {}
         # Search results as the app's search sends them, by the id the tools use.
         self.rows = {}
@@ -312,7 +317,7 @@ def answer(context, args):
         if source.cut:
             heading = f"{heading}, {source.cut}" if heading else source.cut.capitalize()
         if source.newest:
-            finish.facts = f"{finish.facts} the days they asked about were empty. the newest here is {source.newest}.".strip()
+            finish.facts = f"{finish.facts} the days they asked about were empty: say so, then name the newest here, {source.newest}.".strip()
         finish.view = scene.titles_view(source.ids, total=source.total, heading=heading, dense=hold == "wall", stars=source.stars)
         finish.held_ids = source.ids
         finish.stars = source.stars

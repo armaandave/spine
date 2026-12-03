@@ -165,6 +165,39 @@ def last_week(today):
     return [monday + timedelta(days=gap) for gap in (4, 5, 6)]
 
 
+# A week said in a question about the diary: "last week", "this week", "the past week".
+LOOSE_WEEK = re.compile(r"\b(?P<which>last|this|past)\s+week\b(?!\s+of\b)", re.IGNORECASE)
+RECENT_DAYS = 7
+
+
+@dataclass(frozen=True)
+class Stretch:
+    """The days a loose week stands for; ``loose`` when an empty one may be widened."""
+
+    first: date
+    last: date
+    loose: bool
+
+
+def loose_week(said, today):
+    """Return the Stretch a week they said stands for, or None when they said none.
+
+    "Last week" is Monday to Sunday before this week, "this week" is Monday to today
+    and "the past week" the last seven days. People say it loosely, so a week with
+    nothing in it falls back on the last seven days (``Stretch.loose``).
+    """
+    found = LOOSE_WEEK.search(said or "")
+    if found is None:
+        return None
+    which = found.group("which").lower()
+    monday = today - timedelta(days=today.weekday())
+    if which == "last":
+        return Stretch(monday - timedelta(days=7), monday - timedelta(days=1), loose=True)
+    if which == "this":
+        return Stretch(monday, today, loose=True)
+    return Stretch(today - timedelta(days=RECENT_DAYS - 1), today, loose=False)
+
+
 def weeks_ago(today, found):
     """Return the day that many weeks back, and the days either side of it."""
     centre = today - timedelta(days=7 * count_of(found))
