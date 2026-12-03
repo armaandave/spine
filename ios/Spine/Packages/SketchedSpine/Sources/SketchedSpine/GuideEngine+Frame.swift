@@ -159,7 +159,7 @@ extension GuideEngine {
     private func spinePoint(_ arc: Double, strand: Int, on spine: SpineDraw, curve: GuideCurve) -> CGPoint {
         guard strand >= 0, strand < spine.fibreLines.count else { return curve.point(arc).cg }
         let line = spine.fibreLines[strand]
-        let at = (spine.fibreTop - arc) / 2
+        let at = (spine.fibreTop - arc) / spine.fibreStep
         guard line.count > 1, at >= 0, at <= Double(line.count - 1) else { return curve.point(arc).cg }
         let i = min(Int(at), line.count - 2)
         let t = at - Double(i)

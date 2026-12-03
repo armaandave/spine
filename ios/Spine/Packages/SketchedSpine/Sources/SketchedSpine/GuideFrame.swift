@@ -116,6 +116,7 @@ struct SpineDraw: Sendable {
     /// arc: a light can run along one of them.
     var fibreLines: [[CGPoint]] = []
     var fibreTop = 0.0
+    var fibreStep = 2.0
     var fibres: [RibbonDraw] = []
     var bones: [BoneDraw] = []
     var pulses: [PulseDraw] = []
