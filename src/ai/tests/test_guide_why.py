@@ -8,7 +8,6 @@ from itertools import groupby
 from time import monotonic
 from unittest.mock import patch
 
-from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase
 from django.utils import timezone
@@ -76,6 +75,21 @@ class SettleTests(SimpleTestCase):
         self.assertIsNone(self.settle("dune hits different in a cinema"))
         self.assertEqual(self.settle("dune: part two hits different"), "dune: part two hits different")
 
+    def test_a_line_that_says_the_name_of_another_poster_is_that_posters_and_not_used(self):
+        names = ("Drome", "The Night Eaters, Book 1: She Eats the Night", "Close", "Dune", "Dune: Part Two")
+
+        for line, title, used in (
+            ("the night eaters feel like a strange old fairy tale", "Drome", False),
+            ("the night eaters feel like a strange old fairy tale", "The Night Eaters, Book 1: She Eats the Night", True),
+            ("drome is slow and strange", "Drome", True),
+            ("close to arrival, and just as quiet", "Drome", True),
+            ("dune: part two hits different", "Dune", True),
+            ("dune hits different in the dark", "Dune: Part Two", True),
+        ):
+            with self.subTest(line=line, title=title):
+                found = why.settle(line, {"title": title}, list(names), voice.marks_in(""))
+                self.assertEqual(found is not None, used)
+
     def test_his_honest_own_words_for_a_title_he_cannot_speak_of_are_lines_too(self):
         for line in why.OWN:
             with self.subTest(line=line):
@@ -90,6 +104,22 @@ class LinesInTests(SimpleTestCase):
         text = 'sure.\n{"lines": ["a", null]}\nhope that helps'
         self.assertEqual(why.lines_in(text, 3), ["a", None, None])
         self.assertEqual(why.lines_in('{"lines": ["a", "b", "c"]}', 2), ["a", "b"])
+
+    def test_a_marker_that_came_wrapped_in_a_string_is_still_the_marker_and_other_json_is_no_line(self):
+        wrapped = '{"honest": "no read on it. you go first"}'
+        text = json.dumps({"lines": [wrapped, '{"honest": 5}', "{oops", "fine"]})
+
+        lines = why.lines_in(text, 4)
+
+        self.assertEqual(lines, ["no read on it. you go first", {"honest": 5}, None, "fine"])
+        self.assertIsInstance(lines[0], why.Honest)
+
+    def test_a_line_he_marks_honest_is_known_as_that(self):
+        lines = why.lines_in('{"lines": ["a", {"honest": "too new for me. you go first"}, {"other": 1}]}', 3)
+
+        self.assertEqual(lines, ["a", "too new for me. you go first", {"other": 1}])
+        self.assertNotIsInstance(lines[0], why.Honest)
+        self.assertIsInstance(lines[1], why.Honest)
 
     def test_an_answer_that_is_not_the_lines_is_none_for_every_title(self):
         for text in ("", None, "no json here", '{"lines": "a"}', '{"other": []}', '{"lines": ["a",'):
@@ -109,6 +139,13 @@ class LinesForTests(SimpleTestCase):
 
         self.assertEqual(lines, ["the bank job is the least of it", None, "hexed is a quiet one"])
 
+    def test_an_honest_line_is_fine_for_a_title_he_cannot_speak_of_but_never_for_the_first(self):
+        honest = {"honest": "too new for me. you go first"}
+
+        lines = self.lines([honest, honest, {"honest": "no read on this one"}])
+
+        self.assertEqual(lines, [None, "too new for me. you go first", "no read on this one"])
+
     def test_a_call_that_breaks_gives_no_lines(self):
         with (
             patch("ai.guide.why.ask", side_effect=RuntimeError("boom")),
@@ -116,17 +153,14 @@ class LinesForTests(SimpleTestCase):
         ):
             self.assertEqual(why.lines_for(ROWS), [None, None, None])
 
-    def test_a_voice_that_is_down_or_runs_out_of_room_hands_the_lines_to_the_tool_model(self):
+    def test_a_voice_that_is_down_or_runs_out_of_room_writes_nothing_and_the_tool_model_is_not_asked(self):
         for step in (lambda _messages: ModelError("down"), lambda _messages: Cut('{"lines": ["a", "b", "c"]}')):
             with self.subTest():
-                script = Scripted(whys=[step, json.dumps({"lines": ["heat is the one", "tenet bends time", "hexed is a quiet one"]})])
+                script = Scripted(whys=[step])
                 with patch("ai.model_api.stream", script):
-                    self.assertEqual(why.lines_for(ROWS), ["heat is the one", "tenet bends time", "hexed is a quiet one"])
-                self.assertEqual(script.asked_of, [settings.AI_VOICE_MODEL, settings.AI_MODEL])
-
-    def test_with_neither_model_there_are_no_lines(self):
-        with patch("ai.model_api.stream", Scripted(whys=[])):
-            self.assertEqual(why.lines_for(ROWS), [None, None, None])
+                    self.assertEqual(why.lines_for(ROWS), [None, None, None])
+                self.assertEqual(len(script.asked), 1)
+                self.assertEqual(script.fallen_back, [])
 
     def test_the_voice_is_told_each_title_with_its_facts_and_how_far_to_trust_itself(self):
         rows = [(HEAT, []), (TENET, ["big this week", "directed by christopher nolan"]), (HEXED, [])]
@@ -239,21 +273,42 @@ class ViewTests(SimpleTestCase):
 class FactsTests(GuideTestCase):
     """What is true of a title, read from the database: nothing asked of a provider."""
 
-    def pick(self, title, *, year=2019, reasons=(), also=(), **fields):
-        """Return a pick of a new movie with its reasons."""
+    def pick(self, title, *, year=2019, reasons=(), also=(), because="", source=picks.WORLD, **fields):
+        """Return a pick of a new movie with its reasons: ``also`` as (kind, words)."""
         item = self.movie(f"id-{title}", title, year=year)
         for name, value in fields.items():
             setattr(item, name, value)
         item.save()
-        return picks.Pick(item, picks.WORLD, list(reasons), also=list(also))
+        return picks.Pick(item, source, list(reasons), also=list(also), because=because)
 
     def test_its_reasons_come_first_then_who_made_it_and_how_long_it_is(self):
-        pick = self.pick("Midsommar", reasons=["the biggest one this week"], also=["ninety minutes, grim"], runtime_minutes=148)
+        pick = self.pick("Midsommar", reasons=["the biggest one this week"], also=[(picks.WAITING, "waiting since may")], runtime_minutes=148)
         ItemCredit.objects.create(item=pick.item, person_source="tmdb", person_id="1", name="Ari Aster", role="director")
 
         found = why.facts_of(self.user, [pick])
 
-        self.assertEqual(found, [["the biggest one this week", "ninety minutes, grim", "directed by ari aster", f"runs {picks.length_words(148)}"]])
+        self.assertEqual(found, [["the biggest one this week", "waiting since may", "directed by ari aster", f"runs {picks.length_words(148)}"]])
+
+    def test_a_mood_that_fits_any_title_is_never_a_fact(self):
+        mood = self.pick("Serious", reasons=["serious"], because=picks.MOOD, also=[(picks.EVERYONE, "big this week")])
+        other = self.pick("Grim", reasons=["on netflix"], also=[(picks.MOOD, "ninety minutes, grim")])
+
+        self.assertEqual(why.facts_of(self.user, [mood, other]), [["big this week"], ["on netflix"]])
+
+    def test_a_title_on_their_planning_says_so_when_nothing_else_is_known(self):
+        planned = self.pick("Planned", source=picks.SHELF)
+
+        self.assertEqual(why.facts_of(self.user, [planned]), [["on your planning"]])
+
+    def test_what_a_page_says_of_who_made_a_title_is_a_fact(self):
+        album, comic = self.pick("Album"), self.pick("Comic")
+        album.item.media_type, comic.item.media_type = "music", "comic"
+        pages = {album.item.pk: {"details": {"artist": "KATSEYE"}}, comic.item.pk: {"details": {"publisher": "Marvel"}}}
+
+        with patch("ai.guide.picks.detail", side_effect=lambda item, *_wait: pages[item.pk]):
+            found = why.facts_of(self.user, [album, comic])
+
+        self.assertEqual(found, [["by katseye"], ["from marvel"]])
 
     def test_a_title_with_nothing_known_has_none(self):
         pick = self.pick("Hexed", reasons=[""])
@@ -392,3 +447,34 @@ class SuggestTurnTests(GuideTestCase):
 
         self.assertEqual(kinds_of(events).count("view"), 0)
         self.assertEqual(self.script.asked, [])
+
+
+class PageFactsTests(SimpleTestCase):
+    """Who made a title, as its provider's page says it: in a line's own words."""
+
+    def test_each_kind_says_its_maker_the_way_it_is_said(self):
+        for kind, details, said in (
+            ("movie", {"director": "Jared Bush"}, "directed by jared bush"),
+            ("tv", {"creators": [{"name": "Vince Gilligan", "id": 1}]}, "created by vince gilligan"),
+            ("music", {"artist": "KATSEYE"}, "by katseye"),
+            ("book", {"authors": [{"name": "Some Author"}]}, "by some author"),
+            ("manga", {"authors": ["MORI Moyori", "MORI Moyori"]}, "by mori moyori"),
+            ("anime", {"studios": ["Shaft"]}, "from shaft"),
+            ("comic", {"publisher": "Marvel"}, "from marvel"),
+        ):
+            with self.subTest(kind=kind):
+                self.assertEqual(why.page_facts(kind, {"details": details}), [said])
+
+    def test_a_page_that_says_nothing_of_it_or_a_name_too_long_for_a_line_says_nothing(self):
+        for kind, page in (("movie", None), ("movie", {}), ("movie", {"details": {"director": "  "}}), ("game", {"details": {}}), ("comic", {"details": {"publisher": "A Publisher With A Very Long Name Indeed"}})):
+            with self.subTest(kind=kind, page=page):
+                self.assertEqual(why.page_facts(kind, page), [])
+
+    def test_the_page_that_comes_while_his_line_is_written_adds_who_made_the_title(self):
+        media = {"title": "Wild", "year": 2026, "ref": {"source": "musicbrainz", "media_type": "music", "media_id": "7"}}
+        page = {"details": {"artist": "KATSEYE"}}
+
+        with patch("ai.guide.picks.detail", return_value=page):
+            told = why.told([(media, ["big this week"])])
+
+        self.assertEqual(told, [(media, ["big this week", "by katseye"])])

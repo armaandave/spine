@@ -36,7 +36,7 @@ TOKENS = 700
 PAGE_WAIT = 0.8
 # What a line is: about eight words, about forty characters; never more than this.
 MOST_WORDS = 10
-MOST_CHARS = 56
+MOST_CHARS = 60
 # What the voice is asked, after what they said: how to write the lines, what to send.
 ASK = (
     "they're looking at these suggestions, and as each poster comes to the front you say one line about it, the way "
@@ -49,12 +49,13 @@ ASK = (
     "back, no numbers, and nothing about what they did with this title or how long it has waited. a title too "
     "new for you gets one true thing out of its facts or overview, said your way: who made it, how long it is, who "
     "of the people they follow has it, who made the title they rated, where it stands in this week's charts, a "
-    "character or the place. when it has none of those, say so honestly and as yourself, short, like 'too new for "
-    "me. you go first', and never the same words for two titles. the first title is the one he names out loud, so "
-    "it gets a real line from its facts or overview, never the honest one. every title gets a line. these show "
-    "the feel and the length, not the words: 'the sisters in arcane carry the whole thing', "
-    "'hades makes dying feel like progress', 'same director as the heat you loved'. write the apostrophes in "
-    'contractions (it\'s, don\'t). answer with json only, one entry for each title in this order: {"lines": ["...", "..."]}'
+    "character or the place. when it has none of those, say so honestly and as yourself, short, in your own words "
+    "(that it's new to you, or that you don't know it, and they should say how it is), and mark it by answering "
+    '{"honest": "..."} in place of a string: never the same words for two titles. the first title is the one he '
+    "names out loud, so it is never honest: one thing in its facts or overview is enough. every line is about its "
+    "own title only: never the name, the maker or the characters of another one on the list. write the "
+    "apostrophes in contractions (it's, don't). answer with json only, one entry for each title in this order: "
+    '{"lines": ["...", {"honest": "..."}, null]}'
 )
 # What each title is told with: whether he knows it, which decides what he may say.
 KNOWS = "you may know it: say what you're sure of, or what its facts and overview say"
@@ -75,6 +76,20 @@ OWN = (
 YEAR = ("from {}", "a {} one", "out in {}")
 # How who made a title is said, by what they did.
 MADE = {"director": "directed by {}", "creator": "created by {}", "author": "by {}", "artist": "by {}"}
+# Where a provider's page says who made a title: its key in the details, and how said.
+MAKERS = {
+    "movie": ("director", "directed by {}"),
+    "tv": ("creators", "created by {}"),
+    "music": ("artist", "by {}"),
+    "book": ("authors", "by {}"),
+    "manga": ("authors", "by {}"),
+    "anime": ("studios", "from {}"),
+    "comic": ("publisher", "from {}"),
+}
+# The longest a fact is, in characters, to be a line under a poster.
+FACT_WIDTH = 40
+# How long a one-word title is to count as named in a line, not just said.
+LONG_WORD = 9
 # The most of a first name said, and of the people who have a title.
 FIRST_NAME = 12
 
@@ -103,6 +118,20 @@ def friends_of(user, items):
     return said
 
 
+class Honest(str):  # noqa: SLOT000 - a marker on a line, nothing more.
+    """A line he wrote to say he has nothing true to say of a title, as himself."""
+
+
+def page_facts(kind, page):
+    """Return who made a title, as its provider's page says it, in plain words."""
+    key, how = MAKERS.get(kind, (None, ""))
+    value = ((page or {}).get("details") or {}).get(key)
+    names = [entry.get("name") if isinstance(entry, dict) else entry for entry in (value if isinstance(value, list) else [value])]
+    names = [name.strip() for name in names if isinstance(name, str) and name.strip()]
+    words = how.format(names[0].lower()) if names else ""
+    return [words] if words and len(words) <= FACT_WIDTH else []
+
+
 def length_of(item):
     """Say how long a title is, from what its provider gave, or say nothing."""
     if item.media_type == "movie" and item.runtime_minutes:
@@ -118,7 +147,8 @@ def facts_of(user, chosen):
 
     The reasons the app found for it, who made it, how long it is, and which of the
     people they follow have it: read from the database, nothing asked of a provider.
-    A title it can say nothing of gets an empty list, and his honest own line.
+    A title it can say nothing of gets an empty list, and his honest own line. A title
+    is never said by its mood ("serious"), which fits any.
     """
     items = [pick.item for pick in chosen]
     try:
@@ -133,10 +163,13 @@ def facts_of(user, chosen):
     for pick in chosen:
         item = pick.item
         credit = makers.get(item.pk)
-        options = [*pick.reasons, *pick.also]
+        options = [] if pick.because == picks.MOOD else list(pick.reasons)
+        options += [words for kind, words in pick.also if kind != picks.MOOD]
         options += [MADE[credit.role].format(credit.name.lower())] if credit and credit.role in MADE else []
+        options += page_facts(item.media_type, picks.detail(item))
         options += [friends[item.pk]] if item.pk in friends else []
         options.append(length_of(item))
+        options += ["on your planning"] if pick.source == picks.SHELF else []
         found.append(list(dict.fromkeys(words for words in options if words)))
     return found
 
@@ -173,15 +206,53 @@ def messages_for(rows, said):
     return voice.messages_for([], said, note)
 
 
+def entry_of(line):
+    """Return one entry of the answer: ``Honest`` for his marker, however it came.
+
+    A string that is json itself (the marker wrapped in quotes) is read as that json:
+    json is never a line, so one that isn't the marker is none.
+    """
+    if isinstance(line, str) and line.lstrip().startswith("{"):
+        try:
+            line = json.loads(line)
+        except ValueError:
+            return None
+    if isinstance(line, dict) and isinstance(line.get("honest"), str):
+        return Honest(line["honest"])
+    return line
+
+
 def lines_in(text, count):
-    """Return what the voice answered as ``count`` lines, each text or None."""
+    """Return what the voice answered as ``count`` lines: text, ``Honest`` or None."""
     found = JSON.search(text or "")
     try:
         lines = json.loads(found.group()).get("lines") if found else None
     except (ValueError, AttributeError):
         lines = None
     lines = lines if isinstance(lines, list) else []
+    lines = [entry_of(line) for line in lines]
     return (lines + [None] * count)[:count]
+
+
+def main_name(name):
+    """Return the part of a title's name a line says: "night eaters" for its whole."""
+    return re.split(r"\s*[:,\u2013\u2014]\s*", voice.written_name(name))[0].strip()
+
+
+def names_another(line, name, names):
+    """Return whether a line says the name of another title of the set.
+
+    A line under one poster that names a different one is that one's: a model that
+    lost its place wrote it. One short word is a word he may say of this title (close,
+    steps), and a name that holds this one's, or is held by it, is the same title.
+    """
+    own = main_name(name)
+    for other in (main_name(each) for each in names):
+        if other in own or own in other or not (" " in other or len(other) >= LONG_WORD):
+            continue
+        if re.search(rf"(?<!\w){re.escape(other)}(?!\w)", line):
+            return True
+    return False
 
 
 def settle(text, media, names, allowed):
@@ -201,7 +272,7 @@ def settle(text, media, names, allowed):
         return None
     if voice.invented_numbers(line, name) or voice.generic(line) or voice.about_the_task(line):
         return None
-    return None if voice.misnamed(line, names) else line
+    return None if voice.misnamed(line, names) or names_another(line, notes.title_of(media), names) else line
 
 
 def lines_for(rows, said=""):
@@ -214,7 +285,12 @@ def lines_for(rows, said=""):
         names = [notes.title_of(media) for media, _ in rows]
         allowed = voice.marks_in(said, *names, *(notes.about_title(media) for media, _ in rows), *(words for _, options in rows for words in options))
         written = lines_in(text, len(rows))
-        lines = [settle(line, media, names, allowed) for line, (media, _) in zip(written, rows, strict=True)]
+        # The first poster is the one he names: it never says he has nothing to say.
+        lines = [
+            None if number == 0 and isinstance(line, Honest) else settle(line, media, names, allowed)
+            for number, (line, (media, _)) in enumerate(zip(written, rows, strict=True))
+        ]
+        logger.info("Lines for the suggestions: written %s, used %s", written, lines)
     except Exception:  # lines that can't be written leave the posters as they went out.
         logger.exception("The lines under the suggestions failed")
         return [None] * len(rows)
@@ -224,36 +300,35 @@ def lines_for(rows, said=""):
 def ask(messages):
     """Ask the voice for the lines; return what it wrote, or "" when it wrote none.
 
-    The voice is tried first; when it can't answer at all (its rate limit, an outage)
-    the tool model writes them in the time that is left.
+    Only the voice writes them: a title with no line from it keeps the true one it went
+    out with, which the tool model's guesses at a maker or a scene are not worth.
     """
-    deadline = monotonic() + CALL_TIME
-    for name in (settings.AI_VOICE_MODEL, settings.AI_MODEL):
-        stream = model_api.stream(
-            messages,
-            None,
-            model=name,
-            client=model_api.warm_client(),
-            deadline=deadline,
-            max_tokens=TOKENS,
-            reasoning=voice.EFFORT if name == settings.AI_VOICE_MODEL else voice.FALLBACK_EFFORT,
-            usage={"include": True},
-        )
-        try:
-            reply = model_api.collect(stream)
-        except model_api.ModelError:
-            continue
-        if reply.finish != "length":
-            return reply.text
-    return ""
+    started = monotonic()
+    stream = model_api.stream(
+        messages,
+        None,
+        model=settings.AI_VOICE_MODEL,
+        client=model_api.warm_client(),
+        deadline=started + CALL_TIME,
+        max_tokens=TOKENS,
+        reasoning=voice.EFFORT,
+        usage={"include": True},
+    )
+    try:
+        reply = model_api.collect(stream)
+    except model_api.ModelError:
+        return ""
+    logger.info("The lines for the suggestions came in %.1f s", monotonic() - started)
+    return "" if reply.finish == "length" else reply.text
 
 
 def told(rows):
     """Return the rows with what each title's page says it is about, where none came.
 
     The posters are out and his own words are being written: in that time the pages of
-    the titles that came with no overview are read, and a moment waited for. A title
-    whose page isn't in time is left as it was.
+    the titles that came with no overview are read, and a moment waited for; what they
+    say of who made the title joins its facts. A title whose page isn't in time is left
+    as it was.
     """
     refs = {}
     for number, (media, _) in enumerate(rows):
@@ -265,8 +340,11 @@ def told(rows):
     until = monotonic() + PAGE_WAIT
     told_rows = list(rows)
     for number, ref in refs.items():
-        if text := picks.synopsis_of(picks.detail(ref, until - monotonic())):
-            told_rows[number] = ({**rows[number][0], "overview": text}, rows[number][1])
+        page = picks.detail(ref, until - monotonic())
+        (media, options), text = rows[number], picks.synopsis_of(page)
+        made = [words for words in page_facts(ref.media_type, page) if words not in options]
+        if text or made:
+            told_rows[number] = ({**media, **({"overview": text} if text else {})}, [*options, *made])
     return told_rows
 
 
