@@ -46,6 +46,9 @@ from streaming import services as streaming_services
 
 SHELF, LOVED, WORLD = "shelf", "loved", "world"
 SOURCES = (SHELF, LOVED, WORLD)
+# The model's own names, for what they said it is for: they go ahead of every source.
+NAMED = "named"
+FOR_OCCASION = (NAMED, LOVED, SHELF, WORLD)
 # The titles a suggestion offers: how few, and how many.
 SUGGEST_MIN = 3
 SUGGEST_MAX = 6
@@ -111,6 +114,9 @@ PAGE_MINUTES = 1.5
 LENGTH_BUDGET = 4.0
 LENGTH_LOOK = 8
 NAMED_WAIT = LENGTH_BUDGET
+# The most kinds the model is asked to name titles of at once, the likeliest first.
+NAMED_KINDS = 3
+NAMED_ORDER = ("movie", "tv", "music", "book", "game", "anime", "manga", "comic")
 # How long one provider page may take, for any kind of title, in seconds.
 FETCH_PATIENCE = 4.0
 # What a game, a book and an album take, said after the time: "about six hours to beat".
@@ -203,6 +209,8 @@ class Pick:
     tonight: float = 0.0
     # A title from their planning that is older than new releases are held to.
     older: bool = False
+    # A title the model named for what they asked for: it fits it, not only the charts.
+    named: bool = False
 
 
 # The provider pages: cached for a day, fetched beside the turn.
@@ -407,7 +415,7 @@ class Chooser:
     """Everything one suggestion needs about the person and tonight, read once."""
 
     def __init__(
-        self, user, request, *, kinds, genres=None, max_minutes=None, classic=False, years=None, skip=(), offered=(), now=None, genre=None, mood=None, new=False, avoid=(), leading=(),
+        self, user, request, *, kinds, genres=None, max_minutes=None, classic=False, years=None, skip=(), offered=(), now=None, genre=None, mood=None, new=False, avoid=(), leading=(), said="", occasion="",
     ):
         """Read who they are and what they know; ``kinds`` are the kinds to offer.
 
@@ -417,11 +425,15 @@ class Chooser:
         titles they turned down, never offered; ``offered`` are the ones already shown,
         the latest first, which come back only when nothing new is left (``again``),
         the one shown longest ago first. ``leading``: the kinds a mixed set leads with.
+        ``said`` is what they said, and ``occasion`` what they want it for or how it
+        should feel ("cooking", "the plane", "with my mom"): the titles the model names
+        for that come first (see ``for_occasion``), and a mood is one such feeling.
         """
         self.user, self.request = user, request
         self.kinds = [kind for kind in kinds if kind in user.get_enabled_media_types()]
         self.genres, self.max_minutes, self.classic, self.years = genres, max_minutes, classic, years
         self.genre, self.mood, self.new, self.avoid = genre, mood, new, tuple(avoid)
+        self.said, self.occasion = said, occasion
         self.skip = set(skip)
         # How many suggestions back each title was shown: 0 is the latest.
         self.ago = {pk: place for place, pk in enumerate(dict.fromkeys(offered))}
@@ -558,19 +570,39 @@ class Chooser:
             pick.reasons = [*length_reason(item.media_type, minutes), *pick.reasons]
         return True
 
-    def ask_names(self):
-        """Start asking the model for short games, books and albums it knows by name.
+    @property
+    def for_occasion(self):
+        """Return whether they said what it is for or how it should feel, and not "new".
 
-        It runs beside everything else a suggestion reads, so no suggestion waits on it
-        past ``NAMED_WAIT``. Only when a length is asked for among those kinds.
+        "An album for cooking", "a book for the plane", "with my mom" and "something
+        sad" are not in any chart: the titles the model names for exactly that come
+        first, then their own, and the charts only fill what is left. What just came
+        out is the charts' own, and a bare ask has no occasion.
         """
-        if not self.max_minutes:
+        return bool(self.occasion or self.mood) and not self.new
+
+    def wanted(self):
+        """Return what they want it for, in words, as the model is told; "" for none."""
+        if not self.for_occasion:
+            return ""
+        return self.occasion or discover.MOODS[self.mood].wish
+
+    def ask_names(self):
+        """Start asking the model for the titles it knows by name, beside the rest.
+
+        For what they want it for, and for a length among games, books and albums. It
+        runs beside everything else a suggestion reads, so no suggestion waits on it
+        past ``NAMED_WAIT``.
+        """
+        if not (self.max_minutes or self.for_occasion):
             return
-        asked = {kind: limit_words(kind, self.max_minutes) for kind in self.kinds if kind in LENGTHED}
+        # Without an occasion only the kinds that a length holds are asked for.
+        kinds = [kind for kind in NAMED_ORDER if kind in self.kinds and (kind in LENGTHED or self.for_occasion)][:NAMED_KINDS]
+        asked = {kind: limit_words(kind, self.max_minutes) if self.max_minutes and kind in LENGTHED else "" for kind in kinds}
         if asked:
             self.named_by = self.lengths_by
             # In this suggestion's context, so its requests count with the others'.
-            self._names = _named_pool.submit(contextvars.copy_context().run, named.candidates, self.user, self.request, asked)
+            self._names = _named_pool.submit(contextvars.copy_context().run, named.candidates, self.user, self.request, asked, self.said, self.wanted())
 
     def held(self, pools, only, *, wide):
         """Hold the pools to the length asked for, and add the model's named titles."""
@@ -606,20 +638,25 @@ class Chooser:
         return self._named
 
     def named_picks(self, found, *, wide=False):
-        """Return the named titles that fit the length asked for, as picks.
+        """Return the named titles that fit what they asked, as picks.
 
-        A title whose length its provider gives is kept when it fits. One it gives none
-        for is kept too: the model named it as short and the provider has it. One it
-        says is too long is out. Older ones come with ``wide``, as the providers' do.
+        With a length: a title whose length its provider gives is kept when it fits.
+        One it gives none for is kept too: the model named it as short and the provider
+        has it. One it says is too long is out. A film or a show has to be out and to
+        watch now, and no sequel to one they haven't seen. Older ones come with
+        ``wide``, as the providers' do.
         """
         picks = []
         for place, (item, found_page) in enumerate(found):
-            minutes = minutes_of(item, self.page(item, self.lengths_by) or found_page)
+            page = self.page(item, self.lengths_by) or found_page
+            minutes = minutes_of(item, page)
             fresh = self.fresh_enough(item)
-            if (minutes and minutes > self.max_minutes) or not self.allowed(item) or not (fresh or wide):
+            if (self.max_minutes and minutes and minutes > self.max_minutes) or not self.allowed(item) or not (fresh or wide):
                 continue
-            reasons = length_reason(item.media_type, minutes) if minutes else []
-            picks.append(Pick(item, WORLD, reasons, (0.5 if fresh else -1.5) - place * 0.05))
+            if item.media_type not in LENGTHED and (not self.watchable(item, page) or self.sequel_of_unseen(item, page)):
+                continue
+            reasons = length_reason(item.media_type, minutes) if minutes and self.max_minutes and item.media_type in LENGTHED else []
+            picks.append(Pick(item, WORLD, reasons, (0.5 if fresh else -1.5) - place * 0.05, named=True))
         return picks
 
     def fits_genre(self, items):
@@ -1091,10 +1128,12 @@ def offer(chooser, only, like, *, wide=False):
     the longest ago first; then, with ``wide``, older things from the providers.
     """
     only = LOVED if like else only
+    occasion = chooser.for_occasion and only in (None, WORLD) and not like
     pools = {
         SHELF: chooser.shelf() if only in (None, SHELF) else [],
         LOVED: chooser.loved(like) if only in (None, LOVED) else [],
-        WORLD: [*chooser.greats(), *chooser.world()] if only in (None, WORLD) else [],
+        # What everyone is on this week says nothing of what it is for.
+        WORLD: [*chooser.greats(), *([] if occasion else chooser.world())] if only in (None, WORLD) else [],
     }
     if like and len(pools[LOVED]) < SUGGEST_MIN:
         # Their page had too few: the provider's own recommendations fill in, any age.
@@ -1108,15 +1147,19 @@ def offer(chooser, only, like, *, wide=False):
             for source in (SHELF, LOVED):
                 pools[source] = [pick for pick in pools[source] if key_of(pick.item) in chooser.seen]
     pools = chooser.held(pools, only, wide=wide)
-    taken = set()
-    ranked_by = {}
-    for source in SOURCES:
-        ranked = sorted((pick for pick in pools[source] if pick.item.pk not in taken), key=chooser.rank)
-        ranked = [pick for pick in ranked if not (pick.item.pk in taken or taken.add(pick.item.pk))]
-        ranked_by[source] = one_older(ranked) if source == SHELF else ranked
     most = chooser.most()
     tiered = chooser.tiered(only, like)
-    chosen = assemble(chooser, ranked_by, most, tiered=tiered)
+    if occasion:
+        taken = {pick.item.pk for picks in pools.values() for pick in picks}
+        chosen = for_occasion(chooser, pools, most, tiered=tiered)
+    else:
+        taken = set()
+        ranked_by = {}
+        for source in SOURCES:
+            ranked = sorted((pick for pick in pools[source] if pick.item.pk not in taken), key=chooser.rank)
+            ranked = [pick for pick in ranked if not (pick.item.pk in taken or taken.add(pick.item.pk))]
+            ranked_by[source] = one_older(ranked) if source == SHELF else ranked
+        chosen = assemble(chooser, ranked_by, most, tiered=tiered)
     if not chooser.enough(chosen, only, like) and only in (None, WORLD) and not feeling:
         # Too little fits what they asked: the providers' own good titles fill in, and
         # for "like this" the greats of what the title is.
@@ -1127,7 +1170,8 @@ def offer(chooser, only, like, *, wide=False):
             more = chooser.discovered(want, wide=wide)
         more = chooser.within({WORLD: more})[WORLD]
         chosen = fill(chosen, sorted((pick for pick in more if pick.item.pk not in taken), key=chooser.rank), most)
-    return assign(describe(not_older_first(dated(chooser, shaped(chooser, chosen, tiered)))))
+    chosen = chosen if occasion else shaped(chooser, chosen, tiered)
+    return assign(describe(not_older_first(speakable_first(chooser, dated(chooser, chosen), tiered=tiered))))
 
 
 def assemble(chooser, ranked_by, most, *, tiered):
@@ -1150,6 +1194,62 @@ def assemble(chooser, ranked_by, most, *, tiered):
             chosen = fill(chosen, sorted((pick for queue in queues.values() for pick in queue), key=chooser.rank), most)
         chosen = fill(chosen, back, most)
     return chosen
+
+
+def for_occasion(chooser, pools, most, *, tiered):
+    """Return the set for what they said it is for: their words first, the charts last.
+
+    The titles the model named for exactly that come first, then those like what they
+    loved lately, their planning, and last the charts' own, which only fill what is
+    left. In each the recent ones come first (those shown before after the new ones,
+    the longest ago first); one title older than ten years is only ever the last.
+    """
+    by_source = {
+        NAMED: [pick for pick in pools[WORLD] if pick.named],
+        LOVED: pools[LOVED],
+        SHELF: pools[SHELF],
+        WORLD: [pick for pick in pools[WORLD] if not pick.named],
+    }
+
+    def age_of(pick):
+        return chooser.age(pick) if tiered else MIDDLE
+
+    seen, recent, older = set(), [], []
+    for source in FOR_OCCASION:
+        for pick in sorted(by_source[source], key=lambda pick: (age_of(pick), chooser.rank(pick))):
+            if pick.item.pk not in seen:
+                seen.add(pick.item.pk)
+                (older if age_of(pick) == OLD else recent).append(pick)
+    chosen = fill([], recent, most)
+    return fill(chosen, older[: max(1, SUGGEST_MIN - len(chosen))], most)
+
+
+def speakable(chooser, pick):
+    """Return whether there is something real to say of a pick: one he can talk about.
+
+    One they named or have of their own, one with a reason of its own, or one that came
+    out before this year, which he knows. Not a title big this week that he knows
+    nothing of.
+    """
+    year = pick.item.release_year or (pick.item.release_date.year if pick.item.release_date else None)
+    return pick.named or pick.source != WORLD or any(kind != EVERYONE for kind, _ in pick.reasons) or (year is not None and year < chooser.today.year)
+
+
+def speakable_first(chooser, picks, *, tiered):
+    """Put first the first title there is something real to say of: he names it.
+
+    Never a trending title he knows nothing about when another of the same age has
+    more to say. New first still holds: an older title stays where it is.
+    """
+    first_age = chooser.age(picks[0]) if tiered and picks else None
+    for place, pick in enumerate(picks):
+        if tiered and chooser.age(pick) != first_age:
+            continue
+        if speakable(chooser, pick):
+            if place:
+                picks.insert(0, picks.pop(place))
+            break
+    return picks
 
 
 def shaped(chooser, chosen, tiered):

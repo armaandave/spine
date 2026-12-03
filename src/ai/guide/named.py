@@ -1,19 +1,23 @@
-"""Short games, books and albums the model knows by name, confirmed by their providers.
+"""Titles the model knows by name for what they asked, confirmed by their providers.
 
 A length they ask for ("a game i can finish in a weekend") is only as good as what the
 providers say of each title: IGDB's time to beat, a book's pages, an album's tracks.
-Many titles have none. The tool model then names the ones it is sure are short, in one
-call with no thinking and a couple of seconds to answer. The names are looked for at the
-provider and taken only when a title of exactly that name is found, so a name the
-provider hasn't is dropped, never taken on trust; its page is read so its own length
-can confirm it fits. The books are looked for by name in one Hardcover query and the
-games in one IGDB query (``bulk``), never a search for each; only a kind whose provider
-isn't rationed, albums, is searched for name by name.
+Many titles have none. What it is FOR or how it should feel ("an album for cooking", "a
+book for the plane", "with my mom") is not in any provider's list at all. The tool model
+then names the titles a friend would hand them for exactly that (and, with a length,
+only those it is sure are short), in one call with no thinking and a couple of seconds
+to answer. The names are looked for at the provider and taken only when a title of
+exactly that name is found, so a name the provider hasn't is dropped, never taken on
+trust; its page is read so its own length can confirm it fits. The books are looked for
+by name in one Hardcover query and the games in one IGDB query (``bulk``), never a
+search for each; only the kinds whose provider isn't rationed are searched for name by
+name.
 """
 
 import json
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from itertools import zip_longest
 from time import monotonic
 
 from django.conf import settings
@@ -31,7 +35,9 @@ logger = logging.getLogger(__name__)
 # How many titles of a kind the model names, and how long it has to answer.
 NAMES = 8
 DEADLINE = 2.0
-FAST_TOKENS = 300
+FAST_TOKENS = 400
+# Of how many years back at least half of the names are: what is recent, in every kind.
+RECENT_YEARS = 10
 # The most names looked for at the providers at once, and how long they have, in all.
 MOST_LOOKS = 5
 LOOKS_AT_ONCE = 3
@@ -40,25 +46,29 @@ LOOK_WAIT = 3.0
 # search and a page each) in two seconds; more at once come back empty.
 ENOUGH = 4
 
-PROMPT = """you help a media diary app find short titles. you are told which kinds of title are wanted, each with the longest it may take. for each kind, name titles you are sure are well regarded and take no longer than that.
+PROMPT = """you help a media diary app choose titles. you are told which kinds of title are wanted, what the person said, what they want it for or how it should feel (when they said), and for some kinds the longest it may take. for each kind, name the titles a friend who knows the field would put in their hands for exactly that.
 
 output only json: {"titles": {"<kind>": ["title", ...]}}
 
-- up to 8 titles for each kind asked, the best known first.
-- the recent ones first: those released in or after the year given for that kind in recent_since. only when there are fewer than 8 of those, older ones fill the rest.
-- a game's length is its main story at a normal pace.
-- only titles you are sure exist and are sure fit the length. if you are not sure of a title, or of how long it takes, leave it out: fewer is better than a guess, and none is fine.
+- up to 8 titles for each kind asked, the best fit first. a title that is truly made for what they want beats one that is only popular: for cooking, music that makes a kitchen move; for a plane, something easy to pick up and put down; for a rainy day, something that feels like one.
+- at least half of them released in or after the year in recent_since, and those first: the recent ones, then older ones. a classic only when nothing recent fits as well.
+- when a kind has a length (a longest it may take), only titles you are sure take no longer than that; a game's length is its main story at a normal pace. if you are not sure of a title, or of how long it takes, leave it out: fewer is better than a guess, and none is fine.
 - the title exactly as it was released: no year, no maker, no edition.
-- one entry of a series, never a compilation or a bundle."""
+- one entry of a series, never a compilation or a bundle.
+- only titles you are sure exist. never a title that is merely new and big this week."""
 
 
-def ask(asked):
+def ask(asked, said="", occasion=""):
     """Ask the tool model for titles it knows fit: {kind: [names]}, {} on a failure.
 
-    ``asked`` is {kind: the longest it may take, in words}.
+    ``asked`` is {kind: the longest it may take, in words ("" for any length)}; ``said``
+    is what they said, and ``occasion`` what they want it for or how it should feel.
     """
-    since = {kind: timezone.localdate().year - discover.NEWER_YEARS.get(kind, discover.NEWER_YEARS_DEFAULT) for kind in asked}
-    user = json.dumps({"asked": asked, "recent_since": since})
+    since = timezone.localdate().year - RECENT_YEARS
+    body = {"asked": {kind: limit or "any length" for kind, limit in asked.items()}, "said": said[:300], "recent_since": since}
+    if occasion:
+        body["for"] = occasion[:200]
+    user = json.dumps(body)
     messages = [{"role": "system", "content": PROMPT}, {"role": "user", "content": user}]
     try:
         reply = model_api.collect(
@@ -136,7 +146,7 @@ def look(user, request, kind, name):
         connection.close()
 
 
-def candidates(user, request, asked):
+def candidates(user, request, asked, said="", occasion=""):
     """Return [(row, page)] of the titles the model names that the providers have.
 
     Run beside the rest of a suggestion: the names are asked for, then looked for at
@@ -144,11 +154,14 @@ def candidates(user, request, asked):
     games are found by name, all of them in one request; a game's time to
     beat is read afterwards, with the rest of the suggestion's.
     """
-    names = ask(asked)
+    names = ask(asked, said, occasion)
     found = []
     for kind in bulk.KINDS.values():
         found += [(bulk.search_row(page), page) for page in bulk.find(kind, names.get(kind) or [])]
-    found += searched(user, request, [(kind, name) for kind, titles in names.items() if kind not in bulk.KINDS.values() for name in titles][:MOST_LOOKS])
+    # One name of each kind in turn, so no kind takes all the looks.
+    lists = [[(kind, name) for name in titles] for kind, titles in names.items() if kind not in bulk.KINDS.values()]
+    turns = [pair for group in zip_longest(*lists) for pair in group if pair][:MOST_LOOKS]
+    found += searched(user, request, turns)
     refs = set()
     # One of each title: two names can be one title.
     return [pair for pair in found if not ((key := (pair[0]["ref"]["source"], str(pair[0]["ref"]["media_id"]))) in refs or refs.add(key))]

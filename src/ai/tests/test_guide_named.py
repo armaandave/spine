@@ -152,7 +152,7 @@ class NamedTests(LengthTestCase):
         self.assertEqual(found, [("Short Gem", "about four hours to beat")])
         item = Item.objects.get(media_id="900", media_type="game")
         self.assertEqual((item.source, item.release_year), ("igdb", 2024))
-        self.ask.assert_called_once_with({"game": "16 hours at most to finish"})
+        self.ask.assert_called_once_with({"game": "16 hours at most to finish"}, "", "")
 
     def test_a_named_title_its_provider_has_no_length_for_is_kept_for_the_model_named_it(self):
         self.name((row_of("Short Gem", "900"), {"details": {"release_date": "March 3, 2024"}}))
@@ -184,7 +184,7 @@ class NamedTests(LengthTestCase):
     def test_a_model_that_is_late_leaves_the_rest_as_it_was_and_is_not_waited_for(self):
         release = threading.Event()
         self.addCleanup(release.set)
-        self.ask.side_effect = lambda _asked: (release.wait(5), {})[1]
+        self.ask.side_effect = lambda *_asked: (release.wait(5), {})[1]
         self.trending("game", "Weekend Gem", beat(6))
 
         with patch.object(picks, "NAMED_WAIT", 0.05):
