@@ -13,6 +13,7 @@ from decimal import Decimal
 from django.apps import apps
 from django.db.models import Count, Max
 
+from api.services import activity_rows, filters
 from app.models import DiaryEntry, Item, ItemCredit, MediaSeriesItem
 
 # Most facts handed to the voice for one thing: he picks one, so a few are plenty.
@@ -30,8 +31,8 @@ def stars_of(rating):
 
 
 def when(moment, today, zone):
-    """Say how long ago a moment was, in a few lowercase words."""
-    return since(moment.astimezone(zone).date(), today)
+    """Say how long ago a log was, in a few lowercase words."""
+    return since(activity_rows.log_day(moment, zone), today)
 
 
 def since(day, today):
@@ -59,11 +60,14 @@ def name_of(item):
     return (item.display_title or item.title).lower()
 
 
+def logged_since(user, day):
+    """Return their logs from a day on, by the log's own day; all of them for None."""
+    return DiaryEntry.objects.filter(filters.log_day_range_q(user, day), user=user)
+
+
 def latest_ratings(user, media_type, *, exclude=None, since=None):
     """Return {Item: rating} for the titles of a kind they rated, by the newest log."""
-    logs = DiaryEntry.objects.filter(user=user, item__media_type=media_type, rating__isnull=False)
-    if since is not None:
-        logs = logs.filter(consumed_at__date__gte=since)
+    logs = logged_since(user, since).filter(item__media_type=media_type, rating__isnull=False)
     if exclude is not None:
         logs = logs.exclude(item=exclude)
     latest = {}
@@ -175,7 +179,7 @@ def about_recent(user, items, today, total):
     if month < 1:
         year, month = year - 1, month + 12
     start = today.replace(year=year, month=month, day=1)
-    since = DiaryEntry.objects.filter(user=user, item__in=items, consumed_at__date__gte=start).values("item").distinct().count()
+    since = logged_since(user, start).filter(item__in=items).values("item").distinct().count()
     if not since or since == total:
         return []
     return [f"{since} of them since {start:%B}.".lower()]
@@ -225,10 +229,10 @@ def glance(user, today, zone, moment, seed=0):
     if item is not None:
         others.append(f"they logged {name_of(item)} {again['times']} times, more than anything else.")
     start = date.fromordinal(today.toordinal() - LOVED_SINCE)
-    loved = logs.filter(rating__gte=LOVED_AT, consumed_at__date__gte=start).select_related("item").order_by("-rating", "-consumed_at").first()
+    loved = logs.filter(filters.log_day_range_q(user, start), rating__gte=LOVED_AT).select_related("item").order_by("-rating", "-consumed_at").first()
     if loved is not None:
         others.append(f"they gave {name_of(loved.item)} {stars_of(loved.rating)} stars lately.")
     first = logs.order_by("consumed_at").values_list("consumed_at", flat=True).first()
     if first is not None:
-        others.append(f"they've been logging since {month_of(first.astimezone(zone).date(), today)}.")
+        others.append(f"they've been logging since {month_of(activity_rows.log_day(first, zone), today)}.")
     return found + ([others[seed % len(others)]] if seed % 3 else [])

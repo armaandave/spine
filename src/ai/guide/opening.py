@@ -11,7 +11,7 @@ from django.db.models import OuterRef, Subquery
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from ai.guide import presets, replies
+from ai.guide import facts, presets, replies
 from ai.models import Turn
 from app import user_calendar
 from app.models import DiaryEntry, MediaTypes, Status
@@ -156,7 +156,6 @@ def replies_for(user, items, *, hour, today):
         named = f"one more {name}" if name and not replies.ARTICLE.match(name) else ""
         slots.append([named, "one more episode", "next episode"])
     slots.append(["pick for me", "pick one"])
-    films = DiaryEntry.objects.filter(user=user, item__media_type=MediaTypes.MOVIE.value)
-    this_year = films.filter(consumed_at__year=today.year).exists()
+    this_year = facts.logged_since(user, today.replace(month=1, day=1)).filter(item__media_type=MediaTypes.MOVIE.value).exists()
     slots.append(["films this year", "whats planned", "my planning"] if this_year else ["whats planned", "my planning"])
     return replies.as_replies(replies.choose([[text for text in slot if text] for slot in slots]))

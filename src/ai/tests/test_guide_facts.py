@@ -1,5 +1,6 @@
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -83,6 +84,20 @@ class SayingWhenTests(TestCase):
     def test_a_stored_rating_is_said_in_stars(self):
         self.assertEqual([facts.stars_of(Decimal("9.0")), facts.stars_of(Decimal("7.0")), facts.stars_of(Decimal("1.0"))], ["4.5", "3.5", "0.5"])
         self.assertEqual(facts.stars_of(Decimal("8.0")), "4")
+
+
+class LogDayTests(FactsTestCase):
+    """A log is on the day it says, wherever they are."""
+
+    def test_a_log_is_on_its_own_day_in_new_york(self):
+        zone = ZoneInfo("America/New_York")
+        self.user.calendar_timezone = zone.key
+        heat = self.movie("Heat", year=1995)
+        # What a log with a day and no time is kept as.
+        self.log(heat, datetime(2026, 12, 3, tzinfo=UTC))
+
+        self.assertEqual(facts.about_logs(self.user, heat, TODAY, zone), ["they've logged it once before, most recently today."])
+        self.assertEqual([facts.logged_since(self.user, date(2026, 12, day)).count() for day in (3, 4)], [1, 0])
 
 
 class LogFactsTests(FactsTestCase):
