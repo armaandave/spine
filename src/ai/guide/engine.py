@@ -761,6 +761,25 @@ class Exchange:
             return facts.for_titles(self.user, finish.held_ids, view["total"], today, zone)
         return []
 
+    def chips_for(self, finish, view, trouble):
+        """Return the replies under his words: his own, or the app's when none came."""
+        if finish.talk and view is None:
+            # Small talk's replies are the app's: two, a different two each time, gentle
+            # ones when they are low, and none for someone in real trouble.
+            if trouble:
+                return []
+            return replies.gentle() if finish.gentle else replies.after_words(self.turn.pk)
+        if finish.counted is not None and view is not None and view.get("dense"):
+            # What follows a count is known: the best of it, another kind, when.
+            return replies.fallback(view, finish.counted)
+        chips = replies.fit(finish.replies)
+        if not chips and finish.kind != "ask":
+            chips = replies.fallback(view)
+        if not chips and finish.kind == "nothing" and view is None:
+            # Words alone are an opinion or what can't be done: two ways on.
+            chips = replies.after_words(self.turn.pk)
+        return chips
+
     def end_with_finish(self, finish):
         """End the turn with an answer, suggestions or a question: show it, say it."""
         if is_empty(finish.view):
@@ -771,15 +790,7 @@ class Exchange:
             finish.view = self.held_for_words()
         view = finish.view = plain(finish.view)
         trouble = finish.talk and view is None and bool(voice.in_trouble(self.text))
-        chips = replies.fit(finish.replies)
-        if finish.counted is not None and view is not None and view.get("dense"):
-            # What follows a count is known: the best of it, another kind, when.
-            chips = replies.fallback(view, finish.counted)
-        elif not chips and finish.kind != "ask":
-            chips = replies.fallback(view)
-        if not chips and finish.kind == "nothing" and view is None and not trouble:
-            # Words alone are small talk, an opinion or what can't be done: two ways on.
-            chips = replies.after_words(self.turn.pk)
+        chips = self.chips_for(finish, view, trouble)
         about = self.finish_facts(finish)
         if finish.kind == "suggest":
             note = notes.suggest_note(finish, about)

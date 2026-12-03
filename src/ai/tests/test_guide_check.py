@@ -76,4 +76,4 @@ class SecondTapTests(GuideTestCase):
 
         self.assertEqual(turn["view"]["posts"][0]["item"]["object"]["label"], "20 pages")
         self.assertEqual(again["view"]["title"]["badge"], "p. 120")
-        self.assertEqual((again["state"], again["line"]), (Turn.WAITING, "wait, that changed. back to page 120?"))
+        self.assertEqual((again["state"], again["line"]), (Turn.WAITING, "wait, that changed. you were on 300. back to 120?"))

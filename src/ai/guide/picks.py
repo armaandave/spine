@@ -47,6 +47,13 @@ SOURCES = (SHELF, LOVED, WORLD)
 # The titles a suggestion offers: how few, and how many.
 SUGGEST_MIN = 3
 SUGGEST_MAX = 6
+# With no kind picked, a set is mixed: "watch" leads with films and shows, "read" with
+# books. A kind that doesn't lead is one of the six at most, and no kind holds more than
+# four (three when nothing leads), so a set is never all of one kind.
+LEADING = {"watch": ("movie", "tv"), "read": ("book",)}
+SIDE_MAX = 1
+ONE_KIND_MAX = 4
+ONE_KIND_MAX_OPEN = 3
 # What counts as loved lately: this rating (stored out of ten), this many days back.
 LOVED_RATING = 8
 LOVED_DAYS = 120
@@ -73,6 +80,10 @@ GREATS_LOOK = 12
 GREATS_BONUS = 2.0
 # How long a pick waits for a title's provider page, in seconds, all pages together.
 DETAIL_WAIT = 1.2
+# How much longer the providers' own finds wait for their pages, to see what they
+# follow, and how many more are read than wanted, for those that follow something.
+SEQUEL_WAIT = 1.0
+SPARE_ROWS = 3
 # Providers' recommendations come most relevant first: unrated ones only count this far.
 UNRATED_TOP = 3
 GOOD_IMDB = 6.8
@@ -332,7 +343,7 @@ class Chooser:
     """Everything one suggestion needs about the person and tonight, read once."""
 
     def __init__(
-        self, user, request, *, kinds, genres=None, max_minutes=None, classic=False, years=None, skip=(), offered=(), now=None, genre=None, mood=None, new=False, avoid=(),
+        self, user, request, *, kinds, genres=None, max_minutes=None, classic=False, years=None, skip=(), offered=(), now=None, genre=None, mood=None, new=False, avoid=(), leading=(),
     ):
         """Read who they are and what they know; ``kinds`` are the kinds to offer.
 
@@ -340,14 +351,18 @@ class Chooser:
         ``genre`` is the guide's name for ``genres``, as they are stored; ``mood`` is a
         feeling they want, and ``new`` that they want what just came out. ``skip`` are
         titles they turned down, never offered; ``offered`` are the ones already shown,
-        which come back only when nothing else is left (``again``).
+        the latest first, which come back only when nothing new is left (``again``),
+        the one shown longest ago first. ``leading``: the kinds a mixed set leads with.
         """
         self.user, self.request = user, request
         self.kinds = [kind for kind in kinds if kind in user.get_enabled_media_types()]
         self.genres, self.max_minutes, self.classic, self.years = genres, max_minutes, classic, years
         self.genre, self.mood, self.new, self.avoid = genre, mood, new, tuple(avoid)
         self.skip = set(skip)
-        self.offered, self.again = set(offered), False
+        # How many suggestions back each title was shown: 0 is the latest.
+        self.ago = {pk: place for place, pk in enumerate(dict.fromkeys(offered))}
+        self.offered, self.again = set(self.ago), False
+        self.leading, self.mixed = tuple(leading), True
         self.today = user_calendar.today(user)
         self.zone = user_calendar.calendar_tz(user)
         local = (now or user_calendar.now()).astimezone(self.zone)
@@ -362,6 +377,27 @@ class Chooser:
     def blocked(self):
         """The titles not to offer: those turned down, and those shown unless spent."""
         return self.skip if self.again else self.skip | self.offered
+
+    def rank(self, pick):
+        """Order picks: those new to them first, best first; then those shown before.
+
+        What was shown before comes back the one shown longest ago first.
+        """
+        place = self.ago.get(pick.item.pk)
+        return (place is not None, -(place or 0), -pick.score)
+
+    def most(self):
+        """Return how many of each kind a set may hold: {kind: most}; none for one kind.
+
+        With more than one kind asked for the set is mixed: the kinds that lead hold up
+        to four of the six, any other kind one, and no kind is the whole set.
+        """
+        if len(self.kinds) < 2 or not self.mixed:
+            return {}
+        leading = [kind for kind in self.kinds if kind in self.leading]
+        most = dict.fromkeys(self.kinds, ONE_KIND_MAX if leading else ONE_KIND_MAX_OPEN)
+        most.update({kind: SIDE_MAX for kind in self.kinds if leading and kind not in leading})
+        return most
 
     @property
     def known(self):
@@ -453,12 +489,24 @@ class Chooser:
         """Return whether a title follows one they haven't seen: the one just before it.
 
         Having seen the first of four isn't enough for the fourth: it picks up from the
-        third, so the third has to be known.
+        third, so the third has to be known. A title nothing is known of the series of
+        counts when its own words say it is a later part ("2nd Season").
         """
         earlier = self.earlier(item, page)
         if earlier is None:
             return bool(SEQUEL_WORDS.search(item.title or ""))
         return bool(earlier) and earlier[-1] not in self.known
+
+    def not_sequels(self, items):
+        """Return these titles but the ones that follow a title they haven't seen.
+
+        For what the providers' lists found, which nothing has read the page of: the
+        pages are fetched together and given a moment, and a title whose page is not in
+        time has only its own words to go by.
+        """
+        self.deadline = max(self.deadline, monotonic() + SEQUEL_WAIT)
+        self.fetch_together(items)
+        return [item for item in items if not self.sequel_of_unseen(item, self.page(item))]
 
     def earlier(self, item, page):
         """Return the keys of what comes before a title in its series, oldest first."""
@@ -469,7 +517,7 @@ class Chooser:
             return [key_of(row.item) for row in ordered]
         details = (page or {}).get("details") or {}
         if not details.get("series_id"):
-            return None if page is None else []
+            return self.prequels(page)
         day = day_of(details.get("release_date"))
         found = []
         for name, entries in ((page or {}).get("related") or {}).items():
@@ -480,6 +528,16 @@ class Chooser:
                 if str(entry.get("media_id")) != str(item.media_id) and (day is None or (came and came < day)):
                     found.append((came or date.min, ("tmdb", item.media_type, str(entry.get("media_id")))))
         return [key for _, key in sorted(found)]
+
+    @staticmethod
+    def prequels(page):
+        """Return the keys a provider's page names as coming before a title, or None.
+
+        An anime's page says so ("Prequel"); with none, nothing is known of its series.
+        """
+        rows = ((page or {}).get("related") or {}).get("relations") or []
+        found = [(row.get("source"), row.get("media_type"), str(row.get("media_id"))) for row in rows if row.get("relation") == "Prequel"]
+        return found or None
 
     # How well a title fits tonight.
 
@@ -673,7 +731,8 @@ class Chooser:
             if self.allowed(other) and not same_work(loved, other) and self.fresh_enough(other) and self.good(other, 0) and self.watchable(other, None)
         ]
         fits = self.fits_genre(found)
-        return [(other, credit.role) for other in found if other.pk in fits][:2]
+        found = [other for other in found if other.pk in fits and not self.sequel_of_unseen(other, None)]
+        return [(other, credit.role) for other in found][:2]
 
     def recommended(self, loved, *, check=True):
         """Return the provider's recommendations for a title that are good and new.
@@ -700,13 +759,14 @@ class Chooser:
         pages = {other.pk: self.page(other) for other in kept}
         return [other for other in kept if pages[other.pk] is not None and not self.sequel_of_unseen(other, pages[other.pk])]
 
-    def discovered(self, want, *, lead=False):
+    def discovered(self, want, *, lead=False, wide=False):
         """Return picks from the providers' own discover: well rated, recent first.
 
         For a feeling or what just came out, which the charts can't say, and for when
-        their planning, what they loved and what everyone is on leave too few. The years
-        widen before the list gets short, so he is never empty-handed. With ``lead``
-        they go ahead of the charts' picks.
+        their planning, what they loved and what everyone is on leave too few. Only the
+        recent years are looked at, as deep as the list goes, until ``wide``: then the
+        years widen too, so he is never empty-handed. With ``lead`` they go ahead of the
+        charts' picks. Those shown before come after the rest, the longest ago first.
         """
         region = streaming_services.effective_region(self.user, self.request)
         ask = discover.Ask(
@@ -721,7 +781,7 @@ class Chooser:
         )
         skipped = {key_of(item) for item in Item.objects.filter(pk__in=self.blocked)}
         found = {}
-        stages = list(discover.stages(ask, self.today))
+        stages = [stage for stage in discover.stages(ask, self.today) if wide or not stage.wider]
         late = monotonic() + discover.BUDGET
         # Every look, the years widening; then the widest, further down its list.
         for stage, pages in [*((stage, (1,)) for stage in stages), (stages[-1], discover.DEEP_PAGES)]:
@@ -733,11 +793,18 @@ class Chooser:
                     found.setdefault(row.key, row)
             if len(found) >= want:
                 break
-        items = discover.items_for(list(found.values())[:want])
+        back = self.shown_keys() if self.again else {}
+        rows = sorted(found.values(), key=lambda row: (row.key in back, -back.get(row.key, 0)))
+        # A few more than wanted, for any that follow something they haven't seen.
+        items = self.not_sequels(discover.items_for(rows[: want + SPARE_ROWS]))[:want]
         picks = [Pick(item, WORLD, [], (1.0 if lead else -1.0) - place * 0.05) for place, item in enumerate(items)]
-        if len(picks) < want:
+        if wide and len(picks) < want:
             picks += self.acclaimed(want - len(picks), exclude={pick.item.pk for pick in picks})
         return picks
+
+    def shown_keys(self):
+        """Return {(source, kind, id): how many suggestions back} for titles shown."""
+        return {key_of(item): self.ago[item.pk] for item in Item.objects.filter(pk__in=self.ago)}
 
     def acclaimed(self, want, *, exclude=(), genres=None):
         """Return picks from the greats' featured lists, new to them, newest first.
@@ -756,7 +823,9 @@ class Chooser:
         else:
             fits = self.fits_genre(found)
         found = [item for item in found if item.pk in fits]
-        return [Pick(item, WORLD, [], -2.0 - place * 0.05) for place, item in enumerate(found[:want])]
+        found.sort(key=lambda item: (item.pk in self.ago, -self.ago.get(item.pk, 0)))
+        found = self.not_sequels(found[: want + SPARE_ROWS])[:want]
+        return [Pick(item, WORLD, [], -2.0 - place * 0.05) for place, item in enumerate(found)]
 
     def similar(self, like):
         """Return picks like a title from TMDB's own recommendations: well rated, out.
@@ -797,24 +866,35 @@ class Chooser:
         return place < UNRATED_TOP
 
 
-def choose(user, request, *, kinds, only=None, like=None, **asked):
+def choose(user, request, *, kinds, only=None, like=None, leading=(), **asked):
     """Return the picks to offer, the first three one of each kind: a list of Pick.
 
     ``only`` is one of SOURCES when their words ask for just that kind of pick, and
     ``like`` a (title, rating) when they name a title: then it is all like that title.
-    It is never short while anything is left: once all that is new to them has been
-    shown, what was shown comes back, the best first.
+    Newer titles come first. What is new to them and recent is offered; once it has all
+    been shown, what was shown and is recent comes back, the one shown longest ago
+    first; only then is anything older looked at. It is never short while anything is
+    left, and with no kind picked a set is not all of one kind unless nothing else is.
     """
-    chooser = Chooser(user, request, kinds=kinds, **asked)
+    chooser = Chooser(user, request, kinds=kinds, leading=leading, **asked)
     chosen = offer(chooser, only, like)
     if len(chosen) < SUGGEST_MIN and chooser.offered:
         chooser.again = True
         chosen = offer(chooser, only, like)
+    if len(chosen) < SUGGEST_MIN:
+        chosen = offer(chooser, only, like, wide=True)
+    if len(chosen) < SUGGEST_MIN and chooser.most():
+        chooser.mixed = False
+        chosen = offer(chooser, only, like, wide=True)
     return chosen
 
 
-def offer(chooser, only, like):
-    """Return one pass of picks from what the chooser may offer: see ``choose``."""
+def offer(chooser, only, like, *, wide=False):
+    """Return one pass of picks from what the chooser may offer: see ``choose``.
+
+    The new ones come first, the first three one of each kind; then those shown before,
+    the longest ago first; then, with ``wide``, older things from the providers.
+    """
     only = LOVED if like else only
     pools = {
         SHELF: chooser.shelf() if only in (None, SHELF) else [],
@@ -827,24 +907,34 @@ def offer(chooser, only, like):
     feeling = (chooser.mood or chooser.new) and not like
     if feeling and only in (None, WORLD):
         # A feeling, or what just came out, is something the charts can't say.
-        pools[WORLD] = chooser.discovered(SUGGEST_MAX, lead=True)
+        pools[WORLD] = chooser.discovered(SUGGEST_MAX, lead=True, wide=wide)
         if chooser.mood and chooser.seen:
             # Their own rows only know genres; the provider's know the feeling.
             for source in (SHELF, LOVED):
                 pools[source] = [pick for pick in pools[source] if key_of(pick.item) in chooser.seen]
     taken = set()
-    queues = {}
+    queues, back = {}, []
     for source in SOURCES:
-        fresh = sorted((pick for pick in pools[source] if pick.item.pk not in taken), key=lambda pick: (pick.item.pk in chooser.offered, -pick.score))
-        queues[source] = deque(pick for pick in fresh if not (pick.item.pk in taken or taken.add(pick.item.pk)))
-    queues[SHELF] = deque(one_older(queues[SHELF]))
-    held = sum(len(queue) for queue in queues.values())
-    if held < SUGGEST_MIN and only in (None, WORLD) and not feeling:
+        ranked = sorted((pick for pick in pools[source] if pick.item.pk not in taken), key=chooser.rank)
+        ranked = [pick for pick in ranked if not (pick.item.pk in taken or taken.add(pick.item.pk))]
+        if source == SHELF:
+            ranked = one_older(ranked)
+        queues[source] = deque(pick for pick in ranked if pick.item.pk not in chooser.ago)
+        back += [pick for pick in ranked if pick.item.pk in chooser.ago]
+    back.sort(key=chooser.rank)
+    most = chooser.most()
+    chosen = blend(queues, most)
+    chosen = fill(chosen, back, most)
+    if len(chosen) < SUGGEST_MIN and only in (None, WORLD) and not feeling:
         # Too little fits what they asked: the providers' own good titles fill in, and
         # for "like this" the greats of what the title is.
-        more = chooser.acclaimed(SUGGEST_MAX - held, genres=genres_of_like(like)) if like else chooser.discovered(SUGGEST_MAX - held)
-        queues[WORLD].extend(pick for pick in more if pick.item.pk not in taken)
-    return assign(describe(not_older_first(blend(queues))))
+        want = SUGGEST_MAX - len(chosen)
+        if like:
+            more = chooser.acclaimed(want, genres=genres_of_like(like)) if wide else []
+        else:
+            more = chooser.discovered(want, wide=wide)
+        chosen = fill(chosen, sorted((pick for pick in more if pick.item.pk not in taken), key=chooser.rank), most)
+    return assign(describe(not_older_first(chosen)))
 
 
 def genres_of_like(like):
@@ -853,17 +943,43 @@ def genres_of_like(like):
     return list(names) or None
 
 
-def blend(queues, limit=SUGGEST_MAX):
-    """Order picks: the first three one of each kind, the best fit for tonight first."""
-    leads = sorted((queue[0] for queue in queues.values() if queue), key=lambda pick: (-pick.tonight, SOURCES.index(pick.source)))
-    for lead in leads:
-        queues[lead.source].popleft()
-    picks = list(leads)
-    while len(picks) < limit and any(queues.values()):
+def blend(queues, most=None):
+    """Order picks: the first three one of each kind, the best fit for tonight first.
+
+    ``most`` is how many of a kind of title a set may hold: a title the set has no room
+    for is passed over.
+    """
+    most = most or {}
+    picks = []
+
+    def take(source):
+        while queues[source]:
+            pick = queues[source].popleft()
+            if room(picks, pick, most):
+                picks.append(pick)
+                return
+
+    for lead in sorted((queue[0] for queue in queues.values() if queue), key=lambda pick: (-pick.tonight, SOURCES.index(pick.source))):
+        take(lead.source)
+    while len(picks) < SUGGEST_MAX and any(queues.values()):
         for source in SOURCES:
-            if queues[source] and len(picks) < limit:
-                picks.append(queues[source].popleft())
+            if len(picks) < SUGGEST_MAX:
+                take(source)
     return picks
+
+
+def fill(picks, more, most):
+    """Add these picks, in their order, to a set that has room: see ``blend``."""
+    for pick in more:
+        if len(picks) < SUGGEST_MAX and room(picks, pick, most):
+            picks.append(pick)
+    return picks
+
+
+def room(picks, pick, most):
+    """Return whether a set has room for one more title of this pick's kind."""
+    kind = pick.item.media_type
+    return sum(1 for held in picks if held.item.media_type == kind) < most.get(kind, SUGGEST_MAX)
 
 
 def one_older(queue):

@@ -200,43 +200,43 @@ class FeelingTests(PicksTestCase):
         return self.titles(mood="sad", genres=mood.names, avoid=mood.avoid, **asked)
 
     def test_a_feeling_is_filled_from_the_providers_in_their_order(self):
-        self.asked.return_value = [row(f"Sad {number}", 900 + number) for number in range(1, 5)]
+        self.asked.return_value = [row(f"Sad {LETTERS[number]}", 900 + number) for number in range(4)]
 
-        self.assertEqual(self.sad(), ["Sad 1", "Sad 2", "Sad 3", "Sad 4"])
+        self.assertEqual(self.sad(), ["Sad A", "Sad B", "Sad C", "Sad D"])
 
     def test_what_they_have_seen_or_were_shown_is_never_offered(self):
         seen = self.movie("Seen", status=Status.COMPLETED.value)
         shown = self.movie("Shown")
-        self.asked.return_value = [row("Seen", seen.media_id), row("Shown", shown.media_id), row("Sad 1", 901), row("Sad 2", 902), row("Sad 3", 903)]
+        self.asked.return_value = [row("Seen", seen.media_id), row("Shown", shown.media_id), row("Sad A", 901), row("Sad B", 902), row("Sad C", 903)]
 
-        self.assertEqual(self.sad(skip={shown.pk}), ["Sad 1", "Sad 2", "Sad 3"])
+        self.assertEqual(self.sad(skip={shown.pk}), ["Sad A", "Sad B", "Sad C"])
 
     def test_the_years_widen_until_there_are_enough_and_not_further(self):
-        looks = {"recent": [row("Recent", 1)], "older": [row(f"Older {number}", 10 + number) for number in range(4)], "any": [row("Old", 99)]}
+        looks = {"recent": [row("Recent", 1)], "older": [row(f"Older {LETTERS[number]}", 10 + number) for number in range(4)], "any": [row("Old", 99)]}
         self.asked.side_effect = lambda _ask, stage, _pages: looks[stage.bar]
 
-        self.assertEqual(self.sad(), ["Recent", "Older 0", "Older 1", "Older 2", "Older 3", "Old"])
-        self.assertEqual([call.args[1].bar for call in self.asked.call_args_list], ["recent", "older", "any"])
+        self.assertEqual(self.sad(), ["Recent", "Older A", "Older B", "Older C", "Older D", "Old"])
+        self.assertEqual(list(dict.fromkeys(call.args[1].bar for call in self.asked.call_args_list)), ["recent", "older", "any"])
 
         self.asked.reset_mock()
-        looks["recent"] = [row(f"Recent {number}", 20 + number) for number in range(6)]
+        looks["recent"] = [row(f"Recent {LETTERS[number]}", 20 + number) for number in range(6)]
 
         self.assertEqual(len(self.sad()), 6)
         self.assertEqual(len(self.asked.call_args_list), 1)
 
     def test_when_the_providers_have_too_few_the_greats_fill_in(self):
-        self.asked.return_value = [row("Sad 1", 901)]
+        self.asked.return_value = [row("Sad A", 901)]
         great = self.movie("Great", days_ago=2000)
         with patch("ai.guide.picks.Chooser.acclaimed", return_value=[picks.Pick(great, picks.WORLD, [], -2.0)]) as acclaimed:
             found = self.sad()
 
-        self.assertEqual(found, ["Sad 1", "Great"])
+        self.assertEqual(found, ["Sad A", "Great"])
         self.assertEqual(acclaimed.call_args.args[0], picks.SUGGEST_MAX - 1)
 
     def test_a_planned_title_of_the_wrong_feeling_is_not_offered_for_it(self):
         comedy = self.movie("Funny", status=Status.PLANNING.value, added=60)
         ItemFilterFacet.objects.create(item=comedy, facet_type=ItemFilterFacet.FacetType.GENRE, value="Comedy")
-        self.asked.return_value = [row(f"Sad {number}", 900 + number) for number in range(1, 4)]
+        self.asked.return_value = [row(f"Sad {LETTERS[number]}", 900 + number) for number in range(3)]
 
         self.assertNotIn("Funny", self.sad())
 
@@ -249,7 +249,7 @@ class FeelingTests(PicksTestCase):
 
     def test_a_planned_title_is_offered_for_a_feeling_only_when_the_provider_says_it_fits(self):
         fits, loose = self.plan("Sentimental Value", "Drama"), self.plan("Marty Supreme", "Drama")
-        self.asked.return_value = [row(f"Sad {number}", 900 + number) for number in range(1, 5)] + [row("Sentimental Value", fits.media_id)]
+        self.asked.return_value = [row(f"Sad {LETTERS[number]}", 900 + number) for number in range(4)] + [row("Sentimental Value", fits.media_id)]
 
         mood = discover.MOODS["sad"]
         chosen = {title: source for title, source, _ in self.choose(mood="sad", genres=mood.names, avoid=mood.avoid)}
@@ -263,31 +263,31 @@ class FeelingTests(PicksTestCase):
         self.assertIn("Sentimental Value", self.sad())
 
     def test_a_genre_their_own_rows_lack_is_asked_of_the_providers(self):
-        self.asked.return_value = [row(f"Scary {number}", 900 + number, genres=("Horror",)) for number in range(1, 4)]
+        self.asked.return_value = [row(f"Scary {LETTERS[number]}", 900 + number, genres=("Horror",)) for number in range(3)]
 
         found = self.titles(genre="horror", genres=("Horror",))
 
-        self.assertEqual(found, ["Scary 1", "Scary 2", "Scary 3"])
+        self.assertEqual(found, ["Scary A", "Scary B", "Scary C"])
         self.assertEqual(self.asked.call_args.args[0].genre, "horror")
 
     def test_what_just_came_out_is_the_providers_and_not_what_their_own_rows_say(self):
         self.movie("Old planned", status=Status.PLANNING.value, added=60, days_ago=3000)
-        self.asked.return_value = [row(f"Fresh {number}", 900 + number, day=TODAY - timedelta(days=20 * number)) for number in range(1, 4)]
+        self.asked.return_value = [row(f"Fresh {LETTERS[number]}", 900 + number, day=TODAY - timedelta(days=20 * number)) for number in range(1, 4)]
 
         with patch("app.user_calendar.today", return_value=TODAY):
             found = self.titles(new=True)
 
-        self.assertEqual(found, ["Fresh 1", "Fresh 2", "Fresh 3"])
+        self.assertEqual(found, ["Fresh B", "Fresh C", "Fresh D"])
 
     def test_a_title_like_theirs_falls_back_on_the_providers_recommendations(self):
         arrival = self.movie("Arrival", year=2016, days_ago=3700)
         self.love(arrival)
-        near = [row(f"Near {number}", 900 + number) for number in range(1, 4)]
+        near = [row(f"Near {LETTERS[number]}", 900 + number) for number in range(3)]
 
         with patch("ai.guide.discover.similar", return_value=near):
             chosen = picks.choose(self.user, None, kinds=["movie"], like=(arrival, None))
 
-        self.assertEqual([pick.item.title for pick in chosen], ["Near 1", "Near 2", "Near 3"])
+        self.assertEqual([pick.item.title for pick in chosen], ["Near A", "Near B", "Near C"])
         self.assertTrue(all(pick.source == picks.LOVED for pick in chosen))
 
     def test_new_means_a_date_in_the_window_or_this_year_when_that_is_all_there_is(self):
@@ -341,14 +341,15 @@ class NeverEmptyTests(PicksTestCase):
         self.assertEqual(len(found), 6)
         self.assertTrue(all(title.startswith(("Planned", "Loved")) for title in found))
 
-    def test_when_all_that_is_new_to_them_was_shown_it_comes_back_best_first(self):
+    def test_when_all_that_is_new_to_them_was_shown_it_comes_back_the_one_shown_longest_ago_first(self):
         shown = [self.movie(f"Big {LETTERS[rank - 1]}", days_ago=200) for rank in range(1, 5)]
         for rank, item in enumerate(shown, 1):
             self.trend(item, rank)
+        latest_first = [shown[1].pk, shown[3].pk, shown[0].pk, shown[2].pk]
 
-        found = self.titles(offered={item.pk for item in shown})
+        found = self.titles(offered=latest_first)
 
-        self.assertEqual(found, ["Big A", "Big B", "Big C", "Big D"])
+        self.assertEqual(found, ["Big C", "Big A", "Big D", "Big B"])
 
     def test_what_is_new_still_comes_before_what_comes_back(self):
         items = [self.movie(f"Big {LETTERS[rank - 1]}", days_ago=200) for rank in range(1, 6)]
@@ -365,14 +366,14 @@ class NeverEmptyTests(PicksTestCase):
         for rank, item in enumerate(items, 1):
             self.trend(item, rank)
 
-        found = self.titles(skip={items[0].pk}, offered={item.pk for item in items[1:]})
+        found = self.titles(skip={items[0].pk}, offered=[items[3].pk, items[2].pk, items[1].pk])
 
         self.assertEqual(found, ["Big B", "Big C", "Big D"])
 
     def test_every_kind_in_the_picker_holds_three(self):
         self.acclaimed.side_effect = REAL_ACCLAIMED
         for kind in picks.SUGGESTED_TYPES:
-            self.great(*(Item.objects.create(source="tmdb", media_type=kind, media_id=f"{kind}{number}", title=f"{kind} {number}", image="x", release_year=2000 + number) for number in range(4)))
+            self.great(*(Item.objects.create(source="tmdb", media_type=kind, media_id=f"{kind}{number}", title=f"{kind} {LETTERS[number]}", image="x", release_year=2000 + number) for number in range(4)))
 
         for kind in picks.SUGGESTED_TYPES:
             with self.subTest(kind):

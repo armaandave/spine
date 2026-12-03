@@ -30,6 +30,23 @@ class SmallTalkTests(GuideTestCase):
         self.assertEqual(len(turn["replies"]), 2, "words alone still lead somewhere")
         self.assertEqual(Turn.objects.get(pk=turn["id"]).trace["tools"][0]["tool"], "answer")
 
+    def test_the_replies_under_small_talk_are_the_apps_and_never_the_models(self):
+        sent = tool_call("answer", hold="nothing", talk=True, replies=["show my lists"])
+
+        first = turn_of(self.say("hi", calls(sent), lines=("hey.",)))
+        second = turn_of(self.say("thanks", calls(sent), lines=("anytime.",)))
+
+        chips = [[chip["text"] for chip in turn["replies"]] for turn in (first, second)]
+        self.assertTrue(all(len(texts) == 2 for texts in chips), chips)
+        self.assertNotIn("show my lists", chips[0] + chips[1])
+        self.assertNotEqual(chips[0], chips[1], "a different two each time")
+        self.assertTrue(set(chips[0] + chips[1]) <= set(replies.AFTER_WORDS))
+
+    def test_someone_who_is_low_gets_gentle_replies(self):
+        turn = turn_of(self.say("rough day", calls(tool_call("answer", hold="nothing", talk=True, gentle=True)), lines=("sit with me.",)))
+
+        self.assertEqual([chip["text"] for chip in turn["replies"]], list(replies.GENTLE))
+
     def test_the_voice_is_told_the_hour_and_may_be_told_one_true_thing(self):
         log(self.user, "Heat", date(2026, 12, 1), 4.5, media_id=1)
 

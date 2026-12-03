@@ -288,9 +288,9 @@ def recent_lines(chat, *, exclude):
 
 
 def offered(chat):
-    """Return the ids of the titles he has already suggested in this thread."""
-    ids = set()
+    """Return the ids of the titles he has suggested in this thread, latest first."""
+    ids = []
     for held in chat.turns.filter(done=True, view__kind="suggest").order_by("-pk").values_list("held_ids", flat=True)[:OFFERED_TURNS]:
-        ids.update(held)
-    return ids
+        ids.extend(held)
+    return list(dict.fromkeys(ids))
 

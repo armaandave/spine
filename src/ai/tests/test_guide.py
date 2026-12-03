@@ -33,7 +33,16 @@ from ai.tests.guide_support import (
     words,
 )
 from app import user_calendar
-from app.models import Book, DiaryEntry, Game, Item, MediaTypes, Movie, Sources, Status
+from app.models import (
+    Book,
+    DiaryEntry,
+    Game,
+    Item,
+    MediaTypes,
+    Movie,
+    Sources,
+    Status,
+)
 from lists.models import CustomList, CustomListItem
 
 URL = "/api/v1/ai/guide/"
@@ -542,7 +551,7 @@ class SuggestTests(GuideTestCase):
 
         events = self.say(
             "what should i watch tonight",
-            calls(tool_call("suggest", facts="something to watch tonight", replies=["shorter ones", "scare me"])),
+            calls(tool_call("suggest", to="watch", facts="something to watch tonight", replies=["shorter ones", "scare me"])),
             lines=("try the first",),
         )
         turn = turn_of(events)
@@ -557,24 +566,23 @@ class SuggestTests(GuideTestCase):
         self.assertEqual({row["why"] for row in turn["view"]["suggestions"]}, {""})
         self.assertEqual(turn["replies"], [{"text": "shorter ones"}, {"text": "scare me"}])
         # All that is new to them was shown, so those come round again, and he is told.
-        again = turn_of(self.say("something else", calls(tool_call("suggest")), lines=("these again",)))
+        again = turn_of(self.say("something else", calls(tool_call("suggest", to="watch")), lines=("these again",)))
         self.assertEqual(again["view"]["kind"], "suggest")
         self.assertEqual({row["media"]["title"] for row in again["view"]["suggestions"]}, shown)
         self.assertIn("these are all ones he showed before", self.script.notes[0])
 
     def test_what_is_new_is_shown_before_what_was_shown_and_never_empty(self):
         year = timezone.now().year - 1  # Out, whatever day it is.
-        for number in range(8):
-            self.movie(f"p{number}", f"Planned {chr(65 + number)}", year=year, status=Status.PLANNING.value)
+        names = {f"Planned {chr(65 + number)}" for number in range(6)}
+        for number, name in enumerate(sorted(names)):
+            self.movie(f"p{number}", name, year=year, status=Status.PLANNING.value)
 
-        first = turn_of(self.say("what should i watch", calls(tool_call("suggest")), lines=("try the first",)))
-        second = turn_of(self.say("something else", calls(tool_call("suggest")), lines=("two more",)))
+        first = turn_of(self.say("what should i watch", calls(tool_call("suggest", to="watch")), lines=("try the first",)))
+        second = turn_of(self.say("something else", calls(tool_call("suggest", to="watch")), lines=("two more",)))
 
         shown = [[row["media"]["title"] for row in turn["view"]["suggestions"]] for turn in (first, second)]
-        self.assertEqual(len(shown[0]), 6)
-        self.assertEqual(len(shown[1]), 6)
-        self.assertTrue(set(shown[0]) | set(shown[1]) >= {f"Planned {chr(65 + number)}" for number in range(8)})
-        self.assertEqual(set(shown[1][:2]), {f"Planned {chr(65 + number)}" for number in range(8)} - set(shown[0]))
+        self.assertEqual([len(titles) for titles in shown], [picks.ONE_KIND_MAX] * 2)
+        self.assertEqual(set(shown[1][:2]), names - set(shown[0]))
         self.assertIn("some of these he showed before", self.script.notes[0])
 
     def test_what_to_watch_leaves_out_games_and_what_to_play_leaves_out_films(self):

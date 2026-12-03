@@ -207,7 +207,7 @@ def told(outcomes, today, seed, said, *, was):
     if tool in FIXED_LINES:
         return pick(FIXED_LINES[tool], seed)
     says = {
-        "update_progress": lambda: progress_line(first, seed),
+        "update_progress": lambda: progress_line(first, seed, was=was),
         "set_status": lambda: status_line(args, seed, there),
         "rate": lambda: rating_line(args, there),
         "create_list": lambda: f"new list, {tidy(args.get('name'))}?",
@@ -246,12 +246,12 @@ def edit_line(args, was, today):
     return line if fits else f"{there}. change it?"
 
 
-# How far along a save says it is: the argument, how it reads, and how going back does.
+# How each kind of progress is said: where they are asked to go, and a place alone.
 PROGRESS_LINES = {
-    "pages": ("page {}?", "back to page {}?"),
-    "chapter": ("chapter {}?", "back to chapter {}?"),
-    "percent": ("{}%?", "back to {}%?"),
-    "hours": ("{} hours in?", "back to {} hours?"),
+    "pages": ("page {}", "{}"),
+    "chapter": ("chapter {}", "chapter {}"),
+    "percent": ("{}%", "{}%"),
+    "hours": ("{} hours in", "{} hours"),
 }
 
 
@@ -266,11 +266,11 @@ def episode_words(args):
     return f"episode {args['episode']}"
 
 
-def progress_line(outcome, seed):
+def progress_line(outcome, seed, *, was=True):
     """Say the progress that waits: the episode, the page, the issue, the percent.
 
-    Only what they said: where they were is on the card, and only a save that takes them
-    back says that it does.
+    An episode is just the episode: where they are is the bar's to show, not "4/62".
+    Going back says where they were, as a person would: "you were on 200. back to 120?".
     """
     args = outcome.args
     episode = args.get("episode")
@@ -283,10 +283,13 @@ def progress_line(outcome, seed):
     key = next((key for key in PROGRESS_LINES if args.get(key) is not None), None)
     if key is None:
         return "up to there?"
-    on, back = PROGRESS_LINES[key]
-    line = (back if steps.moved(outcome.steps)[0] < 0 else on).format(number(args[key]))
-    is_comic = key == "chapter" and tools.parse_title(args["title"])[1] == "comic"
-    return line.replace("chapter", "issue") if is_comic else line
+    forward, place = PROGRESS_LINES[key]
+    if key == "chapter" and tools.parse_title(args["title"])[1] == "comic":
+        forward = place = "issue {}"
+    start = steps.back_from(outcome.steps, key) if was else None
+    if start is None:
+        return f"{forward.format(number(args[key]))}?"
+    return f"you were on {place.format(number(start))}. back to {place.format(number(args[key]))}?"
 
 
 def ticks_line(outcomes):

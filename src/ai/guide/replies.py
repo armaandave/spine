@@ -387,6 +387,8 @@ def title_replies(media):
     return ["plan it", "log it", more_like(media)]
 
 
+# What they'd say next when they are low: warm, never a joke or a scare.
+GENTLE = ("something warm", "just talk")
 # Coprime with the number of pairs, so the pairs come round without repeating.
 AFTER_STRIDE = 7
 
@@ -398,6 +400,11 @@ def after_words(seed):
     """
     pairs = list(combinations(AFTER_WORDS, 2))
     return as_replies(fit_texts(list(pairs[seed * AFTER_STRIDE % len(pairs)])))
+
+
+def gentle():
+    """Return the two things to say after words to someone who is low."""
+    return as_replies(list(GENTLE))
 
 
 def after_when(kind):
@@ -440,10 +447,14 @@ def suggest_replies(view):
     """Return what they'd say after suggestions: shorter, more of the first, funnier.
 
     "More like" the first names a title, so it leads somewhere; "funnier ones" is last
-    because it is the one to go when the three are too wide for the row.
+    because it is the one to go when the three are too wide for the row. Films and shows
+    together are steered to one or the other, in the words shown while he was thinking:
+    gone before they could be read, those were no use.
     """
     found = [(row.get("media") or {}) for row in view.get("suggestions") or []]
     kinds = {kind_of(media) for media in found} - {None}
+    if len(kinds) > 1 and kinds & WATCHED:
+        return ["a movie", "a show", "shorter ones"]
     top = more_like(found[0]) if found else "more like it"
     if kinds and kinds <= WATCHED:
         return ["shorter ones", top, "funnier ones"]

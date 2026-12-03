@@ -11,9 +11,11 @@ from app.tests.tv_fixtures import FakeTVProvider, make_show
 
 BATMAN = "comicvine/comic/42721"
 DUNE = "hardcover/book/77"
+HADES = "igdb/game/113112"
 PAGES = {
     "comic": {"title": "Batman", "image": "https://example.com/batman.jpg", "max_progress": 52, "details": {}},
     "book": {"title": "Dune", "image": "https://example.com/dune.jpg", "max_progress": 600, "total_pages": 600, "details": {"number_of_pages": 600}},
+    "game": {"title": "Hades", "image": "https://example.com/hades.jpg", "max_progress": None, "details": {}},
 }
 
 
@@ -24,8 +26,9 @@ class ThisChangeTests(GuideTestCase):
         super().setUp()
         self.enterContext(patch.object(Task, "apply_async", MagicMock()))
         self.enterContext(patch("app.providers.services.get_media_metadata", side_effect=lambda kind, *_: PAGES[kind]))
-        for number, (source, kind) in enumerate((("comicvine", "comic"), ("hardcover", "book"))):
-            page, media_id = PAGES[kind], ("42721", "77")[number]
+        for title in (BATMAN, DUNE, HADES):
+            source, kind, media_id = title.split("/")
+            page = PAGES[kind]
             Item.objects.create(source=source, media_type=kind, media_id=media_id, title=page["title"], image=page["image"], total_pages=page.get("total_pages"))
         self.in_the_app("update_progress", title=BATMAN, chapter=5)
         self.in_the_app("update_progress", title=DUNE, pages=100)
@@ -55,11 +58,20 @@ class ThisChangeTests(GuideTestCase):
             self.assertEqual((dune["item"]["object"]["label"], dune["item"]["object"]["amount"]), ("8.33%", 50))
             self.assertEqual(dune["standing"], {"unit": "percent", "from": 17, "to": 25, "total": 100, "where": "total 25%"})
 
-    def test_he_says_the_issue_or_page_they_said_and_when_it_is_back(self):
-        on = turn_of(self.say("two more batmans", calls(tool_call("update_progress", title=BATMAN, chapter=7))))
-        back = turn_of(self.say("no, page 90 of dune", calls(tool_call("update_progress", title=DUNE, pages=90))))
-
-        self.assertEqual((on["line"], back["line"]), ("issue 7?", "back to page 90?"))
+    def test_he_says_the_place_they_said_and_where_they_were_when_it_is_back(self):
+        self.in_the_app("set_status", title=HADES, status="in_progress")
+        self.in_the_app("update_progress", title=HADES, hours=12)
+        for title, place, line in (
+            (BATMAN, {"chapter": 7}, "issue 7?"),
+            (BATMAN, {"chapter": 3}, "you were on issue 5. back to issue 3?"),
+            (DUNE, {"pages": 90}, "you were on 100. back to 90?"),
+            # They read it in pages, and he says it in what they said.
+            (DUNE, {"percent": 10}, "you were on 17%. back to 10%?"),
+            (HADES, {"hours": 10.5}, "you were on 12 hours. back to 10.5 hours?"),
+        ):
+            with self.subTest(line=line):
+                turn = turn_of(self.say("no, there", calls(tool_call("update_progress", title=title, **place))))
+                self.assertEqual(turn["line"], line)
 
     def test_a_pause_on_a_day_they_read_says_only_that(self):
         for view in self.before_and_after("pause batman", tool_call("set_status", title=BATMAN, status="paused")):
