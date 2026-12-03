@@ -75,7 +75,6 @@ class GuideTestCase(TestCase):
         self.enterContext(patch("ai.guide.proposals.REACTION_WAIT", 0))
         # No provider page is fetched: a suggestion works from the rows a test makes.
         self.enterContext(patch("ai.guide.picks.detail", return_value=None))
-        self.enterContext(patch("ai.guide.picks.warm"))
         # Nor is a provider asked to fill in: a suggestion is only what a test made.
         self.enterContext(patch("ai.guide.discover.rows", return_value=[]))
         self.enterContext(patch("ai.guide.discover.similar", return_value=[]))

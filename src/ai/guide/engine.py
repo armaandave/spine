@@ -61,9 +61,6 @@ MOST_CHANGES = 40
 # Seconds before the tool model is asked again after it turned an ask down.
 RETRY_AFTER = 0.3
 TOO_MANY_STEPS = failures.TANGLED
-ONE_QUESTION = "Ask one thing at a time."
-ASK_ALONE = "Not run: ask goes on its own. Wait for their pick, then do this."
-QUESTION_FAILED = "Not run: the question with it failed. Ask again on its own, then do this."
 CHANGE_ENDS = "Not run: a change you proposed ends the turn by itself."
 READ_FIRST = (
     "Not run: you read in this same round, so you hadn't seen what it found. "
@@ -635,9 +632,9 @@ class Exchange:
             if call is question:
                 continue
             if call["function"]["name"] == toolset.ASK:
-                results[call["id"]] = (ONE_QUESTION, True)
+                results[call["id"]] = (chat_loop.ONE_QUESTION, True)
             else:
-                results[call["id"]] = (QUESTION_FAILED if failed else ASK_ALONE, True)
+                results[call["id"]] = (chat_loop.QUESTION_FAILED if failed else chat_loop.ASK_ALONE, True)
         if failed:
             results[question["id"]] = (output, True)
         else:

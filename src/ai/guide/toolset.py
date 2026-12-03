@@ -699,7 +699,7 @@ def suggest(context, args):
     memory = context.memory
     scene = memory.scene
     media_type = tools.read_type(args)
-    to = tools.read_choice(args, "to", TO_KINDS)
+    to = tools.read_choice(args, "to", verbs.TO_KINDS)
     genre = (tools.read_text(args, "genre") or "").lower()
     if genre and genre not in GENRES:
         raise ToolError(f"genre must be one of: {', '.join(GENRES)}.")
@@ -709,7 +709,7 @@ def suggest(context, args):
     like = liked_title(context, args)
     # A genre, a feeling or what just came out is to watch, unless they say otherwise.
     wanting = to or ("watch" if genre or mood or args.get("new") else None)
-    kinds = [media_type] if media_type else list(TO_KINDS.get(wanting) or picks.SUGGESTED_TYPES)
+    kinds = [media_type] if media_type else list(verbs.TO_KINDS.get(wanting) or picks.SUGGESTED_TYPES)
     chosen = picks.choose(
         context.user,
         context.request,
@@ -756,16 +756,6 @@ def liked_title(context, args):
         raise ToolError("Search for that title first, then use its id.")
     log = DiaryEntry.objects.filter(user=context.user, item=item, rating__isnull=False).order_by("-consumed_at").first()
     return item, log.rating if log else None
-
-
-SUGGESTED_TYPES = picks.SUGGESTED_TYPES
-# The kinds each thing a person does with a title stands for.
-TO_KINDS = {
-    "watch": ("movie", "tv", "anime"),
-    "read": ("book", "manga", "comic"),
-    "play": ("game",),
-    "listen": ("music",),
-}
 
 
 # The registry: the app's tools the guide keeps, with its own for the rest.
@@ -911,7 +901,7 @@ GUIDE_ONLY = [
         'For "like heat" pass like with its id from search.',
         {
             "type": choice(TYPES, "Only this kind. Leave out for every kind."),
-            "to": choice(tuple(TO_KINDS), "What they want to do: watch, read, play or listen. Leave out if they don't say."),
+            "to": choice(tuple(verbs.TO_KINDS), "What they want to do: watch, read, play or listen. Leave out if they don't say."),
             "genre": choice(tuple(GENRES), "Only this genre, when they ask for one: scary is horror, funny is comedy."),
             "mood": choice(
                 tuple(discover.MOODS),
@@ -1002,8 +992,6 @@ ADD_TO_LIST = replace(
     },
 )
 REGISTRY = {name: tools.TOOLS[name] for name in KEPT} | {tool.name: tool for tool in GUIDE_ONLY} | {"add_to_list": ADD_TO_LIST}
-# Tools that save nothing before the green check: the changes.
-CHANGES = frozenset(name for name in KEPT if not tools.TOOLS[name].read_only)
 
 
 # What the guide's model is told beyond a shared tool's own description.

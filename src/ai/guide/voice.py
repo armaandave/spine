@@ -260,8 +260,6 @@ TROUBLE_STAND_IN = (
 LINE_TOKENS = 400
 # Seconds a line has to be written; past them he says a short one that is always right.
 LINE_TIME = 10.0
-# How many earlier exchanges he sees, so a line can pick up from the one before.
-RECENT_TURNS = 3
 # Characters his lines never use: no dashes, no markdown, no tags from the examples.
 MARKUP = re.compile(r"[*#`]")
 DASHES = re.compile(r"\s*[\u2014\u2013]\s*")

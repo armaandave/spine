@@ -28,8 +28,6 @@ MIN_TIMES = 2
 # The longest a stretch is that the model is handed a month by month breakdown of,
 # a year by year one being what a longer stretch gets.
 MAX_MONTHS = 13
-# What a stretch's kind of title is called, once it isn't "titles".
-KIND_WORDS = {"movie": "films", "tv": "shows", "anime": "anime", "book": "books", "game": "games"}
 
 
 @dataclass
@@ -143,7 +141,7 @@ def most_and_fewest(rows, current, unit, *, whole):
 
 def when_facts(found, today, kind):
     """Return the facts for "which month" or "which year" from a count, or None."""
-    words = KIND_WORDS.get(kind, "titles")
+    words = facts.PLURALS.get(kind, "titles")
     if found.get("by_month"):
         unit = "month"
         months = {(int(key[:4]), int(key[5:])): number for key, number in found["by_month"].items()}

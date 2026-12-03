@@ -13,13 +13,20 @@ from difflib import SequenceMatcher
 from ai.guide import fame
 from app.providers.search_rank import normalize_search_text
 
+# The kinds each thing a person does with a title stands for.
+TO_KINDS = {
+    "watch": ("movie", "tv", "anime"),
+    "read": ("book", "manga", "comic"),
+    "play": ("game",),
+    "listen": ("music",),
+}
 VERBS = {
-    **dict.fromkeys(("watch", "watched", "watching", "rewatched", "rewatching", "saw", "seen"), ("movie", "tv", "anime")),
-    **dict.fromkeys(("read", "reading", "reread", "rereading"), ("book", "manga", "comic")),
-    **dict.fromkeys(("play", "played", "playing", "replayed", "replaying"), ("game",)),
+    **dict.fromkeys(("watch", "watched", "watching", "rewatched", "rewatching", "saw", "seen"), TO_KINDS["watch"]),
+    **dict.fromkeys(("read", "reading", "reread", "rereading"), TO_KINDS["read"]),
+    **dict.fromkeys(("play", "played", "playing", "replayed", "replaying"), TO_KINDS["play"]),
+    "heard": TO_KINDS["listen"],
     # People listen to books too.
-    **dict.fromkeys(("listen", "listened", "listening"), ("music", "book")),
-    "heard": ("music",),
+    **dict.fromkeys(("listen", "listened", "listening"), (*TO_KINDS["listen"], "book")),
 }
 # Before one of those words, these make it a thing: "saw the play hamilton".
 ARTICLES = frozenset(("a", "the", "my", "this", "that"))
