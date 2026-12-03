@@ -1,3 +1,6 @@
+import Nuke
+import SwiftUI
+import UIKit
 import XCTest
 @testable import Spine
 
@@ -223,6 +226,77 @@ final class HomeTopArtTests: XCTestCase {
         model.update(inProgress: [summary("movie", "1")], trending: [])
         await settle()
         XCTAssertEqual(seen, [true])
+    }
+
+    // MARK: Fading as a tile opens
+
+    /// The picture is a stack of overlapping copies. Half faded one by one, they show through each other: brighter bands
+    /// where they overlap, and the bottom edge of the upper one as a line across the page, just above the tiles' headings.
+    func testAHalfFadedPictureIsHalfOfThePictureEverywhere() async throws {
+        // A plain white picture, so all there is to see is how its layers add up.
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
+        let white = UIGraphicsImageRenderer(size: CGSize(width: 450, height: 300)).pngData { context in
+            UIColor.white.setFill()
+            context.fill(context.format.bounds)
+        }
+        try white.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let host = UIHostingController(rootView: FadingPicture(url: file, opacity: 1))
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let copies = HomeMeltProcessor.Variant.allCases.compactMap { HomeBackdropArt.meltRequest(url: file, variant: $0) }
+        let deadline = Date().addingTimeInterval(25)
+        while Date() < deadline, copies.contains(where: { ImagePipeline.shared.cache[$0] == nil }) {
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        try await Task.sleep(for: .seconds(1))
+
+        let whole = try brightnessDownThePage(host.view)
+        host.rootView = FadingPicture(url: file, opacity: 0.5)
+        try await Task.sleep(for: .milliseconds(250))
+        let half = try brightnessDownThePage(host.view)
+
+        XCTAssertGreaterThan(whole[700], 100, "the picture is there")
+        // From under the sharp strip, which loads on its own, through the first two overlaps.
+        let off = (320 ..< 800).map { abs(half[$0] - whole[$0] / 2) }
+        let worst = try XCTUnwrap(off.max())
+        XCTAssertLessThan(worst, 4, "at y \(320 + (off.firstIndex(of: worst) ?? 0))")
+    }
+
+    private struct FadingPicture: View {
+        let url: URL
+        let opacity: Double
+
+        var body: some View {
+            Color.black
+                .overlay(alignment: .top) {
+                    HomeBackdropLayers(url: url, width: 390, topInset: 0, copies: 3).opacity(opacity)
+                }
+                .ignoresSafeArea()
+        }
+    }
+
+    /// The red (0 to 255) of each point down the middle of the view, from its top.
+    private func brightnessDownThePage(_ view: UIView) throws -> [Double] {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
+            view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
+        }
+        let cgImage = try XCTUnwrap(image.cgImage)
+        let width = cgImage.width, height = cgImage.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let context = try XCTUnwrap(CGContext(
+            data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return (0 ..< height).map { Double(pixels[($0 * width + width / 2) * 4]) }
     }
 
     func testTheYearHelperKeepsItsBehavior() {
