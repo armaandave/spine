@@ -512,6 +512,17 @@ enum DiaryTabPage {
     case activity
 }
 
+/// Where the diary is scrolled to, read when a month is tapped. A plain class, so scrolling redraws nothing.
+private final class DiaryPlace {
+    var offset: CGFloat = 0
+    /// From the status bar to the tab bar.
+    var pageHeight: CGFloat = 0
+    /// The title's and the media bar's.
+    var headerHeight: CGFloat = 0
+
+    var showsHeader: Bool { offset < headerHeight }
+}
+
 struct DiaryView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var viewModel: DiaryViewModel
@@ -526,6 +537,9 @@ struct DiaryView: View {
     @State private var activityViewModel: ActivityFeedViewModel?
     /// The media bar picked a type on Activity: the diary loads it when it's shown again.
     @State private var diaryNeedsReload = false
+    @State private var diaryPlace = DiaryPlace()
+    @State private var monthIndexPosition = ScrollPosition(edge: .top)
+    @State private var monthIndexMinHeight: CGFloat = 0
 
     private let username: String?
     private let diaryRepository: DiaryRepository
@@ -659,14 +673,21 @@ struct DiaryView: View {
     private func diaryScroll(monthProxy: ScrollViewProxy) -> some View {
         ScrollView(showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                header
-                mediaPicker
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    mediaPicker
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { diaryPlace.headerHeight = $0 }
                 diaryContent(monthProxy: monthProxy)
                     .spineContentTransition(value: contentPhase)
             }
             .padding(.horizontal, 16)
             .padding(.top, 18)
             .padding(.bottom, 28)
+        }
+        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, geometry in
+            diaryPlace.offset = geometry.contentOffset.y + geometry.contentInsets.top
+            diaryPlace.pageHeight = geometry.containerSize.height
         }
         .diaryPinnedHeaders()
         .refreshable {
@@ -748,14 +769,26 @@ struct DiaryView: View {
             .padding(.horizontal, 16)
             .padding(.top, 18)
             .padding(.bottom, 28)
+            .frame(minHeight: monthIndexMinHeight, alignment: .top)
         }
+        .scrollPosition($monthIndexPosition)
         .diaryCleanTop()
     }
 
     private func showMonthIndex(_ sectionID: String, proxy: ScrollViewProxy) {
         // Only matters when loading the rest failed: the months still missing get another try.
         Task { await viewModel.loadRemainingPages() }
-        scrollWithoutAnimation(proxy, to: sectionID)
+        if diaryPlace.showsHeader {
+            // Both lists start with the title and the media bar: they stay where they are, even with too few months
+            // to scroll that far.
+            let offset = max(0, diaryPlace.offset)
+            monthIndexMinHeight = diaryPlace.pageHeight + offset
+            monthIndexPosition.scrollTo(y: offset)
+        } else {
+            // The month's whole year, from its heading. Undated logs have none.
+            let section = viewModel.monthSections.first { $0.id == sectionID }
+            scrollWithoutAnimation(proxy, to: DiaryDateFormatter.year(from: section?.titleDate) ?? sectionID)
+        }
         withAnimation(monthTransitionAnimation) {
             monthDisplayMode = .collapsed
         }
@@ -763,18 +796,21 @@ struct DiaryView: View {
     }
 
     private func showDiary(_ sectionID: String, proxy: ScrollViewProxy) {
-        scrollWithoutAnimation(proxy, to: sectionID)
+        // The newest month is right under the media bar: with that still showing, the diary is already there.
+        if !diaryPlace.showsHeader || sectionID != viewModel.monthSections.first?.id {
+            scrollWithoutAnimation(proxy, to: sectionID)
+        }
         withAnimation(monthTransitionAnimation) {
             monthDisplayMode = .expanded
         }
         monthSwitchCount += 1
     }
 
-    private func scrollWithoutAnimation(_ proxy: ScrollViewProxy, to sectionID: String) {
+    private func scrollWithoutAnimation(_ proxy: ScrollViewProxy, to id: String) {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            proxy.scrollTo(sectionID, anchor: .top)
+            proxy.scrollTo(id, anchor: .top)
         }
     }
 

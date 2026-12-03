@@ -84,9 +84,6 @@ struct UpNextView: View {
             let refs = items.map(\.media.ref)
             let sections = UpNextPresentation.monthSections(items)
             ForEach(sections) { section in
-                if section.id != sections.first?.id {
-                    DiaryMonthGap()
-                }
                 Section {
                     // Each row is its own item in the lazy stack, a slice of the month's card, as on the Diary.
                     ForEach(section.items) { item in
@@ -116,6 +113,7 @@ struct UpNextView: View {
                     DiaryMonthHeader(title: section.title)
                         .id(section.id)
                 }
+                DiaryMonthGap(isLast: section.id == sections.last?.id)
             }
         }
     }
