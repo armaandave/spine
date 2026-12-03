@@ -7,6 +7,7 @@ own calendar days.
 """
 
 import logging
+import re
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -926,6 +927,11 @@ def my_library(context, args):
     return answer
 
 
+# A week said loosely ("last week", "this week"), and the days the diary falls back on.
+LOOSE_WEEK = re.compile(r"\b(?:last|this|past)\s+week\b", re.IGNORECASE)
+LAST_DAYS = 7
+
+
 @tool(
     "my_diary",
     "Your diary",
@@ -964,25 +970,36 @@ def my_diary(context, args):
     if context.memory and (not asked or asked >= MOST_RANKED):
         ranked = "worst" if sort == "lowest" else "favorites" if hearted else "best" if sort == "stars" else ""
     by_stars = sort in ("stars", "lowest") or bool(ranked)
-    body = context.get(
-        "diary/",
+    filters = {
         # A show's logs include its seasons' and episodes'.
-        media_type=["tv", "season", "episode"] if media_type == "tv" else media_type,
-        watched_from=start.isoformat() if start else None,
-        watched_to=end.isoformat() if end else None,
+        "media_type": ["tv", "season", "episode"] if media_type == "tv" else media_type,
         # Stored ratings are doubled stars.
-        rating_min=min_stars * 2 if min_stars else None,
-        rating_max=max_stars * 2 if max_stars else None,
-        liked="true" if hearted else None,
-        has_review="true" if read_flag(args, "has_review") else None,
-        tag=read_text(args, "tag"),
-        q=read_text(args, "query"),
-        sort="your_rating" if by_stars else None,
-        direction=("asc" if sort == "lowest" else "desc") if by_stars else None,
-        page_size=MAX_LIMIT if ranked else read_limit(args),
-    )
+        "rating_min": min_stars * 2 if min_stars else None,
+        "rating_max": max_stars * 2 if max_stars else None,
+        "liked": "true" if hearted else None,
+        "has_review": "true" if read_flag(args, "has_review") else None,
+        "tag": read_text(args, "tag"),
+        "q": read_text(args, "query"),
+        "sort": "your_rating" if by_stars else None,
+        "direction": ("asc" if sort == "lowest" else "desc") if by_stars else None,
+        "page_size": MAX_LIMIT if ranked else read_limit(args),
+    }
+    body = context.get("diary/", watched_from=start.isoformat() if start else None, watched_to=end.isoformat() if end else None, **filters)
     results = body.get("results", [])
+    widened = ""
+    if not results and start and end and context.memory and LOOSE_WEEK.search(context.memory.said or ""):
+        # "Last week" is said loosely: with that week empty, the last days will do.
+        first, today = context.today() - timedelta(days=LAST_DAYS - 1), context.today()
+        again = context.get("diary/", watched_from=first.isoformat(), watched_to=today.isoformat(), **filters)
+        if again.get("results"):
+            body, results = again, again["results"]
+            widened = (
+                f"nothing from {start} to {end}, so these are the last {LAST_DAYS} days instead, {first} to {today}: "
+                f"say so in your facts, and head them 'Last {LAST_DAYS} days'."
+            )
     answer = {"count": body.get("count"), "logs": [log_row(entry) for entry in results[: read_limit(args)]]}
+    if widened:
+        answer["note"] = widened
     if context.memory:
         # A title logged twice is held once, with the stars of the log that came first.
         stars = {}

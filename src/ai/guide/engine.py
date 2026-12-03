@@ -37,7 +37,7 @@ from ai.guide import (
     toolset,
     voice,
 )
-from ai.guide.scene import Scene, plain
+from ai.guide.scene import Scene, is_empty, plain
 from ai.models import Chat, ChatMessage, Turn
 from api.serializers.common import find_item
 from app import user_calendar
@@ -704,6 +704,10 @@ class Exchange:
 
     def end_with_finish(self, finish):
         """End the turn with an answer, suggestions or a question: show it, say it."""
+        if is_empty(finish.view):
+            # Nothing to show is no view: never a grid of no titles, only his words.
+            finish.view, finish.held_ids, finish.counted = None, [], None
+            finish.kind = "nothing" if finish.kind in ("titles", "wall") else finish.kind
         if finish.kind == "nothing" and finish.view is None:
             finish.view = self.held_for_words()
         view = finish.view = plain(finish.view)

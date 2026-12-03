@@ -72,6 +72,16 @@ def plain(value):
     return json.loads(json.dumps(value, cls=JSONEncoder))
 
 
+# What each view that is a row of titles keeps them in.
+ROWS = {"titles": "titles", "posts": "posts", "suggest": "suggestions", "choice": "choices"}
+
+
+def is_empty(view):
+    """Return whether a view would draw a row of nothing: a grid of no titles."""
+    key = ROWS.get((view or {}).get("kind"))
+    return bool(key) and not view.get(key)
+
+
 def stars_text(value):
     """Return stars as the API sends them ("4.5"), or None for none."""
     if value in (None, ""):
