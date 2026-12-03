@@ -316,26 +316,26 @@ def first_list(context, query, media_types):
         steps.close()
 
 
+# Where a count with only a last day begins: before anything anybody logged.
+EARLIEST = date(1900, 1, 1)
+
+
 def count(context, args):
     """Count the titles they finished in a stretch, as Stats does, to hold them."""
     media_type = tools.read_type(args)
     start = tools.read_date(args, "from", context.user)
     end = tools.read_date(args, "to", context.user)
-    params = {"media_type": media_type}
-    if start is None and end is None:
-        params.update(start_date="all", end_date="all")
-    else:
-        params.update(
-            start_date=(start or user_calendar.today(context.user).replace(month=1, day=1)).isoformat(),
-            end_date=(end or user_calendar.today(context.user)).isoformat(),
-        )
+    today = user_calendar.today(context.user)
+    first, last = (None, None) if start is None and end is None else sorted((start or EARLIEST, end or today))
+    params = {
+        "media_type": media_type,
+        "start_date": first.isoformat() if first else "all",
+        "end_date": last.isoformat() if last else "all",
+    }
     scope = stats_scope.build_scope(context.user, context.user, params, request=context.request)
     rows = {row["media_type"]: row for row in stats_v2.media_type_rows(scope)}
     ids = wall_ids(scope)
-    today = user_calendar.today(context.user)
-    dated = start is not None or end is not None
-    first = (start or today.replace(month=1, day=1)) if dated else None
-    counted = counts.read(scope, len(ids), first, (end or today) if dated else None, today)
+    counted = counts.read(scope, len(ids), first, last, today)
     handle = context.memory.remember(ids, counted=counted)
     shown = {media_type: rows.get(media_type, {"titles": 0, "logs": 0})} if media_type else rows
     found = {
