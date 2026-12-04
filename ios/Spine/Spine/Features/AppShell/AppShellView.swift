@@ -69,6 +69,10 @@ struct AppShellView: View {
         return false
     }
 
+    private var askSpineRepository: AIRepository? {
+        isAIEnabled ? session.repositories.ai : nil
+    }
+
     private var currentUserAvatarURL: URL? {
         guard case let .signedIn(user?) = session.state,
               let avatarUrl = user.avatarUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -251,6 +255,7 @@ struct AppShellView: View {
         .environment(posterHold)
         .environment(todayStore)
         .environment(\.titlePageBuilder, titlePageBuilder)
+        .environment(\.askSpineRepository, askSpineRepository)
         .posterHoldHost(posterHold, isActive: openedPushRoute == nil)
         .fullScreenCover(item: $openedPushRoute) { route in
             pushRouteDestination(route)
@@ -259,6 +264,7 @@ struct AppShellView: View {
                 .environment(posterHold)
                 .environment(todayStore)
                 .environment(\.titlePageBuilder, titlePageBuilder)
+                .environment(\.askSpineRepository, askSpineRepository)
                 .posterHoldHost(posterHold)
         }
         .onChange(of: push?.pendingRoute, initial: true) {

@@ -15,14 +15,7 @@ struct AIChatView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    ForEach(viewModel.entries) { entry in
-                        row(entry)
-                    }
-                    if viewModel.isAnswering, !isStreamingWords {
-                        ProgressView()
-                            .tint(.secondary)
-                            .padding(.vertical, 4)
-                    }
+                    AIChatLines(viewModel: viewModel)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
@@ -44,55 +37,6 @@ struct AIChatView: View {
         }
         // The page is black whatever the phone's setting: grey words and glass have to read on it.
         .environment(\.colorScheme, .dark)
-    }
-
-    /// Answers should be plain text, but a model sometimes writes **bold** anyway: show it bold, not as asterisks.
-    private static func styled(_ text: String) -> AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
-    }
-
-    /// Words are arriving: the answer shows them, so the spinner steps aside.
-    private var isStreamingWords: Bool {
-        if case .answer = viewModel.entries.last?.line { true } else { false }
-    }
-
-    @ViewBuilder
-    private func row(_ entry: AIChatViewModel.Entry) -> some View {
-        switch entry.line {
-        case let .mine(text):
-            Text(text)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.leading, 48)
-                .textSelection(.enabled)
-        case let .answer(text):
-            Text(Self.styled(text))
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
-        case let .step(title):
-            Label(title, systemImage: viewModel.isAnswering && entry.id == viewModel.entries.last?.id
-                ? "ellipsis" : "checkmark")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .symbolEffect(.variableColor.iterative, isActive: viewModel.isAnswering && entry.id == viewModel.entries.last?.id)
-        case let .question(question, picked):
-            AIQuestionView(
-                question: question,
-                picked: picked,
-                isOpen: viewModel.openQuestionID == entry.id && !viewModel.isAnswering
-            ) { index in
-                viewModel.pick(index, in: entry.id)
-            }
-        case let .problem(message):
-            Label(message, systemImage: "exclamationmark.triangle")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
     }
 
     private var emptyState: some View {
@@ -143,6 +87,71 @@ struct AIChatView: View {
         .padding(.horizontal, 16)
         .padding(.top, 6)
         .padding(.bottom, 8)
+    }
+}
+
+/// The chat's lines, for a screen to put in its own lazy stack.
+struct AIChatLines: View {
+    let viewModel: AIChatViewModel
+
+    var body: some View {
+        ForEach(viewModel.entries) { entry in
+            row(entry)
+        }
+        if viewModel.isAnswering, !isStreamingWords {
+            ProgressView()
+                .tint(.secondary)
+                .padding(.vertical, 4)
+        }
+    }
+
+    /// Answers should be plain text, but a model sometimes writes **bold** anyway: show it bold, not as asterisks.
+    private static func styled(_ text: String) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+    }
+
+    /// Words are arriving: the answer shows them, so the spinner steps aside.
+    private var isStreamingWords: Bool {
+        if case .answer = viewModel.entries.last?.line { true } else { false }
+    }
+
+    @ViewBuilder
+    private func row(_ entry: AIChatViewModel.Entry) -> some View {
+        switch entry.line {
+        case let .mine(text):
+            Text(text)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.leading, 48)
+                .textSelection(.enabled)
+        case let .answer(text):
+            Text(Self.styled(text))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+        case let .step(title):
+            Label(title, systemImage: viewModel.isAnswering && entry.id == viewModel.entries.last?.id
+                ? "ellipsis" : "checkmark")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .symbolEffect(.variableColor.iterative, isActive: viewModel.isAnswering && entry.id == viewModel.entries.last?.id)
+        case let .question(question, picked):
+            AIQuestionView(
+                question: question,
+                picked: picked,
+                isOpen: viewModel.openQuestionID == entry.id && !viewModel.isAnswering
+            ) { index in
+                viewModel.pick(index, in: entry.id)
+            }
+        case let .problem(message):
+            Label(message, systemImage: "exclamationmark.triangle")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
     }
 }
 
