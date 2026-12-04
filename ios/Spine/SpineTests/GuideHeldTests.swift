@@ -673,7 +673,7 @@ final class GuideHeldTests: XCTestCase {
 
             // One for each poster of the row (the one that peeks past it is not held), all on the line the row hangs from.
             XCTAssertEqual(closed.count, min(count, 3))
-            XCTAssertTrue(closed.allSatisfy { $0.y == 0 })
+            XCTAssertTrue(closed.allSatisfy { abs($0.y) < 0.001 })
             // The middle of the grips is the middle of the row: his hold does not move sideways.
             XCTAssertEqual(middles, 0.5, accuracy: 0.001)
         }
@@ -759,27 +759,22 @@ final class GuideHeldTests: XCTestCase {
         XCTAssertEqual(GuideSuggestPlan.make(area: CGSize(width: 200, height: 330), count: 3).scale(open: true), 1)
     }
 
-    func testTheMiddlePosterStaysOnItsLineWhileTheTileOpens() {
-        let layout = HomeHeaderLayout(width: 402, topInset: 62)
-        let line = GuideSuggestPlan.closedTop
-        // Where Home's own pose puts the middle poster in its tile at progress p: its place on the page minus the header's
-        // height. The header shrinks as the tile opens, so on its own the poster rises above its line and settles back.
-        func tileY(_ p: CGFloat) -> CGFloat {
-            let closed = OpenPose.Closed(top: CGPoint(x: 0, y: layout.rowTop + line), scale: 0.9, opacity: 1)
-            let poster = OpenPose.poster(p: p, d: 0, active: true, closed: closed, wing: .zero, layout: layout)
-            return poster.top.y - OpenPose.header(p: p, layout: layout).height
-        }
+    func testEveryPosterGoesStraightToItsPlaceWhileTheTileOpens() {
+        let plan = GuideSuggestPlan.make(area: CGSize(width: 370, height: 330), count: 6)
+        let row = tops(plan, p: 0, position: 1, rest: 1, count: 6).map(\.y)
+        let open = tops(plan, p: 1, position: 1, rest: 1, count: 6).map(\.y)
+        XCTAssertTrue(row.count == 3 && row.allSatisfy { abs($0 - GuideSuggestPlan.closedTop) < 0.001 })
 
-        var widest: CGFloat = 0
-        for step in 0 ... 20 {
-            let p = CGFloat(step) / 20
-            widest = max(widest, abs(tileY(p) - line))
-            XCTAssertEqual(tileY(p) + GuideSuggestPlan.headerTerm(p: p, layout: layout), line, accuracy: 0.001)
+        for step in 1 ..< 20 {
+            let held = tops(plan, p: CGFloat(step) / 20, position: 1, rest: 1, count: 6).map(\.y)
+
+            // The middle one keeps its line and the ones beside it go down to theirs, none past it and back.
+            XCTAssertEqual(held.count, 3)
+            for (index, y) in held.enumerated() {
+                XCTAssertGreaterThanOrEqual(y, row[index] - 0.001, "poster \(index), step \(step)")
+                XCTAssertLessThanOrEqual(y, open[index] + 0.001, "poster \(index), step \(step)")
+            }
         }
-        XCTAssertGreaterThan(widest, 20)
-        // Closed and open it is on the line already.
-        XCTAssertEqual(GuideSuggestPlan.headerTerm(p: 0, layout: layout), 0, accuracy: 0.001)
-        XCTAssertEqual(GuideSuggestPlan.headerTerm(p: 1, layout: layout), 0, accuracy: 0.001)
     }
 
     // MARK: Where a tap leads

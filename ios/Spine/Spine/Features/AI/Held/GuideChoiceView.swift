@@ -133,7 +133,7 @@ private struct GuideChoicePoster: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(GuideHeldButtonStyle())
             // The strand holds the poster's top edge, so the picked one draws in a little from there.
             .scaleEffect(scale, anchor: .top)
             .offset(y: fate == .letGo ? 12 : 0)

@@ -434,7 +434,7 @@ nonisolated struct GuideSuggestPlan: Equatable {
     func strandTops(
         p: CGFloat, position: CGFloat, rest: Int, lifts: [CGFloat], swipeOpened: Bool, layout: HomeHeaderLayout
     ) -> [CGPoint] {
-        let row = TileClosedRow.centered(top: Self.closedTop, poster: poster, step: step, peeks: peeks)
+        let row = carouselRow(layout: layout)
         let shift = Self.headerTerm(p: p, layout: layout)
         var tops: [CGPoint] = []
         for (index, lift) in lifts.enumerated() {
@@ -482,15 +482,21 @@ nonisolated struct GuideSuggestPlan: Equatable {
         return CGPoint(x: rest.midX - anchor.x, y: rest.minY - anchor.y)
     }
 
-    /// How far the carousel has to move at open progress `p` for the middle poster to stay on its line. Home places its posters
-    /// under a header that shrinks as a tile opens, and the whole section moves with the header; this tile has no header and
-    /// does not move, so the middle poster would rise above its line mid-way and settle back. The others keep Home's way of
-    /// trailing the middle one.
+    /// The closed row's posters as they stand in the room, where the buttons over them are.
+    var row: TileClosedRow {
+        .centered(top: Self.closedTop, poster: poster, step: step, peeks: peeks)
+    }
+
+    /// The same row as the carousel is given it. Home's posters rise with a header that shrinks as a tile opens, each after its
+    /// own wait. This tile has no header, so the row is given that rise beforehand and `headerTerm` takes it out again: what
+    /// is left of every poster's way is the straight line from the row to its place.
+    func carouselRow(layout: HomeHeaderLayout) -> TileClosedRow {
+        .centered(top: Self.closedTop - Self.headerTerm(p: 0, layout: layout), poster: poster, step: step, peeks: peeks)
+    }
+
+    /// How far the carousel has to move at open progress `p`: what is left of Home's header shrinking (see `carouselRow`).
     static func headerTerm(p: CGFloat, layout: HomeHeaderLayout) -> CGFloat {
-        let rest = OpenPose.header(p: 0, layout: layout).height
-        let open = OpenPose.header(p: 1, layout: layout).height
-        let height = OpenPose.header(p: p, layout: layout).height
-        return (height - rest) - (open - rest) * OpenPose.posterProgress(p, delay: 0)
+        OpenPose.header(p: p, layout: layout).height - OpenPose.header(p: 1, layout: layout).height
     }
 
     /// The middle poster of the open carousel, in the tile.
