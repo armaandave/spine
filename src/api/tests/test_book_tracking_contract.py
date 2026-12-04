@@ -359,6 +359,16 @@ class BookTrackingContractTests(TestCase):
         removed = self.client.delete(self.detail_url(item))
         self.assert_status(removed, status.HTTP_204_NO_CONTENT)
 
+    # BK-309.
+    def test_deleting_the_journey_of_a_book_that_was_not_tracked_takes_it_out_of_the_library(self):
+        item = self.make_item("started-from-nothing")
+        started = self.set_status(item, Status.IN_PROGRESS.value)
+
+        deleted = self.client.delete(self.journey_url(item, started.data["book"]["current_journey"]["id"]))
+
+        self.assert_status(deleted, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Book.objects.filter(user=self.user, item=item).exists())
+
     # BK-302.
     def test_final_progress_requires_completion_without_auto_completing(self):
         item = self.make_item("final-progress")

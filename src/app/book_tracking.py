@@ -293,15 +293,16 @@ def assign_status(user, item, status, *, start_date=None, mutation_id=None):
     """Apply one canonical direct or live book status transition."""
     if status not in Status.values:
         raise ValidationError("Invalid book status.")
-    book, _ = _ensure_book(user, item)
-    open_journey = _open_session(book)
     if status == Status.IN_PROGRESS.value:
+        # Before the row is made, so the journey knows there was none (BK-309).
         return start(
             user,
             item,
             start_date=start_date,
             mutation_id=mutation_id,
         )
+    book, _ = _ensure_book(user, item)
+    open_journey = _open_session(book)
     if status == Status.COMPLETED.value:
         return mark_read(user, item)
     if status == Status.PLANNING.value and open_journey:
