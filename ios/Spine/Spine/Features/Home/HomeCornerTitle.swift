@@ -85,7 +85,7 @@ nonisolated struct HomeCornerSpec {
         // sits so far into the corner that the letters go closer to the glass and don't grow.
         let hasIsland = topInset > 50
         style = CornerLetteringStyle(
-            edgeGap: hasIsland ? 4.5 : 3,
+            edgeGap: hasIsland ? 3.5 : 3,
             capHeight: 4.2,
             swell: hasIsland ? 1.1 : 0,
             swellSpan: 60,
