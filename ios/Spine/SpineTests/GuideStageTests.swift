@@ -954,12 +954,14 @@ final class GuideStageModelTests: XCTestCase {
         XCTAssertEqual(model.pages.count, 1)
     }
 
-    func testAnAnswerThatStopsShortOrSaysErrorShowsHisOwnWordsAndGivesTheirsBack() async {
-        let endings: [FakeGuide.Answer] = [
-            .events([.turn(id: 9), .line("two ")]),
-            .events([.turn(id: 9), .error]),
+    func testAnAnswerThatStopsShortOrSaysErrorShowsHisOwnWordsAndGivesTheirsBack() async throws {
+        let sent = try GuideEvent.decode(Data(#"{"type": "error", "message": "can't think straight right now."}"#.utf8))
+        let endings: [(FakeGuide.Answer, String)] = [
+            (.events([.turn(id: 9), .line("two ")]), GuideCopy.cutOff),
+            (.events([.turn(id: 9), .error(nil)]), GuideCopy.cutOff),
+            (.events([.turn(id: 9), try XCTUnwrap(sent)]), "can't think straight right now."),
         ]
-        for ending in endings {
+        for (ending, words) in endings {
             let repository = FakeGuide()
             repository.answers = [ending]
             let model = makeModel(repository)
@@ -969,8 +971,8 @@ final class GuideStageModelTests: XCTestCase {
             model.send()
             await waitUntil { model.current?.isFailed == true }
 
-            XCTAssertEqual(model.current?.phase, .failed(GuideCopy.cutOff), "his own words, never the server's")
-            XCTAssertEqual(model.current?.line, GuideCopy.cutOff)
+            XCTAssertEqual(model.current?.phase, .failed(words))
+            XCTAssertEqual(model.current?.line, words)
             XCTAssertEqual(model.draft, "heat")
         }
     }

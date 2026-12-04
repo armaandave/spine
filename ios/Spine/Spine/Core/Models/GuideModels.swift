@@ -279,8 +279,8 @@ enum GuideEvent {
     case view(GuideOffer?)
     case line(String)
     case done(GuideTurn)
-    /// The answer broke off; the stage says so in its own words.
-    case error
+    /// The answer broke off, and what he says of it, as he says everything (`ai/guide/failures.py`).
+    case error(String?)
 
     /// Reads one event's JSON; nil for a kind this build doesn't know.
     static func decode(_ data: Data) throws -> GuideEvent? {
@@ -291,7 +291,7 @@ enum GuideEvent {
         case "view": return .view(raw.view)
         case "line": return .line(raw.text ?? "")
         case "turn_done": return raw.turn.map { .done($0) }
-        case "error": return .error
+        case "error": return .error(raw.message)
         default: return nil
         }
     }
@@ -300,13 +300,14 @@ enum GuideEvent {
         let type: String
         let id: Int?
         let text: String?
+        let message: String?
         let steer: Bool?
         let replies: [GuideReply]?
         let view: GuideOffer?
         let turn: GuideTurn?
 
         private enum CodingKeys: String, CodingKey {
-            case type, id, text, steer, replies, view, turn
+            case type, id, text, message, steer, replies, view, turn
         }
 
         init(from decoder: Decoder) throws {
@@ -314,6 +315,7 @@ enum GuideEvent {
             type = try container.decode(String.self, forKey: .type)
             id = try container.decodeIfPresent(Int.self, forKey: .id)
             text = try container.decodeIfPresent(String.self, forKey: .text)
+            message = try container.decodeIfPresent(String.self, forKey: .message)
             steer = try container.decodeIfPresent(Bool.self, forKey: .steer)
             replies = (try? container.decodeIfPresent(FeaturedLossyArray<GuideReply>.self, forKey: .replies))?.elements
             view = (try? container.decodeIfPresent(GuideOffer.self, forKey: .view)) ?? nil

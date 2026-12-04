@@ -114,7 +114,8 @@ enum GuideCopy {
         "\(MediaTypeTheme.theme(for: type).displayName.lowercased()) only"
     }
 
-    /// What he says for an error. Only his own words are used, never the server's: a status line is not how he talks.
+    /// What he says for a request that failed. Only his own words are used, never the server's: a status line is not how he
+    /// talks. An answer that broke off brings his words with it (`GuideEvent.error`).
     static func message(for error: Error, opening: Bool = false) -> String {
         switch error {
         case APIError.httpStatus(403, _):
@@ -986,8 +987,8 @@ final class GuideStageModel {
         case let .done(turn):
             finish(key, with: turn)
             return true
-        case .error:
-            fail(key, with: GuideCopy.cutOff, giveBack: said)
+        case let .error(message):
+            fail(key, with: message ?? GuideCopy.cutOff, giveBack: said)
             return true
         }
         refreshMood()
