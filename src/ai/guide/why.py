@@ -27,9 +27,10 @@ from app.models import ItemCredit
 logger = logging.getLogger(__name__)
 
 # Seconds the call has, from the moment the posters go out; and the most the turn waits
-# for it after his own line is done.
+# for it after his own line is done. By then the posters and his words are up, so nobody
+# waits on it, and a set whose lines were a moment late kept "from 2018" under each.
 CALL_TIME = 6.0
-JOIN_WAIT = 1.0
+JOIN_WAIT = 2.5
 # Six short lines in json, with room for the thinking the voice does first.
 TOKENS = 700
 # How long the pages of titles that came with no overview are waited for, in seconds.
@@ -67,7 +68,7 @@ JSON = re.compile(r"\{.*\}", re.DOTALL)
 OWN = (
     "too new for me. you go first",
     "no read on this one yet. you go first",
-    "i haven't seen it yet. you go first",
+    "don't know this one yet. you go first",
     "too fresh for me to say. you go first",
     "can't vouch for it yet. you go first",
     "new one to me too. tell me after",

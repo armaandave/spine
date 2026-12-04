@@ -107,3 +107,13 @@ class VerbTests(SimpleTestCase):
         ):
             with self.subTest(said=said):
                 self.assertIsNone(verbs.limit(said, name))
+
+    def test_a_suggestion_is_of_the_kind_their_words_name(self):
+        for said, kinds, held in (
+            ("a short book for the plane", READ, ["book"]),
+            ("a movie or a show with my mom", SEEN, ["movie", "tv"]),
+            ("something to read on the plane", READ, list(READ)),
+            ("just finished a book, what should i watch", SEEN, list(SEEN)),
+        ):
+            with self.subTest(said=said):
+                self.assertEqual(verbs.kinds_said(said, kinds), held)

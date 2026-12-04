@@ -101,6 +101,11 @@ class NamedFirstTests(OccasionTestCase):
         # Two names and no chart: this week's lists are left out of an occasion's set.
         self.assertEqual(sorted(found), ["Kitchen Groove", "Sunday Sauce"])
 
+    def test_with_nothing_named_in_time_it_is_what_everyone_is_on_and_not_what_nobody_knows(self):
+        self.chart("Everyone's Album")
+
+        self.assertEqual(self.offered(occasion="cooking"), ["Everyone's Album"])
+
     def test_the_names_come_before_what_they_loved_and_that_before_the_planning(self):
         liked = Item.objects.create(source=Sources.MUSICBRAINZ.value, media_type="music", media_id="loved", title="Their Favorite", image="x", release_year=2022)
         self.love(liked)

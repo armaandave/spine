@@ -60,6 +60,15 @@ SENTENCE_END = re.compile(r"[.;!?\n]+(?:\s+|$)")
 JOINED = re.compile(r",(?=\s)|\s[&+]\s")
 
 
+def kinds_said(said, kinds):
+    """Return the kinds among these that their words name ("a short book"), or all.
+
+    For a suggestion: "a short book for the plane" is to read, and no manga.
+    """
+    used = set(normalize_search_text(said).split())
+    return [kind for kind in kinds if KINDS[kind] & used] or list(kinds)
+
+
 @dataclass(frozen=True)
 class Limit:
     """The kinds a title can be, and the verb of theirs that says so."""

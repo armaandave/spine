@@ -843,7 +843,9 @@ def suggest(context, args):
     like = liked_title(context, args)
     # A genre, a feeling or what just came out is to watch, unless they say otherwise.
     wanting = to or ("watch" if genre or mood or args.get("new") else None)
-    kinds = [media_type] if media_type else list(verbs.TO_KINDS.get(wanting) or picks.SUGGESTED_TYPES)
+    kinds = [media_type] if media_type else list(picks.SUGGESTED_TYPES)
+    if wanting and not media_type:
+        kinds = verbs.kinds_said(memory.said, verbs.TO_KINDS[wanting])
     chosen = picks.choose(
         context.user,
         context.request,

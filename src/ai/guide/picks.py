@@ -117,8 +117,9 @@ PAGE_MINUTES = 1.5
 # After it a suggestion goes on with what it knows. How many of a pool's are looked at.
 LENGTH_BUDGET = 4.0
 LENGTH_LOOK = 8
-# How long the model's names and their lookups have, from when they are asked for.
-NAMED_WAIT = 5.2
+# How long the model's names and their lookups have, from when they are asked for: both
+# take their own time at most, so names that came are never thrown away for their looks.
+NAMED_WAIT = named.DEADLINE + named.LOOK_WAIT + 0.3
 # The most kinds the model is asked to name titles of at once, the likeliest first.
 NAMED_KINDS = 3
 NAMED_ORDER = ("movie", "tv", "music", "book", "game", "anime", "manga", "comic")
@@ -483,9 +484,10 @@ class Chooser:
     def enough(self, chosen, only, like):
         """Return whether a set has the titles it needs: three, no older ones counted.
 
-        An older title is only ever the last of a set that has enough without it.
+        An older title is only ever the last of a set that has enough without it, unless
+        the model named it for exactly what they asked.
         """
-        counted = chosen if not self.tiered(only, like) else [pick for pick in chosen if self.age(pick) != OLD]
+        counted = chosen if not self.tiered(only, like) else [pick for pick in chosen if pick.named or self.age(pick) != OLD]
         return len(counted) >= SUGGEST_MIN
 
     @property
@@ -671,10 +673,9 @@ class Chooser:
                 continue
             reasons = length_reason(item.media_type, minutes) if minutes and self.max_minutes and item.media_type in LENGTHED else []
             picks.append(Pick(item, WORLD, reasons, (0.5 if fresh else -1.5) - place * 0.05, named=True))
-        if self.for_occasion and not wide and sum(1 for pick in picks if pick.score > 0) >= SUGGEST_MIN:
-            # Enough of them are new: the older ones are not named.
-            picks = [pick for pick in picks if pick.score > 0]
-        return picks
+        recent = [pick for pick in picks if self.age(pick) != OLD]
+        # Enough of them are from the last ten years: the older ones are not named.
+        return recent if self.for_occasion and not wide and len(recent) >= SUGGEST_MIN else picks
 
     def fits_genre(self, items):
         """Return the ids of these titles in the genres asked for (all if none).
@@ -1169,9 +1170,12 @@ def offer(chooser, only, like, *, wide=False):
     pools = {
         SHELF: chooser.shelf() if only in (None, SHELF) else [],
         LOVED: chooser.loved(like) if only in (None, LOVED) else [],
-        # What everyone is on this week says nothing of what it is for.
-        WORLD: [*chooser.greats(), *([] if occasion else chooser.world())] if only in (None, WORLD) else [],
+        WORLD: chooser.greats() if only in (None, WORLD) else [],
     }
+    # What everyone is on this week says nothing of what it is for: it is only for when
+    # the model named nothing, and then it beats what nobody has heard of.
+    if only in (None, WORLD) and not (occasion and chooser.named_titles()):
+        pools[WORLD] += chooser.world()
     if like and len(pools[LOVED]) < SUGGEST_MIN:
         # Their page had too few: the provider's own recommendations fill in, any age.
         pools[LOVED] += chooser.similar(like)
@@ -1197,8 +1201,7 @@ def offer(chooser, only, like, *, wide=False):
             ranked = [pick for pick in ranked if not (pick.item.pk in taken or taken.add(pick.item.pk))]
             ranked_by[source] = one_older(ranked) if source == SHELF else ranked
         chosen = assemble(chooser, ranked_by, most, tiered=tiered)
-    named_enough = sum(pick.named for pick in chosen) >= SUGGEST_MIN
-    if not chooser.enough(chosen, only, like) and only in (None, WORLD) and not feeling and not named_enough:
+    if not chooser.enough(chosen, only, like) and only in (None, WORLD) and not feeling:
         # Too little fits what they asked: the providers' own good titles fill in, and
         # for "like this" the greats of what the title is.
         want = SUGGEST_MAX - len(chosen)
