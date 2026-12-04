@@ -15,14 +15,23 @@ final class TitleLock {
     private(set) var isLocked = false
     /// 0 in its place, 1 locked. Changed only with an animation.
     private(set) var progress: CGFloat = 0
+    /// The most `progress` can show: 1 with the title's place at the lock line (more above it, for the lock's bounce), 0
+    /// once it's `returnLength` below. However fast the page is scrolled back, the logo is in its place by then instead
+    /// of catching up with it.
+    private(set) var reach: CGFloat = 0
+
+    private static let returnLength: CGFloat = 80
 
     func slotMoved(to frame: CGRect, line: CGFloat, reduceMotion: Bool) {
         slot = frame
+        let reach = max(1 - (frame.minY - line) / Self.returnLength, 0)
+        if reach != self.reach { self.reach = reach }
         // It lets go a little lower than it locks, so resting on the line doesn't flicker.
         let locks = frame.minY < line + (isLocked ? 8 : 0)
         guard locks != isLocked else { return }
         isLocked = locks
-        withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.74)) {
+        // Only the lock has a little bounce: back in the page, the logo stops dead on its place.
+        withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: locks ? 0.74 : 1)) {
             progress = locks ? 1 : 0
         }
     }
@@ -70,7 +79,7 @@ private struct TitleLockSlot: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .modifier(TitleLockSlotOpacity(progress: lock.progress, isLogo: isLogo))
+            .modifier(TitleLockSlotOpacity(progress: lock.progress, reach: lock.reach, isLogo: isLogo))
             .onGeometryChange(for: CGRect.self) { [line] proxy in
                 var frame = proxy.frame(in: .named(TitleLock.space))
                 frame.origin.y = max(frame.minY, line - TitleLockLayout.buttonSize)
@@ -83,6 +92,7 @@ private struct TitleLockSlot: ViewModifier {
 
 private struct TitleLockSlotOpacity: ViewModifier, Animatable {
     var progress: CGFloat
+    let reach: CGFloat
     let isLogo: Bool
 
     var animatableData: CGFloat {
@@ -91,7 +101,8 @@ private struct TitleLockSlotOpacity: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        content.opacity(isLogo ? (TitleLockFlight.isInPlace(progress) ? 1 : 0) : 1 - progress)
+        let shown = min(progress, reach)
+        content.opacity(isLogo ? (TitleLockFlight.isInPlace(shown) ? 1 : 0) : 1 - shown)
     }
 }
 
@@ -108,6 +119,7 @@ struct TitleLockLayer: View {
             let origin = proxy.frame(in: .named(TitleLock.space)).origin
             TitleLockFlight(
                 progress: lock.progress,
+                reach: lock.reach,
                 slot: lock.slot.offsetBy(dx: -origin.x, dy: -origin.y),
                 dock: TitleLockLayout.dock(width: proxy.size.width, topInset: topInset),
                 title: title,
@@ -125,6 +137,7 @@ struct TitleLockLayer: View {
 
 private struct TitleLockFlight: View, Animatable {
     var progress: CGFloat
+    let reach: CGFloat
     let slot: CGRect
     let dock: CGRect
     let title: String
@@ -135,14 +148,16 @@ private struct TitleLockFlight: View, Animatable {
         set { progress = newValue }
     }
 
-    static func isInPlace(_ progress: CGFloat) -> Bool {
-        abs(progress) < 0.001
+    private var shown: CGFloat { min(progress, reach) }
+
+    static func isInPlace(_ shown: CGFloat) -> Bool {
+        abs(shown) < 0.001
     }
 
     var body: some View {
         ZStack(alignment: .top) {
             TitleLockGlass(height: dock.maxY + 10)
-                .opacity(progress)
+                .opacity(shown)
 
             TitleLockMark(title: title, logoURL: logoURL)
                 .frame(
@@ -150,13 +165,13 @@ private struct TitleLockFlight: View, Animatable {
                     height: logoURL == nil ? dock.height : between(slot.height, dock.height)
                 )
                 .scaleEffect(logoURL == nil ? between(1.5, 1) : 1)
-                .opacity(logoURL == nil ? progress : (Self.isInPlace(progress) ? 0 : 1))
+                .opacity(logoURL == nil ? shown : (Self.isInPlace(shown) ? 0 : 1))
                 .position(x: between(slot.midX, dock.midX), y: between(slot.midY, dock.midY))
         }
     }
 
     private func between(_ start: CGFloat, _ end: CGFloat) -> CGFloat {
-        start + (end - start) * progress
+        start + (end - start) * shown
     }
 }
 
