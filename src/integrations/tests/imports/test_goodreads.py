@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 import tempfile
 from datetime import date
 from decimal import Decimal
@@ -135,14 +136,52 @@ class GoodreadsParserTests(TestCase):
                 self.assertEqual(row.status, expected)
                 self.assertFalse(row.status_was_fallback)
 
-        fallback = goodreads.parse_export(
-            csv_payload(
-                row_indexes=[0],
-                overrides={"Exclusive Shelf": "owned-only"},
-            ),
-        )[0]
-        self.assertEqual(fallback.status, Status.PLANNING.value)
-        self.assertTrue(fallback.status_was_fallback)
+    def test_custom_shelf_names_are_guessed(self):
+        cases = {
+            "romance": Status.COMPLETED.value,
+            "own-voices": Status.COMPLETED.value,
+            "back-to-school": Status.COMPLETED.value,
+            "read-2024": Status.COMPLETED.value,
+            "owned-only": Status.PLANNING.value,
+            "to-buy": Status.PLANNING.value,
+            "want-to-read-soon": Status.PLANNING.value,
+            "tbr-2026": Status.PLANNING.value,
+            "dnf-2024": Status.DROPPED.value,
+            "didn-t-finish": Status.DROPPED.value,
+            "paused-for-now": Status.PAUSED.value,
+            "currently-listening": Status.IN_PROGRESS.value,
+            "": Status.PLANNING.value,
+        }
+        for shelf, expected in cases.items():
+            with self.subTest(shelf=shelf):
+                self.assertEqual(goodreads.guess_status(shelf), expected)
+
+    def test_a_custom_shelf_takes_its_owners_answer(self):
+        payload = csv_payload(
+            row_indexes=[1],
+            overrides={"Exclusive Shelf": "Fantasy", "My Rating": "0", "Date Read": ""},
+        )
+
+        guessed = goodreads.parse_export(payload)[0]
+        answered = goodreads.parse_export(payload, {"fantasy": Status.PLANNING.value})[0]
+
+        self.assertEqual(guessed.status, Status.COMPLETED.value)
+        self.assertTrue(guessed.status_was_fallback)
+        self.assertEqual(answered.status, Status.PLANNING.value)
+        self.assertFalse(answered.status_was_fallback)
+
+    def test_a_date_read_or_rating_finishes_a_book_on_a_planning_shelf(self):
+        cases = (
+            ({"Date Read": "2025/01/03", "My Rating": "0"}, Status.PLANNING.value, Status.COMPLETED.value),
+            ({"Date Read": "", "My Rating": "4"}, Status.PLANNING.value, Status.COMPLETED.value),
+            ({"Date Read": "", "My Rating": "0"}, Status.PLANNING.value, Status.PLANNING.value),
+            # A rated book can be one they gave up on.
+            ({"Date Read": "2025/01/03", "My Rating": "1"}, Status.DROPPED.value, Status.DROPPED.value),
+        )
+        for values, answer, expected in cases:
+            with self.subTest(values=values, answer=answer):
+                payload = csv_payload(row_indexes=[0], overrides={"Exclusive Shelf": "wishlist", **values})
+                self.assertEqual(goodreads.parse_export(payload, {"wishlist": answer})[0].status, expected)
 
     def test_ratings_and_dates_handle_every_value_and_blanks(self):
         expected_ratings = {
@@ -234,7 +273,8 @@ class GoodreadsModernImportTests(TestCase):
             "hc-1003": (Status.PLANNING.value, Decimal("10")),
             "hc-1004": (Status.PAUSED.value, Decimal("6")),
             "hc-1005": (Status.DROPPED.value, Decimal("4")),
-            "hc-1006": (Status.PLANNING.value, Decimal("2")),
+            # On a shelf of their own that sounds unread, but they rated it.
+            "hc-1006": (Status.COMPLETED.value, Decimal("2")),
         }
         for media_id, (expected_status, expected_score) in expected.items():
             book = Book.objects.get(user=self.user, item__media_id=media_id)
@@ -277,8 +317,7 @@ class GoodreadsModernImportTests(TestCase):
         dropped = Book.objects.get(user=self.user, item__media_id="hc-1005")
         self.assertIsNone(dropped.end_date)
 
-        self.assertIn("An Unfamiliar Shelf", warnings)
-        self.assertIn("owned-only", warnings)
+        self.assertIn("Goodreads shelf 'owned-only': imported as Completed", warnings)
 
     def test_duplicate_rows_resolving_to_one_item_do_not_duplicate_state(self):
         payload = csv_payload(row_indexes=[0, 0])
@@ -410,15 +449,14 @@ class GoodreadsModernImportTests(TestCase):
         self.assertTrue(Movie.objects.filter(user=self.user, item=movie_item).exists())
         self.assertTrue(DiaryEntry.objects.filter(id=movie_diary.id).exists())
 
-    def test_unresolved_rows_warn_with_title_and_goodreads_id(self):
+    def test_unresolved_rows_warn_with_title_and_author(self):
         resolver = SimpleNamespace(resolve_rows=lambda rows: {})
 
         counts, warnings = self._import(resolver=resolver)
 
         self.assertEqual(counts, {})
         self.assertFalse(Book.objects.filter(user=self.user).exists())
-        self.assertIn("Atlas of Quiet Signals", warnings)
-        self.assertIn("Goodreads ID 1001", warnings)
+        self.assertIn("Atlas of Quiet Signals by Avery North: Couldn't find this book", warnings)
 
 
 class GoodreadsResolverTests(TestCase):
@@ -739,16 +777,62 @@ class GoodreadsApiTests(TestCase):
                 "'mode': 'new'}"
             ),
             status="SUCCESS",
-            result="Imported 1 Book.",
+            result=json.dumps(tasks.format_import_message({"book": 1}, "One by A: Not found\nTwo by B: Not found")),
         )
 
         own_poll = self.client.get("/api/v1/imports/tasks/goodreads-task/")
         self.assertEqual(own_poll.status_code, status.HTTP_200_OK)
         self.assertEqual(own_poll.data["status"], "SUCCESS")
+        self.assertEqual(own_poll.data["summary"], "Imported 1 Book.")
+        self.assertEqual(own_poll.data["problems"], ["One by A: Not found", "Two by B: Not found"])
 
         self.client.force_authenticate(self.other_user)
         foreign_poll = self.client.get("/api/v1/imports/tasks/goodreads-task/")
         self.assertEqual(foreign_poll.status_code, status.HTTP_404_NOT_FOUND)
+
+
+    def test_shelves_returns_only_the_custom_ones_with_a_guess(self):
+        response = self.client.post(
+            "/api/v1/imports/goodreads/shelves/",
+            {"file": SimpleUploadedFile("export.csv", fixture_path.read_bytes(), content_type="text/csv")},
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.data,
+            {"shelves": [{"name": "owned-only", "count": 1, "status": Status.PLANNING.value}]},
+        )
+
+    def test_shelves_refuses_a_file_that_is_not_an_export(self):
+        response = self.client.post(
+            "/api/v1/imports/goodreads/shelves/",
+            {"file": SimpleUploadedFile("export.csv", b"a,b\n1,2\n", content_type="text/csv")},
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("file", response.data["error"]["fields"])
+
+    def test_shelf_answers_reach_the_task_and_must_be_library_statuses(self):
+        task = Mock()
+        task.delay.return_value = SimpleNamespace(id="goodreads-task")
+        for answer, expected in (("Completed", status.HTTP_202_ACCEPTED), ("Finished", status.HTTP_400_BAD_REQUEST)):
+            with self.subTest(answer=answer), patch.dict("api.services.imports.TASKS_BY_SOURCE", {"goodreads": task}):
+                response = self.client.post(
+                    "/api/v1/imports/goodreads/",
+                    {
+                        "mode": "new",
+                        "file": SimpleUploadedFile("export.csv", fixture_path.read_bytes(), content_type="text/csv"),
+                        "shelf_statuses": json.dumps({"owned-only": answer}),
+                    },
+                    format="multipart",
+                )
+                self.assertEqual(response.status_code, expected)
+
+        task.delay.assert_called_once()
+        self.addCleanup(Path(task.delay.call_args.kwargs["file_path"]).unlink, missing_ok=True)
+        self.assertEqual(task.delay.call_args.kwargs["shelf_statuses"], {"owned-only": "Completed"})
 
 
 class GoodreadsTaskTests(TestCase):
@@ -764,11 +848,12 @@ class GoodreadsTaskTests(TestCase):
         self.addCleanup(path.unlink, missing_ok=True)
         observed = {}
 
-        def import_media(importer_func, export_file, user_id, mode):
+        def import_media(importer_func, export_file, user_id, mode, shelf_statuses):
             observed["importer"] = importer_func
             observed["payload"] = export_file.read()
             observed["user_id"] = user_id
             observed["mode"] = mode
+            observed["shelf_statuses"] = shelf_statuses
             return "Imported 1 Book."
 
         with patch("integrations.tasks.import_media", side_effect=import_media):
@@ -776,9 +861,11 @@ class GoodreadsTaskTests(TestCase):
                 file_path=str(path),
                 user_id=123,
                 mode="new",
+                shelf_statuses={"romance": "Completed"},
             )
 
         self.assertEqual(result, "Imported 1 Book.")
+        self.assertEqual(observed["shelf_statuses"], {"romance": "Completed"})
         self.assertIs(observed["importer"], goodreads.importer)
         self.assertEqual(observed["payload"], fixture_path.read_bytes())
         self.assertEqual(observed["user_id"], 123)

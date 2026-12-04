@@ -7,6 +7,7 @@ from pathlib import Path
 from django_celery_results.models import TaskResult
 
 from integrations import tasks
+from integrations.imports import goodreads
 
 TASKS_BY_SOURCE = {
     "trakt": tasks.import_trakt,
@@ -33,6 +34,11 @@ FILE_SUFFIXES = {
 }
 
 
+def goodreads_shelves(file):
+    """Return a Goodreads export's custom shelves, for their owner to sort."""
+    return goodreads.custom_shelves(goodreads.parse_export(file))
+
+
 def queue_import(source, user, data, files=None):
     """Queue a supported once-only import."""
     task = TASKS_BY_SOURCE[source]
@@ -48,7 +54,10 @@ def queue_import(source, user, data, files=None):
                         tmp.write(chunk)
                 else:
                     tmp.write(uploaded_file.read())
-            result = task.delay(file_path=path, user_id=user.id, mode=mode)
+            answers = {}
+            if source == "goodreads" and "shelf_statuses" in data:
+                answers["shelf_statuses"] = data["shelf_statuses"]
+            result = task.delay(file_path=path, user_id=user.id, mode=mode, **answers)
         except Exception:
             with suppress(OSError):
                 Path(path).unlink()
@@ -74,13 +83,19 @@ def task_status(task_id, user):
     if not any(marker in kwargs_text for marker in user_markers):
         return None
 
+    message = _result_message(task)
+    summary, _, problems = (message or "").partition(tasks.ERROR_TITLE.strip())
     return {
         "task_id": task.task_id,
         "task_name": task.task_name,
         "status": task.status,
         "date_created": task.date_created,
         "date_done": task.date_done,
-        "result": _result_message(task),
+        "result": message,
+        # The same message in two parts: its first sentence, and a line for each
+        # thing that didn't import.
+        "summary": summary.strip() or None,
+        "problems": [line.strip() for line in problems.splitlines() if line.strip()],
     }
 
 

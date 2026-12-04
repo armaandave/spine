@@ -1,14 +1,20 @@
 from django.http import StreamingHttpResponse
 from django.utils import timezone
 from django_celery_beat.models import PeriodicTask
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from api.serializers.imports import ImportSerializer
-from api.services.imports import TASKS_BY_SOURCE, queue_import, task_status
+from api.serializers.imports import GoodreadsShelvesSerializer, ImportSerializer
+from api.services.imports import (
+    TASKS_BY_SOURCE,
+    goodreads_shelves,
+    queue_import,
+    task_status,
+)
 from integrations import exports
+from integrations.imports.helpers import MediaImportError
 
 
 class ImportsView(APIView):
@@ -34,6 +40,21 @@ class ImportSourceView(APIView):
             queue_import(source, request.user, serializer.validated_data, request.FILES),
             status=status.HTTP_202_ACCEPTED,
         )
+
+
+class GoodreadsShelvesView(APIView):
+    """Say which shelves in a Goodreads export need their owner to say what they are."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = GoodreadsShelvesSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            shelves = goodreads_shelves(serializer.validated_data["file"])
+        except MediaImportError as error:
+            raise serializers.ValidationError({"file": str(error)}) from error
+        return Response({"shelves": shelves})
 
 
 class ImportTaskView(APIView):
