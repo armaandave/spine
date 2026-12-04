@@ -714,23 +714,38 @@ VOTE_KEYS = (
 )
 
 
-def candidate_votes(*, media_types, query):
-    """Return how many people rated each title a search found: {(source, kind, id): n}.
+def _cached_candidates(media_types, query):
+    """Yield what a search's providers sent of each title: ((source, kind, id), item).
 
-    The providers' candidates keep these counts and the summaries leave them out. The
-    cached candidates are what a search just ranked, so this makes no request. A kind
-    that has not answered is missing, and a title its provider doesn't count is None.
+    The providers' candidates keep fields the summaries leave out. The cached ones are
+    what a search just ranked, so this makes no request. A kind that has not answered is
+    missing.
     """
-    votes = {}
     for media_type in media_types:
         source = default_source_for(media_type)
         key = _search_cache_key(media_type=media_type, source=source, query=query, page=1, preserve_ranking_fields=True)
         data = cache.get(key) or {}
         for item in data.get("results") or data.get("items") or []:
-            counts = [item[name] for name in VOTE_KEYS if isinstance(item.get(name), int | float)]
             media_id = str(item.get("media_id") or item.get("id") or "")
-            votes[(item.get("source") or source, item.get("media_type") or media_type, media_id)] = int(max(counts)) if counts else None
+            yield (item.get("source") or source, item.get("media_type") or media_type, media_id), item
+
+
+def candidate_votes(*, media_types, query):
+    """Return how many people rated each title a search found: {(source, kind, id): n}.
+
+    A title its provider doesn't count is None.
+    """
+    votes = {}
+    for key, item in _cached_candidates(media_types, query):
+        counts = [item[name] for name in VOTE_KEYS if isinstance(item.get(name), int | float)]
+        votes[key] = int(max(counts)) if counts else None
     return votes
+
+
+def candidate_originals(*, media_types, query):
+    """Return the original name of each title a search found by another: {key: name}."""
+    found = ((key, item.get("original_title"), item.get("title")) for key, item in _cached_candidates(media_types, query))
+    return {key: original for key, original, title in found if original and original != title}
 
 
 def search_all_media_steps(

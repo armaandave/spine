@@ -9,6 +9,11 @@ what it said before. A turn that never finished is never read back.
 """
 
 import json
+import re
+from datetime import timedelta
+from itertools import takewhile
+
+from django.utils import timezone
 
 from ai import chat as chat_loop
 from ai.guide import failures, presets, proposals
@@ -77,6 +82,27 @@ def take_pick(chat, asked, pick):
 def said_in(turn_id):
     """Return what they said in a turn, for a pick that answers its question."""
     return Turn.objects.filter(pk=turn_id).values_list("said", flat=True).first() if turn_id else None
+
+
+# How a message that only asks something begins or ends.
+ASKS = re.compile(r"^(?:did|do|does|have|has|what|which|when|where|who|how|is|was|are|were|can|could|should)\b|\?\s*$", re.IGNORECASE)
+
+
+# How far back a message goes on from the ones before it, and how long after.
+GOES_ON_FROM = 3
+SAME_SITTING = timedelta(hours=1)
+
+
+def unsettled(chat, *, exclude):
+    """Return the turns just before this one that nothing came of, the latest first.
+
+    "Death weekend last weekend" goes on in "the 1976 one" when he couldn't find it. A
+    turn that only asked something is none of them.
+    """
+    since = timezone.now() - SAME_SITTING
+    turns = chat.turns.filter(done=True, created_at__gte=since).exclude(pk=exclude.pk).order_by("-pk")[:GOES_ON_FROM]
+    open_ones = takewhile(lambda turn: turn.state != Turn.SAVED, turns)
+    return [turn for turn in open_ones if not ASKS.search(turn.said)]
 
 
 def last_turn(chat, exclude):

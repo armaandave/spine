@@ -22,6 +22,7 @@ from ai.guide import (
     proposals,
     replies,
     their_lists,
+    typed,
     verbs,
     voice,
 )
@@ -56,8 +57,8 @@ SEARCH_THEN_WAIT_FOR = ("movie", "tv")
 SEARCH_RETRY_AFTER = 0.4
 SEARCH_RETRY_WITHIN = 3.0
 HOLDS = ("nothing", "title", "titles", "wall", "list")
-# What is left of a name or of their words once only letters and numbers count.
-WORDS = re.compile(r"[^a-z0-9]+")
+# The kinds whose providers say what a title is called where it was made.
+WITH_ORIGINALS = ("movie", "tv")
 
 
 @dataclass
@@ -98,6 +99,8 @@ class Finish:
     feeling: str = ""
     # They asked what he thinks of the title he holds: his take is the answer.
     opinion: bool = False
+    # The name they typed, when no title he offers for it is called that.
+    unfound: str = ""
     # How many titles of a suggestion were shown before, when all that is new was shown.
     repeats: int = 0
 
@@ -117,6 +120,10 @@ class Memory:
         self.sources = {}
         # Search results as the app's search sends them, by the id the tools use.
         self.rows = {}
+        # What was searched for, and the names that found titles have where they were
+        # made, when the app shows them by another.
+        self.queries = []
+        self.originals = {}
         # How well known each found title is, and which is plainly the one (fame.py).
         self.signals = {}
         self.said = said
@@ -176,6 +183,35 @@ class Memory:
         item = find_item({"source": source, "media_type": kind, "media_id": media_id, "season_number": None, "episode_number": None})
         return item.shown_title if item is not None else "it"
 
+    def names_of(self, key):
+        """Return what a title is called: in the app, and where it was made."""
+        return [self.name_of(key), *filter(None, [self.originals.get(key)])]
+
+    def typed_for(self, key):
+        """Return the Name they typed for this title (typed.py), or None."""
+        makers = tools.brief(self.rows[key]).get("by", "") if key in self.rows else ""
+        return typed.name_of(self.said, self.names_of(key), makers)
+
+    def not_theirs(self, key):
+        """Return the name they typed that this title isn't, and the ones that are it.
+
+        "Death weekend" isn't Death Becomes Her: the film called that is, when a search
+        found one. None for a title that is theirs, under its name, a part of it or a
+        nickname, and for one of a set or a series, whose titles can be called anything.
+        """
+        name, signal = self.typed_for(key), self.signals.get(key)
+        if name is None or not name.lacking or name.is_entry or (signal is not None and signal.whole_set):
+            return None
+        called = [other for other in self.rows if typed.is_called(name.words, self.names_of(other)) and not self.refuse_kind(other)]
+        if called or (name.is_another and not typed.is_whole(self.said, self.names_of(key))):
+            return name.words, called
+        return None
+
+    def told_as(self, key):
+        """Return a title's name for his voice, and the other name they called it by."""
+        original = self.originals.get(key)
+        return f'{self.name_of(key)} (they call it "{original}")' if original and typed.is_whole(self.said, [original]) else self.name_of(key)
+
     def limit(self, name):
         """Return the kinds their verb leaves for a title by this name, None for any.
 
@@ -200,13 +236,17 @@ class Memory:
         return found[0] if len(found) == 1 else None
 
     def title_named(self):
-        """Return the id of the one searched title their words name, or None."""
-        said = f" {WORDS.sub(' ', (self.said or '').lower()).strip()} "
+        """Return the id of the one searched title their words name, or None.
+
+        A word of the name they typed is no title of its own: "death weekend" isn't
+        Weekend.
+        """
+        said = f" {typed.plain(self.said)} "
         named = {}
-        for key, row in self.rows.items():
-            name = WORDS.sub(" ", (row.get("display_title") or row.get("title") or "").lower()).strip()
-            if name and f" {name} " in said:
-                named[key] = len(name)
+        for key in self.rows:
+            names = [name for name in map(typed.plain, self.names_of(key)) if name and f" {name} " in said]
+            if names and not ((name := self.typed_for(key)) and name.is_another):
+                named[key] = max(map(len, names))
         longest = [key for key, size in named.items() if size == max(named.values(), default=0)]
         if len(longest) > 1:
             longest = [key for key in longest if (signal := self.signals.get(key)) is not None and signal.clear]
@@ -265,6 +305,7 @@ def search(context, args):
     media_type = tools.read_type(args)
     whole_set = args.get("whole_set") is True
     memory = context.memory
+    memory.queries.append(query)
     limit = memory.limit(query)
     if limit is not None and media_type not in limit.kinds:
         media_type = limit.kinds[0] if len(limit.kinds) == 1 else None
@@ -276,9 +317,11 @@ def search(context, args):
         memory.pages += picks.warm_rows(results, votes)
     for row in results:
         memory.rows[title_id(row.get("ref") or {})] = row
+    originals = media_service.candidate_originals(media_types=WITH_ORIGINALS, query=query)
+    memory.originals |= {"/".join(key): name for key, name in originals.items()}
     complete = not [kind for kind in not_searched or () if kind in fame.MUST_ANSWER]
     all_of_them = whole_set or fame.names_them_all(query, memory.said)
-    memory.signals.update(fame.assess(query, results, votes, complete=complete, whole_set=all_of_them))
+    memory.signals.update(fame.assess(query, results, votes, complete=complete, whole_set=all_of_them, originals=memory.originals))
     rows = []
     today = user_calendar.today(context.user)
     # A set is what is out; one title of its own can be logged a little early.
@@ -287,6 +330,9 @@ def search(context, args):
         found = brief(row)
         if memory.signals[found["id"]].clear:
             found["clear"] = True
+        original = memory.originals.get(found["id"])
+        if original and typed.is_called(typed.plain(query), [original]):
+            found["also_called"] = original
         if not_out_yet(row, out_by):
             found["unreleased"] = True
         rows.append(found)
@@ -487,6 +533,8 @@ def ask(context, args):
     """
     question = tools.read_text(args, "question", required=True)
     options = args.get("options")
+    if isinstance(options, list) and len(options) == 1:
+        options = [*options, *nearest(context.memory, options[0])]
     if not isinstance(options, list) or not 2 <= len(options) <= tools.ASK_LIMIT:
         raise ToolError(
             f"Give between 2 and {tools.ASK_LIMIT} options. To ask which episode of a show, "
@@ -498,10 +546,11 @@ def ask(context, args):
         raise ToolError("Each option is a title or a list_id.")
     if any("list_id" in option for option in options) and not all("list_id" in option for option in options):
         raise ToolError("To ask which list, every option is a list_id: the title goes in the change, not here.")
-    options = that_fit(memory, options)
+    options, unfound = that_fit(memory, options), ""
     if all(option.get("title") and not {"list_id", "season", "episode"} & option.keys() for option in options):
         refuse_needless(memory, options)
         refuse_a_set(memory, options)
+        unfound = none_called_that(memory, options)
         options = fame.arrange(options, memory.rows, memory.signals, memory.said)
         rows = [option_summary(context, option) for option in options]
     elif "list_id" in options[0]:
@@ -510,7 +559,7 @@ def ask(context, args):
         # Words to tap sit three in a row: the likeliest ones; they can say any other.
         options = options[: replies.MAX_REPLIES]
         rows = [option_summary(context, option) for option in options]
-    finish = Finish(kind="ask", facts=question, options=options)
+    finish = Finish(kind="ask", facts=question, options=options, unfound=unfound)
     if rows and all(row["kind"] == "title" for row in rows):
         finish.view = scene.choice_view([row["media"] for row in rows])
     else:
@@ -522,6 +571,33 @@ def ask(context, args):
     return {"done": "Shown. Your turn is over: wait for their pick."}
 
 
+def nearest(memory, option):
+    """Return the titles to ask about beside this one: the found ones nearest its name.
+
+    Nothing is called what they typed, so it is a choice, and never of one thing.
+    """
+    title = option.get("title") if isinstance(option, dict) and not {"season", "episode"} & option.keys() else None
+    name = memory.typed_for(title) if title else None
+    if name is None:
+        return []
+    lacking = {key: len(typed.missing(name.words, memory.names_of(key))) for key in memory.rows if key != title and not memory.refuse_kind(key)}
+    return [{"title": key} for key in sorted(lacking, key=lacking.get) if lacking[key] < len(name.words.split())][: fame.CHOICES - 1]
+
+
+def none_called_that(memory, options):
+    """Return the name they typed if it is none of these titles', or "" if it is one's.
+
+    A question that leaves out the title called that is refused: it is the one.
+    """
+    wrong = [memory.not_theirs(option["title"]) for option in options]
+    if not all(wrong):
+        return ""
+    name, called = wrong[0]
+    if called:
+        raise ToolError(CALLED_THAT.format(called=" or ".join(called), typed=name))
+    return name
+
+
 def that_fit(memory, options):
     """Return the options of a kind their verb can be about: a game is never watched."""
     refused = {number: why for number, option in enumerate(options) if option.get("title") and (why := memory.refuse_kind(option["title"]))}
@@ -530,6 +606,7 @@ def that_fit(memory, options):
     return [option for number, option in enumerate(options) if number not in refused]
 
 
+CALLED_THAT = '{called} is called exactly "{typed}", as they typed it, and is the one they mean, however little known: use it.'
 # Words that name a list: "to my comfort movies list", "on the horror list".
 LIST_NAMED = re.compile(r"\b(?:to|on|in|into|onto)\s+(?:my|the|a)\s+(?P<name>[\w'\u2019&-]+(?:\s+[\w'\u2019&-]+){0,4}?)\s+list\b", re.IGNORECASE)
 NEW_LIST = "new list"

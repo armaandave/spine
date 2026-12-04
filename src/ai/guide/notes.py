@@ -256,7 +256,8 @@ def choice_note(finish):
         for row in view["choices"]:
             standing = standing_of(row["media"])
             options.append(f"{title_of(row['media'])} ({row['label']}{', ' + standing if standing else ''})")
-        return with_facts(f"not saved yet, need to know which: {', '.join(options)}. showing all of them to tap.", ())
+        unfound = f'nothing is called "{finish.unfound}" here, so say that, and that these are the nearest. ' if finish.unfound else ""
+        return with_facts(f"{unfound}not saved yet, need to know which: {', '.join(options)}. showing all of them to tap.", ())
     options = [reply["text"] for reply in finish.replies]
     held = f" showing {shown(view)}." if view else ""
     return with_facts(f"not saved yet. {finish.facts.strip()} the choices, as words they can tap: {', '.join(options)}.{held}", ())

@@ -277,8 +277,11 @@ def vague(said, today):
     asked. So is one that points at fewer than two days to choose from.
     """
     said = said or ""
-    if pointed(said, today) is not None or NAMED_DATE.search(said):
-        return None
+    return None if pointed(said, today) is not None or NAMED_DATE.search(said) else toward(said, today)
+
+
+def toward(said, today):
+    """Return the Vague of the words that point toward a day, whatever day they name."""
     for pattern, offer in VAGUE:
         found = pattern.search(said)
         if found:
@@ -298,8 +301,13 @@ WATCHED = re.compile(
 # What follows one of these is about something else: "better than last year".
 ELSEWHERE = re.compile(r"\b(?:than|since|until|till|when|because|started|began|bought|added|planned|knew|came\s+out)\b", re.IGNORECASE)
 DAY_WORDS = (DAYS_AGO, BEFORE_LAST, ON_HOLIDAY, NAMED_DATE, PHRASE, *(pattern for pattern, _ in VAGUE))
-# Stands where a title's name was, whose words are never theirs.
-NAME = "\ufffc"
+# Stand where a title's name was, whose words are never theirs: the one a day is wanted
+# for, and any other.
+NAME, OTHER = "\ufffc", "\ufffd"
+# How a part goes on about the title before it: "with my brother, last weekend".
+GOES_ON = re.compile(r"\s*(?:with|at|on|in|alone|together|both|all|went)\b", re.IGNORECASE)
+# After a day, these make it what the part is about: "last week was awful".
+ITSELF = re.compile(r"\s*(?:was|were|is|has|had|felt|sucked)\b", re.IGNORECASE)
 
 
 def about(said, names):
@@ -314,19 +322,76 @@ def about(said, names):
     return ", ".join(part for part in parts if NAME in part or WATCHED.search(part) or only_a_day(part))
 
 
-def without_name(said, name):
+def without_name(said, name, mark=NAME):
     """Return what they said with a title's name taken out, however much of it is there.
 
-    A name they typed in part ("friday 13th") still has no day of theirs in it.
+    A name they typed in part ("friday 13th") still has no day of theirs in it, and one
+    that is half of a day (Weekend, in "last weekend") isn't there.
     """
     whole = re.sub(r"^the\s+", "", name, flags=re.IGNORECASE)
     for form in (whole, re.split(r"\s*[:\u2013\u2014]", whole)[0]):
-        rest, found = re.subn(rf"(?<!\w){re.escape(form)}(?!\w)", NAME, said, count=1, flags=re.IGNORECASE)
+        rest, found = re.subn(rf"(?<!\w)(?<!last\s)(?<!this\s){re.escape(form)}(?!\w)", mark, said, count=1, flags=re.IGNORECASE)
         if found:
             return rest
     for word in [found.group(0) for pattern in DAY_WORDS for found in pattern.finditer(name)]:
-        said = re.sub(re.escape(word), NAME, said, flags=re.IGNORECASE)
+        said = re.sub(re.escape(word), mark, said, flags=re.IGNORECASE)
     return said
+
+
+def left_open(said, names, others, day, today):
+    """Return the Vague that a log's day is still open by, or None when it is settled.
+
+    ``names`` are what its title is called, ``others`` what the other titles they are
+    logging are, and ``day`` the model's own, None for none. That stands when it is the
+    day they named, or a date that words here don't read. A log with no day is never
+    today's when all they did was point at another.
+    """
+    words = told_of(said, names, others)
+    found, given = toward(words, today), day or today
+    if found is None or given == pointed(words, today) or (given != today and NAMED_DATE.search(words)):
+        return None
+    return found if found.leaves_open(day, today) else None
+
+
+def told_of(said, names, others):
+    """Return their words that say when they watched one title of a message's several.
+
+    A title they call something else ("lotr") isn't in them by name: then every day is
+    its own that isn't another title's, or what a part is about ("last week was awful").
+    """
+    for name in sorted({*names, *others}, key=len, reverse=True):
+        said = without_name(said, name, NAME if name in names else OTHER)
+    parts = [ELSEWHERE.split(part)[0] for part in PART_END.split(said)]
+    own = [own_words(part) for part in parts if NAME in part or (OTHER not in part and goes_on(part))]
+    if NAME in said or any(map(day_in, own)):
+        return ", ".join(own)
+    dated = [part for part in parts if (found := day_in(part)) and not ITSELF.match(part, found.end())]
+    return ", ".join([part for part in dated if OTHER not in part] or dated)
+
+
+def own_words(part):
+    """Return the words of a part about several titles that say the day of this one.
+
+    They follow its name ("heat last weekend and sinners yesterday"), or come before it
+    where the part opens with a day. With no day in them, the part's is every title's.
+    """
+    pieces = re.split(f"([{NAME}{OTHER}])", part)
+    side = -1 if day_in(pieces[0]) else 1
+    own = " ".join(pieces[place + side] for place in range(1, len(pieces), 2) if pieces[place] == NAME)
+    return own if OTHER in part and day_in(own) else part
+
+
+def goes_on(part):
+    """Return whether a part that names no title is about watching the one before it."""
+    found = day_in(part)
+    start = found.end() if found and not part[: found.start()].strip() else 0
+    return bool(WATCHED.search(part) or only_a_day(part) or GOES_ON.match(part, start))
+
+
+def day_in(words):
+    """Return the first words here that name a day or point toward one, or None."""
+    found = [match for pattern in DAY_WORDS if (match := pattern.search(words))]
+    return min(found, key=lambda match: match.start(), default=None)
 
 
 def only_a_day(part):

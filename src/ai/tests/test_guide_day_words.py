@@ -12,6 +12,7 @@ from app.models import DiaryEntry
 
 # A thursday.
 TODAY = date(2026, 12, 3)
+YESTERDAY, SATURDAY, SUNDAY = date(2026, 12, 2), date(2026, 11, 28), date(2026, 11, 29)
 HEAT = "tmdb/movie/949"
 FRIDAY = "tmdb/movie/4488"
 
@@ -62,6 +63,48 @@ class AboutTheTitleTests(SimpleTestCase):
         self.assertEqual(prefetch.plan("log last night in soho", TODAY).args, {"query": "last night in soho"})
 
 
+class OpenDayTests(SimpleTestCase):
+    """A log's day is open when their words for its title only point toward one."""
+
+    RINGS = "The Lord of the Rings: The Fellowship of the Ring"
+
+    def left_open(self, said, name, *others, day=None):
+        """Return the words that leave the day open, given the one the model chose."""
+        found = days.left_open(said, [name], others, day, TODAY)
+        return found and found.phrase
+
+    def test_a_day_they_only_pointed_at_is_never_todays_or_the_models_guess(self):
+        for said, name in (
+            ("heat last weekend", "Heat"),
+            ("death weekend last weekend, loved it", "Death Becomes Her"),
+            ("lotr last weekend", self.RINGS),
+            ("so last weekend me and jess finally put on lotr, 5 stars", self.RINGS),
+            ("saw weekend last weekend", "Weekend"),
+        ):
+            for day in (None, TODAY, SATURDAY):
+                with self.subTest(said=said, day=day):
+                    self.assertEqual(self.left_open(said, name, day=day), "last weekend")
+
+    def test_each_title_has_its_own_day(self):
+        for said, name, other, day, phrase in (
+            ("lotr last weekend, heat yesterday", self.RINGS, "Heat", None, "last weekend"),
+            ("lotr last weekend, heat yesterday", "Heat", self.RINGS, YESTERDAY, None),
+            ("saw heat today and sinners last weekend", "Heat", "Sinners", TODAY, None),
+            ("saw heat today and sinners last weekend", "Sinners", "Heat", TODAY, "last weekend"),
+            ("yesterday i saw heat and last weekend sinners", "Heat", "Sinners", YESTERDAY, None),
+            ("yesterday i saw heat and last weekend sinners", "Sinners", "Heat", None, "last weekend"),
+            ("heat 4, sinners 3.5, both last weekend", "Heat", "Sinners", None, "last weekend"),
+            ("last weekend i saw heat and sinners", "Sinners", "Heat", None, "last weekend"),
+        ):
+            with self.subTest(said=said, name=name):
+                self.assertEqual(self.left_open(said, name, other, day=day), phrase)
+
+    def test_a_day_of_something_else_leaves_none_open(self):
+        for said in ("log lotr. last week was awful", "log lotr today. my brother visited last weekend", "log lotr, better than anything i saw last year"):
+            with self.subTest(said=said):
+                self.assertIsNone(self.left_open(said, self.RINGS))
+
+
 class DayOfALogTests(GuideTestCase):
     """The day the model read stands, unless their words say it was a guess."""
 
@@ -101,6 +144,35 @@ class DayOfALogTests(GuideTestCase):
         answered = turn_of(self.send({"message": "sunday"}, Scripted()))
 
         self.assertEqual([call["args"]["date"] for call in Turn.objects.get(pk=answered["id"]).calls], ["2025-09-03", "2026-11-29"])
+
+    def test_a_day_of_one_title_does_not_settle_anothers(self):
+        _, dates = self.calls_after(
+            "heat yesterday and the jason one last weekend",
+            tool_call("log", title=HEAT, date="2026-12-02"),
+            tool_call("log", title=FRIDAY),
+        )
+
+        self.assertEqual(dates, ["2026-12-02", None])
+
+    def test_one_day_is_asked_at_a_time_and_the_other_is_the_last_it_could_be(self):
+        turn, dates = self.calls_after(
+            "heat last weekend and friday the 13th the other night",
+            tool_call("log", title=HEAT),
+            tool_call("log", title=FRIDAY, date="2026-12-03"),
+        )
+
+        self.assertEqual([reply["text"] for reply in turn["replies"]], ["saturday", "sunday"])
+        self.assertEqual(dates, [None, "2026-12-01"])
+
+    def test_the_day_they_gave_a_title_stands_until_something_comes_of_it(self):
+        self.say("heat last weekend, the pacino one", calls(tool_call("answer", hold="nothing", facts="can't find it")))
+
+        _, dates = self.calls_after("heat, from 1995", tool_call("log", title=HEAT))
+        self.assertEqual(dates, [None], "it is asked")
+
+        for said in ("just log heat", "idk, last weekend sometime"):
+            turn, dates = self.calls_after(said, tool_call("log", title=HEAT))
+            self.assertEqual((turn["state"], dates), (Turn.WAITING, ["2026-11-29"]), "it was asked already, and is never today")
 
     def test_a_day_tapped_after_midnight_is_the_day_it_said(self):
         sunday, monday = date(2026, 12, 6), date(2026, 12, 7)

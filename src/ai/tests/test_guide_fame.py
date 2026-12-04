@@ -25,10 +25,10 @@ def votes_of(*found):
     return {(r["ref"]["source"], r["ref"]["media_type"], r["ref"]["media_id"]): count for r, count in found}
 
 
-def clear_ones(query, found, *, complete=True):
+def clear_ones(query, found, *, complete=True, originals=None):
     """Return the ids the code calls clear for a search of (row, rating count) pairs."""
     rows = [pair[0] for pair in found]
-    signals = fame.assess(query, rows, votes_of(*found), complete=complete)
+    signals = fame.assess(query, rows, votes_of(*found), complete=complete, originals=originals)
     return {key for key, signal in signals.items() if signal.clear}
 
 
@@ -108,6 +108,15 @@ class DominantMatchTests(SimpleTestCase):
         part_two = row("Dune: Part Two", "movie", "693134", 2024)
 
         self.assertEqual(clear_ones("dune", [(part_two, 9000)]), set())
+
+    def test_a_title_made_under_that_name_is_the_one_unless_a_better_known_one_has_it(self):
+        lake = row("The House by the Lake", "movie", "40343", 1976)
+        shown_so = row("Death Weekend", "movie", "7", 2014)
+        originals = {"tmdb/movie/40343": "Death Weekend"}
+
+        self.assertEqual(clear_ones("death weekend", [(lake, 48)], originals=originals), {"tmdb/movie/40343"})
+        self.assertEqual(clear_ones("death weekend", [(lake, 48), (shown_so, 60)], originals=originals), {"tmdb/movie/7"})
+        self.assertEqual(clear_ones("death weekend", [(lake, 48), (shown_so, 40)], originals=originals), set())
 
     def test_the_same_name_counts_but_only_for_what_they_typed(self):
         dune_2021 = row("Dune", "movie", "438631", 2021)
@@ -198,31 +207,42 @@ class ChoiceOrderTests(SimpleTestCase):
         self.assertTrue(fame.points_at({"release_date": "2021-10-22"}, "the 2021 one"))
 
 
-class VotesTests(TestCase):
-    """The ratings count a provider reports is read back from the search it just ran."""
+class CandidatesTests(TestCase):
+    """What a provider says of a title is read back from the search it just ran."""
 
-    def tearDown(self):
-        cache.clear()
+    def setUp(self):
+        self.addCleanup(cache.clear)
 
-    def test_votes_come_from_the_cached_candidates_of_each_kind(self):
+    @staticmethod
+    def found(query, *results):
+        """Cache these films as what a search's provider sent."""
         key = media_service._search_cache_key(
             media_type="movie",
             source=media_service.default_source_for("movie"),
-            query="whiplash",
+            query=query,
             page=1,
             preserve_ranking_fields=True,
         )
-        cache.set(
-            key,
-            {"results": [
-                {"source": "tmdb", "media_type": "movie", "media_id": 244786, "vote_count": 15000, "popularity": 40},
-                {"source": "tmdb", "media_type": "movie", "media_id": 11, "title": "Whiplash"},
-            ]},
-        )
+        cache.set(key, {"results": [{"source": "tmdb", "media_type": "movie", **result} for result in results]})
+
+    def test_votes_come_from_the_cached_candidates_of_each_kind(self):
+        self.found("whiplash", {"media_id": 244786, "vote_count": 15000, "popularity": 40}, {"media_id": 11, "title": "Whiplash"})
 
         votes = media_service.candidate_votes(media_types=["movie", "game"], query="whiplash")
 
         self.assertEqual(votes, {("tmdb", "movie", "244786"): 15000, ("tmdb", "movie", "11"): None})
+
+    def test_an_original_name_is_told_when_the_app_shows_another(self):
+        self.found(
+            "death weekend",
+            {"media_id": 40343, "title": "The House by the Lake", "original_title": "Death Weekend"},
+            {"media_id": 11, "title": "Whiplash", "original_title": "Whiplash"},
+            {"media_id": 12, "title": "Heat", "original_title": None},
+        )
+
+        originals = media_service.candidate_originals(media_types=["movie", "game"], query="death weekend")
+
+        self.assertEqual(originals, {("tmdb", "movie", "40343"): "Death Weekend"})
 
 
 class AnotherOneTests(SimpleTestCase):

@@ -36,11 +36,13 @@ from ai.guide import (
     their_lists,
     thread,
     toolset,
+    typed,
     voice,
     why,
 )
 from ai.guide.scene import Scene, is_empty, plain
 from ai.models import Chat, ChatMessage, Turn
+from ai.tools import title_id
 from api.serializers.common import find_item
 from app import user_calendar
 from app.db_threads import give_back_connections
@@ -76,6 +78,12 @@ TOO_MANY_CHANGES = f"Not run: {MOST_CHANGES} changes are the most in one round. 
 GUESS_FIRST = "Not run: another change in this round has to be asked about first."
 ONE_ENDING = "Not run: a turn ends with one tool."
 WHICH_DAY = "Not run: they only pointed toward a day, so he asks which one first. Nothing more to do this turn."
+# What the tool model is told when it takes a title for a name that isn't its own.
+ANOTHER_TITLE = "Not run: {title} isn't the title they typed. "
+TAKE_THAT = toolset.CALLED_THAT + " Call every change again with it."
+LOOKED_FOR = 'They typed "{typed}", which is searched for you below: take the title called that, and call every change again with it.'
+CANT_TELL = 'Nothing found is called "{typed}", so he asks them. Nothing more to do this turn.'
+NOT_FOUND = 'they typed "{typed}", and you can\'t find anything called that. say so plainly, and ask for one more thing about it, like the year or who is in it.'
 NOT_PROPOSED = "Nothing was proposed, because {tool} failed. Fix that and call every change again."
 PROPOSED = '{"proposed": true, "note": "Shown. It waits for their green check: your turn is over."}'
 LATER = '{"later": true, "note": "Not on this card, so not saved by its check. He says the rest comes after: call it again when they ask for it."}'
@@ -189,6 +197,8 @@ class Exchange:
         self.lists_said = their_lists.named(user, text)
         # The replies that steered a suggestion while he thought, if any were shown.
         self.steered = []
+        # The names they typed that the model was told it had another title for.
+        self.corrected = set()
         self.trace = {"rounds": [], "tools": [], "usage": []}
 
     def run(self):
@@ -351,8 +361,10 @@ class Exchange:
         """
         today = user_calendar.today(self.user)
         call = prefetch.settled_call(first, self.memory, today, self.turn.pk)
-        if call is None:
-            return False
+        return call is not None and (yield from self.call_in_code(call, messages))
+
+    def call_in_code(self, call, messages):
+        """Make a call the model would have, as a round; return if the turn ended."""
         asked = {"role": "assistant", "content": None, "tool_calls": [call]}
         ChatMessage.objects.create(chat=self.chat, turn=self.turn, data=asked, model="code")
         messages.append(asked)
@@ -480,9 +492,12 @@ class Exchange:
             self.run_endings(endings, results, blocked=True)
             self.save_results(calls, results, messages)
             return False
-        vague = self.pointing_toward_a_day(changes)
-        if vague is not None:
-            return (yield from self.ask_which_day(vague, changes, calls, results, messages))
+        another = self.another_title(changes)
+        if another is not None:
+            return (yield from self.go_by_their_words(*another, calls, results, messages))
+        left_open = self.days_left_open(changes)
+        if left_open:
+            return (yield from self.ask_which_day(left_open, changes, calls, results, messages))
         proposed = self.propose(changes, results) if changes else None
         self.run_endings(endings, results, blocked=bool(writes))
         self.save_results(calls, results, messages)
@@ -549,42 +564,107 @@ class Exchange:
         """Return the id of the one searched title their words name, or None."""
         return self.memory.title_named()
 
-    def pointing_toward_a_day(self, changes):
-        """Return the Vague they said of the logs here, or None when no day is open."""
-        logs = [change["args"] for change in changes if change["tool"] == "log"]
-        if not logs:
-            return None
-        said = self.pointing
-        for review in filter(None, (args.get("review") for args in logs)):
+    def another_title(self, changes):
+        """Return (its id, the name they typed, the ones called that) of a wrong title.
+
+        That is the first title here that isn't the one their own words name, or None.
+        """
+        for change in changes if self.text is not None else ():
+            item = proposals.relogged(change["tool"], change["args"], self.user) if change["tool"] == "edit_log" else None
+            key = title_id({"source": item.source, "media_type": item.media_type, "media_id": item.media_id}) if item else change["args"].get("title")
+            wrong = self.memory.not_theirs(key) if key else None
+            if wrong is not None:
+                return key, *wrong
+        return None
+
+    def go_by_their_words(self, key, typed_name, called, calls, results, messages):
+        """Keep the model to the title they named; return if the turn ended.
+
+        It is told which one that is, or has their own words searched for it, once.
+        After that it is theirs to pick, from the nearest there are. With nothing near
+        he says he can't find it, and never takes another title for it.
+        """
+        looked_for = any(typed.is_called(typed_name, [query]) for query in self.memory.queries)
+        again = typed_name not in self.corrected and (called or not looked_for)
+        self.corrected.add(typed_name)
+        why = ANOTHER_TITLE + (CANT_TELL if not again else TAKE_THAT if called else LOOKED_FOR)
+        why = why.format(title=self.memory.name_of(key), typed=typed_name, called=" or ".join(called))
+        results.update({call["id"]: (why, True) for call in calls})
+        self.save_results(calls, results, messages)
+        if again and not called:
+            search = prefetch.call_for("search", {"query": typed_name}, self.turn.pk, "words")
+            output, failed = self.run_tool(search)
+            self.save_first(search, output, messages, failed=failed)
+        if again:
+            return False
+        question = prefetch.call_for(toolset.ASK, {"question": f'Which one is "{typed_name}"?', "options": [{"title": key}]}, self.turn.pk, "which")
+        if not (yield from self.call_in_code(question, messages)):
+            yield from self.end_with_finish(toolset.Finish(kind="nothing", facts=NOT_FOUND.format(typed=typed_name)))
+        return True
+
+    def days_left_open(self, changes):
+        """Return the Vague their words leave each log's day at, by its call's id.
+
+        A log has only the words about its own title: "lotr last weekend, heat
+        yesterday" leaves one day open. With no day in this message, the one they gave
+        the title just before counts, if nothing came of that. Asked already and not
+        said ("idk, last weekend"), it is the last it could be, to see on the card:
+        never today.
+        """
+        logs = {change["id"]: change["args"] for change in changes if change["tool"] == "log"}
+        called = {args["title"]: self.memory.names_of(args["title"]) for args in logs.values()}
+        today, said = user_calendar.today(self.user), self.pointing
+        for review in filter(None, (args.get("review") for args in logs.values())):
             # Words they want kept don't say when they watched it.
             said = re.sub(re.escape(str(review)), " ", said, flags=re.IGNORECASE)
-        vague = days.vague(days.about(said, [self.memory.name_of(args["title"]) for args in logs]), user_calendar.today(self.user))
-        return vague if vague is not None and any(self.day_is_open(args, vague) for args in logs) else None
+        before, has_day = history.unsettled(self.chat, exclude=self.turn) if logs else [], days.day_in(said)
+        asked = {call["args"].get("title") for turn in before for call in (turn.trace.get("day") or {}).get("calls", ())}
+        found = {}
+        for number, args in logs.items():
+            title, day = args["title"], date.fromisoformat(args["date"]) if args.get("date") else None
+            earlier = (turn.said for turn in before if days.day_in(turn.said) and typed.name_of(turn.said, called[title]))
+            words = said if has_day else next(earlier, said)
+            names = {other: typed.with_typed(words, each) for other, each in called.items()}
+            others = [name for other, each in names.items() if other != title for name in each]
+            vague = days.left_open(words, names[title], others, day, today)
+            if vague is not None and title in asked and not (has_day and typed.name_of(said, called[title])):
+                self.date_within(args, vague, today)
+            elif vague is not None:
+                found[number] = vague
+        return found
 
-    def day_is_open(self, args, vague):
-        """Return whether a log's day is still to be asked, given the model's own."""
-        day = date.fromisoformat(args["date"]) if args.get("date") else None
-        return vague.leaves_open(day, user_calendar.today(self.user))
+    @staticmethod
+    def date_within(args, vague, today):
+        """Give a log with no day of its own the last that their words could mean."""
+        if args.get("date") in (None, today.isoformat()):
+            args["date"] = vague.days[-1].isoformat()
 
-    def ask_which_day(self, vague, changes, calls, results, messages):
+    def ask_which_day(self, left_open, changes, calls, results, messages):
         """Ask which day instead of guessing one; return if the turn ended.
 
         They said "last weekend" or "the other night": the titles they named stay in
         view, the likeliest days are replies, and the logs wait in the turn
-        (day_at_once) for the day they pick. The check comes after, on the card.
+        (day_at_once) for the day they pick. The check comes after, on the card. One day
+        is asked at a time: a log they pointed at another for has the last it could be,
+        to see on the card.
         """
-        asked = [change for change in changes if change["tool"] == "log" and self.day_is_open(change["args"], vague)]
-        held = [
-            {"tool": change["tool"], "args": {key: value for key, value in change["args"].items() if key != "date" or change not in asked}}
-            for change in changes
-        ]
+        today = user_calendar.today(self.user)
+        vague = next(iter(left_open.values()))
+        asked, held = [], []
+        for change in changes:
+            args, own = dict(change["args"]), left_open.get(change["id"])
+            if own is not None and own.phrase == vague.phrase:
+                args.pop("date", None)
+                asked.append(change)
+            elif own is not None:
+                self.date_within(args, own, today)
+            held.append({"tool": change["tool"], "args": args})
         for call in calls:
             results[call["id"]] = (WHICH_DAY, True)
         self.save_results(calls, results, messages)
-        today = user_calendar.today(self.user)
         self.trace["day"] = {"asked": today.isoformat(), "days": [day.isoformat() for day in vague.days], "calls": held}
         keys = list(dict.fromkeys(change["args"]["title"] for change in asked))
-        names = [self.memory.name_of(key) for key in keys]
+        names = [self.memory.told_as(key) for key in keys]
         options = " or ".join(f"{label} ({day:%B} {day.day})" for label, day in zip(vague.labels, vague.days, strict=True))
         facts_ = (
             f"they said they watched {' and '.join(names)} {vague.phrase}, without saying which day. "

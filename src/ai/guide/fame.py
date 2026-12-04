@@ -8,7 +8,6 @@ a question, asked with the likeliest first and the ones nobody has heard of left
 """
 
 import re
-from collections import Counter
 from dataclasses import dataclass
 
 from ai.guide.replies import kind_of
@@ -112,52 +111,62 @@ def names_them_all(name, said):
     return re.search(pattern, said or "", re.IGNORECASE) is not None
 
 
-def assess(query, rows, votes, *, complete, whole_set=False):
+def assess(query, rows, votes, *, complete, whole_set=False, originals=None):
     """Return a Signal for each search row by its id, calling the winner ``clear``.
 
-    ``votes`` are the providers' rating counts by (source, kind, id). The winner is a
-    title whose name is the query's exactly, and which is the only one of that name, or
-    is ten times as well known as every other, while they have none of the others.
-    ``complete`` is whether the kinds that matter have all answered the search, and
-    ``whole_set`` whether they named all of them.
+    ``votes`` are the providers' rating counts by (source, kind, id), and ``originals``
+    the original names of the titles that have another, by id. The winner is a title
+    whose name is the query's exactly, and which is the only one of that name, or is ten
+    times as well known as every other, while they have none of the others. ``complete``
+    is whether the kinds that matter have all answered the search, and ``whole_set``
+    whether they named all of them.
     """
-    wanted = normalize_search_text(query)
-    names = Counter(name_of(row) for row in rows)
     signals = {}
     for row in rows:
         ref = row.get("ref") or {}
         key = (ref.get("source"), ref.get("media_type"), str(ref.get("media_id")))
         signals[title_id(ref)] = Signal(
             fame=fame_of(row, votes.get(key)),
-            same=names[name_of(row)] if name_of(row) == wanted else 1,
+            same=1,
             tracked=tracked(row),
             standing=standing_of(row),
             whole_set=whole_set,
         )
-    mark_winner(wanted, rows, signals, complete=complete)
+    named = [signals[key] for key in called(normalize_search_text(query), rows, signals, originals or {})]
+    for signal in named:
+        signal.same = len(named)
+    mark_winner(named, complete=complete)
     return signals
 
 
-def mark_winner(wanted, rows, signals, *, complete):
-    """Mark the one title that is plainly the one, if there is one.
+def called(wanted, rows, signals, originals):
+    """Return the ids of the titles called this, in the app or originally.
+
+    An original name ("Death Weekend", of The House by the Lake) counts when its title
+    is at least as well known as any the app shows by that name.
+    """
+    shown = [title_id(row["ref"]) for row in rows if name_of(row) == wanted]
+    known = max((signals[key].fame for key in shown), default=0.0)
+    others = [title_id(row["ref"]) for row in rows if name_of(row) != wanted]
+    return shown + [key for key in others if key in originals and normalize_search_text(originals[key]) == wanted and signals[key].fame >= known]
+
+
+def mark_winner(named, *, complete):
+    """Mark the one title of a name that is plainly the one, if there is one.
 
     A kind that hasn't answered could hold a rival nobody has seen yet, so with one
     missing only a title they have already (in their library, planning or diary) is
     the one: their own data says so, and the card is the check.
     """
-    named = [row for row in rows if name_of(row) == wanted]
     if not named:
         return
-    ids = [title_id(row["ref"]) for row in named]
-    if len(named) == 1:
-        signals[ids[0]].clear = complete or signals[ids[0]].tracked
+    top, *rivals = sorted(named, key=lambda signal: -signal.fame)
+    if not rivals:
+        top.clear = complete or top.tracked
         return
-    ranked = sorted(zip(ids, named, strict=True), key=lambda pair: -signals[pair[0]].fame)
-    (top_id, _), rivals = ranked[0], ranked[1:]
-    top = signals[top_id]
-    if not (complete or top.tracked) or any(signals[other_id].tracked for other_id, _ in rivals):
+    if not (complete or top.tracked) or any(rival.tracked for rival in rivals):
         return
-    if (top.fame >= KNOWN or top.tracked) and all(top.fame >= DOMINANT * signals[other_id].fame for other_id, _ in rivals):
+    if (top.fame >= KNOWN or top.tracked) and all(top.fame >= DOMINANT * rival.fame for rival in rivals):
         top.clear = True
 
 
