@@ -89,15 +89,13 @@ final class PushNotifications: NSObject, UNUserNotificationCenterDelegate {
         return [.banner, .list, .sound, .badge]
     }
 
-    nonisolated func userNotificationCenter(
+    /// Stays on the main actor: iOS closes the app when a tapped push is answered from any other thread.
+    func userNotificationCenter(
         _: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        let userInfo = response.notification.request.content.userInfo
-        guard let route = PushRoute(userInfo: userInfo) else { return }
-        await MainActor.run {
-            self.pendingRoute = route
-        }
+        guard let route = PushRoute(userInfo: response.notification.request.content.userInfo) else { return }
+        pendingRoute = route
     }
 }
 
