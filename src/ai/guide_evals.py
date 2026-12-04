@@ -239,9 +239,9 @@ def counted(original, tally, spend=None):
     return stream
 
 
-def stand_in_voice(recent, said, note, *, model=None):
+def stand_in_voice(recent, said, note, *, model=None, deadline=None):
     """Say one word at once: for runs that only check the flow, not his words."""
-    del recent, said, note, model
+    del recent, said, note, model, deadline
     yield {"type": "text", "text": "ok"}
     return model_api.Reply(model="stand-in", text="ok", usage={"cost": 0})
 
