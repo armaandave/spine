@@ -391,6 +391,10 @@ struct TileCarousel: View {
     var label: String?
     /// The carousel's height: the open tile's, unless there is less room under the posters than Home's tile has.
     var height = HomeDesign.Metric.tileOpenHeight
+    /// False where the closed row reaches into the safe area. SwiftUI makes a scroll view there taller, and when its height
+    /// changes puts the row back on the title it last settled on itself. A swipe from the closed row moves the row without
+    /// telling it (`TileSwipeDrive`), so the row would jump as the tile closes.
+    var settlesClosed = true
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var focusTicks = 0
@@ -431,7 +435,7 @@ struct TileCarousel: View {
                         .frame(width: 1, height: 1)
                 }
                 // Off while a swipe from the closed row moves the row: the swipe settles it on a poster itself.
-                .scrollTargetLayout(isEnabled: state.swipeDrivenTile != tile)
+                .scrollTargetLayout(isEnabled: state.swipeDrivenTile != tile && (isOpen || settlesClosed))
                 .padding(.top, TileGeometry.top)
             }
             .contentMargins(.horizontal, TileGeometry.carouselPadding(contentWidth: contentWidth), for: .scrollContent)

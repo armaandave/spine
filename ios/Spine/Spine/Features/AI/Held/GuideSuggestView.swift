@@ -149,7 +149,9 @@ struct GuideSuggestView: View {
                 onOpenTitle: { open(.title($0.media.ref)) },
                 closedRow: plan.carouselRow(layout: layout),
                 label: "Suggestions",
-                height: GuideSuggestPlan.tileHeight
+                height: GuideSuggestPlan.tileHeight,
+                // The closed row hangs down behind his box, which is the stage's bottom safe area.
+                settlesClosed: false
             )
             .modifier(HeaderTerm(p: isOpen ? 1 : 0, layout: layout))
             closedButtons(plan: plan, posters: posters)
