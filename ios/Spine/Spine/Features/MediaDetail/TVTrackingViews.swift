@@ -145,12 +145,14 @@ struct TVSeasonCard: View {
             MediaArtwork(url: card.imageUrl, title: card.title, slot: .seasonCard, mediaType: "season")
                 .posterHoldMenu(hold.0, viewer: hold.1)
             Text(card.title)
-                .font(.system(size: 12, weight: .heavy))
+                .font(HomePlastinate.Display.font(size: 12, weight: 800))
+                .tracking(0.3)
                 .foregroundStyle(.white)
                 .lineLimit(2)
             if let label {
                 Text(label)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(HomePlastinate.Display.font(size: 11, weight: 600))
+                    .tracking(0.3)
                     .foregroundStyle(.white.opacity(0.55))
                     .lineLimit(2)
             }

@@ -2274,10 +2274,7 @@ private struct ProfileSection<Content: View>: View {
     }
 
     private var sectionTitle: some View {
-        Text(title)
-            .font(HomePlastinate.Display.font(size: 12, weight: HomePlastinate.Text.friendsWeight))
-            .tracking(-0.2)
-            .foregroundStyle(.white.opacity(0.58))
+        SectionLabel(title: title)
     }
 }
 

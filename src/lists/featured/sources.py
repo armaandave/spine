@@ -13,8 +13,12 @@ Each shown name has a page that lists everything it made, at
 ``lists/featured/sources/<key>/``, where the key is the shown name as a slug ("Oscars"
 is ``oscars``). ``problems()`` (run by the registry tests) catches names that match no
 list, icons with no file, repeated names and shown names that share a key.
+
+Where a list's row already shows its source's icon, ``name_without_source`` leaves the
+source out of the list's name ("Oscars: Best Picture" is "Best Picture").
 """
 
+import re
 from collections import Counter
 from pathlib import Path
 
@@ -143,6 +147,33 @@ def shown(source_name):
 def key(source_name):
     """Return the key of the page a definition's ``source_name`` opens: its shown name as a slug."""
     return slugify(shown(source_name)[0])
+
+
+def name_without_source(name, source_name):
+    """Return a list's name without the source it starts with.
+
+    "Oscars: Best Picture" is "Best Picture", "Letterboxd's Top 500 Films" is "Top 500
+    Films" and "Pulitzer Prize for Fiction" is "Fiction". A name that says too little
+    without its source stays whole ("Billboard 200 Number-One Albums This Year",
+    "Mercury Prize Winners").
+    """
+    patterns = [r".+ Award for (.+)"]
+    names = {source_name}
+    if not name.startswith(source_name):  # "1001 Movies" would cut "1001 Movies You Must See Before You Die" short
+        names.add(shown(source_name)[0])
+    for source in sorted(names - {""}, key=len, reverse=True):
+        whole = re.escape(source)
+        patterns += [
+            rf"{whole}(?: \d{{4}})?: (.+)",  # Sight and Sound 2022: Critics' Poll
+            rf"{whole}'s (.+)",
+            rf"{whole} (?!for )([^\d(]\S* .+)",  # IMDb Top 250 Movies, not its "(2021 Edition)"
+        ]
+        if source.endswith("s"):  # one of the Golden Globes, one of The Pulitzer Prizes
+            one = re.escape(source.removeprefix("The ").removesuffix("s"))
+            patterns.append(rf"{one}(?::| for) (.+)")
+    matches = (re.fullmatch(pattern, name) for pattern in patterns)
+    short = next((match[1] for match in matches if match), name)
+    return re.sub(r"^The (?=[\d,]+ )", "", short)  # The 100 Best Books of the 21st Century
 
 
 def icon_url(icon, request):
