@@ -10,6 +10,8 @@ struct ListCommentsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let model: PostEngagementModel
+    /// Someone's picture was tapped: the list's page closes this and opens their profile.
+    let onOpenProfile: (String) -> Void
 
     private var isEmpty: Bool {
         model.comments.isEmpty && model.engagement.commentCount == 0
@@ -20,7 +22,7 @@ struct ListCommentsSheet: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
-                        PostCommentsSection(model: model, showsCount: false)
+                        PostCommentsSection(model: model, showsCount: false, onOpenProfile: onOpenProfile)
                             .frame(maxWidth: .infinity, alignment: .leading)
 
                         Color.clear
@@ -67,6 +69,8 @@ struct ListCommentsSheet: View {
             if model.draft.isEmpty {
                 model.cancelReply()
             }
+            // The list's page shows this too, for its heart.
+            model.actionErrorMessage = nil
         }
     }
 }

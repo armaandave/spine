@@ -1225,6 +1225,8 @@ final class ProfileListDetailViewModel {
     private let listId: Int
     private let listRepository: ListRepository
     private let filterOptionsRepository: FilterOptionsRepository
+    /// The list's likes and comments, set again by every load.
+    private let engagement: PostEngagementModel?
     private let onUnauthorized: () -> Void
     private var nextPage: String?
     private var requestGeneration = 0
@@ -1233,11 +1235,13 @@ final class ProfileListDetailViewModel {
         listId: Int,
         listRepository: ListRepository,
         filterOptionsRepository: FilterOptionsRepository? = nil,
+        engagement: PostEngagementModel? = nil,
         onUnauthorized: @escaping () -> Void
     ) {
         self.listId = listId
         self.listRepository = listRepository
         self.filterOptionsRepository = filterOptionsRepository ?? APIFilterOptionsRepository(client: AppEnvironment.apiClient)
+        self.engagement = engagement
         self.onUnauthorized = onUnauthorized
     }
 
@@ -1273,6 +1277,7 @@ final class ProfileListDetailViewModel {
                 people = []
                 nextPage = APIPageCursor.nextPage(from: response.next)
                 streamingPendingCount = response.streaming?.pendingCount ?? 0
+                engagement?.seed(detail.engagement)
                 list = detail.withItems(response.results)
                 Task {
                     if await loadFilterOptions() {
@@ -1287,6 +1292,7 @@ final class ProfileListDetailViewModel {
                 filterOptions = .empty
                 people = Self.deduplicatedPeople(response.results)
                 nextPage = APIPageCursor.nextPage(from: response.next)
+                engagement?.seed(detail.engagement)
                 list = detail.withPeople(people)
             }
         } catch is CancellationError {
@@ -1331,6 +1337,7 @@ final class ProfileListDetailViewModel {
                 filteredItems = pages.reduce([]) { MediaSummary.appendingNewEntries($1.results, to: $0) }
                 nextPage = APIPageCursor.nextPage(from: last.next)
                 streamingPendingCount = pages.first?.streaming?.pendingCount ?? 0
+                engagement?.seed(detail.engagement)
                 list = detail.withItems(requestFilter.isActive ? current.items : filteredItems)
             case .people:
                 let pages = try await PagedReload.pages(covering: people.count) { page in
@@ -1340,6 +1347,7 @@ final class ProfileListDetailViewModel {
                 guard isCurrent(), let last = pages.last else { return }
                 people = Self.deduplicatedPeople(pages.flatMap(\.results))
                 nextPage = APIPageCursor.nextPage(from: last.next)
+                engagement?.seed(detail.engagement)
                 list = detail.withPeople(people)
             }
         } catch is CancellationError {
@@ -1712,6 +1720,9 @@ struct ProfileListDetailView: View {
     /// The list's likes and comments.
     @State private var engagement: PostEngagementModel
     @State private var isShowingComments = false
+    /// The profile picked in the comments; it opens once they've closed.
+    @State private var pickedCommenter: CommenterSelection?
+    @State private var openedCommenter: CommenterSelection?
     @State private var actionsPress = ListActionsPress()
     @State private var topSafeAreaInset: CGFloat = 0
     @State private var statusBarHeight: CGFloat = 0
@@ -1794,15 +1805,17 @@ struct ProfileListDetailView: View {
         self.onSelectTab = onSelectTab
         self.onUnauthorized = onUnauthorized
         self.featured = featured
-        _engagement = State(initialValue: PostEngagementModel(
+        let engagement = PostEngagementModel(
             post: .list(listId),
             repository: activityRepository,
             onUnauthorized: onUnauthorized
-        ))
+        )
+        _engagement = State(initialValue: engagement)
         self.showsComments = showsComments
         _viewModel = State(initialValue: ProfileListDetailViewModel(
             listId: listId,
             listRepository: listRepository,
+            engagement: engagement,
             onUnauthorized: onUnauthorized
         ))
     }
@@ -1998,8 +2011,18 @@ struct ProfileListDetailView: View {
         .sheet(isPresented: $isSharing) {
             shareSheet
         }
-        .sheet(isPresented: $isShowingComments) {
-            ListCommentsSheet(model: engagement)
+        .sheet(isPresented: $isShowingComments, onDismiss: {
+            openedCommenter = pickedCommenter
+            pickedCommenter = nil
+        }) {
+            ListCommentsSheet(model: engagement) { username in
+                pickedCommenter = CommenterSelection(username: username)
+                isShowingComments = false
+            }
+        }
+        // Back from a commenter's profile is back to the comments.
+        .pushDestination(item: $openedCommenter, onDismiss: { isShowingComments = true }) { commenter in
+            UserProfileDestination(username: commenter.username)
         }
         .alert("Delete List?", isPresented: $isDeleteAlertPresented) {
             Button("Delete", role: .destructive) {
@@ -2016,21 +2039,15 @@ struct ProfileListDetailView: View {
         .task {
             if viewModel.list == nil {
                 await viewModel.load()
-                isShowingComments = showsComments && viewModel.list != nil
             }
             // Ready before the bubble is tapped.
-            if let list = viewModel.list, list.commentCount > 0 {
+            if engagement.engagement.commentCount > 0 {
                 await engagement.loadCommentsIfNeeded()
             }
         }
-        .onChange(of: viewModel.list?.engagement) { _, loaded in
-            guard let loaded else { return }
-            // Counts that arrive with the list are just there; only likes and comments made here animate.
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                engagement.seed(loaded)
-            }
+        // Once the list is there, whichever try loaded it.
+        .onChange(of: viewModel.list == nil) {
+            isShowingComments = showsComments
         }
         .onReceive(NotificationCenter.default.publisher(for: .customListsDidChange)) { notification in
             guard CustomListChange.listId(from: notification) == viewModel.list?.id,
@@ -2605,6 +2622,13 @@ struct ProfileListDetailView: View {
             hasError: viewModel.nextPageErrorMessage != nil
         )
     }
+}
+
+/// Someone whose picture was tapped in a list's comments.
+private struct CommenterSelection: Identifiable {
+    let username: String
+
+    var id: String { username }
 }
 
 enum CustomListBackdropSelection {

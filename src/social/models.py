@@ -426,7 +426,8 @@ class NotificationQuerySet(models.QuerySet):
         """Return a person's lines, leaving out anyone across a block.
 
         A line whose log, day's progress or list is gone goes too: its likes stay
-        stored after it.
+        stored after it. So does one on a list that went private without them: only
+        its owner and collaborators can open it.
         """
         diary_entry = apps.get_model("app", "DiaryEntry")
         custom_list = apps.get_model("lists", "CustomList")
@@ -435,7 +436,14 @@ class NotificationQuerySet(models.QuerySet):
             & ~Exists(diary_entry.objects.filter(id=OuterRef("target_id")))
         ) | (
             Q(target_type=ContentLike.CUSTOM_LIST)
-            & ~Exists(custom_list.objects.filter(id=OuterRef("target_id")))
+            & ~Exists(
+                custom_list.objects.filter(
+                    ~Q(visibility=custom_list.Visibility.PRIVATE)
+                    | Q(owner=user)
+                    | Q(collaborators=user),
+                    id=OuterRef("target_id"),
+                )
+            )
         ) | (
             Q(target_type=ContentLike.PROGRESS_POST)
             & ~Exists(ProgressPost.objects.filter(id=OuterRef("target_id")))

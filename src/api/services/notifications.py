@@ -168,7 +168,7 @@ def _comment_line(comment, recipient, kind):
         target_id=target_id,
         comment=comment,
     )
-    if not recipient.push_comments:
+    if not recipient.push_comments or not Notification.objects.visible_to(recipient).filter(id=line.id).exists():
         return
     target = _targets([line]).get((line.target_type, line.target_id))
     if target is not None:

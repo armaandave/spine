@@ -27,7 +27,7 @@ final class PostEngagementModel {
     private let onUnauthorized: () -> Void
     private var isChangingLike = false
     private var hasLoadedComments = false
-    /// Comments sent from this page: always in plain view, and kept if an older load lands after them.
+    /// Comments sent from this page: always in plain view, and kept if a load that began before them lands after.
     private var sentCommentIds = Set<Int>()
     /// The "@name " that replying to a reply put in front of the draft.
     private var insertedMention: String?
@@ -96,11 +96,14 @@ final class PostEngagementModel {
         isLoadingComments = true
         commentsErrorMessage = nil
         defer { isLoadingComments = false }
+        // This load knows about these, so one it leaves out was deleted.
+        let sentBefore = sentCommentIds
 
         do {
             let loaded = try await repository.comments(post: post)
             let loadedIds = Set(loaded.map(\.id))
-            comments = loaded + comments.filter { sentCommentIds.contains($0.id) && !loadedIds.contains($0.id) }
+            let sentSince = sentCommentIds.subtracting(sentBefore).subtracting(loadedIds)
+            comments = loaded + comments.filter { sentSince.contains($0.id) }
             hasLoadedComments = true
             update(commentCount: comments.filter { !$0.deleted }.count)
         } catch is CancellationError {
@@ -306,6 +309,8 @@ struct PostCommentsSection: View {
     var hidesComments = false
     /// A list's comments open on a page of their own, under its title.
     var showsCount = true
+    /// Opens someone's profile; nil pushes it from here.
+    var onOpenProfile: ((String) -> Void)?
 
     static func countText(_ count: Int) -> String {
         count == 1 ? "1 comment" : "\(count.formatted()) comments"
@@ -364,7 +369,7 @@ struct PostCommentsSection: View {
                 }
 
                 ForEach(model.visibleThreads(hidingOthers: hidesComments)) { thread in
-                    PostCommentThreadView(thread: thread, model: model)
+                    PostCommentThreadView(thread: thread, model: model, onOpenProfile: onOpenProfile)
                 }
             }
         }
@@ -378,6 +383,7 @@ private struct PostCommentThreadView: View {
 
     let thread: PostCommentThread
     let model: PostEngagementModel
+    let onOpenProfile: ((String) -> Void)?
 
     private var shownReplies: [PostComment] {
         model.expandedThreads.contains(thread.id)
@@ -419,6 +425,7 @@ private struct PostCommentThreadView: View {
         PostCommentRow(
             comment: comment,
             avatarSize: avatarSize,
+            onOpenProfile: onOpenProfile,
             onReply: { model.reply(to: comment) },
             onDelete: { Task { await model.delete(comment) } }
         )
@@ -429,6 +436,7 @@ private struct PostCommentThreadView: View {
 private struct PostCommentRow: View {
     let comment: PostComment
     let avatarSize: CGFloat
+    let onOpenProfile: ((String) -> Void)?
     let onReply: () -> Void
     let onDelete: () -> Void
 
@@ -442,10 +450,20 @@ private struct PostCommentRow: View {
 
     private var commentRow: some View {
         HStack(alignment: .top, spacing: 10) {
-            NavigationLink {
-                UserProfileDestination(username: comment.user.username)
-            } label: {
-                UserAvatar(urlString: comment.user.avatarUrl, size: avatarSize)
+            Group {
+                if let onOpenProfile {
+                    Button {
+                        onOpenProfile(comment.user.username)
+                    } label: {
+                        UserAvatar(urlString: comment.user.avatarUrl, size: avatarSize)
+                    }
+                } else {
+                    NavigationLink {
+                        UserProfileDestination(username: comment.user.username)
+                    } label: {
+                        UserAvatar(urlString: comment.user.avatarUrl, size: avatarSize)
+                    }
+                }
             }
             .buttonStyle(.plain)
             .accessibilityLabel(comment.user.username)

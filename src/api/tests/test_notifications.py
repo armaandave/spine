@@ -117,6 +117,25 @@ class NotificationPageTests(NotificationTestCase):
         self.assertEqual(comment["route"], {"kind": "list", "id": custom_list.id, "comments": True})
         self.assertEqual(like["route"], {"kind": "list", "id": custom_list.id})
 
+    def test_a_reply_on_a_list_gone_private_stays_with_the_people_who_can_open_it(self):
+        custom_list = CustomList.objects.create(
+            owner=self.owner,
+            name="Quiet films",
+            visibility=CustomList.Visibility.PUBLIC,
+        )
+        path = f"/api/v1/lists/{custom_list.id}/comments/"
+        comment = self.as_user(self.friend).post(path, {"body": "Where's Aftersun?"}).data
+        custom_list.visibility = CustomList.Visibility.PRIVATE
+        custom_list.save()
+
+        with mock.patch("api.services.notifications.push.notify") as notify:
+            self.as_user(self.owner).post(path, {"body": "Secret", "parent_id": comment["id"]})
+
+        notify.assert_not_called()
+        self.assertEqual(self.page(self.friend), [])
+        custom_list.collaborators.add(self.friend)
+        self.assertEqual(len(self.page(self.friend)), 1)
+
     def test_a_spoiler_log_keeps_comments_out_of_their_lines(self):
         entry = self.log(contains_spoilers=True)
 
