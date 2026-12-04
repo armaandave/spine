@@ -1,3 +1,4 @@
+import UserNotifications
 import XCTest
 @testable import Spine
 
@@ -37,6 +38,23 @@ final class SocialTests: XCTestCase {
 
         XCTAssertEqual(page.results.first?.pushRoute, .log(entryId: 12))
         XCTAssertEqual(page.results.first?.actorCount, 3)
+    }
+
+    /// iOS closes the app when a tapped push is answered from any other thread.
+    @MainActor
+    func testATappedPushIsAnsweredOnTheMainThread() async throws {
+        let push = PushNotifications()
+        let response = try tappedPush(["route": ["kind": "log", "id": 12]])
+
+        let answeredOnMain = await withCheckedContinuation { continuation in
+            let delegate: any UNUserNotificationCenterDelegate = push
+            delegate.userNotificationCenter?(.current(), didReceive: response, withCompletionHandler: {
+                continuation.resume(returning: Thread.isMainThread)
+            })
+        }
+
+        XCTAssertTrue(answeredOnMain)
+        XCTAssertEqual(push.pendingRoute, .log(entryId: 12))
     }
 
     func testFollowButtonSaysFollowBackOnlyBeforeYouFollow() {
@@ -170,6 +188,26 @@ final class SocialTests: XCTestCase {
         XCTAssertEqual(social.answers.first?.id, 7)
         XCTAssertEqual(social.answers.first?.accept, true)
         XCTAssertEqual(social.listLoads, 2)
+    }
+
+    /// A tapped push as iOS hands it over. Only decoding makes one: it has no public initializer.
+    private func tappedPush(_ userInfo: [AnyHashable: Any]) throws -> UNNotificationResponse {
+        let content = UNMutableNotificationContent()
+        content.userInfo = userInfo
+        let request = UNNotificationRequest(identifier: "push", content: content, trigger: nil)
+        let notification = try XCTUnwrap(UNNotification(coder: decoder(of: ["request": request, "date": Date()])))
+        return try XCTUnwrap(UNNotificationResponse(coder: decoder(of: [
+            "notification": notification,
+            "actionIdentifier": UNNotificationDefaultActionIdentifier,
+        ])))
+    }
+
+    private func decoder(of values: [String: Any]) throws -> NSCoder {
+        let archiver = NSKeyedArchiver(requiringSecureCoding: true)
+        for (key, value) in values {
+            archiver.encode(value, forKey: key)
+        }
+        return try NSKeyedUnarchiver(forReadingFrom: archiver.encodedData)
     }
 
     private func profileJSON(restricted: String?) -> Data {

@@ -98,7 +98,6 @@ enum PushRoute: Equatable {
     /// A shared title's media page.
     case media(MediaRef)
 
-    /// `nonisolated` so the notification delegate can read a tapped push off the main actor.
     nonisolated init?(userInfo: [AnyHashable: Any]) {
         guard let route = userInfo["route"] as? [String: Any], let kind = route["kind"] as? String else { return nil }
         self.init(
