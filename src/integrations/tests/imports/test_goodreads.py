@@ -149,7 +149,11 @@ class GoodreadsParserTests(TestCase):
             "dnf-2024": Status.DROPPED.value,
             "didn-t-finish": Status.DROPPED.value,
             "paused-for-now": Status.PAUSED.value,
+            "not-started": Status.PLANNING.value,
             "currently-listening": Status.IN_PROGRESS.value,
+            "now-reading": Status.IN_PROGRESS.value,
+            "reading": Status.IN_PROGRESS.value,
+            "summer-reading": Status.COMPLETED.value,
             "": Status.PLANNING.value,
         }
         for shelf, expected in cases.items():
@@ -805,14 +809,17 @@ class GoodreadsApiTests(TestCase):
         )
 
     def test_shelves_refuses_a_file_that_is_not_an_export(self):
-        response = self.client.post(
-            "/api/v1/imports/goodreads/shelves/",
-            {"file": SimpleUploadedFile("export.csv", b"a,b\n1,2\n", content_type="text/csv")},
-            format="multipart",
-        )
+        unclosed_quote = b'Title,Exclusive Shelf\n"' + b"x" * (csv.field_size_limit() + 1)
+        for payload in (b"a,b\n1,2\n", unclosed_quote):
+            with self.subTest(payload=payload[:20]):
+                response = self.client.post(
+                    "/api/v1/imports/goodreads/shelves/",
+                    {"file": SimpleUploadedFile("export.csv", payload, content_type="text/csv")},
+                    format="multipart",
+                )
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("file", response.data["error"]["fields"])
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn("file", response.data["error"]["fields"])
 
     def test_shelf_answers_reach_the_task_and_must_be_library_statuses(self):
         task = Mock()

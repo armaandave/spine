@@ -3050,6 +3050,36 @@ final class SpineTests: XCTestCase {
     }
 
     @MainActor
+    func testRetryingAGoodreadsImportThatTimedOutForgetsTheOldOne() async throws {
+        let repository = ScriptedGoodreadsImportRepository(statuses: [])
+        repository.shelves = [GoodreadsShelf(name: "romance", count: 92, status: "Completed")]
+        let coordinator = GoodreadsImportCoordinator(
+            importRepository: repository,
+            defaults: isolatedDefaults("GoodreadsImportRetryAfterTimeout"),
+            pollInterval: .milliseconds(10),
+            timeout: 0
+        )
+
+        coordinator.startImport(fileURL: try makeTemporaryGoodreadsCSV(), mode: .new)
+        try await waitUntil { coordinator.phase == .sortingShelves }
+        coordinator.importSortedShelves()
+        try await waitUntil {
+            if case .failed = coordinator.phase { return true }
+            return false
+        }
+        XCTAssertTrue(coordinator.canCheckStatus)
+
+        coordinator.retryLastImport()
+        coordinator.resumeIfNeeded()
+
+        // The old import would have taken the screen back here.
+        guard case .uploading = coordinator.phase else {
+            return XCTFail("Expected the retry's upload, got \(coordinator.phase)")
+        }
+        coordinator.clearFinishedJob()
+    }
+
+    @MainActor
     func testGoodreadsImportCoordinatorPersistsAndResumesTask() async throws {
         let defaults = isolatedDefaults("GoodreadsImportCoordinatorPersistence")
         let repository = ScriptedGoodreadsImportRepository(statuses: [

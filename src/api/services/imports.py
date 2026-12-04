@@ -93,7 +93,7 @@ def task_status(task_id, user):
         "date_done": task.date_done,
         "result": message,
         # The same message in two parts: its first sentence, and a line for each
-        # thing that didn't import.
+        # thing to check, such as a book that wasn't found.
         "summary": summary.strip() or None,
         "problems": [line.strip() for line in problems.splitlines() if line.strip()],
     }

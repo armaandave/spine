@@ -3304,6 +3304,11 @@ private struct ProfileSettingsSheet: View {
             goodreadsCheckStatusButton
         case let .succeeded(message):
             importResultRow(systemName: "checkmark.circle.fill", message: message)
+            if !goodreadsImportCoordinator.problems.isEmpty {
+                Button("\(goodreadsImportCoordinator.problems.count) to check") {
+                    importStatusSource = .goodreads
+                }
+            }
             Button("Dismiss") {
                 goodreadsImportCoordinator.clearFinishedJob()
             }

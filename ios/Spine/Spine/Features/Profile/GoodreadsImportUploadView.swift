@@ -187,7 +187,7 @@ struct GoodreadsImportUploadView: View {
                     isProblemListPresented = true
                 } label: {
                     HStack(spacing: 6) {
-                        Text("\(problemCount) didn't import")
+                        Text("\(problemCount) to check")
                         Image(systemName: "chevron.right")
                             .font(.caption.bold())
                     }

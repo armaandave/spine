@@ -44,10 +44,10 @@ SHELF_GUESSES = (
     (
         Status.PLANNING.value,
         re.compile(
-            r"^to\b|\b(to (read|buy|get)|tbr|want|wish|wishlist|maybe|someday|later|next|unread|not read|owned|buy|backlog)\b",
+            r"^to\b|\b(to (read|buy|get)|tbr|want|wish|wishlist|maybe|someday|later|next|unread|not read|not started|owned|buy|backlog)\b",
         ),
     ),
-    (Status.IN_PROGRESS.value, re.compile(r"\b(currently|reading now|in progress|started)\b")),
+    (Status.IN_PROGRESS.value, re.compile(r"^reading$|\b(currently|(now|still) reading|reading now|in progress|started)\b")),
 )
 ISBN_RE = re.compile(r"[\s=\"'-]+")
 
@@ -148,7 +148,11 @@ def parse_export(file_or_bytes, shelf_statuses=None):
         raise MediaImportError(msg)
 
     answers = {shelf.casefold(): status for shelf, status in (shelf_statuses or {}).items()}
-    return [_normalize_row(index, row, answers) for index, row in enumerate(reader, start=1)]
+    try:
+        return [_normalize_row(index, row, answers) for index, row in enumerate(reader, start=1)]
+    except csv.Error as error:
+        msg = "Invalid file format. Please upload a Goodreads CSV export."
+        raise MediaImportError(msg) from error
 
 
 def _normalize_row(index, row, answers):
@@ -289,7 +293,7 @@ class GoodReadsImporter:
     def import_data(self):
         rows = parse_export(self.file, self.shelf_statuses)
         self.warnings.extend(
-            f"Goodreads shelf {row.exclusive_shelf!r}: imported as {row.status}"
+            f"{f'Goodreads shelf {row.exclusive_shelf!r}' if row.exclusive_shelf else row.title}: imported as {row.status}"
             for row in rows
             if row.status_was_fallback
         )

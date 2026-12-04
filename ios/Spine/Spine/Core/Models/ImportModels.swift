@@ -19,7 +19,7 @@ struct ImportTaskStatus: Decodable, Equatable {
     let dateCreated: String?
     let dateDone: String?
     let result: String?
-    /// The result's first sentence, and a line for each thing that didn't import.
+    /// The result's first sentence, and a line for each thing to check, such as a book that wasn't found.
     var summary: String? = nil
     var problems: [String]? = nil
 }

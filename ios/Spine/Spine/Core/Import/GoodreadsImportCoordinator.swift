@@ -23,7 +23,7 @@ final class GoodreadsImportCoordinator {
     var isCheckingStatus = false
     /// The file's own shelves, each with our guess until they change it.
     var shelves: [GoodreadsShelf] = []
-    /// What the finished import couldn't bring over, a line each.
+    /// What to check after the finished import, such as a book it couldn't find, a line each.
     private(set) var problems: [String] = []
 
     @ObservationIgnored var onUnauthorized: (() -> Void)?
@@ -84,6 +84,9 @@ final class GoodreadsImportCoordinator {
     func importSortedShelves() {
         guard let sortedFile else { return }
         uploadTask?.cancel()
+        pollingTask?.cancel()
+        pollingTask = nil
+        clearPersistedJob() // a retry replaces the import that failed or timed out
         phase = .uploading(fileName: sortedFile.name, progress: 0)
         let statuses = Dictionary(shelves.map { ($0.name, $0.status) }, uniquingKeysWith: { first, _ in first })
         uploadTask = Task { [weak self, lastMode] in

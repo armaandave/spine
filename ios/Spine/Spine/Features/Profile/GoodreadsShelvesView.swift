@@ -46,7 +46,7 @@ struct GoodreadsShelvesView: View {
     }
 }
 
-/// What an import couldn't bring over, a line each.
+/// What to check after an import, such as a book it couldn't find, a line each.
 struct GoodreadsProblemList: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -61,7 +61,7 @@ struct GoodreadsProblemList: View {
             }
             .scrollContentBackground(.hidden)
             .background(SpinePageBackground())
-            .navigationTitle("Didn't Import")
+            .navigationTitle("To Check")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
