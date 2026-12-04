@@ -19,4 +19,23 @@ struct ImportTaskStatus: Decodable, Equatable {
     let dateCreated: String?
     let dateDone: String?
     let result: String?
+    /// The result's first sentence, and a line for each thing that didn't import.
+    var summary: String? = nil
+    var problems: [String]? = nil
+}
+
+struct GoodreadsShelvesResponse: Decodable {
+    let shelves: [GoodreadsShelf]
+}
+
+/// A shelf someone made that takes the place of Goodreads' own (to read, reading, read), so the file doesn't say
+/// what its books are. The server guesses, and they choose.
+struct GoodreadsShelf: Decodable, Equatable, Identifiable {
+    static let statuses = ["Planning", "In progress", "Completed", "Paused", "Dropped"]
+
+    let name: String
+    let count: Int
+    var status: String
+
+    var id: String { name }
 }

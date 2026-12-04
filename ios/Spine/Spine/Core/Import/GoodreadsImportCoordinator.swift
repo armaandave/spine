@@ -3,6 +3,8 @@ import Foundation
 enum GoodreadsImportJobPhase: Equatable {
     case idle
     case uploading(fileName: String, progress: Double)
+    /// Waiting for them to say what the books on their own shelves are.
+    case sortingShelves
     case processing(taskId: String, statusLabel: String, startedAt: Date)
     case succeeded(message: String)
     case failed(message: String)
@@ -19,6 +21,10 @@ final class GoodreadsImportCoordinator {
     var uploadFileSize: Int64?
     var lastFileName: String?
     var isCheckingStatus = false
+    /// The file's own shelves, each with our guess until they change it.
+    var shelves: [GoodreadsShelf] = []
+    /// What the finished import couldn't bring over, a line each.
+    private(set) var problems: [String] = []
 
     @ObservationIgnored var onUnauthorized: (() -> Void)?
     /// Consulted before a running import is resumed. The session says no until a request has got through, because
@@ -33,6 +39,8 @@ final class GoodreadsImportCoordinator {
     @ObservationIgnored private var pollingTask: Task<Void, Never>?
     @ObservationIgnored private var lastFileURL: URL?
     @ObservationIgnored private var lastMode: ImportMode = .new
+    /// The file whose shelves they sorted, kept until it has imported so that a retry doesn't ask again.
+    @ObservationIgnored private var sortedFile: (data: Data, name: String, size: Int64?)?
 
     init(
         importRepository: ImportRepository,
@@ -64,6 +72,7 @@ final class GoodreadsImportCoordinator {
         uploadTask?.cancel()
         pollingTask?.cancel()
         clearPersistedJob() // this import replaces any earlier one
+        clearShelves()
         lastFileURL = fileURL
         lastMode = mode
         uploadTask = Task { [weak self] in
@@ -71,7 +80,24 @@ final class GoodreadsImportCoordinator {
         }
     }
 
+    /// Imports the file with each shelf's books as they're set now.
+    func importSortedShelves() {
+        guard let sortedFile else { return }
+        uploadTask?.cancel()
+        phase = .uploading(fileName: sortedFile.name, progress: 0)
+        let statuses = Dictionary(shelves.map { ($0.name, $0.status) }, uniquingKeysWith: { first, _ in first })
+        uploadTask = Task { [weak self, lastMode] in
+            await self?.reportingFailure {
+                try await self?.upload(sortedFile, mode: lastMode, shelfStatuses: statuses)
+            }
+        }
+    }
+
     func retryLastImport() {
+        if sortedFile != nil {
+            importSortedShelves()
+            return
+        }
         guard let lastFileURL else { return }
         startImport(fileURL: lastFileURL, mode: lastMode)
     }
@@ -81,6 +107,7 @@ final class GoodreadsImportCoordinator {
         pollingTask?.cancel()
         pollingTask = nil
         clearPersistedJob()
+        clearShelves()
         uploadFileSize = nil
         phase = .idle
     }
@@ -137,6 +164,7 @@ final class GoodreadsImportCoordinator {
         pollingTask?.cancel()
         uploadTask?.cancel()
         clearPersistedJob()
+        clearShelves()
         uploadFileSize = nil
         lastFileName = nil
         phase = .idle
@@ -148,26 +176,49 @@ final class GoodreadsImportCoordinator {
             return
         }
 
-        do {
+        await reportingFailure {
             let file = try await Self.readFile(fileURL)
             lastFileName = file.name
             uploadFileSize = file.size
             phase = .uploading(fileName: file.name, progress: 0)
 
-            let response = try await importRepository.queueGoodreadsImport(
-                fileData: file.data,
-                fileName: file.name,
-                mode: mode,
-                progressHandler: { [weak self] progress in
-                    guard let self else { return }
-                    self.phase = .uploading(fileName: file.name, progress: progress)
-                }
-            )
+            let shelves = try await importRepository.goodreadsShelves(fileData: file.data, fileName: file.name)
+            try Task.checkCancellation()
+            guard shelves.isEmpty else {
+                self.shelves = shelves
+                sortedFile = file
+                phase = .sortingShelves
+                return
+            }
+            try await upload(file, mode: mode, shelfStatuses: [:])
+        }
+    }
 
-            let startedAt = Date()
-            persist(taskId: response.taskId, mode: mode, startedAt: startedAt)
-            phase = .processing(taskId: response.taskId, statusLabel: Self.statusLabel(for: response.status), startedAt: startedAt)
-            startPolling(taskId: response.taskId, startedAt: startedAt)
+    private func upload(
+        _ file: (data: Data, name: String, size: Int64?),
+        mode: ImportMode,
+        shelfStatuses: [String: String]
+    ) async throws {
+        let response = try await importRepository.queueGoodreadsImport(
+            fileData: file.data,
+            fileName: file.name,
+            mode: mode,
+            shelfStatuses: shelfStatuses,
+            progressHandler: { [weak self] progress in
+                guard let self else { return }
+                self.phase = .uploading(fileName: file.name, progress: progress)
+            }
+        )
+
+        let startedAt = Date()
+        persist(taskId: response.taskId, mode: mode, startedAt: startedAt)
+        phase = .processing(taskId: response.taskId, statusLabel: Self.statusLabel(for: response.status), startedAt: startedAt)
+        startPolling(taskId: response.taskId, startedAt: startedAt)
+    }
+
+    private func reportingFailure(_ work: () async throws -> Void) async {
+        do {
+            try await work()
         } catch is CancellationError {
             // Whoever cancelled the upload (a restarted import, `cancelUploadFailure`, `clearFinishedJob`) has
             // already put the phase where it wants it; a cancellation isn't an import that failed.
@@ -231,7 +282,9 @@ final class GoodreadsImportCoordinator {
         switch task.status.uppercased() {
         case "SUCCESS":
             clearPersistedJob()
-            phase = .succeeded(message: task.result?.trimmedNonEmpty ?? "Goodreads import complete.")
+            clearShelves()
+            problems = task.problems ?? []
+            phase = .succeeded(message: (task.summary ?? task.result)?.trimmedNonEmpty ?? "Goodreads import complete.")
             NotificationCenter.default.post(
                 name: .goodreadsImportDidSucceed,
                 object: self,
@@ -328,6 +381,12 @@ final class GoodreadsImportCoordinator {
         defaults.removeObject(forKey: Keys.taskId)
         defaults.removeObject(forKey: Keys.mode)
         defaults.removeObject(forKey: Keys.startedAt)
+    }
+
+    private func clearShelves() {
+        shelves = []
+        sortedFile = nil
+        problems = []
     }
 
     private struct PersistedJob {

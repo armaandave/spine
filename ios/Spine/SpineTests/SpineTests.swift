@@ -3003,6 +3003,53 @@ final class SpineTests: XCTestCase {
     }
 
     @MainActor
+    func testGoodreadsImportAsksAboutCustomShelvesAndKeepsTheAnswersForARetry() async throws {
+        let defaults = isolatedDefaults("GoodreadsImportShelves")
+        let repository = ScriptedGoodreadsImportRepository(statuses: [
+            ImportTaskStatus(
+                taskId: "goodreads-task-shelves",
+                taskName: nil,
+                status: "SUCCESS",
+                dateCreated: nil,
+                dateDone: nil,
+                result: "Imported 2 Books. Couldn't import the following media: One by A",
+                summary: "Imported 2 Books.",
+                problems: ["One by A"]
+            )
+        ])
+        repository.shelves = [
+            GoodreadsShelf(name: "romance", count: 92, status: "Completed"),
+            GoodreadsShelf(name: "owned", count: 3, status: "Planning")
+        ]
+        repository.failingUploads = 1
+        let coordinator = GoodreadsImportCoordinator(
+            importRepository: repository,
+            defaults: defaults,
+            pollInterval: .milliseconds(10),
+            timeout: 5
+        )
+
+        coordinator.startImport(fileURL: try makeTemporaryGoodreadsCSV(), mode: .new)
+        try await waitUntil { coordinator.phase == .sortingShelves }
+        XCTAssertTrue(repository.queuedShelfStatuses.isEmpty)
+
+        coordinator.shelves[1].status = "Paused"
+        coordinator.importSortedShelves()
+        try await waitUntil {
+            if case .failed = coordinator.phase { return true }
+            return false
+        }
+
+        coordinator.retryLastImport()
+        try await waitUntil { coordinator.phase == .succeeded(message: "Imported 2 Books.") }
+
+        let answers = ["romance": "Completed", "owned": "Paused"]
+        XCTAssertEqual(repository.queuedShelfStatuses, [answers, answers])
+        XCTAssertEqual(repository.shelfRequests, 1)
+        XCTAssertEqual(coordinator.problems, ["One by A"])
+    }
+
+    @MainActor
     func testGoodreadsImportCoordinatorPersistsAndResumesTask() async throws {
         let defaults = isolatedDefaults("GoodreadsImportCoordinatorPersistence")
         let repository = ScriptedGoodreadsImportRepository(statuses: [
@@ -9033,10 +9080,15 @@ private struct FakeImportRepository: ImportRepository {
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse { fatalError("Not used") }
 
+    func goodreadsShelves(fileData _: Data, fileName _: String) async throws -> [GoodreadsShelf] {
+        []
+    }
+
     func queueGoodreadsImport(
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        shelfStatuses _: [String: String],
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse { fatalError("Not used") }
 
@@ -9089,10 +9141,15 @@ private final class ScriptedLetterboxdImportRepository: ImportRepository {
         fatalError("Not used")
     }
 
+    func goodreadsShelves(fileData _: Data, fileName _: String) async throws -> [GoodreadsShelf] {
+        []
+    }
+
     func queueGoodreadsImport(
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        shelfStatuses _: [String: String],
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9158,10 +9215,15 @@ private final class ScriptedStoryGraphImportRepository: ImportRepository {
         return ImportQueueResponse(taskId: statuses.first?.taskId ?? "storygraph-task-2", status: "queued")
     }
 
+    func goodreadsShelves(fileData _: Data, fileName _: String) async throws -> [GoodreadsShelf] {
+        []
+    }
+
     func queueGoodreadsImport(
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        shelfStatuses _: [String: String],
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9199,6 +9261,10 @@ private final class ScriptedGoodreadsImportRepository: ImportRepository {
     private(set) var queuedFileName: String?
     private(set) var queuedMode: ImportMode?
     private(set) var statusRequests: [String] = []
+    private(set) var queuedShelfStatuses: [[String: String]] = []
+    private(set) var shelfRequests = 0
+    var shelves: [GoodreadsShelf] = []
+    var failingUploads = 0
     private var statuses: [ImportTaskStatus]
 
     init(statuses: [ImportTaskStatus]) {
@@ -9223,14 +9289,25 @@ private final class ScriptedGoodreadsImportRepository: ImportRepository {
         fatalError("Not used")
     }
 
+    func goodreadsShelves(fileData _: Data, fileName _: String) async throws -> [GoodreadsShelf] {
+        shelfRequests += 1
+        return shelves
+    }
+
     func queueGoodreadsImport(
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        shelfStatuses: [String: String],
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         queuedFileName = fileName
         queuedMode = mode
+        queuedShelfStatuses.append(shelfStatuses)
+        if failingUploads > 0 {
+            failingUploads -= 1
+            throw URLError(.notConnectedToInternet)
+        }
         progressHandler?(1)
         try await Task.sleep(for: .milliseconds(40))
         return ImportQueueResponse(taskId: statuses.first?.taskId ?? "goodreads-task-2", status: "queued")
@@ -9292,10 +9369,15 @@ private final class ScriptedMarginsImportRepository: ImportRepository {
         fatalError("Not used")
     }
 
+    func goodreadsShelves(fileData _: Data, fileName _: String) async throws -> [GoodreadsShelf] {
+        []
+    }
+
     func queueGoodreadsImport(
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        shelfStatuses _: [String: String],
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9362,10 +9444,15 @@ private final class ScriptedMyAnimeListImportRepository: ImportRepository {
         fatalError("Not used")
     }
 
+    func goodreadsShelves(fileData _: Data, fileName _: String) async throws -> [GoodreadsShelf] {
+        []
+    }
+
     func queueGoodreadsImport(
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        shelfStatuses _: [String: String],
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")

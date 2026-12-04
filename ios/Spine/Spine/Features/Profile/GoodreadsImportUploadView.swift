@@ -5,6 +5,7 @@ struct GoodreadsImportUploadView: View {
     private enum ContentPhase: Hashable {
         case idle
         case uploading
+        case sortingShelves
         case processing
         case succeeded
         case failed
@@ -13,20 +14,32 @@ struct GoodreadsImportUploadView: View {
     let coordinator: GoodreadsImportCoordinator
     let onDone: () -> Void
 
+    @State private var isProblemListPresented = false
+
     var body: some View {
         ZStack {
             SpinePageBackground()
 
-            VStack(spacing: 28) {
-                Spacer(minLength: 24)
+            if coordinator.phase == .sortingShelves {
+                GoodreadsShelvesView(coordinator: coordinator) {
+                    coordinator.cancelUploadFailure()
+                    onDone()
+                }
+            } else {
+                VStack(spacing: 28) {
+                    Spacer(minLength: 24)
 
-                content
-                    .frame(maxWidth: 420)
-                    .spineContentTransition(value: contentPhase)
-                    .padding(.horizontal, 24)
+                    content
+                        .frame(maxWidth: 420)
+                        .spineContentTransition(value: contentPhase)
+                        .padding(.horizontal, 24)
 
-                Spacer(minLength: 24)
+                    Spacer(minLength: 24)
+                }
             }
+        }
+        .sheet(isPresented: $isProblemListPresented) {
+            GoodreadsProblemList(problems: coordinator.problems)
         }
         .interactiveDismissDisabled(coordinator.isUploadBlockingDismiss)
         .onAppear(perform: updateIdleTimer)
@@ -50,10 +63,13 @@ struct GoodreadsImportUploadView: View {
                 systemName: "checkmark.circle.fill",
                 tint: .white,
                 title: "Import complete",
-                message: message
+                message: message,
+                problemCount: coordinator.problems.count
             )
         case let .failed(message):
             failureContent(message: message)
+        case .sortingShelves:
+            EmptyView() // the whole screen, in `body`
         case .idle:
             resultContent(
                 systemName: "square.and.arrow.down",
@@ -68,6 +84,7 @@ struct GoodreadsImportUploadView: View {
         switch coordinator.phase {
         case .idle: .idle
         case .uploading: .uploading
+        case .sortingShelves: .sortingShelves
         case .processing: .processing
         case .succeeded: .succeeded
         case .failed: .failed
@@ -142,7 +159,13 @@ struct GoodreadsImportUploadView: View {
         }
     }
 
-    private func resultContent(systemName: String, tint: Color, title: String, message: String) -> some View {
+    private func resultContent(
+        systemName: String,
+        tint: Color,
+        title: String,
+        message: String,
+        problemCount: Int = 0
+    ) -> some View {
         VStack(spacing: 18) {
             Image(systemName: systemName)
                 .font(.system(size: 64, weight: .bold))
@@ -158,6 +181,23 @@ struct GoodreadsImportUploadView: View {
                 .foregroundStyle(.white.opacity(0.72))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if problemCount > 0 {
+                Button {
+                    isProblemListPresented = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("\(problemCount) didn't import")
+                        Image(systemName: "chevron.right")
+                            .font(.caption.bold())
+                    }
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(minHeight: 44)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
 
             primaryButton("Done", action: onDone)
                 .padding(.top, 8)

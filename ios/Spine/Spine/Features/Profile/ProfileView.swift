@@ -3269,7 +3269,8 @@ private struct ProfileSettingsSheet: View {
     @ViewBuilder
     private var goodreadsImportStatus: some View {
         switch goodreadsImportCoordinator.phase {
-        case .idle:
+        // Sorting shelves never outlives its screen, whose ✕ cancels the import.
+        case .idle, .sortingShelves:
             EmptyView()
         case let .uploading(_, progress):
             Button {
