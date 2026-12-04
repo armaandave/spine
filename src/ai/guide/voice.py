@@ -809,8 +809,8 @@ class Writer:
                 self.events.put((self, "piece", next(pieces)))
         except StopIteration as done:
             self.events.put((self, "done", done.value))
-        except model_api.ModelError:
-            self.events.put((self, "failed", None))
+        except model_api.ModelError as error:
+            self.events.put((self, "failed", error))
         except Exception:  # a writer that breaks is one that wrote nothing: none waits for it.
             logger.exception("Writing the line failed")
             self.events.put((self, "failed", None))
@@ -862,7 +862,8 @@ class Line:
                         other.stop.set()
                 return writer, value
             writer.dead = True
-            logger.warning("The model %s wrote no line", writer.model)
+            if not isinstance(value, model_api.NoModelError):
+                logger.warning("The model %s wrote no line", writer.model)
 
     def rest(self, chosen):
         """Yield the rest of the chosen writer's line; return its Reply, or None."""

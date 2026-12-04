@@ -19,7 +19,7 @@ from ai.guide import (
     presets,
     toolset,
 )
-from ai.model_api import ModelError, Reply
+from ai.model_api import ModelError, NoModelError, Reply
 from ai.models import Change, Chat, ChatMessage, Turn
 from ai.tests.guide_support import (
     Scripted,
@@ -1275,10 +1275,10 @@ class FailureWordsTests(GuideTestCase):
 
     def test_a_server_with_no_model_and_a_model_that_goes_quiet_are_two_different_failures(self):
         quiet = self.say("hi", fails("The AI didn't answer."), fails("The AI didn't answer. Try again in a moment."))
-        unset = self.say("hi", fails("AI isn't set up on this server."))
+        unset = self.say("hi", lambda _messages: NoModelError("AI isn't set up on this server."))
 
         self.assertEqual(quiet[-1], {"type": "error", "message": failures.LOST})
-        self.assertEqual(unset[-1], {"type": "error", "message": failures.NOT_SET_UP})
+        self.assertEqual(unset[-1], {"type": "error", "message": failures.NO_MODEL})
 
     def test_a_turn_that_never_ends_is_tangled_and_a_crash_is_lost_thoughts(self):
         read = calls(tool_call("my_library", status="planning"))

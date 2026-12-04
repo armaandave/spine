@@ -486,13 +486,14 @@ class Exchange:
         """Ask the tool model for its next move, beside the turn; return its Reply.
 
         A model that turns the ask down (a limit upstream, a dropped connection) is
-        asked once more: one hiccup shouldn't lose a whole message.
+        asked once more: one hiccup shouldn't lose a whole message. With no key, or no
+        credit left on it, nothing would change.
         """
         started = monotonic()
         try:
             reply = self.ask_tool_model(messages)
         except model_api.ModelError as error:
-            if str(error) == model_api.NOT_SET_UP or self.time_left() <= RETRY_AFTER:
+            if isinstance(error, model_api.NoModelError) or self.time_left() <= RETRY_AFTER:
                 raise
             sleep(RETRY_AFTER)
             reply = self.ask_tool_model(messages)

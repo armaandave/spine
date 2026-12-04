@@ -8,6 +8,7 @@ the usage.
 import json
 import logging
 from dataclasses import dataclass, field
+from threading import Lock
 from time import monotonic
 
 import httpx
@@ -24,10 +25,17 @@ MAX_TOKENS = 2000
 KEEPS_NOTHING = {"zdr": True}
 NO_ANSWER = "The AI didn't answer. Try again in a moment."
 NOT_SET_UP = "AI isn't set up on this server."
+# Seconds nothing is asked once the key has no credit left: a message is then one failed
+# request and one line in the log, not one for every try and every line he writes.
+OUT_FOR = 30
 
 
 class ModelError(Exception):
     """The model API failed; the message is plain enough to show the person."""
+
+
+class NoModelError(ModelError):
+    """There is no model to ask: the server has no key, or the key no credit left."""
 
 
 @dataclass
@@ -64,6 +72,28 @@ def warm_client():
     return _client
 
 
+# Until when (on the monotonic clock) the key is taken to have no credit left.
+_out_until = 0.0
+_out_lock = Lock()
+
+
+def failure(model, code, why, what):
+    """Return the error for a host that failed (``code``), with its reason in the log.
+
+    With no credit left the host answers 402, or 403 once the key's own limit is used
+    up. That is one line in the log, easy to find: someone has to add credit.
+    """
+    global _out_until  # noqa: PLW0603
+    if code != 402 and not (code == 403 and "limit exceeded" in str(why).lower()):
+        logger.warning("AI model %s %s: %s", model, what, why)
+        return ModelError(NO_ANSWER)
+    with _out_lock:
+        if monotonic() >= _out_until:
+            logger.error("The AI key has no credit left: %s", why)
+        _out_until = monotonic() + OUT_FOR
+    return NoModelError(NO_ANSWER)
+
+
 def stream(messages, tools, *, model=None, client=None, deadline=None, **extra):
     """Ask the model; yield its words as text events, and return the whole Reply.
 
@@ -73,7 +103,9 @@ def stream(messages, tools, *, model=None, client=None, deadline=None, **extra):
     """
     model = model or settings.AI_MODEL
     if not settings.AI_API_KEY:
-        raise ModelError(NOT_SET_UP)
+        raise NoModelError(NOT_SET_UP)
+    if monotonic() < _out_until:
+        raise NoModelError(NO_ANSWER)
     body = {
         "model": model,
         "messages": messages,
@@ -93,8 +125,7 @@ def stream(messages, tools, *, model=None, client=None, deadline=None, **extra):
             timeout=TIMEOUT if deadline is None else until(deadline),
         ) as response:
             if response.status_code >= 400:
-                logger.warning("AI model %s answered %s: %s", model, response.status_code, reason(response.read()))
-                raise ModelError(NO_ANSWER)
+                raise failure(model, response.status_code, reason(response.read()), f"answered {response.status_code}")
             return (yield from read_stream(in_time(response.iter_lines(), model, deadline), model))
     except httpx.HTTPError as error:
         logger.warning("AI model %s failed: %s", model, error)
@@ -178,8 +209,8 @@ def chunks(lines, model):
         except ValueError as error:
             raise ModelError(NO_ANSWER) from error
         if chunk.get("error"):
-            logger.warning("AI model %s stopped: %s", model, reason(data))
-            raise ModelError(NO_ANSWER)
+            code = chunk["error"].get("code") if isinstance(chunk["error"], dict) else None
+            raise failure(model, code, reason(data), "stopped")
         yield chunk
 
 

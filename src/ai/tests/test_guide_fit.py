@@ -249,7 +249,7 @@ class FailureWordsTests(SimpleTestCase):
         from ai import model_api  # noqa: PLC0415
 
         self.assertEqual(failures.for_model(model_api.ModelError(model_api.NO_ANSWER)), failures.LOST)
-        self.assertEqual(failures.for_model(model_api.ModelError(model_api.NOT_SET_UP)), failures.NOT_SET_UP)
+        self.assertEqual(failures.for_model(model_api.NoModelError(model_api.NOT_SET_UP)), failures.NO_MODEL)
 
     def test_notes_about_what_went_wrong_are_in_his_voice_too(self):
         self.assertIn(proposals.NOTHING_WAITING, failures.ALL)

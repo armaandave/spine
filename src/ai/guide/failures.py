@@ -9,8 +9,8 @@ from ai import model_api
 
 # The model behind him didn't answer, or answered nothing.
 LOST = "lost my train of thought. say that again?"
-# The server has no model to ask, so nothing he says can be written.
-NOT_SET_UP = "can't think straight right now. try me again in a bit?"
+# There is no model to ask: the server has no key, or the key has no credit left.
+NO_MODEL = "can't think straight right now. try me again in a bit?"
 # A turn went round too many times without finishing.
 TANGLED = "got tangled up on that one. try it in smaller steps?"
 # A tap on a poster or a word answered a question that is no longer open.
@@ -36,12 +36,12 @@ BAD_CHECK = "didn't catch that. tap the check again?"
 
 def for_model(error):
     """Return what he says when the model API failed: lost his thought, or not there."""
-    return NOT_SET_UP if str(error) == model_api.NOT_SET_UP else LOST
+    return NO_MODEL if isinstance(error, model_api.NoModelError) else LOST
 
 
 ALL = (
     LOST,
-    NOT_SET_UP,
+    NO_MODEL,
     TANGLED,
     NO_QUESTION,
     NOT_AN_OPTION,
