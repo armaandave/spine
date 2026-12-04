@@ -16,6 +16,10 @@ struct AskSpineView: View {
 }
 
 private struct AskSpineChat: View {
+    /// When Spine has landed. The keyboard waits for it: bringing it up holds the app still for about 0.1 s, which in the
+    /// middle of the flight is most of the way.
+    private static let landing = 0.5
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var isComposing: Bool
     /// False for the first frame, with Spine and the poster still where the page has them, and again from the ✕ on.
@@ -52,9 +56,8 @@ private struct AskSpineChat: View {
         .contentShape(Rectangle())
         .onAppear { isUp = true }
         .task {
-            // Once Spine is on its way: sooner, the keyboard would cover it.
             if !reduceMotion {
-                try? await Task.sleep(for: .seconds(0.16))
+                try? await Task.sleep(for: .seconds(Self.landing))
             }
             guard isUp else { return }
             isComposing = true
@@ -123,7 +126,7 @@ private struct AskSpineChat: View {
                         .buttonStyle(.plain)
                         .glassEffect(.regular.interactive(), in: .capsule)
                         .opacity(isUp ? 1 : 0)
-                        .animation(fade(delay: 0.26 + Double(index) * 0.05), value: isUp)
+                        .animation(fade(delay: Self.landing + Double(index) * 0.05), value: isUp)
                     }
                 }
                 .padding(.horizontal, SpineDockLayout.margin)
@@ -168,7 +171,8 @@ private struct AskSpineChat: View {
         .padding(.horizontal, SpineDockLayout.margin)
         .padding(.bottom, SpineDockLayout.bottomPadding)
         .opacity(isUp ? 1 : 0)
-        .animation(fade(), value: isUp)
+        // Up with the keyboard.
+        .animation(fade(delay: Self.landing), value: isUp)
     }
 
     private var closeButton: some View {
