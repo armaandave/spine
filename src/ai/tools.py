@@ -21,8 +21,9 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 from requests import RequestException
 
-from ai import api_calls
+from ai import api_calls, saves
 from ai.models import Change
+from api.exceptions import ProgressRowConflict
 from api.serializers.common import find_item
 from api.services import activity_rows, progress_rows
 from app import single_weight, user_calendar
@@ -1425,6 +1426,7 @@ def set_status(context, args):
     ref = show_ref(args)
     status = read_choice(args, "status", STATUSES, required=True)
     before = tracking_state(context, ref)
+    marked = own_saves_from(context, ref)
     if status == "completed":
         # A book's undated read is its complete endpoint with no date.
         rest = "complete/" if ref["media_type"] == "book" else "actions/consume/"
@@ -1432,7 +1434,14 @@ def set_status(context, args):
     else:
         body = context.send("PATCH", tracking_path(ref), {"status": STATUSES[status]})
     state = written(body)
-    status_undo(context, ref, before, state.get("status") or STATUSES[status])
+    now = state.get("status") or STATUSES[status]
+    begun = saves.begun(context.user, find_item(ref), marked) if marked else None
+    if begun:
+        context.undo_with(f"Moved {title_name(ref)} to {now}", begun)
+    else:
+        status_undo(context, ref, before, now)
+        if marked:
+            context.undo.append(saves.moves(context.user, find_item(ref), marked))
     return {"done": "Saved.", **state}
 
 
@@ -1489,6 +1498,10 @@ def update_progress(context, args):
     if progress is None:
         raise ToolError("Movies and albums have no progress. Use log, or set_status.")
     day = read_day(args, "date", context.user)
+    if marked := own_saves_from(context, ref):
+        body = progress(context, ref, args, day)
+        keep_own_saves(context, ref, marked)
+        return {"done": "Saved.", **written(body)}
     before = tracking_state(context, ref)
     item = find_item(ref)
     rows = item is not None and progress_rows.supports(item)
@@ -1500,6 +1513,20 @@ def update_progress(context, args):
     ticked = bool(body.get("changed"))
     progress_undo(context, ref, args, (before, state_of(body)), saved, first_save=first_save, ticked=ticked)
     return {"done": "Saved.", **written(body)}
+
+
+def own_saves_from(context, ref):
+    """Return where a title's saves stand, when the green check is to add its own."""
+    return saves.mark(context.user, find_item(ref)) if context.turn is not None else None
+
+
+def keep_own_saves(context, ref, marked):
+    """Keep how to take back just what the green check saved on a title."""
+    summary = f"Saved progress on {title_name(ref)}"
+    try:
+        context.undo_with(summary, *saves.made(context.user, find_item(ref), marked))
+    except saves.NoWayBackError as why:
+        context.no_undo(summary, str(why))
 
 
 def saves_of(user, item):
@@ -1743,10 +1770,17 @@ def undo(context, args):
     why = change.cant_undo
     if not why and any(call.get("lone_save") and not stands_alone(context.user, call["lone_save"]) for call in change.undo):
         why = "There's a newer save that day."
+    step = saves.newest_step()
+    try:
+        for call in () if why else change.undo:
+            if "path" in call:
+                context.send(call["method"], call["path"], call.get("data"))
+            else:
+                saves.take_back(context, call, step)
+    except ProgressRowConflict:
+        why = "There's something newer on it."
     if why:
         raise ToolError(f"{change.summary} can't be undone here: {why} It can be changed in the app.")
-    for call in change.undo:
-        context.send(call["method"], call["path"], call.get("data"))
     change.undone_at = timezone.now()
     change.save(update_fields=["undone_at"])
     return {"done": f"Undone: {change.summary}."}

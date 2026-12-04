@@ -1,14 +1,29 @@
 import json
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 from celery.app.task import Task
+from django.test import RequestFactory
 
+from ai import saves, tools
 from ai.models import Turn
-from ai.tests.guide_support import Scripted, calls, tool_call, turn_of, words
+from ai.tests.guide_support import (
+    Scripted,
+    calls,
+    last_result,
+    tool_call,
+    turn_of,
+    words,
+)
 from ai.tests.test_guide import GuideTestCase
-from app.models import DiaryEntry
+from ai.tests.test_guide_steps import PAGES
+from app import user_calendar
+from app.models import TV, Anime, DiaryEntry, Item, Season, Status
+from app.tests.anime_fixtures import FakeAnimeProvider
+from app.tests.anime_fixtures import make_item as make_anime
 from app.tests.tv_fixtures import FakeTVProvider, make_show
 from lists.models import CustomList, CustomListItem
+from social.models import ProgressChange
 
 HEAT, ZODIAC, ARRIVAL = "tmdb/movie/949", "tmdb/movie/1949", "tmdb/movie/329865"
 
@@ -92,3 +107,156 @@ class UndoneChangeTests(UndoTestCase):
         self.assertEqual((turn["state"], turn["line"]), (Turn.WAITING, "take both back?"))
         self.assertEqual([view["title"]["standing"]["to"] for view in (turn["view"], saved["view"])], [1, 1])
         self.assertEqual([result.get("undone") for result in self.results()], [None, True, True, None])
+
+
+# Every unit progress is kept in: its kind of title, a place in one, and one further on.
+UNITS = {
+    "pages": ("book", {"pages": 50}, {"pages": 120}),
+    "percent": ("book", {"percent": 10}, {"percent": 40}),
+    "chapters": ("manga", {"chapter": 3}, {"chapter": 7}),
+    "issues": ("comic", {"chapter": 5}, {"chapter": 7}),
+    "hours": ("game", {"hours": 2}, {"hours": 5}),
+    "a game's percent": ("game", {"percent": 10}, {"percent": 40}),
+    "episodes": ("tv", {"season": 1, "episode": 1}, {"season": 1, "episode": 2}),
+    "an anime's episodes": ("anime", {"episode": 1}, {"episode": 2}),
+}
+SOURCES = {"book": "hardcover", "manga": "mangaupdates", "comic": "comicvine", "game": "igdb"}
+
+
+class UndoneProgressTests(UndoTestCase):
+    """"Undo that" takes back what the last check saved, and nothing else of the day."""
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch("app.providers.services.get_media_metadata", side_effect=lambda kind, *_: PAGES[kind]))
+        self.shows, self.animes = self.enterContext(FakeTVProvider()), self.enterContext(FakeAnimeProvider())
+
+    def title(self, kind):
+        """Return the id of a new title of this kind, which nobody has touched."""
+        if kind == "tv":
+            return f"tmdb/tv/{make_show(self.shows, seasons={1: 8, 2: 8}).media_id}"
+        if kind == "anime":
+            return tools.title_id(vars(make_anime(self.animes, total=12)))
+        page, media_id = PAGES[kind], str(Item.objects.count() + 1)
+        Item.objects.create(
+            source=SOURCES[kind], media_type=kind, media_id=media_id, title=page["title"], image=page["image"], total_pages=page.get("total_pages")
+        )
+        return f"{SOURCES[kind]}/{kind}/{media_id}"
+
+    def in_the_app(self, tool, **args):
+        """Save something away from him, as the app would."""
+        result, failed = tools.run(tool, args, user=self.user, request=RequestFactory().get("/"))
+        self.assertFalse(failed, result)
+
+    def standing(self, title):
+        """Return what they see of a title: where they are in it, and its activity."""
+        state = tools.tracking_state(tools.Context(user=self.user, request=RequestFactory().get("/")), tools.show_ref({"title": title}))
+        rows = self.client.get("/api/v1/users/guide-user/activity/").json()["results"]
+        about = [row for row in rows if (row["media"] or {}).get("ref", {}).get("media_id") == title.split("/")[2]]
+        return tools.tracking_facts(state), [(row["consumed_at"], row["object"]["summary"], row["object"].get("moves")) for row in about]
+
+    def undo_that(self):
+        """Take the offer up, which asks no model, and tap the check."""
+        turn = turn_of(self.send({"message": "undo that"}, Scripted()))
+        self.assertEqual(turn["state"], Turn.WAITING)
+        self.assertEqual(self.tap(turn).json()["turn"]["state"], Turn.SAVED)
+
+    def assert_goes_back(self, title, *tool_calls):
+        """Save some changes to a title, and see "undo that" put it back as it was."""
+        stood = self.standing(title)
+        saved = self.save("episode 2", *tool_calls)
+        self.assertIn("undo that", [reply["text"] for reply in saved["replies"]])
+        self.assertNotEqual(self.standing(title), stood)
+        self.undo_that()
+        self.assertEqual(self.standing(title), stood)
+
+    def test_more_on_a_day_they_read_goes_back_to_where_they_were_that_day(self):
+        for unit, (kind, place, further) in UNITS.items():
+            with self.subTest(unit):
+                title = self.title(kind)
+                self.in_the_app("set_status", title=title, status="in_progress")
+                self.in_the_app("update_progress", title=title, **place)
+                self.assert_goes_back(title, tool_call("update_progress", title=title, **further))
+
+    def test_a_title_it_started_stands_where_it_stood_before(self):
+        begin, drop = ("set_status", {"status": "in_progress"}), ("set_status", {"status": "dropped"})
+        for unit in ("pages", "issues", "hours", "episodes", "an anime's episodes"):
+            kind, place, further = UNITS[unit]
+            for before, steps in {
+                "nowhere": [],
+                "on their planning": [("set_status", {"status": "planning"})],
+                "on pause": [("set_status", {"status": "paused"})],
+                "stopped": [begin, ("update_progress", place), drop],
+            }.items():
+                with self.subTest(unit, before=before):
+                    title = self.title(kind)
+                    for tool, args in steps:
+                        self.in_the_app(tool, title=title, **args)
+                    self.assert_goes_back(title, tool_call(begin[0], title=title, **begin[1]), tool_call("update_progress", title=title, **further))
+
+    def test_a_correction_goes_back_on_a_day_with_no_row_of_its_own(self):
+        title, yesterday = self.title("comic"), user_calendar.today(self.user) - timedelta(days=1)
+        self.in_the_app("update_progress", title=title, chapter=5)
+        ProgressChange.objects.update(saved_on=yesterday)
+
+        self.assert_goes_back(title, tool_call("update_progress", title=title, chapter=3))
+
+    def test_a_catch_up_goes_back_unless_it_is_too_long(self):
+        for kind, episode in (("tv", {"season": 1, "episode": 6}), ("anime", {"episode": 6})):
+            with self.subTest(kind):
+                title = self.title(kind)
+                self.in_the_app("set_status", title=title, status="planning")
+                caught_up = tool_call("update_progress", title=title, catch_up=True, **episode)
+                self.assert_goes_back(title, caught_up)
+                with patch.object(saves, "MOST_EPISODES", 5):
+                    saved = self.save("im on episode 6", caught_up)
+                self.assertNotIn("undo that", [reply["text"] for reply in saved["replies"]])
+
+    def test_what_they_saved_since_stays(self):
+        title = self.title("comic")
+        self.save("there", tool_call("update_progress", title=title, chapter=5))
+        self.in_the_app("update_progress", title=title, chapter=7)
+        stood = self.standing(title)
+
+        turn = turn_of(self.send({"message": "undo that"}, Scripted(words("no"))))
+
+        self.assertEqual((turn["state"], self.standing(title)), (Turn.ANSWERED, stood))
+        self.assertIn("There's something newer on it.", last_result(self.script.rounds[0])["error"])
+
+    def test_an_episode_they_unticked_or_are_watching_again_is_left_as_it_is(self):
+        title = self.title("tv")
+        stood = self.standing(title)
+        self.save("im on episode 3", tool_call("update_progress", title=title, season=1, episode=3, catch_up=True))
+        self.client.post(f"/api/v1/tracking/{title}/actions/untick/", {"season_number": 1, "episode_number": 3}, format="json")
+        self.undo_that()
+        self.assertEqual(self.standing(title), stood)
+
+        self.save("i finished season 2 episode 8", tool_call("update_progress", title=title, season=2, episode=8, catch_up=True))
+        self.client.post(f"/api/v1/tracking/{title}/actions/rewatch/", {}, format="json")
+        stood = self.standing(title)
+        turn = turn_of(self.send({"message": "undo that"}, Scripted(words("no"))))
+        self.assertEqual((turn["state"], self.standing(title)), (Turn.ANSWERED, stood))
+
+    def test_what_they_watched_before_episodes_were_kept_one_by_one_stays(self):
+        def item(title):
+            return Item.objects.get(media_type=title.split("/")[1], media_id=title.split("/")[2])
+
+        show, anime = item(self.title("tv")), item(self.title("anime"))
+        season = Item.objects.create(source=show.source, media_type="season", media_id=show.media_id, season_number=1, title=show.title)
+        # As they were stored: a first season they finished, and a number of episodes.
+        (tv,) = TV.objects.bulk_create([TV(user=self.user, item=show, status=Status.IN_PROGRESS.value, legacy_pending=True)])
+        Season.objects.create(user=self.user, item=season, related_tv=tv, status=Status.COMPLETED.value)
+        Anime.objects.bulk_create([Anime(user=self.user, item=anime, status=Status.IN_PROGRESS.value, progress=3)])
+
+        for watched, count, episode in ((show, 8, {"season": 2, "episode": 1}), (anime, 3, {"episode": 4})):
+            with self.subTest(watched.media_type):
+                self.save("s2 episode 1 or episode 4", tool_call("update_progress", title=tools.title_id(vars(watched)), **episode))
+                self.assertEqual(saves.viewings(self.user, watched).count(), count + 1)
+                self.undo_that()
+                self.assertEqual(saves.viewings(self.user, watched).count(), count)
+
+    def test_a_show_it_moved_is_not_told_in_their_activity(self):
+        title = self.title("tv")
+        self.in_the_app("set_status", title=title, status="planning")
+
+        self.assert_goes_back(title, tool_call("set_status", title=title, status="in_progress"))

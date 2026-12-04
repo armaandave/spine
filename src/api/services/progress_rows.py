@@ -14,8 +14,10 @@ fixed or deleted from its own page. TV and anime rows have none: unticking fixes
   "from" with it. The number stays between the saves either side (decision 58).
 - **Edit on the newest row** has no route of its own: the app saves the number again
   with the row's date. A drop comes off the newest amounts first, which is that row.
+- **Take back** is the AI's undo: what one change of its own saved, and nothing else.
+  The day's other saves stay, and a read the change began goes with it.
 
-Both are for a read that is still going (reading or paused). A finished read's pages
+All are for a read that is still going (reading or paused). A finished read's pages
 belong to its log, and a stopped read's rows are fixed by reading on.
 """
 
@@ -56,6 +58,13 @@ CONTAINER_KEY = {
     MediaTypes.MANGA.value: "journey_id",
     MediaTypes.COMIC.value: "journey_id",
     MediaTypes.GAME.value: "playthrough_id",
+}
+# How a read is deleted with all it saved: what it replaced comes back.
+DELETE_READ = {
+    MediaTypes.BOOK.value: book_tracking.delete_journey,
+    MediaTypes.MANGA.value: series_tracking.delete_journey,
+    MediaTypes.COMIC.value: series_tracking.delete_journey,
+    MediaTypes.GAME.value: game_tracking.delete_playthrough,
 }
 WHOLE = ("pages", "count", "minutes")
 SERIES = {MediaTypes.MANGA.value: Manga, MediaTypes.COMIC.value: Comic}
@@ -207,6 +216,13 @@ def _open_container(item, tracking):
     return rows.filter(status__in=OPEN).order_by("-id").first()
 
 
+def open_read(owner, item):
+    """Return the id of the read a title is on, reading or paused, or None."""
+    tracking = _tracking(owner, item, lock=False) if supports(item) else None
+    container = _open_container(item, tracking) if tracking else None
+    return container.pk if container else None
+
+
 def inspect(owner, item, day, *, unit=None, lock=False):
     """Return the Plan for a person's day on a title, or None if it has no saves to fix.
 
@@ -284,20 +300,57 @@ def delete(owner, item, day, *, by):
         raise ProgressRowUnavailableError
     if not plan.deletable:
         raise ProgressRowConflict
-    _restore_place(plan)
-    ids = [change.pk for change in plan.on_day]
-    gone = ids + [change.pk for change in plan.touches_after]
-    progress_posts.delete_changes(owner.pk, ProgressChange.objects.filter(pk__in=gone))
+    _remove(plan)
     if by.pk != owner.pk:
         SocialAuditLog.objects.create(
             actor=by,
             action="progress_delete",
             target_user=owner,
             target_type="progress_day",
-            target_id=ids[0],
+            target_id=plan.on_day[0].pk,
             metadata={"title_key": plan.title_key, "day": day.isoformat(), "item_id": item.pk},
         )
-    stats_cache.bump_user(owner)
+
+
+def _remove(plan):
+    """Put the place back to before the plan's saves, then delete them."""
+    _restore_place(plan)
+    gone = [change.pk for change in plan.on_day + plan.touches_after]
+    progress_posts.delete_changes(plan.owner.pk, ProgressChange.objects.filter(pk__in=gone))
+    stats_cache.bump_user(plan.owner)
+
+
+@transaction.atomic
+def take_back(owner, item, saves, *, read=None):
+    """Take back what one change did to a title: the saves it made, by their ids.
+
+    With `read`, the read the change began goes too, and the title stands where it stood
+    before it. Raises a 409 once anything was saved on the read since, or it has ended.
+    """
+    if read is not None:
+        _delete_read(owner, item, saves, read)
+        return
+    first = ProgressChange.objects.filter(actor=owner, item=item, pk__in=saves).first()
+    day = activity_rows.saved_day(first, user_calendar.calendar_tz(owner)) if first else None
+    plan = inspect(owner, item, day, lock=True) if first else None
+    if plan is not None:
+        plan.on_day = [change for change in plan.on_day if change.pk in saves]
+    if plan is None or len(plan.on_day) != len(saves) or not plan.deletable:
+        raise ProgressRowConflict
+    _remove(plan)
+
+
+def _delete_read(owner, item, saves, read):
+    """Delete a read that holds these saves and no others, as its own page does."""
+    _tracking(owner, item, lock=True)
+    key = f"current_progress__{CONTAINER_KEY[item.media_type]}"
+    if ProgressChange.objects.filter(actor=owner, item=item, **{key: read}).exclude(pk__in=saves).exists():
+        raise ProgressRowConflict
+    try:
+        DELETE_READ[item.media_type](owner, item, read)
+    except book_tracking.BookTrackingConflict as error:
+        # Its log holds it now.
+        raise ProgressRowConflict from error
 
 
 def _earliest(changes, kind):

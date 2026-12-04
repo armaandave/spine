@@ -14,6 +14,7 @@ DUNE = "hardcover/book/77"
 HADES = "igdb/game/113112"
 PAGES = {
     "comic": {"title": "Batman", "image": "https://example.com/batman.jpg", "max_progress": 52, "details": {}},
+    "manga": {"title": "Berserk", "image": "https://example.com/berserk.jpg", "max_progress": 380, "details": {}},
     "book": {"title": "Dune", "image": "https://example.com/dune.jpg", "max_progress": 600, "total_pages": 600, "details": {"number_of_pages": 600}},
     "game": {"title": "Hades", "image": "https://example.com/hades.jpg", "max_progress": None, "details": {}},
 }

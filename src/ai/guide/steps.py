@@ -29,11 +29,6 @@ from social.models import ProgressChange
 TOOLS = ("update_progress", "set_status")
 
 
-def newest():
-    """Return the id of the newest step there is, which a change's own come after."""
-    return ProgressChange.objects.order_by("-pk").values_list("pk", flat=True).first() or 0
-
-
 def left_by(call, user, after):
     """Return the steps a call left on its title, and its seasons, in order."""
     ref = tools.show_ref(call["args"])

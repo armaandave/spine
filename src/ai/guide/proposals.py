@@ -14,7 +14,7 @@ from time import sleep, time
 from django.db import transaction
 from django.utils import timezone
 
-from ai import tools
+from ai import saves, tools
 from ai.guide import cards, days, failures, pages, presets, steps, their_lists, was
 from ai.guide.scene import plain
 from ai.models import Change, Turn
@@ -256,7 +256,7 @@ def run_calls(calls, *, scene, chat, turn=None, note_was=False):
             outcomes.append(Outcome(call, ALREADY_LISTED, failed=True))
             break
         found = was.read(call, scene.user, scene.request, chat) if note_was else None
-        newest = steps.newest()
+        newest = saves.newest_step()
         context = tools.Context(user=scene.user, request=scene.request, chat=chat, turn=turn)
         result, failed = tools.run(
             call["tool"],

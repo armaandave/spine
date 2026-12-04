@@ -128,7 +128,8 @@ class Change(models.Model):
     """One change an AI made with the tools, and the API calls that put it back.
 
     ``undo`` is a list of {"method", "path", "data"} calls to Spine's own API, run in
-    order as the person. A change with no exact way back says why in ``cant_undo``.
+    order as the person, or of the saves to take back (saves.py). A change with no exact
+    way back says why in ``cant_undo``.
     A change from the app's chat keeps its chat, and goes with it; one from an MCP
     client has none. A chat can undo only its own changes. MCP clients share theirs:
     any of the person's keys can undo a change made with another.

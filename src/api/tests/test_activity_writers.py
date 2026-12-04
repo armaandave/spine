@@ -37,6 +37,9 @@ NAMING = {
     "ai/guide/opening.py",
     # Reads only: a card tells the steps its change left.
     "ai/guide/steps.py",
+    # The guide's undo takes back the steps its own change left: it deletes rows, and
+    # creates none.
+    "ai/saves.py",
     # Reads only: the AI's undo takes back a save while it's alone on its day.
     "ai/tools.py",
     "api/serializers/common.py",

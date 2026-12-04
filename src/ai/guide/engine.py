@@ -219,7 +219,8 @@ class Exchange:
         quick = self.steering()
         if (yield from self.moves_in_code(messages, quick)):
             return
-        ran = False
+        # A change the code tried for them, and couldn't make, counts as a call.
+        ran = "at_once" in self.trace
         for _ in range(MAX_ROUNDS):
             if self.superseded():
                 yield {"type": "error", "message": failures.LOST}
