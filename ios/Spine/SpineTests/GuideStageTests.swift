@@ -1630,8 +1630,9 @@ final class GuideStageHoldingTests: XCTestCase {
         model.springMoved(to: 1)
         XCTAssertNil(model.ride)
 
+        model.guide.reduceMotion = true
         model.place(layout(compact: false))
-        XCTAssertNotNil(model.ride, "and goes down with one")
+        XCTAssertNotNil(model.ride, "and goes down with one, with less motion too: the keyboard still moves")
         model.springMoved(to: 0)
         XCTAssertNil(model.ride)
 

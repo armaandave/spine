@@ -760,7 +760,8 @@ final class GuideStageModel {
 
     /// The layout was made for the keyboard being up (`compact`) or down. The first thing to say it has changed, a place of his
     /// or the places of what he holds (both are told in the very pass that moves the keyboard's things), starts the ride from
-    /// where they were. A layout that has come without the spring (its value is already there) has nothing to ride.
+    /// where they were. A layout that has come without the spring (its value is already there) has nothing to ride. Reduce Motion
+    /// changes nothing here: the system moves the keyboard then too, and what sits on it moves with it as one piece.
     private func keyboardMoved(compact: Bool) {
         guard compact != isCompactNow else { return }
         isCompactNow = compact
@@ -769,7 +770,7 @@ final class GuideStageModel {
         // A spring at rest was at the other end; one on its way is where it is.
         let start = ride == nil ? 1 - target : spring
         endRide()
-        guard hasPlaced, !guide.reduceMotion, spring != target else { return }
+        guard hasPlaced, spring != target else { return }
         ride = GuideRide(guide: guide, from: from, spring: start, target: target) { [weak self] in self?.ride = nil }
     }
 

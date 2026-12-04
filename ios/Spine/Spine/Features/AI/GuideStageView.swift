@@ -427,14 +427,13 @@ private struct GuideHeldRoom<Content: View>: View {
 
     /// The last room it had while he held it.
     @State private var held: CGRect?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let shown = isLeaving ? held ?? room : room
         content(shown.size)
             .frame(width: shown.width, height: shown.height)
             .position(x: shown.midX, y: shown.midY)
-            .animation(reduceMotion ? nil : .smooth(duration: GuideRide.period), value: isCompact)
+            .animation(.smooth(duration: GuideRide.period), value: isCompact)
             .onChange(of: room, initial: true) { if !isLeaving { held = room } }
     }
 }
