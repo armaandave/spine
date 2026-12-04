@@ -244,6 +244,8 @@ struct GuideSuggestView: View {
         guard state.open == nil else { return }
         let rest = min(max(index, 0), max(model.trendingPosters.count - 1, 0))
         openTicks += 1
+        // As Home does: the light has to be there for the first poster swiped to, or it goes dark in between.
+        HomeGlow.prefetch(HomeGlow.neighbors(of: rest, in: model.trendingPosters.map(\.media)))
         place(open: true)
         // Every poster is mounted already, so nothing waits to open. Home animates the section's height inside this change;
         // this tile has none, and its place is his to move.
