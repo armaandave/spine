@@ -2031,6 +2031,9 @@ final class FakeGuide: AIRepository {
     /// The pages served, in order, to asks for the exchanges before one.
     var older: [GuideThread] = []
 
+    /// The title page's chat, which the guide never uses.
+    func chat(_: AIChatRequest) -> AsyncThrowingStream<AIChatEvent, Error> { fatalError("Not the guide's") }
+
     func guideThread(before: Int?, mediaType: String?) async throws -> GuideThread {
         threadRequests.append(before)
         threadTypes.append(mediaType)
