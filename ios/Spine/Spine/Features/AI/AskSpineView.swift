@@ -16,9 +16,9 @@ struct AskSpineView: View {
 }
 
 private struct AskSpineChat: View {
-    /// When Spine has landed. The keyboard waits for it: bringing it up holds the app still for about 0.1 s, which in the
-    /// middle of the flight is most of the way.
-    private static let landing = 0.5
+    /// When Spine has landed and come to rest, arms and all. The keyboard and the glass that comes up with it wait for it:
+    /// bringing up the keyboard holds the app still for about 0.1 s, which shows in anything still moving.
+    private static let landing = 0.65
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var isComposing: Bool
@@ -226,7 +226,7 @@ private struct AskSpineStage: View {
                         .animation(reduceMotion ? nil : .spring(duration: 0.5, bounce: 0.1), value: isSmall)
                     }
                     .animation(
-                        isUp ? .spring(duration: 0.55, bounce: 0.16).delay(0.1) : .spring(duration: 0.4, bounce: 0),
+                        isUp ? .spring(duration: 0.5, bounce: 0.1).delay(0.06) : .spring(duration: 0.4, bounce: 0),
                         value: isUp
                     )
                 }
@@ -335,6 +335,15 @@ private struct AskSpineLayout {
         let width = height * OpenPose.logoBox.width / OpenPose.logoBox.height
         return CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
     }
+
+    /// All the arms ever cover, with room for Spine and the poster coming and going: they're drawn again on every frame, so
+    /// not on a canvas of the whole screen.
+    func armsFrame(small: CGFloat) -> CGRect {
+        let mark = mark(along: 1, small: small)
+        let poster = poster(small: small)
+        return CGRect(x: poster.minX, y: mark.minY, width: poster.width, height: poster.minY - mark.minY)
+            .insetBy(dx: -60, dy: -30)
+    }
 }
 
 /// Spine and the poster at one moment, and the arms between them: Home's strands, from the same places on the mark. They
@@ -352,10 +361,14 @@ private struct HeldPoster<Artwork: View>: View {
     var body: some View {
         let frame = layout.poster(along: poster, small: small)
         let mark = layout.mark(along: spine, small: small)
+        let reachable = layout.armsFrame(small: small)
         ZStack(alignment: .topLeading) {
             Canvas { context, _ in
+                context.translateBy(x: -reachable.minX, y: -reachable.minY)
                 drawArms(from: mark, to: frame, in: &context)
             }
+            .frame(width: reachable.width, height: reachable.height)
+            .position(x: reachable.midX, y: reachable.midY)
 
             artwork
                 .scaleEffect(frame.width / layout.artwork.width)
@@ -372,8 +385,9 @@ private struct HeldPoster<Artwork: View>: View {
     }
 
     private func drawArms(from mark: CGRect, to poster: CGRect, in context: inout GraphicsContext) {
-        // Only over the poster: from the side they'd stretch across it.
-        let reach = OpenPose.clamp((spine - 0.88) / 0.12)
+        // Only over the poster: from the side they'd stretch across it. All the way out a little before Spine's spring has
+        // crept to its end, or they'd creep too.
+        let reach = OpenPose.clamp((spine - 0.88) / 0.1)
         guard reach > 0 else { return }
         let header = OpenPose.Header(markRect: mark, scale: mark.height / HomeHeaderLayout.markHeight, height: 0)
         // The wings', then the tail's on top.
