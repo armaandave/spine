@@ -8,9 +8,19 @@ import re
 
 from django.db.models import Q
 
+from ai.guide import typed
+from ai.guide.notes import NAMED as MOST_NAMED
 from app.providers.search_rank import normalize_search_text
 from lists.models import CustomList
 
+# They ask about all their lists, and nothing else: "how many lists do i have",
+# "what's on my lists". Which of them heat is on is for the model.
+ALL = re.compile(
+    r"^(?:(?:so|ok|okay|hey|wait|and|but) )*"
+    r"(?:(?:how many|what|which) lists (?:do i (?:have|own)|have i (?:got|made)|did i make)"
+    r"|(?:(?:show|give)(?: me)? |see |count |what are |whats (?:on|in) |what is (?:on|in) )?(?:all )?(?:of )?my lists)"
+    r"(?: (?:now|right now|so far|in total|total|in all|altogether|again))*$",
+)
 # A number beside a list's name: "1 on rainy days", "2nd place in my best of 2025".
 PLACE = r"\b{place}(?:st|nd|rd|th)?(?: (?:spot|place|position))? (?:on|in|of)(?: (?:my|the))? {name}\b"
 NAMED = "Lists of theirs this message may name: {lists}. A number beside a list's name is a place on it, never stars."
@@ -31,6 +41,24 @@ def named(user, said):
     if not words.strip():
         return []
     return [one for one in changeable(user) if (name := normalize_search_text(one.name)) and f" {name} " in words]
+
+
+def asks_for_all(said):
+    """Return whether a message asks about all their lists, and nothing else."""
+    return bool(ALL.match(typed.plain(said)))
+
+
+def told_of_all(rows, people, number):
+    """Return what his voice is told of their lists: how many, and the biggest.
+
+    ``rows`` are the lists of titles, the biggest first, ``people`` the ones of people,
+    and ``number`` is how many they made of both, as their profile says.
+    """
+    if not number:
+        return "they asked about their lists and have made none yet. say so, and that you can make one if they name it."
+    sizes = [f"{row['name']} ({row['titles']} titles)" for row in rows[:MOST_NAMED]]
+    sizes += [f"{row['name']} ({row['people']} people)" for row in people[:MOST_NAMED]]
+    return f"they asked about their lists. say how many they have, {number}, in your line. the biggest first: {', '.join(sizes)}."
 
 
 def told(lists):

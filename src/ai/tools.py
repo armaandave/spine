@@ -926,6 +926,8 @@ def my_library(context, args):
     if context.memory:
         ids = [item_id for turn in zip_longest(*found) for item_id in turn if item_id is not None]
         answer["result"] = context.memory.remember(ids)
+        # The kinds added up, which the model gets wrong.
+        answer["how_many"] = context.memory.sources[answer["result"]].total
     return answer
 
 
@@ -1050,7 +1052,9 @@ def hold_diary(context, answer, every, asked, ranked, fallback):
     answer["titles"] = source.total
     if fallback:
         source.newest = fallback.newest
-    if source.cut:
+    if not source.cut:
+        context.memory.how_many["log"].add(answer["count"])
+    else:
         # Say what was kept, so the line doesn't count the whole diary.
         answer["count"] = source.total
         answer["kept"] = f"held {source.total} {'title' if source.total == 1 else 'titles'}: {source.cut}"
@@ -1097,6 +1101,7 @@ def my_lists(context, args):
         answer["how_many"] = CustomList.objects.filter(owner=context.user).count()
         answer["people_lists"] = [{"name": custom_list["name"], "people": custom_list["people_count"]} for custom_list in people]
         answer["note"] = "how_many is every list they made, as their profile counts them. A list of people can't be shown or changed here."
+        context.memory.how_many["part"].update(row["titles"] for row in answer["lists"])
     return answer
 
 
@@ -1116,6 +1121,8 @@ def get_list(context, args):
     titles = [{"position": row.get("position"), **brief(row)} if ranked else brief(row) for row in rows]
     if locked_type():
         titles = [title for title in titles if title.get("type") == locked_type()]
+    if context.memory:
+        context.memory.tally([title.get("type") for title in titles])
     return {**list_row(info, context.user), "items": titles[:LIST_SHOW_LIMIT]}
 
 

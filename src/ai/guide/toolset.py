@@ -8,6 +8,7 @@ that sees to that: it runs the writes as a dry run and waits for the green check
 """
 
 import re
+from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date
 from time import monotonic, sleep
@@ -42,7 +43,7 @@ from api.serializers.common import find_item
 from api.services import media as media_service
 from api.services import stats_scope, stats_v2
 from app import exposure, user_calendar
-from app.models import DiaryEntry
+from app.models import DiaryEntry, Item
 from app.providers import services as provider_services
 
 # The longest an all-kinds search waits for the kinds that decide which title is meant
@@ -106,6 +107,8 @@ class Finish:
     repeats: int = 0
     # What is true of each title of a suggestion, in plain words, for its lines.
     title_facts: list | None = None
+    # The number his line has to say, and of what: (9, "lists"). A wall has its own.
+    count: tuple = (None, "")
 
 
 class Memory:
@@ -139,6 +142,15 @@ class Memory:
         self.finish = None
         # The provider pages being fetched for a set, which a dry run waits for.
         self.pages = []
+        # The numbers the reads counted: of every title ("title"), each kind and logs
+        # ("log"), and those of a month, a year or a list ("part").
+        self.how_many = defaultdict(set)
+
+    def tally(self, kinds):
+        """Keep how many titles a read found, in all and of each kind."""
+        self.how_many["title"].add(len(kinds))
+        for kind in TYPES:
+            self.how_many[kind].add(kinds.count(kind))
 
     def settle_pages(self):
         """Wait for the pages fetched for a set, so the dry run reads them cached."""
@@ -175,6 +187,7 @@ class Memory:
             ordered, cut = ranked_cut(ordered, own, ranked)
         handle = f"r{len(self.sources) + 1}"
         self.sources[handle] = Source(ordered, len(ordered), own, counted, cut)
+        self.tally(list(Item.objects.filter(pk__in=ordered).values_list("media_type", flat=True)))
         return handle
 
     def name_of(self, key):
@@ -454,6 +467,8 @@ def count(context, args):
         found["by_month"] = counted.by_month
     if counted.by_year:
         found["by_year"] = counted.by_year
+    context.memory.how_many["log"].add(found["logs"])
+    context.memory.how_many["part"].update(counted.by_month.values(), counted.by_year.values())
     return found
 
 
@@ -506,6 +521,22 @@ def answer(context, args):
         finish.replies = read_replies(args, cant=their_lists.cant_do(custom_list))
     memory.finish = finish
     return {"done": "Shown. Your turn is over: write nothing more."}
+
+
+def all_lists(scene, found):
+    """Return the Finish that says how many lists they have, with the biggest held.
+
+    ``found`` is what my_lists read. The others are replies, named as they named them.
+    """
+    rows, number = sorted(found["lists"], key=lambda row: -row["titles"]), found["how_many"]
+    biggest = their_lists.changeable(scene.user).filter(pk=rows[0]["list_id"]).first() if rows and rows[0]["titles"] else None
+    return Finish(
+        kind="list" if biggest else "nothing",
+        view=scene.list_view(biggest) if biggest else None,
+        facts=their_lists.told_of_all(rows, found["people_lists"], number),
+        replies=replies.as_replies(replies.clean([row["name"] for row in rows[1:]])),
+        count=(number, "list" if number == 1 else "lists") if number else (None, ""),
+    )
 
 
 def title_card(scene, memory, key):

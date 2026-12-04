@@ -256,7 +256,7 @@ class Exchange:
             return False
         if (yield from self.day_at_once(messages)) or (yield from self.reply_at_once(messages)):
             return True
-        if (yield from self.when_at_once(messages)):
+        if (yield from self.when_at_once(messages)) or (yield from self.lists_at_once(messages)):
             return True
         first = prefetch.plan(self.text, user_calendar.today(self.user))
         if first is None:
@@ -327,6 +327,22 @@ class Exchange:
         self.save_first(call, output, messages, failed=False)
         chips = replies.as_replies(replies.after_when(args.get("type")))
         yield from self.end_with_finish(toolset.Finish(kind="nothing", facts=said, replies=chips))
+        return True
+
+    def lists_at_once(self, messages):
+        """Answer "how many lists do i have" or "my lists" in code; return if done.
+
+        The model counts the rows for itself ("seven lists" of nine), and asked again
+        it answers from the thread. The number is the one their profile has.
+        """
+        if not their_lists.asks_for_all(self.text):
+            return False
+        call = prefetch.call_for("my_lists", {}, self.turn.pk)
+        output, failed = self.run_tool(call)
+        if failed:
+            return False
+        self.save_first(call, output, messages, failed=False)
+        yield from self.end_with_finish(toolset.all_lists(self.scene, output))
         return True
 
     def suggest_at_once(self, first, messages, quick):
@@ -931,11 +947,14 @@ class Exchange:
             finish.kind = "nothing" if finish.kind in ("titles", "wall") else finish.kind
         if finish.kind == "nothing" and finish.view is None:
             finish.view = self.held_for_words()
+        if finish.kind not in ("suggest", "ask"):
+            finish.facts = counts.right(finish.facts, self.memory.how_many)
         view = finish.view = plain(finish.view)
         trouble = finish.talk and view is None and bool(voice.in_trouble(self.text))
         chips = self.chips_for(finish, view, trouble)
         note = self.note_for(finish, self.finish_facts(finish), trouble)
         wall = view is not None and view["kind"] == "titles" and view.get("dense")
+        count, heading = (view["total"], view["heading"]) if wall else finish.count
         turn = self.turn
         turn.view, turn.held_ids, turn.replies = view, finish.held_ids, chips
         turn.held_stars = {str(pk): str(rating) for pk, rating in finish.stars.items() if rating is not None}
@@ -954,8 +973,8 @@ class Exchange:
             yield {"type": "replies", "replies": chips, "steer": False}
         turn.line = yield from self.say(
             note,
-            count=view["total"] if wall else None,
-            heading=view["heading"] if wall else "",
+            count=count,
+            heading=heading,
             names=notes.names_on(view),
             stand_in=turn.line,
         )

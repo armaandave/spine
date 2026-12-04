@@ -70,7 +70,7 @@ class TurnLimitTests(GuideTestCase):
             return {"results": []}
 
         with patch("ai.tools.api_calls.call", overtaken):
-            events = self.say("what are my lists", calls(tool_call("my_lists")), words("two of them"))
+            events = self.say("which list has heat", calls(tool_call("my_lists")), words("two of them"))
 
         self.assertEqual((len(self.script.rounds), events[-1]), (1, LOST))
         self.assertEqual(Turn.objects.get().said, "never mind that")

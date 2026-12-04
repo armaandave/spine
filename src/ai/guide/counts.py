@@ -5,8 +5,13 @@ The facts here come from the same rows Stats counts titles from, so each one is 
 the biggest month, the pace against last year at this date, the latest one, how many
 got five stars, the one watched most often. The voice may say one of them with the
 number; none of them is praise, because praise would fit anybody.
+
+The number itself is always the code's. The tool model adds up what a read found, or
+counts its rows, and is often one or two off ("15 titles" of 14), and his voice says
+what its facts say: so a sentence of them with another number goes.
 """
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date
@@ -14,6 +19,7 @@ from datetime import date
 from django.db.models import Count
 
 from ai.guide import facts
+from ai.guide.voice import NUMBER_WORDS
 from api.services import activity_rows
 from app.models import Item
 
@@ -28,6 +34,25 @@ MIN_TIMES = 2
 # The longest a stretch is that the model is handed a month by month breakdown of,
 # a year by year one being what a longer stretch gets.
 MAX_MONTHS = 13
+# The words for more than one of what a read counts, and what they count.
+THINGS = {
+    **dict.fromkeys(("titles", "things", "items", "of them", "of these", "of those"), "title"),
+    **dict.fromkeys(("logs", "entries"), "log"),
+    **{plural: kind for kind, plural in facts.PLURALS.items()},
+    "movies": "movie",
+}
+# A number with one of these is how long or how good something is: "4 star films".
+MEASURES = "star|minute|hour|page|episode|season|chapter|issue|year|month|week|day|percent|time"
+# "15 titles", "9 finished films", "five of them". The first 12 or the top 10 are a few
+# he names, not how many there are.
+COUNT = re.compile(
+    rf"(?<![\w.:#-])(?<!top )(?<!first )(?<!last )(?P<number>\d[\d,]*|{'|'.join(NUMBER_WORDS)})(?: of (?:the|their|your))?"
+    rf"(?: (?!(?:{MEASURES})s?\b)[a-z'-]+)? (?P<thing>{'|'.join(THINGS)})\b",
+    re.IGNORECASE,
+)
+# A year stands before them too: "2025 films".
+YEARS = range(1900, 2101)
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 
 @dataclass
@@ -42,6 +67,37 @@ class Counted:
     by_year: dict = field(default_factory=dict)
     # True sentences for the voice, best first.
     notes: list = field(default_factory=list)
+
+
+def miscounted(sentence, how_many):
+    """Return what a sentence counts wrong ("title", "movie", "log"), or None.
+
+    ``how_many`` has the numbers the reads of this turn found, by what they count
+    (toolset.Memory). What no read counted isn't judged.
+    """
+    for found in COUNT.finditer(sentence):
+        thing, number = THINGS[found["thing"].lower()], found["number"].lower().replace(",", "")
+        number = int(NUMBER_WORDS.get(number, number))
+        known = how_many[thing]
+        if known and number > 1 and number not in YEARS and number not in known | how_many["part"]:
+            return thing
+    return None
+
+
+def right(said, how_many):
+    """Return the tool model's facts with no count in them but the code's.
+
+    A sentence that counts wrong goes. The number it should have said is said instead,
+    when only one can be meant.
+    """
+    kept = []
+    for sentence in SENTENCE_END.split(said):
+        wrong = miscounted(sentence, how_many)
+        if wrong is None:
+            kept.append(sentence)
+        elif len(how_many[wrong]) == 1:
+            kept.append(f"{min(how_many[wrong])} {'logs' if wrong == 'log' else facts.PLURALS.get(wrong, 'titles')} in all.")
+    return " ".join(dict.fromkeys(kept))
 
 
 def a_year_back(day):

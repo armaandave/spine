@@ -16,19 +16,30 @@ class ListsTests(GuideTestCase):
         super().setUp()
         self.friend = get_user_model().objects.create_user(username="friend", password="strong-password-123")
 
-    def test_he_counts_their_lists_as_their_profile_does(self):
-        for name in ("Crime", "Rainy days"):
-            CustomList.objects.create(owner=self.user, name=name)
+    def test_he_says_how_many_lists_they_have_as_their_profile_does_and_never_the_models_count(self):
+        crime, _ = (CustomList.objects.create(owner=self.user, name=name) for name in ("Crime", "Rainy days"))
+        crime.items.add(self.movie("949", "Heat"))
         CustomList.objects.create(owner=self.user, name="Directors", list_type=CustomList.ListType.PEOPLE)
         CustomList.objects.create(owner=self.friend, name="Ours").collaborators.add(self.user)
-        seen = []
-
-        self.say("how many lists do i have", calls(tool_call("my_lists")), lambda messages: seen.append(last_result(messages)) or words("three")(messages))
-
         profile = self.client.get(f"/api/v1/users/{self.user.username}/").json()
-        self.assertEqual((seen[0]["how_many"], profile["counts"]["lists"]), (3, 3))
-        self.assertEqual({row["name"] for row in seen[0]["lists"]}, {"Crime", "Rainy days", "Ours"})
-        self.assertEqual(seen[0]["people_lists"], [{"name": "Directors", "people": 0}])
+        self.assertEqual(profile["counts"]["lists"], 3)
+
+        for asked in ("how many lists do i have", "What lists do I have?", "my lists", "so what's on my lists"):
+            turn = turn_of(self.say(asked, lines=("two lists, crime is the big one", "two lists of yours")))
+
+            with self.subTest(asked=asked):
+                self.assertEqual(self.script.rounds, [], "the model isn't asked")
+                self.assertEqual(turn["line"], "3 lists")
+                self.assertEqual((turn["view"]["kind"], turn["view"]["list"]["name"]), ("list", "Crime"))
+                self.assertIn("3, in your line. the biggest first: Crime (1 titles), Ours (0 titles), Rainy days (0 titles), Directors (0 people).", self.script.notes[0])
+
+    def test_a_question_about_some_of_their_lists_is_for_the_model(self):
+        CustomList.objects.create(owner=self.user, name="Crime")
+
+        for asked in ("how many lists is heat on", "which lists have heat", "add heat to my lists"):
+            self.say(asked, words("none"))
+
+            self.assertEqual(len(self.script.rounds), 1, asked)
 
     def test_the_model_is_told_which_of_the_lists_they_can_change_a_message_names(self):
         ours = CustomList.objects.create(owner=self.friend, name="Rainy Days!", is_ranked=True)

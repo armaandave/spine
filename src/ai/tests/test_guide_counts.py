@@ -1,3 +1,4 @@
+from collections import defaultdict
 from datetime import UTC, date, datetime
 from unittest.mock import patch
 
@@ -309,6 +310,53 @@ class StockPraiseTests(SimpleTestCase):
         self.assertEqual(voice.settle("great choice", said, given), "")
         # A sentence that has praise in it is never trimmed down to a piece of itself.
         self.assertEqual(voice.settle("150 films this year, thats a real watching habit", said, given), "")
+
+
+class RightCountTests(GuideTestCase):
+    """What the tool model counts for itself is never what he is told."""
+
+    PLANNING = "Planning holds 15 titles: 9 films, 3 shows, 1 anime and 1 game. Pluribus and Andor are not started yet."
+
+    def test_the_model_is_told_the_total_and_a_total_of_its_own_becomes_it(self):
+        for number in range(1, 4):
+            self.movie(str(number), f"Film {number}", status="Planning")
+        seen = []
+
+        def add_up(messages):
+            seen.append(last_result(messages))
+            return calls(tool_call("answer", hold="titles", heading="Planning", facts="Planning holds 4 titles. Film 1 has waited longest."))(messages)
+
+        turn = turn_of(self.say("what's on my planning", calls(tool_call("my_library", status="planning")), add_up))
+
+        self.assertEqual((seen[0]["how_many"], turn["view"]["total"]), (3, 3))
+        self.assertTrue(self.script.notes[0].split("<app>")[1].startswith("3 titles in all. Film 1 has waited longest. showing"))
+
+    def test_a_count_the_reads_dont_have_is_replaced_and_dropped_when_it_could_be_either(self):
+        read = {"title": {14}, "movie": {9}, "tv": {3}, "log": {171}}
+        for said, kept in (
+            (self.PLANNING, "14 titles in all. Pluribus and Andor are not started yet."),
+            ("Eleven films are waiting.", "9 films in all."),
+            ("Five of them got five stars.", "14 titles in all."),
+            ("They made 160 logs. It was a good year.", "171 logs in all. It was a good year."),
+        ):
+            self.assertEqual(counts.right(said, defaultdict(set, read)), kept)
+        self.assertEqual(counts.right(self.PLANNING, defaultdict(set, read | {"title": {14, 5}})), "Pluribus and Andor are not started yet.")
+
+    def test_what_is_right_or_counts_nothing_stays_as_it_was(self):
+        read = {"title": {14}, "movie": {9}, "tv": {3}, "log": {171}, "part": {31, 25}}
+        for said in (
+            "14 titles: 9 finished films and three shows, across 171 logs.",
+            "November alone was 31 films.",
+            "Their 4 star films from this year, and the 5 star logs from today.",
+            "Best of 2025 has 25 titles.",
+            "The top 10 films and the first 12 titles.",
+            "Heat has 2 hour films beside it, and one of them is the 2016 comic.",
+            "They saw 2026 films like Sinners.",
+        ):
+            self.assertEqual(counts.right(said, defaultdict(set, read)), said)
+
+    def test_with_nothing_counted_there_is_nothing_to_judge(self):
+        self.assertEqual(counts.right(self.PLANNING, defaultdict(set)), self.PLANNING)
 
 
 class CountTurnTests(GuideTestCase):
