@@ -152,10 +152,8 @@ struct ActivityListContent: View {
                 }
             } else {
                 ForEach(sections) { section in
-                    if section.id != sections.first?.id {
-                        DiaryMonthGap()
-                    }
                     monthSection(section)
+                    DiaryMonthGap(isLast: section.id == sections.last?.id)
                 }
             }
             paginationFooter

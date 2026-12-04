@@ -17,6 +17,7 @@ final class DiaryViewModel {
     var isLoading = false
     var isLoadingNextPage = false
     var isLoadingAllPages = false
+    private var isRefreshing = false
     var errorMessage: String?
     var nextPageErrorMessage: String?
     var streamingPendingCount = 0
@@ -38,8 +39,10 @@ final class DiaryViewModel {
         nextPage != nil
     }
 
-    var hasLoadedAllEntries: Bool {
-        didLoad && !isLoading && !isLoadingNextPage && !isLoadingAllPages && nextPage == nil
+    /// More logs are there and nothing is loading. After a failed page, they wait for the next try.
+    var canLoadRemainingPages: Bool {
+        nextPage != nil && !isLoading && !isLoadingNextPage && !isLoadingAllPages && !isRefreshing
+            && nextPageErrorMessage == nil
     }
 
     init(
@@ -109,7 +112,10 @@ final class DiaryViewModel {
             streamingPendingCount = 0
         }
         presentedFilter = requestFilter
+        // Requests this one supersedes can't clear their own flags.
+        isLoadingNextPage = false
         isLoadingAllPages = false
+        isRefreshing = false
         isLoading = true
         errorMessage = nil
         nextPageErrorMessage = nil
@@ -142,8 +148,8 @@ final class DiaryViewModel {
         }
     }
 
-    /// After a write elsewhere, reloads every entry already shown and swaps them in at once: `load()` keeps
-    /// only the first page, which would leave a diary scrolled past it blank.
+    /// After a write elsewhere, reloads every entry already shown, swapping each page in over its old rows as it
+    /// comes: a new log shows with the first page, and `load()` would leave a diary scrolled past that page blank.
     func refreshLoadedEntries() async {
         let requestFilter = diaryRequestFilter
         guard didLoad, presentedFilter == requestFilter, !entries.isEmpty, errorMessage == nil else {
@@ -156,20 +162,31 @@ final class DiaryViewModel {
         isLoading = false
         isLoadingNextPage = false
         isLoadingAllPages = false
+        isRefreshing = true
         nextPageErrorMessage = nil
         let isCurrent = { [weak self] in
             generation == self?.requestGeneration && requestFilter == self?.diaryRequestFilter
         }
+        defer {
+            if generation == requestGeneration {
+                isRefreshing = false
+            }
+        }
 
         do {
-            let pages = try await PagedReload.pages(covering: entries.count) { page in
-                guard isCurrent() else { throw CancellationError() }
-                return try await diaryRepository.page(filter: requestFilter, page: page)
-            }
-            guard isCurrent(), let first = pages.first, let last = pages.last else { return }
             var seen = Set<Int>()
-            entries = pages.flatMap(\.results).filter { seen.insert($0.id).inserted }
-            nextPage = APIPageCursor.nextPage(from: last.next)
+            var fresh: [DiaryEntry] = []
+            let pages = try await PagedReload.pages(covering: entries.count) { page in
+                let response = try await diaryRepository.page(filter: requestFilter, page: page)
+                guard isCurrent() else { throw CancellationError() }
+                fresh += response.results.filter { seen.insert($0.id).inserted }
+                entries = fresh + entriesBelow(fresh, ids: seen)
+                // If a later page fails, the rest of the diary loads again from it: a log moved to an older date is there.
+                nextPage = APIPageCursor.nextPage(from: response.next)
+                return response
+            }
+            guard isCurrent(), let first = pages.first else { return }
+            entries = fresh
             streamingPendingCount = first.streaming?.pendingCount ?? 0
         } catch is CancellationError {
             return
@@ -179,6 +196,15 @@ final class DiaryViewModel {
                 onUnauthorized()
             }
         }
+    }
+
+    /// The shown entries whose pages haven't reloaded yet: those below the last reloaded one still on its old date (one
+    /// on a new date can come from far below). A deleted log, or one moved to an older date, was above it and goes.
+    private func entriesBelow(_ reloaded: [DiaryEntry], ids: Set<Int>) -> [DiaryEntry] {
+        let end = reloaded.reversed().lazy.compactMap { entry in
+            self.entries.firstIndex { $0.id == entry.id && $0.consumedAt == entry.consumedAt }
+        }.first ?? -1
+        return entries[(end + 1)...].filter { !ids.contains($0.id) }
     }
 
     func loadNextPageIfNeeded(currentEntry: DiaryEntry) async {
@@ -191,7 +217,7 @@ final class DiaryViewModel {
     }
 
     func loadNextPage() async {
-        guard !isLoading, !isLoadingNextPage, !isLoadingAllPages, let page = nextPage else { return }
+        guard !isLoading, !isLoadingNextPage, !isLoadingAllPages, !isRefreshing, let page = nextPage else { return }
         let generation = requestGeneration
         let requestFilter = diaryRequestFilter
         isLoadingNextPage = true
@@ -220,7 +246,7 @@ final class DiaryViewModel {
     }
 
     func loadRemainingPages() async {
-        guard !isLoading, !isLoadingNextPage, !isLoadingAllPages, nextPage != nil else { return }
+        guard !isLoading, !isLoadingNextPage, !isLoadingAllPages, !isRefreshing, nextPage != nil else { return }
         let generation = requestGeneration
         let requestFilter = diaryRequestFilter
         isLoadingAllPages = true
@@ -283,6 +309,7 @@ final class DiaryViewModel {
         isLoading = true
         isLoadingNextPage = false
         isLoadingAllPages = false
+        isRefreshing = false
     }
 
     private var diaryRequestFilter: MediaFilterState {
@@ -489,11 +516,29 @@ enum DiaryTabPage {
     case activity
 }
 
+/// Where the diary is scrolled to, read when a month is tapped. A plain class, so scrolling redraws nothing.
+private final class DiaryPlace {
+    var offset: CGFloat = 0
+    /// From the status bar to the tab bar.
+    var pageHeight: CGFloat = 0
+    /// The title's and the media bar's.
+    var headerHeight: CGFloat = 0
+    /// Where each month's first row was last drawn, from where month tabs pin.
+    var firstRows: [String: CGFloat] = [:]
+    var isJumping = false
+
+    var showsHeader: Bool { offset < headerHeight }
+
+    /// The month starts right under its tab, at the top of the page.
+    func isAtTop(_ sectionID: String) -> Bool {
+        firstRows[sectionID].map { abs($0 - DiaryMonthHeader.height) < 0.5 } ?? false
+    }
+}
+
 struct DiaryView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var viewModel: DiaryViewModel
     @State private var monthDisplayMode: DiaryMonthDisplayMode = .expanded
-    @State private var pendingMonthAnchor: String?
     /// Counts the user's switches between the diary and the month index, for the haptic.
     @State private var monthSwitchCount = 0
     /// Once per diary: later changes come from Settings saves.
@@ -504,6 +549,9 @@ struct DiaryView: View {
     @State private var activityViewModel: ActivityFeedViewModel?
     /// The media bar picked a type on Activity: the diary loads it when it's shown again.
     @State private var diaryNeedsReload = false
+    @State private var diaryPlace = DiaryPlace()
+    @State private var monthIndexPosition = ScrollPosition(edge: .top)
+    @State private var monthIndexMinHeight: CGFloat = 0
 
     private let username: String?
     private let diaryRepository: DiaryRepository
@@ -564,18 +612,6 @@ struct DiaryView: View {
                                     .accessibilityHidden(monthDisplayMode != .collapsed)
                                     .zIndex(monthDisplayMode == .collapsed ? 1 : 0)
                             }
-                            .onChange(of: viewModel.hasLoadedAllEntries) { _, isReady in
-                                guard isReady, let sectionID = pendingMonthAnchor else { return }
-                                showMonthIndex(sectionID, proxy: monthProxy)
-                            }
-                            .onChange(of: viewModel.isLoading) { _, isLoading in
-                                guard !isLoading else { return }
-                                prepareMonthIndexIfNeeded()
-                            }
-                            .onChange(of: viewModel.isLoadingNextPage) { _, isLoading in
-                                guard !isLoading else { return }
-                                prepareMonthIndexIfNeeded()
-                            }
                         }
                     }
                 }
@@ -593,6 +629,11 @@ struct DiaryView: View {
                 async let enabledTypes: Void = loadEnabledMediaTypes()
                 await viewModel.loadIfNeeded(loadsFilterOptions: true)
                 await enabledTypes
+            }
+            // The month index lists the months of the logs loaded so far, so the rest load quietly behind the first page.
+            .onChange(of: viewModel.canLoadRemainingPages, initial: true) { _, canLoad in
+                guard canLoad else { return }
+                Task { await viewModel.loadRemainingPages() }
             }
             // Activity is read by your name: a new one (or the first, if it came late) starts it again.
             .onChange(of: username) { _, _ in
@@ -644,14 +685,21 @@ struct DiaryView: View {
     private func diaryScroll(monthProxy: ScrollViewProxy) -> some View {
         ScrollView(showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                header
-                mediaPicker
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    mediaPicker
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { diaryPlace.headerHeight = $0 }
                 diaryContent(monthProxy: monthProxy)
                     .spineContentTransition(value: contentPhase)
             }
             .padding(.horizontal, 16)
             .padding(.top, 18)
             .padding(.bottom, 28)
+        }
+        .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, geometry in
+            diaryPlace.offset = geometry.contentOffset.y + geometry.contentInsets.top
+            diaryPlace.pageHeight = geometry.containerSize.height
         }
         .diaryPinnedHeaders()
         .refreshable {
@@ -693,8 +741,8 @@ struct DiaryView: View {
             streamingPendingNote
             DiaryEntryList(
                 monthSections: viewModel.monthSections,
-                onMonthHeaderTap: monthIndexAction(proxy: monthProxy),
-                loadingMonthID: viewModel.isLoadingAllPages ? pendingMonthAnchor : nil
+                onMonthHeaderTap: { showMonthIndex($0, proxy: monthProxy) },
+                onFirstRowMove: { diaryPlace.firstRows[$0] = $1 }
             ) { entry in
                 DiaryLogDetailView(
                     entryId: entry.id,
@@ -721,42 +769,39 @@ struct DiaryView: View {
 
     private func monthIndexScroll(diaryProxy: ScrollViewProxy) -> some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 header
                 mediaPicker
                 DiaryMonthIndex(monthSections: viewModel.monthSections) { sectionID in
                     showDiary(sectionID, proxy: diaryProxy)
                 }
+                if viewModel.hasMorePages {
+                    paginationStatus
+                }
             }
             .padding(.horizontal, 16)
             .padding(.top, 18)
             .padding(.bottom, 28)
+            .frame(minHeight: monthIndexMinHeight, alignment: .top)
         }
+        .scrollPosition($monthIndexPosition)
         .diaryCleanTop()
     }
 
-    private func monthIndexAction(proxy: ScrollViewProxy) -> (String) -> Void {
-        { sectionID in
-            pendingMonthAnchor = sectionID
-            if viewModel.hasLoadedAllEntries {
-                showMonthIndex(sectionID, proxy: proxy)
-            } else {
-                prepareMonthIndexIfNeeded()
-            }
-        }
-    }
-
-    private func prepareMonthIndexIfNeeded() {
-        guard pendingMonthAnchor != nil,
-              !viewModel.isLoading,
-              !viewModel.isLoadingNextPage,
-              !viewModel.isLoadingAllPages else { return }
-        Task { await viewModel.loadRemainingPages() }
-    }
-
     private func showMonthIndex(_ sectionID: String, proxy: ScrollViewProxy) {
-        pendingMonthAnchor = nil
-        scrollWithoutAnimation(proxy, to: sectionID)
+        // Only matters when loading the rest failed: the months still missing get another try.
+        Task { await viewModel.loadRemainingPages() }
+        if diaryPlace.showsHeader {
+            // Both lists start with the title and the media bar: they stay where they are, even with too few months
+            // to scroll that far.
+            let offset = max(0, diaryPlace.offset)
+            monthIndexMinHeight = diaryPlace.pageHeight + offset
+            monthIndexPosition.scrollTo(y: offset)
+        } else {
+            // The month's whole year, from its heading. Undated logs have none.
+            let section = viewModel.monthSections.first { $0.id == sectionID }
+            scrollWithoutAnimation(proxy, to: DiaryDateFormatter.year(from: section?.titleDate) ?? sectionID)
+        }
         withAnimation(monthTransitionAnimation) {
             monthDisplayMode = .collapsed
         }
@@ -764,18 +809,42 @@ struct DiaryView: View {
     }
 
     private func showDiary(_ sectionID: String, proxy: ScrollViewProxy) {
-        scrollWithoutAnimation(proxy, to: sectionID)
-        withAnimation(monthTransitionAnimation) {
-            monthDisplayMode = .expanded
-        }
+        guard !diaryPlace.isJumping else { return }
+        diaryPlace.isJumping = true
         monthSwitchCount += 1
+        Task {
+            // The newest month is right under the media bar: with that still showing, the diary is already there.
+            if !diaryPlace.showsHeader || sectionID != viewModel.monthSections.first?.id {
+                await jump(to: sectionID, proxy: proxy)
+            }
+            withAnimation(monthTransitionAnimation) {
+                monthDisplayMode = .expanded
+            }
+            diaryPlace.isJumping = false
+        }
     }
 
-    private func scrollWithoutAnimation(_ proxy: ScrollViewProxy, to sectionID: String) {
+    /// The diary only guesses the heights of the months it hasn't drawn, so a far jump can land months away. It goes
+    /// again from where it landed, still behind the month list, until the month is at the top (usually twice) or the
+    /// end of the diary keeps it lower.
+    private func jump(to sectionID: String, proxy: ScrollViewProxy) async {
+        diaryPlace.firstRows[sectionID] = nil
+        var framesStill = 0
+        for _ in 0..<10 {
+            let offset = diaryPlace.offset
+            scrollWithoutAnimation(proxy, to: sectionID)
+            // A frame, for the list to draw where it landed.
+            try? await Task.sleep(for: .milliseconds(16))
+            framesStill = diaryPlace.offset == offset ? framesStill + 1 : 0
+            if diaryPlace.isAtTop(sectionID) || framesStill == 3 { return }
+        }
+    }
+
+    private func scrollWithoutAnimation(_ proxy: ScrollViewProxy, to id: String) {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            proxy.scrollTo(sectionID, anchor: .top)
+            proxy.scrollTo(id, anchor: .top)
         }
     }
 
@@ -784,7 +853,6 @@ struct DiaryView: View {
     }
 
     private func reloadDiary(loadsFilterOptions: Bool = false) async {
-        pendingMonthAnchor = nil
         withAnimation(monthTransitionAnimation) {
             monthDisplayMode = .expanded
         }
@@ -866,7 +934,6 @@ struct DiaryView: View {
     private func show(_ next: DiaryTabPage) {
         guard next != page else { return }
         // Back from Activity, the diary is the list, not the month index it may have been on.
-        pendingMonthAnchor = nil
         monthDisplayMode = .expanded
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) {
             page = next
@@ -990,10 +1057,18 @@ struct DiaryView: View {
         )
     }
 
-    @ViewBuilder
     private var paginationFooter: some View {
+        paginationStatus
+            .task(id: viewModel.entries.last?.id) {
+                guard let last = viewModel.entries.last else { return }
+                await viewModel.loadNextPageIfNeeded(currentEntry: last)
+            }
+    }
+
+    /// Below the diary and the month index: more logs on their way, or why they didn't come.
+    private var paginationStatus: some View {
         Group {
-            if viewModel.isLoadingNextPage {
+            if viewModel.isLoadingNextPage || viewModel.isLoadingAllPages {
                 ProgressView()
                     .tint(.white)
             } else if let error = viewModel.nextPageErrorMessage {
@@ -1003,10 +1078,6 @@ struct DiaryView: View {
             }
         }
         .frame(maxWidth: .infinity, minHeight: 56)
-        .task(id: viewModel.entries.last?.id) {
-            guard let last = viewModel.entries.last else { return }
-            await viewModel.loadNextPageIfNeeded(currentEntry: last)
-        }
     }
 }
 

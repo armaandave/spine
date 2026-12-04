@@ -85,6 +85,7 @@ from api.views.media import (
     SeasonEpisodesView,
     TVSeasonsView,
 )
+from api.views.media_lists import MediaListsView
 from api.views.profile import (
     AvatarView,
     HOFItemView,
@@ -225,6 +226,7 @@ urlpatterns = [
     path("media/<str:source>/<str:media_type>/<str:media_id>/community/", CommunityStatsView.as_view(), name="api-media-community"),
     path("media/<str:source>/<str:media_type>/<str:media_id>/reviews/", MediaReviewsView.as_view(), name="api-media-reviews"),
     path("media/<str:source>/<str:media_type>/<str:media_id>/friends/", MediaFriendsView.as_view(), name="api-media-friends"),
+    path("media/<str:source>/<str:media_type>/<str:media_id>/lists/", MediaListsView.as_view(), name="api-media-lists"),
     path(
         "media/<str:source>/<str:media_type>/<str:media_id>/anilist-reviews/",
         AniListReviewsView.as_view(),

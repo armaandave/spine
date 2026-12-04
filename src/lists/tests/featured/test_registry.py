@@ -51,6 +51,29 @@ class RegistryContractTests(SimpleTestCase):
             ],
         )
 
+    def test_a_name_beside_its_sources_icon_leaves_the_source_out(self):
+        shown = {
+            definition.key: sources.name_without_source(definition.name, definition.source_name)
+            for definition in registry.all_definitions()
+        }
+        expected = {
+            "oscars-best-picture": "Best Picture",
+            "sight-and-sound-2022-critics": "Critics' Poll",
+            "letterboxd-top-500": "Top 500 Films",
+            "imdb-top-250-movies": "Top 250 Movies",
+            "nyt-100-best-books-21st-century": "100 Best Books of the 21st Century",
+            "bbc-culture-100-greatest-films-21st-century": "The 21st Century's 100 Greatest Films",
+            "golden-globes-best-motion-picture-drama": "Best Motion Picture – Drama",
+            "gdc-game-of-the-year": "Game of the Year",
+            "pulitzer-fiction": "Fiction",
+            # Too little is left of these without their source.
+            "womens-prize-fiction": "Women's Prize for Fiction",
+            "billboard-200-number-one-albums": "Billboard 200 Number-One Albums This Year",
+            "mercury-prize-winners": "Mercury Prize Winners",
+            "1001-movies-you-must-see-before-you-die-2021": "1001 Movies You Must See Before You Die (2021 Edition)",
+        }
+        self.assertEqual({key: shown[key] for key in expected}, expected)
+
     def test_keys_and_identities_are_unique(self):
         definitions = registry.all_definitions()
         self.assertEqual(len({item.key for item in definitions}), len(definitions))

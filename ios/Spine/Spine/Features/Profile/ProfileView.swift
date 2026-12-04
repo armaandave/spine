@@ -1640,10 +1640,12 @@ struct ProfileView: View {
                             NavigationLink {
                                 listDetailView(listId: list.id)
                             } label: {
-                                CustomListRail(list: list)
+                                CustomListRail(list: list, showsDescription: true)
                             }
                             .buttonStyle(CustomListRailButtonStyle())
-                            .accessibilityLabel(list.railAccessibilityLabel)
+                            .accessibilityLabel(
+                                [list.railAccessibilityLabel, list.railDescription].compactMap { $0 }.joined(separator: ", ")
+                            )
                             .accessibilityHint("Opens list")
                         }
                     }
@@ -2272,10 +2274,7 @@ private struct ProfileSection<Content: View>: View {
     }
 
     private var sectionTitle: some View {
-        Text(title)
-            .font(HomePlastinate.Display.font(size: 12, weight: HomePlastinate.Text.friendsWeight))
-            .tracking(-0.2)
-            .foregroundStyle(.white.opacity(0.58))
+        SectionLabel(title: title)
     }
 }
 
