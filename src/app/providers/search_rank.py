@@ -13,6 +13,7 @@ RANKING_KEYS = {
     "first_release_date",
     "game_type",
     "num_scoring_users",
+    "original_title",
     "popularity",
     "provider_rank_boost",
     "rating",
@@ -24,6 +25,8 @@ RANKING_KEYS = {
     "total_user_count",
     "vote_count",
 }
+# The least relevance of a title with the query for its name, little words aside.
+SAME_NAME = 96
 STOP_WORDS = {
     "a",
     "an",
@@ -81,6 +84,7 @@ def _score(query, result, media_type):
     normalized_title = normalize_search_text(result.get("title") or result.get("name"))
     score = max(
         _title_relevance(normalized_query, normalized_title),
+        _original_relevance(normalized_query, result),
         _artist_relevance(normalized_query, normalized_title, result),
     )
     popularity = _popularity_score(result)
@@ -103,6 +107,16 @@ def _title_relevance(normalized_query, normalized_title):
         _without_stop_words(query_tokens),
         _without_stop_words(title_tokens),
     )
+
+
+def _original_relevance(normalized_query, result):
+    """Score a title by its original name, when that is what was searched for.
+
+    "Death Weekend" is The House by the Lake, and "Cidade de Deus" is City of God. A
+    name that is only like the query says nothing of a title shown under another.
+    """
+    relevance = _title_relevance(normalized_query, normalize_search_text(result.get("original_title")))
+    return relevance if relevance >= SAME_NAME else 0
 
 
 def _artist_relevance(normalized_query, normalized_title, result):
@@ -135,7 +149,7 @@ def _relevance_score(
     if normalized_title == normalized_query:
         return 100
     if canonical_query and canonical_title == canonical_query:
-        return 96
+        return SAME_NAME
     if normalized_title.startswith(f"{normalized_query} "):
         return 76
     if canonical_query and canonical_title.startswith(f"{canonical_query} "):
