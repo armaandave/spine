@@ -84,6 +84,7 @@ class Command(BaseCommand):
             "problems": result.problems,
             "cost": result.cost,
             "seconds": round(result.seconds, 1),
+            "spend": {purpose: dict(row) for purpose, row in result.spend.items()},
             "steps": [
                 {
                     "step": step.step,

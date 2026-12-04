@@ -17,7 +17,7 @@ title he names is named as written, and no turn ends in an error.
 
 import re
 import threading
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
@@ -37,6 +37,7 @@ from ai.guide import (
     days,
     engine,
     history,
+    named,
     notes,
     picks,
     proposals,
@@ -176,14 +177,64 @@ class Pace:
 PACE = Pace(VOICE_GAP)
 
 
-def counted(original, tally):
-    """Return the model stream, counting every request by the model it is made to."""
+# What a request is for, told from what it was sent: the cost of each part of a turn.
+TOOL_ROUNDS, HIS_LINE, POSTER_LINES, NAMES, STEERING = (
+    "tool model rounds",
+    "his line",
+    "lines under the posters",
+    "names for an occasion",
+    "steering replies",
+)
+
+
+def purpose_of(messages, tools_given, model):
+    """Return what a request to a model is for, from its messages, tools and model."""
+    if tools_given:
+        return TOOL_ROUNDS
+    if model == settings.AI_FAST_MODEL:
+        return STEERING
+    if messages and messages[0].get("content") == named.PROMPT:
+        return NAMES
+    return POSTER_LINES if messages and why.ASK[:40] in str(messages[-1].get("content")) else HIS_LINE
+
+
+def paid(pieces, ledger, lock):
+    """Pass a model stream through; once it ends, add what it cost to the ledger.
+
+    A request that is stopped before its end (the writer that lost the race to begin)
+    is counted as stopped: the host reports no cost for it.
+    """
+    reply = None
+    try:
+        reply = yield from pieces
+    finally:
+        with lock:
+            ledger["stopped" if reply is None else "calls"] += 1
+            usage = (getattr(reply, "usage", None) or {}) if reply is not None else {}
+            details = usage.get("prompt_tokens_details") or {}
+            ledger["cost"] += float(usage.get("cost") or 0)
+            ledger["prompt"] += usage.get("prompt_tokens") or 0
+            ledger["cached"] += details.get("cached_tokens") or 0
+            ledger["out"] += usage.get("completion_tokens") or 0
+            ledger["cold"] += bool(details.get("cache_write_tokens"))
+    return reply
+
+
+def counted(original, tally, spend=None):
+    """Return the model stream, counting every request by the model it is made to.
+
+    With a ``spend`` ({what it is for: Counter}) it also adds what each request cost.
+    """
     lock = threading.Lock()
 
     def stream(messages, tools, *, model=None, **extra):
+        name = model or settings.AI_MODEL
         with lock:
-            tally[model or settings.AI_MODEL] += 1
-        return original(messages, tools, model=model, **extra)
+            tally[name] += 1
+        pieces = original(messages, tools, model=model, **extra)
+        if spend is None:
+            return pieces
+        return paid(pieces, spend[purpose_of(messages, tools, name)], lock)
 
     return stream
 
@@ -918,6 +969,8 @@ class GuideResult:
     trace: list = field(default_factory=list)
     # How many requests each model was sent in this case.
     requests: Counter = field(default_factory=Counter)
+    # What the case's requests cost, by what they were for.
+    spend: dict = field(default_factory=dict)
 
 
 def play_say(run, text, media_type):
@@ -1011,9 +1064,9 @@ def run_case(case, *, user, model=None, fast_voice=False):
     request = RequestFactory().post("/api/v1/ai/guide/", HTTP_HOST="localhost")
     voice_stream = stand_in_voice if fast_voice else voice.stream_line
     lines_ask = (lambda _messages: "") if fast_voice else why.ask
-    tally = Counter()
+    tally, spend = Counter(), defaultdict(Counter)
     with transaction.atomic(), ExitStack() as stack:
-        stack.enter_context(patch("ai.model_api.stream", counted(model_api.stream, tally)))
+        stack.enter_context(patch("ai.model_api.stream", counted(model_api.stream, tally, spend)))
         stack.enter_context(patch("celery.app.task.Task.apply_async"))
         stack.enter_context(patch("ai.guide.voice.threading", SimpleNamespace(Thread=SyncThread)))
         stack.enter_context(patch("ai.guide.voice.connection", MagicMock()))
@@ -1045,9 +1098,9 @@ def run_case(case, *, user, model=None, fast_voice=False):
         problems += [f"{step.step}: {step.error}" for step in run.played if step.error]
         problems += [f"{step.step}: {problem}" for step in run.played if step.turn for problem in house_rules(step, run)]
         problems += [problem for check in case.checks if (problem := checked(check, run))]
-        cost = cost_of(run)
+        cost = sum(row["cost"] for row in spend.values()) or cost_of(run)
         transaction.set_rollback(True)
-    return GuideResult(case, problems, run.played, cost, seconds, every_call, tool_trace(transcript), tally)
+    return GuideResult(case, problems, run.played, cost, seconds, every_call, tool_trace(transcript), tally, spend)
 
 
 def play_steps(case, run, tally):
@@ -1199,7 +1252,25 @@ def requests_summary(results):
     total = sum((result.requests for result in results), Counter())
     names = {settings.AI_VOICE_MODEL: "voice", settings.AI_MODEL: "tool model", settings.AI_FAST_MODEL: "fast model"}
     lines = [f"{total[model]} {name} requests in {turns} turns, {total[model] / turns:.2f} a turn" for model, name in names.items()]
-    return [f"model requests: {'; '.join(lines)}"]
+    return [f"model requests: {'; '.join(lines)}", *spend_summary(results, turns)]
+
+
+def spend_summary(results, turns):
+    """Return what the requests cost, part by part: in all, a turn and a call.
+
+    A call that wrote its prompt into the host's cache (``cold``) cost far more than one
+    that read it: the same turn is cheap when another came a few minutes before.
+    """
+    total = defaultdict(Counter)
+    for result in results:
+        for purpose, row in result.spend.items():
+            total[purpose].update(row)
+    lines = [
+        f"cost, {purpose}: ${row['cost']:.4f} in all, ${row['cost'] / turns:.5f} a turn, ${row['cost'] / (row['calls'] or 1):.5f} a call ({row['calls']} calls, {row['cold']} cold, {row['stopped']} stopped)"
+        for purpose, row in sorted(total.items())
+    ]
+    everything = sum(row["cost"] for row in total.values())
+    return [*lines, f"cost, everything: ${everything:.4f} in all, ${everything / turns:.5f} a turn"] if lines else []
 
 
 # The cases.
