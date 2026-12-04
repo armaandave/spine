@@ -17,7 +17,8 @@ final class CornerLetteringTests: XCTestCase {
 
     /// An odd number of letters whose middle one is symmetric: its ink is centered on the diagonal.
     func testTheMiddleLetterSitsOnTheCrease() throws {
-        let path = try XCTUnwrap(CornerLettering.path("O", radius: 55, room: 142, style: HomeCornerSpec.style))
+        let spec = try XCTUnwrap(HomeCornerSpec(width: 430, topInset: 59))
+        let path = try XCTUnwrap(CornerLettering.path("O", radius: 55, room: spec.room, style: spec.style))
         let box = path.boundingBoxOfPath
         XCTAssertEqual(-box.midX, box.midY, accuracy: 0.1)
     }
@@ -34,13 +35,15 @@ final class CornerLetteringTests: XCTestCase {
         }
     }
 
-    func testALongTitleStaysClearOfTheIslandAndOnTheScreen() throws {
+    func testALongTitleStaysClearOfTheIslandOrNotchAndOnTheScreen() throws {
         for title in ["Everything Everywhere All at Once", "Dr. Strangelove or How I Learned to Stop Worrying and Love the Bomb"] {
-            for (radius, room) in [(55.0, 142.0), (55.0, 123.5), (62.0, 128.0)] {
+            // 14 Pro Max, 17 Pro, 14, 11.
+            for (width, topInset, radius) in [(430.0, 59.0, 55.0), (402.0, 62.0, 62.0), (390.0, 47.0, 47.33), (414.0, 48.0, 41.5)] {
+                let spec = try XCTUnwrap(HomeCornerSpec(width: width, topInset: topInset))
                 let box = try XCTUnwrap(
-                    CornerLettering.path(title, radius: radius, room: room, style: HomeCornerSpec.style)
+                    CornerLettering.path(title, radius: radius, room: spec.room, style: spec.style)
                 ).boundingBoxOfPath
-                XCTAssertGreaterThanOrEqual(box.minX, -room - 0.5, title)
+                XCTAssertGreaterThanOrEqual(box.minX, -spec.room - 0.5, title)
                 XCTAssertLessThanOrEqual(box.maxX, 0, title)
                 XCTAssertGreaterThanOrEqual(box.minY, 0, title)
             }

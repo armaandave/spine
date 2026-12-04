@@ -4,8 +4,8 @@ import UIKit
 /// The name of the title Home's picture is from, bent round the top right corner of the screen between the glass and the
 /// battery (`CornerLettering`). Not the left corner: iOS writes "◀ Safari" there, right up to the glass, when another app
 /// opened this one, and an app can't know when it does. It stays on the glass, not on the page, so it goes as soon as the
-/// page scrolls, and while a tile is open (the picture is gone then too). Only on phones with a Dynamic Island: beside a
-/// notch the battery sits right in the corner, with no room for letters behind it.
+/// page scrolls, and while a tile is open (the picture is gone then too). A screen with square corners has none, nor
+/// has one with no room (`HomeCornerSpec`).
 struct HomeCornerTitle: View {
     let art: HomeTopArtModel
     let glow: HomeGlowModel
@@ -18,8 +18,9 @@ struct HomeCornerTitle: View {
         let title = art.art?.title
         ZStack(alignment: .topTrailing) {
             ScreenCornerReader { radius = $0 }
-            if let title, radius > 0, HomeCornerSpec.hasIsland(topInset: glow.contentTopInset) {
-                HomeCornerLetters(title: title, radius: radius, room: HomeCornerSpec.room(width: glow.screenWidth))
+            if let title, radius > 0, let topInset = glow.contentTopInset,
+               let spec = HomeCornerSpec(width: glow.screenWidth, topInset: topInset) {
+                HomeCornerLetters(title: title, radius: radius, spec: spec)
                     .id(title)
                     .transition(.opacity)
             }
@@ -50,43 +51,49 @@ private struct HomeCornerScrollFade: ViewModifier {
 private struct HomeCornerLetters: View {
     let title: String
     let radius: CGFloat
-    let room: CGFloat
+    let spec: HomeCornerSpec
 
     @State private var outline: Path?
 
     var body: some View {
         // The outline is measured from the screen's corner, which is this view's.
         (outline ?? Path())
-            .offsetBy(dx: room, dy: 0)
+            .offsetBy(dx: spec.room, dy: 0)
             .fill(HomePlastinate.Ink.bone)
-            .frame(width: room, height: room)
+            .frame(width: spec.room, height: spec.room)
             .shadow(color: .black.opacity(0.5), radius: 3)
-            .onChange(of: [radius, room], initial: true) {
-                outline = CornerLettering.path(title, radius: radius, room: room, style: HomeCornerSpec.style).map(Path.init)
+            .onChange(of: [radius, spec.room], initial: true) {
+                outline = CornerLettering.path(title, radius: radius, room: spec.room, style: spec.style).map(Path.init)
             }
     }
 }
 
-nonisolated enum HomeCornerSpec {
-    static let style = CornerLetteringStyle(
-        edgeGap: 4.5,
-        capHeight: 7,
-        swell: 1.8,
-        swellSpan: 85,
-        tracking: 1.2,
-        smallestScale: 0.75,
-        font: { UIFont.systemFont(ofSize: $0, weight: .bold, width: .expanded) as CTFont }
-    )
+/// The letters' size and room. The size is in points and the same on every phone, so it's the same size to the eye: a
+/// bigger phone has room for a longer title, not bigger letters.
+nonisolated struct HomeCornerSpec {
+    let style: CornerLetteringStyle
+    /// How far back along the top the letters may run, from the screen's side: to 10 points from the Dynamic Island (126
+    /// wide, in the middle), or short of the widest notch.
+    let room: CGFloat
 
-    /// How far back along the top the letters may run: up to the Dynamic Island (126 points wide, in the middle), with 10
-    /// points between.
-    static func room(width: CGFloat) -> CGFloat {
-        width / 2 - 73
-    }
-
-    /// The status bar is at least 59 points tall round a Dynamic Island, and at most 50 beside a notch.
-    static func hasIsland(topInset: CGFloat?) -> Bool {
-        (topInset ?? 0) > 50
+    /// Nil where the letters have no room: on the notched phones with the battery deepest in the corner (the minis, whose
+    /// status bar is 50 points tall, and the 11 Pros, 44), and on a small phone with Display Zoom on, which has no straight
+    /// edge left beside the corner.
+    init?(width: CGFloat, topInset: CGFloat) {
+        guard width >= 375, topInset > 44, topInset != 50 else { return nil }
+        // The status bar is at least 59 points tall round a Dynamic Island, and at most 50 beside a notch, where the battery
+        // sits so far into the corner that the letters go closer to the glass and don't grow.
+        let hasIsland = topInset > 50
+        style = CornerLetteringStyle(
+            edgeGap: hasIsland ? 4.5 : 3,
+            capHeight: 4.2,
+            swell: hasIsland ? 1.1 : 0,
+            swellSpan: 60,
+            tracking: 0.8,
+            smallestScale: 0.85,
+            font: { UIFont.systemFont(ofSize: $0, weight: .bold, width: .expanded) as CTFont }
+        )
+        room = width / 2 - (hasIsland ? 73 : 117)
     }
 }
 
