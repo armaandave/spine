@@ -1556,73 +1556,71 @@ final class GuideStageHoldingTests: XCTestCase {
         // The layout the keyboard makes arrives in one pass: his place, and the places of what he holds.
         model.place(layout(compact: true))
         model.held([place(210)], for: key, isCompact: true)
-        let ride = try! XCTUnwrap(model.ride, "the keyboard's ride begins")
+        XCTAssertNotNil(model.ride, "the keyboard's ride begins")
 
-        ride.advance(to: ride.duration * 0.2)
+        model.springMoved(to: 0.5)
         model.guide.advance(by: 0.02)
         XCTAssertEqual(model.guide.pose("a").offset.height, 0, accuracy: 0.5, "his hands go where it is drawn, not sprung into place")
 
-        ride.advance(to: ride.duration)
-        XCTAssertNil(model.ride)
+        model.springMoved(to: 1)
+        XCTAssertNil(model.ride, "the spring is at its end")
         XCTAssertEqual(model.guide.heldIDs, ["a"])
     }
 
-    func testARideTakesTheTimeTheKeyboardSaysItTakes() async {
+    func testHisHandsGoAheadOfWhatTheyHoldOnlyWithTheKeyboardComingUp() async {
         let model = await modelHoldingOnePoster()
+        let key = model.currentKey!
+        let top = { try! XCTUnwrap(model.ride).current.holds[0].rest.minY }
+
         model.place(layout(compact: true))
-        XCTAssertEqual(model.ride?.duration, 0.3833, "until it says otherwise")
+        model.held([place(210)], for: key, isCompact: true)
+        model.springMoved(to: 0.5)
+        XCTAssertEqual(top(), 380 + (210 - 380) * GuideRide.hands(along: 0.5), accuracy: 0.01)
+        XCTAssertLessThan(top(), 295, "coming up they are ahead of the halfway of the way")
+        model.springMoved(to: 1)
 
-        model.keyboardWillMove(up: true, duration: 0.25)
-        XCTAssertEqual(model.ride?.duration, 0.25)
-        model.ride?.stop()
-    }
-
-    func testAKeyboardThatTakesNoTimeIsNoRide() async {
-        let model = await modelHoldingOnePoster()
-        model.keyboardWillMove(up: true, duration: 0)
-        model.place(layout(compact: true))
-        model.held([place(210)], for: model.currentKey!, isCompact: true)
-        XCTAssertNil(model.ride)
-    }
-
-    func testTheWordOfNoTimeAfterTheLayoutHasChangedEndsTheRideThatHadBegun() async {
-        let model = await modelHoldingOnePoster()
-        model.place(layout(compact: true))
-        XCTAssertNotNil(model.ride, "the layout has begun a ride")
-
-        model.keyboardWillMove(up: true, duration: 0)
-        XCTAssertNil(model.ride)
-    }
-
-    func testAKeyboardThatTookNoTimeIsNotTakenToMeanTheNextOneTakesNone() async {
-        let model = await modelHoldingOnePoster()
-        model.keyboardWillMove(up: true, duration: 0)
-        model.place(layout(compact: true))
         model.place(layout(compact: false))
-        model.ride?.stop()
-        try? await Task.sleep(for: .milliseconds(150))
-
-        // The keyboard comes up again, the layout before its word.
-        model.place(layout(compact: true))
-        XCTAssertEqual(model.ride?.duration, 0.3833)
-        model.ride?.stop()
+        model.held([place(380)], for: key, isCompact: false)
+        model.springMoved(to: 0.5)
+        XCTAssertEqual(top(), 295, accuracy: 0.01, "going down they are on the way with the rest")
+        model.springMoved(to: 0)
+        XCTAssertNil(model.ride)
     }
 
-    func testTheRideWaitsForTheKeyboardsWordWhicheverComesFirst() async {
-        // The layout, then the keyboard's word a moment after.
+    func testTheRideBeginsWithTheLayoutBothWaysAndNotWithOneThatCameWithoutTheSpring() async {
         let model = await modelHoldingOnePoster()
         model.place(layout(compact: true))
-        XCTAssertEqual(model.ride?.isPending, true, "he stays where he is until the system's animation starts")
-        model.keyboardWillMove(up: true, duration: 0.3833)
-        XCTAssertEqual(model.ride?.isPending, false)
-        model.ride?.stop()
+        XCTAssertNotNil(model.ride, "it comes up with a ride")
+        model.springMoved(to: 1)
+        XCTAssertNil(model.ride)
 
-        // The keyboard's word, then the layout.
-        let other = await modelHoldingOnePoster()
-        other.keyboardWillMove(up: true, duration: 0.3833)
-        other.place(layout(compact: true))
-        XCTAssertEqual(other.ride?.isPending, false)
-        other.ride?.stop()
+        model.place(layout(compact: false))
+        XCTAssertNotNil(model.ride, "and goes down with one")
+        model.springMoved(to: 0)
+        XCTAssertNil(model.ride)
+
+        // A layout that comes at once (no animation) has the spring already at its end: nothing is left to ride.
+        model.springMoved(to: 1)
+        model.place(layout(compact: true))
+        XCTAssertNil(model.ride)
+    }
+
+    func testAKeyboardTurnedRoundOnItsWayTakesHimBackFromWhereHeIs() async {
+        let model = await modelHoldingOnePoster()
+        model.place(layout(compact: true))
+        model.springMoved(to: 0.4)
+        let partway = try! XCTUnwrap(model.ride).current.head
+        XCTAssertNotEqual(partway, layout(compact: false).head, "the ride has taken him some way")
+
+        model.place(layout(compact: false))
+        XCTAssertEqual(model.ride?.current.head, partway, "he goes back from there, not from where the layout had him")
+
+        model.springMoved(to: 0.2)
+        let back = try! XCTUnwrap(model.ride).current.head
+        let home = layout(compact: false).head
+        XCTAssertEqual(back.y, partway.y + (home.y - partway.y) * GuideRide.head(along: 0.5), accuracy: 0.01, "the spring has come half the way back")
+        model.springMoved(to: 0)
+        XCTAssertNil(model.ride)
     }
 
     func testHisReachGoesWithAPageThatHoldsNothingAndStaysForOneThatHoldsSomethingUntilItIsDrawn() async {
@@ -1675,18 +1673,33 @@ final class GuideStageHoldingTests: XCTestCase {
 }
 
 final class GuideRideTests: XCTestCase {
-    func testTheRideIsAllTheWayThereAtItsEndAndNearlyThereByHalfTheTime() {
-        XCTAssertEqual(GuideRide.progress(elapsed: 0, duration: 0.4), 0)
-        XCTAssertEqual(GuideRide.progress(elapsed: 0.4, duration: 0.4), 1)
-        XCTAssertEqual(GuideRide.progress(elapsed: 3, duration: 0.4), 1)
-        XCTAssertGreaterThan(GuideRide.progress(elapsed: 0.2, duration: 0.4), 0.95, "the system's box is nearly there by then")
-        XCTAssertEqual(GuideRide.progress(elapsed: 0.1, duration: 0), 1, "no time is no ride")
+    func testHisHeadIsNeverBehindTheRestOfTheRideNorPastItsEnd() {
+        XCTAssertEqual(GuideRide.head(along: 0), 0)
+        XCTAssertEqual(GuideRide.head(along: 1), 1)
 
         var before = 0.0
-        for step in 0 ... 40 {
-            let along = GuideRide.progress(elapsed: Double(step) * 0.01, duration: 0.4)
-            XCTAssertGreaterThanOrEqual(along, before, "it only goes on")
-            before = along
+        for step in 0 ... 20 {
+            let along = Double(step) / 20
+            let head = GuideRide.head(along: along)
+            XCTAssertGreaterThanOrEqual(head, along, "he leads")
+            XCTAssertLessThanOrEqual(head, 1, "he never passes where he is going")
+            XCTAssertGreaterThanOrEqual(head, before, "he only goes on")
+            before = head
+        }
+    }
+
+    func testHisHandsAreTakenAheadOnTheWayButNeverPastWhereTheyAreGoing() {
+        XCTAssertEqual(GuideRide.hands(along: 0), 0, "nothing jumps at the start")
+        XCTAssertEqual(GuideRide.hands(along: 1), 1)
+
+        var before = 0.0
+        for step in 0 ... 100 {
+            let along = Double(step) / 100
+            let hands = GuideRide.hands(along: along)
+            XCTAssertGreaterThanOrEqual(hands, along, "they lead")
+            XCTAssertLessThanOrEqual(hands, 1, "they never pass where they are going")
+            XCTAssertGreaterThanOrEqual(hands, before, "they only go on")
+            before = hands
         }
     }
 

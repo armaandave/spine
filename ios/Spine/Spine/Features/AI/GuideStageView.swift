@@ -29,11 +29,6 @@ struct GuideStageView: View {
     /// The bottom inset past which the keyboard is up: the tab bar's is about 83, a keyboard's at least 250.
     private static let keyboardInset: CGFloat = 160
 
-    /// How long the keyboard says its move takes.
-    private static func duration(of keyboard: Notification) -> TimeInterval {
-        keyboard.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? TimeInterval ?? 0
-    }
-
     private var isActive: Bool {
         isOnScreen && scenePhase == .active
     }
@@ -49,6 +44,11 @@ struct GuideStageView: View {
         scene(safeTop: safeTop, isCompact: isCompact)
             .safeAreaInset(edge: .bottom, spacing: 0) { bottomBlock(isCompact: isCompact) }
             .background { background }
+            .background {
+                Color.clear
+                    .modifier(GuideRideSpring(value: isCompact ? 1 : 0, model: model))
+                    .animation(.smooth(duration: GuideRide.period), value: isCompact)
+            }
             // The stage's space starts at the top of the screen, where his spine does: it is set before the top safe area
             // is given up, or everything measured in it is that far too high.
             .coordinateSpace(name: GuideStageSpace.name)
@@ -82,12 +82,6 @@ struct GuideStageView: View {
             // The keyboard is for saying, the stage for seeing: it goes down once something is sent, so what he
             // answers has the whole room.
             .onChange(of: model.sends) { fieldFocused = false }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) {
-                model.keyboardWillMove(up: true, duration: Self.duration(of: $0))
-            }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) {
-                model.keyboardWillMove(up: false, duration: Self.duration(of: $0))
-            }
             .accessibilityAction(named: "Earlier exchange") { model.goBack() }
             .accessibilityAction(named: "Later exchange") { model.goForward() }
             .pushDestination(item: $openedTitle) { ref in
@@ -159,7 +153,7 @@ struct GuideStageView: View {
             let page = drawn.page
             if let offer = page.offer {
                 let isLeaving = drawn.isLeaving
-                GuideHeldRoom(room: layout.held, isLeaving: isLeaving) { room in
+                GuideHeldRoom(room: layout.held, isCompact: layout.isCompact, isLeaving: isLeaving) { room in
                     GuideOfferView(
                         offer: offer,
                         context: GuideOfferContext(
@@ -392,21 +386,46 @@ private struct WordsInFlight: ViewModifier, Animatable {
     }
 }
 
-/// The room a held thing is drawn in. One he has let go of keeps the room it had: the keyboard goes down as something is
-/// sent, and laid out again for the bigger stage the thing would jump out of the hands that are taking it away.
+/// The spring the keyboard's ride goes on: 0 with the keyboard down, 1 with it up. It is given the animation the room and the box
+/// are given, in the very update that has their change, so it begins with them, and the stage's model has its value a frame at
+/// a time while it goes (`GuideRide`).
+private struct GuideRideSpring: ViewModifier, Animatable {
+    var value: Double
+    let model: GuideStageModel
+
+    var animatableData: Double {
+        get { value }
+        set { value = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.onChange(of: value, initial: true) { _, value in model.springMoved(to: value) }
+    }
+}
+
+/// The room a held thing is drawn in. When the keyboard comes up or goes down it moves on the spring the box and his ride are on
+/// (`GuideRide.period`), so the three have one clock. On the keyboard's own, which starts a few frames before the box's, it
+/// would come ahead of the box (going down, over the box's top line) and his hands would trail it.
+///
+/// One he has let go of keeps the room it had: the keyboard goes down as something is sent, and laid out again for the bigger
+/// stage the thing would jump out of the hands that are taking it away.
 private struct GuideHeldRoom<Content: View>: View {
     let room: CGRect
+    /// The room is the short stage's, the keyboard being up.
+    let isCompact: Bool
     let isLeaving: Bool
     @ViewBuilder let content: (CGSize) -> Content
 
     /// The last room it had while he held it.
     @State private var held: CGRect?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let shown = isLeaving ? held ?? room : room
         content(shown.size)
             .frame(width: shown.width, height: shown.height)
             .position(x: shown.midX, y: shown.midY)
+            .animation(reduceMotion ? nil : .smooth(duration: GuideRide.period), value: isCompact)
             .onChange(of: room, initial: true) { if !isLeaving { held = room } }
     }
 }

@@ -1,19 +1,21 @@
 import CoreGraphics
 import Foundation
-import QuartzCore
 import SketchedSpine
 
-/// The ride of the keyboard: while it comes up or goes down, the system moves the box, the field and what he holds along with
-/// it, on its own curve. He is moved by this, a frame at a time on the same curve, from where his head and his hands' places
+/// The ride of the keyboard: while it comes up or goes down, the box and what he holds are moved to where the layout now puts
+/// them, on one spring (`period`). He is moved by the same spring, a frame at a time, from where his head and his hands' places
 /// were to where the layout puts them: so what he holds never runs into his chin, nor away from his hands.
 ///
 /// What he holds is told to him as moving by something else (`Guide.Hold.follows`): his hands go where it is drawn and nothing
-/// is sprung back. His head leads a little, so he is never the last to arrive.
+/// is sprung back. His head leads a little, so he is never the last to arrive, and with the keyboard coming up his hands lead
+/// a little too, for his arms to be at the edge of what he holds and not across it (`armLag`).
 ///
-/// The layout changes a moment before the system's animation starts, and what he holds is drawn by that animation, so the ride
-/// waits for the keyboard to say it is on its way (`begin()`) and counts its time from there.
+/// The ride keeps no time of its own. The room and the box (whose height is on the same `period`, in `GuideDialogueBox`) move on
+/// a spring the system runs from the moment the layout changes, and the stage's view has that spring's value, a frame at a time,
+/// from an animation of its own that starts with them (`GuideRideSpring`): the ride takes him as far as that value has come, so
+/// the three are never a frame apart, whichever way the keyboard goes and however busy the phone is.
 @MainActor
-final class GuideRide: NSObject {
+final class GuideRide {
     /// Where his head is, and where his hands hold what he holds.
     struct Pose {
         var head: CGPoint
@@ -21,73 +23,72 @@ final class GuideRide: NSObject {
         var holds: [Guide.Hold]
     }
 
-    /// How much of the keyboard's way has been gone at `elapsed` seconds of a ride of `duration`, 0...1: it is a critically
-    /// damped rise, which is how the box was seen to come (half of it by a seventh of the time, nearly all by half of it).
-    nonisolated static func progress(elapsed: TimeInterval, duration: TimeInterval) -> Double {
-        guard duration > 0 else { return 1 }
-        let time = max(elapsed, 0) / duration
-        guard time < 1 else { return 1 }
-        let x = rate * time
-        return 1 - (1 + x) * exp(-x)
-    }
-
-    /// The rate of that rise, for a ride taken as one unit of time.
-    private nonisolated static let rate = 9.6
+    /// How long the spring the box, what he holds and the ride move on takes, as `Animation.smooth(duration:)` has it: it
+    /// never passes where it is going.
+    nonisolated static let period = 0.25
+    /// How long the ride waits for the spring to say it has come to its end: by then it has, whatever else happened.
+    private nonisolated static let patience = 0.5
     /// How much faster his head goes than the rest of the ride.
     private nonisolated static let headLead = 1.2
-    /// How long after the keyboard says it is on its way the system's animation is first on screen: it starts with the next
-    /// frame, which is up to a frame away (seen from -2 to 17 ms), so this is the middle of that.
-    private nonisolated static let commitDelay = 0.008
-    /// How long the ride waits for the keyboard to say it is on its way; after that it goes on as if it had.
-    private nonisolated static let patience = 0.05
 
-    /// Whether the keyboard is coming up.
-    let isOpening: Bool
-    var duration: TimeInterval
+    /// How far on his head is when the rest of the ride is `along` the way, 0...1.
+    nonisolated static func head(along: Double) -> Double {
+        1 - pow(1 - along, headLead)
+    }
+
+    /// How late his arms are behind the places of his hands while those move: an arm follows its end on a spring, so with the
+    /// keyboard coming up the arms would still be down, sweeping across what he holds. His hands are taken this much of their
+    /// speed ahead (up to `along` of the way, never past it), and the arms are where it is. Going down the arms trail on the
+    /// empty side, and need nothing.
+    private nonisolated static let armLag = 0.045
+
+    /// How far on his hands' places are when the rest of the ride is `along` the way, 0...1, with the keyboard coming up.
+    nonisolated static func hands(along: Double) -> Double {
+        guard along > 0, along < 1 else { return along }
+        // The spring is `1 - (1 + x) e^-x` of the way at `x`, so how fast it goes there is `x e^-x` times its rate: x is found
+        // by halving.
+        var low = 0.0, high = 40.0
+        for _ in 0 ..< 40 {
+            let middle = (low + high) / 2
+            if 1 - (1 + middle) * exp(-middle) < along { low = middle } else { high = middle }
+        }
+        let x = (low + high) / 2
+        let rate = 2 * Double.pi / period
+        return min(along + armLag * rate * x * exp(-x), 1)
+    }
+
     /// Where he is going to: the stage sets it, as the layout and the places of what he holds come in.
     var to: Pose
     /// Where he is now.
     private(set) var current: Pose
-    /// How long ago the layout changed.
-    var age: TimeInterval { CACurrentMediaTime() - created }
-    /// The ride has not started counting: the keyboard has not said yet that it is on its way.
-    private(set) var isPending = true
 
     private let guide: Guide
     private let from: Pose
-    private let created = CACurrentMediaTime()
-    /// When the system's animation is first on screen, which is when the ride's time starts.
-    private var start: CFTimeInterval
-    private var link: CADisplayLink?
+    /// The spring's value where the ride began and where it goes: 0 is the keyboard down, 1 up.
+    private let start: Double
+    private let target: Double
     private let onEnd: () -> Void
+    private var waiting: Task<Void, Never>?
 
-    init(guide: Guide, from: Pose, duration: TimeInterval, isOpening: Bool, onEnd: @escaping () -> Void) {
+    init(guide: Guide, from: Pose, spring start: Double, target: Double, onEnd: @escaping () -> Void) {
         self.guide = guide
         self.from = from
-        start = created + Self.commitDelay
+        self.start = start
+        self.target = target
         to = from
         current = from
-        self.duration = duration
-        self.isOpening = isOpening
         self.onEnd = onEnd
-        super.init()
-        let link = CADisplayLink(target: self, selector: #selector(tick))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-        link.add(to: .main, forMode: .common)
-        self.link = link
-    }
-
-    /// The keyboard says it is on its way: the system's animation is on screen from the next frame, and the ride's time with it.
-    func begin() {
-        guard isPending else { return }
-        isPending = false
-        start = CACurrentMediaTime() + Self.commitDelay
+        waiting = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.patience))
+            guard !Task.isCancelled else { return }
+            self?.finish()
+        }
     }
 
     /// Lets go of the ride where it is.
     func stop() {
-        link?.invalidate()
-        link = nil
+        waiting?.cancel()
+        waiting = nil
     }
 
     /// The ride is over: he is where the layout puts him, and his hands hold what he holds where it is.
@@ -98,15 +99,17 @@ final class GuideRide: NSObject {
         onEnd()
     }
 
-    /// Takes him on to where he is `elapsed` seconds into the ride.
-    func advance(to elapsed: TimeInterval) {
-        guard elapsed < duration else { return finish() }
-        let along = Self.progress(elapsed: elapsed, duration: duration)
-        let headAlong = Self.progress(elapsed: elapsed * Self.headLead, duration: duration)
+    /// Takes him on to where he is when the spring is at `value`.
+    func advance(spring value: Double) {
+        let along = target == start ? 1 : (value - start) / (target - start)
+        guard along < 1 else { return finish() }
+        let rest = max(along, 0)
+        let head = Self.head(along: rest)
+        let hands = target > start ? Self.hands(along: rest) : rest
         current = Pose(
-            head: from.head.mixed(with: to.head, by: headAlong),
-            height: from.height + (to.height - from.height) * headAlong,
-            holds: Self.holds(from: from.holds, to: to.holds, by: along)
+            head: from.head.mixed(with: to.head, by: head),
+            height: from.height + (to.height - from.height) * head,
+            holds: Self.holds(from: from.holds, to: to.holds, by: hands)
         )
         guide.place(head: current.head, height: current.height, animated: false)
         if movesHolds { guide.hold(current.holds) }
@@ -128,16 +131,6 @@ final class GuideRide: NSObject {
             moved.follows = true
             return moved
         }
-    }
-
-    @objc private func tick(_ link: CADisplayLink) {
-        if isPending {
-            // He stays where he is until the keyboard says its animation starts, but not for long.
-            guard link.targetTimestamp - created > Self.patience else { return }
-            isPending = false
-        }
-        // At the moment the frame will be on screen, as the system's own animation is.
-        advance(to: link.targetTimestamp - start)
     }
 }
 

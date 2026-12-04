@@ -748,46 +748,28 @@ final class GuideStageModel {
     @ObservationIgnored private var isCompactNow = false
     @ObservationIgnored private var hasPlaced = false
     @ObservationIgnored private(set) var ride: GuideRide?
-    /// How long the keyboard last said it takes to come up and to go down.
-    @ObservationIgnored private var keyboardDuration = (up: 0.3833, down: 0.3833)
-    /// The last time the keyboard said it was on its way, which way, and for how long.
-    @ObservationIgnored private var announced: (up: Bool, at: CFTimeInterval, duration: TimeInterval)?
+    /// Where the spring the keyboard's things move on is: 0 with the keyboard down, 1 with it up, and between while it goes.
+    @ObservationIgnored private var spring = 0.0
 
-    /// The keyboard is about to come up or go down, and takes `duration`. It tells this a moment after the layout has changed,
-    /// so a ride that has only just begun takes its time from it, and starts counting it now.
-    func keyboardWillMove(up: Bool, duration: TimeInterval) {
-        // A keyboard that takes no time is no ride, and is not taken to mean that the next one takes none.
-        if duration > 0 { if up { keyboardDuration.up = duration } else { keyboardDuration.down = duration } }
-        announced = (up, CACurrentMediaTime(), duration)
-        guard let ride, ride.isOpening == up, ride.age < 0.2 else { return }
-        if duration > 0 {
-            ride.duration = duration
-            ride.begin()
-        } else {
-            // The ride that had begun is let go of, and he and what he holds go to where the layout puts them, the way they
-            // go without a ride.
-            let to = ride.to
-            endRide()
-            guide.place(head: to.head, height: to.height, animated: !guide.reduceMotion)
-            guide.hold(to.holds)
-        }
+    /// The stage's view says where the spring is, a frame at a time.
+    func springMoved(to value: Double) {
+        spring = value
+        ride?.advance(spring: value)
     }
 
     /// The layout was made for the keyboard being up (`compact`) or down. The first thing to say it has changed, a place of his
     /// or the places of what he holds (both are told in the very pass that moves the keyboard's things), starts the ride from
-    /// where they were.
+    /// where they were. A layout that has come without the spring (its value is already there) has nothing to ride.
     private func keyboardMoved(compact: Bool) {
         guard compact != isCompactNow else { return }
         isCompactNow = compact
+        let target = compact ? 1.0 : 0.0
         let from = ride?.current ?? GuideRide.Pose(head: headCenter, height: headHeight, holds: pullBase)
+        // A spring at rest was at the other end; one on its way is where it is.
+        let start = ride == nil ? 1 - target : spring
         endRide()
-        // It may already have said so, a moment before the layout changed.
-        let said = announced.flatMap { $0.up == compact && CACurrentMediaTime() - $0.at < 0.1 ? $0 : nil }
-        let duration = said?.duration ?? (compact ? keyboardDuration.up : keyboardDuration.down)
-        guard hasPlaced, !guide.reduceMotion, duration > 0 else { return }
-        let ride = GuideRide(guide: guide, from: from, duration: duration, isOpening: compact) { [weak self] in self?.ride = nil }
-        self.ride = ride
-        if said != nil { ride.begin() }
+        guard hasPlaced, !guide.reduceMotion, spring != target else { return }
+        ride = GuideRide(guide: guide, from: from, spring: start, target: target) { [weak self] in self?.ride = nil }
     }
 
     private func endRide() {
