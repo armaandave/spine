@@ -17,13 +17,13 @@ struct ListActionsRow: View {
     let onOpenComments: () -> Void
 
     private static let ink = Color.white.opacity(0.9)
-    private static let rim = StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
+    private static let rim = StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round)
     private static let likeHaptic = UIImpactFeedbackGenerator(style: .medium)
 
     var body: some View {
         let engagement = model.engagement
         let heart = HomeDesign.Palette.heart
-        HStack(spacing: 14) {
+        HStack(spacing: 10.5) {
             button(count: engagement.likeCount, isPressed: $press.like, action: toggleLike) {
                 HeartShape()
                     .fill(heart.opacity(engagement.hasLiked ? 1 : 0))
@@ -61,23 +61,25 @@ struct ListActionsRow: View {
         @ViewBuilder icon: () -> some View
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 7) {
+            HStack(spacing: 5) {
                 icon()
-                    .frame(width: 15, height: 15)
-                    .frame(width: 36, height: 36)
+                    .frame(width: 11.25, height: 11.25)
+                    .frame(width: 27, height: 27)
                     .background { ListActionCircle() }
                     .scaleEffect(isPressed.wrappedValue ? 0.9 : 1)
                     .animation(.smooth(duration: 0.2), value: isPressed.wrappedValue)
                 Text(count.formatted())
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.8))
                     .contentTransition(.opacity)
             }
             // Easier to hit than it looks.
-            .padding(5)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 8.5)
             .contentShape(Rectangle())
-            .padding(-5)
+            .padding(.horizontal, -5)
+            .padding(.vertical, -8.5)
         }
         .buttonStyle(ListActionButtonStyle(isPressed: isPressed))
     }
@@ -89,43 +91,33 @@ struct ListActionsRow: View {
     }
 }
 
-/// A circle of clear glass standing a little off the plate: nothing inside it but the plate, a bright rim, and a soft
-/// shadow. Drawn, because the system's clear glass still tints what's under it.
+/// A light circle of clear glass: nothing inside it but the plate, a thin rim and a faint shadow. Drawn, because the
+/// system's clear glass still tints what's under it.
 private struct ListActionCircle: View {
     var body: some View {
         Circle()
-            // Light caught just inside the rim.
-            .fill(RadialGradient(
-                stops: [
-                    .init(color: .white.opacity(0), location: 0.72),
-                    .init(color: .white.opacity(0.12), location: 1)
-                ],
-                center: .center,
-                startRadius: 0,
-                endRadius: 18
-            ))
             // Brightest at the top left, where the light comes from, and again where it leaves at the bottom right.
             .strokeBorder(
                 AngularGradient(
                     stops: [
-                        .init(color: .white.opacity(0.2), location: 0),
-                        .init(color: .white.opacity(0.6), location: 0.125),
-                        .init(color: .white.opacity(0.2), location: 0.3),
-                        .init(color: .white.opacity(0.2), location: 0.45),
-                        .init(color: .white.opacity(0.95), location: 0.66),
-                        .init(color: .white.opacity(0.2), location: 0.9),
-                        .init(color: .white.opacity(0.2), location: 1)
+                        .init(color: .white.opacity(0.16), location: 0),
+                        .init(color: .white.opacity(0.32), location: 0.125),
+                        .init(color: .white.opacity(0.16), location: 0.3),
+                        .init(color: .white.opacity(0.16), location: 0.45),
+                        .init(color: .white.opacity(0.5), location: 0.66),
+                        .init(color: .white.opacity(0.16), location: 0.9),
+                        .init(color: .white.opacity(0.16), location: 1)
                     ],
                     center: .center
                 ),
-                lineWidth: 1
+                lineWidth: 0.75
             )
             .background {
                 // Only around the circle: the glass itself stays clear.
                 Circle()
-                    .fill(.black.opacity(0.5))
-                    .blur(radius: 5)
-                    .offset(y: 4)
+                    .fill(.black.opacity(0.2))
+                    .blur(radius: 3)
+                    .offset(y: 1.5)
                     .overlay { Circle().blendMode(.destinationOut) }
                     .compositingGroup()
             }
