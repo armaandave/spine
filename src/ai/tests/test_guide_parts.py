@@ -313,6 +313,19 @@ class PresetsTests(TestCase):
         self.assertEqual(first, [presets.pick(presets.SAVED, seed) for seed in range(40)])
         self.assertEqual(set(first), set(presets.SAVED))
 
+    def test_the_line_at_the_check_is_true_of_what_it_did(self):
+        def lines(*outcomes):
+            return {presets.saved_line(outcomes, seed) for seed in range(40)}
+
+        log, undo, off = outcome("log"), outcome("undo"), outcome("remove_from_list")
+
+        self.assertEqual(lines(log, log), set(presets.LOGGED))
+        self.assertEqual(lines(undo), set(presets.UNDONE))
+        for taken_off in (off, outcome("set_status", status="dropped"), outcome("rate", stars=0), outcome("rate", heart=False)):
+            self.assertEqual(lines(taken_off), set(presets.TAKEN_OFF))
+        for kept in ([undo, log], [outcome("rate", stars=4)], [outcome("set_status", status="paused")], [outcome("update_progress", pages=40)]):
+            self.assertEqual(lines(*kept), set(presets.KEPT))
+
     def test_each_change_has_a_short_question_of_its_own(self):
         lines = {
             "set_status": presets.waiting_line([outcome("set_status", status="dropped", title="x")], TODAY, 1),

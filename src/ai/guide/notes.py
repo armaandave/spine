@@ -265,17 +265,22 @@ def choice_note(finish):
 
 # The check settled it, so his reaction opens nothing again.
 SETTLED = "they saw the card and said yes to it, so nothing is open: never ask which one it is, which day, or whether to save it."
+# The card shows the save, so his line is about the title or what they said: never the
+# saving ("done", "got it") and never the title's name alone.
+REACT = "the card shows that already: say what you feel about the title or what they said, never that it saved, never only its name."
+# The same for a change that was taken back: told it was saved, he said it stays.
+TAKEN_BACK = "they wanted that change gone, and it is: all stands as it did before it. react to that, never as if it is saved or stays, never only a title's name."
 
 
 def saved_note(outcomes, subjects, about=()):
     """Return the note for the reaction after a save: what was saved, and more.
 
+    What was taken back comes first, as undone, and with nothing else nothing was saved.
     ``about`` says which titles those are and where they are in them now, and
     ``subjects`` are plain facts he can pick from (a rewatch, who it beats on a top
     list), worked out from the person's own data.
     """
-    said = " ".join([*(outcome.summary.rstrip(".") + "." for outcome in outcomes if outcome.summary), *about[:NAMED]])
-    # The card shows the save, so his line is about the title or what they said: never
-    # the saving ("done", "got it") and never the title's name alone.
-    react = "the card shows that already: say what you feel about the title or what they said, never that it saved, never only its name."
-    return with_facts(f"saved. {said} {SETTLED} {react}".replace("  ", " "), subjects)
+    undone = [outcome.result["done"] for outcome in outcomes if outcome.tool == "undo"]
+    kept = [outcome.summary.rstrip(".") + "." for outcome in outcomes if outcome.summary]
+    saved = ["saved.", *kept] if len(undone) < len(outcomes) else []
+    return with_facts(" ".join([*undone, *saved, *about[:NAMED], SETTLED, REACT if saved else TAKEN_BACK]), subjects)

@@ -18,8 +18,14 @@ UNDO = {"text": "undo that"}
 # Asks for what the card that was saved had no room for.
 REST = {"text": "and the rest"}
 # Said at the check when his reaction isn't written yet: never a receipt ("done", "got
-# it"), which the card already is, and always true of something that was just kept.
-SAVED = ("it's in. i'll keep it safe", "tucked in", "kept it. it's safe with me", "it's in the diary now")
+# it"), which the card already is, and always true of what the check did. It kept
+# something, logged it, took a change back, or took something off.
+KEPT = ("it's in. i'll keep it safe", "tucked in", "kept it. it's safe with me")
+LOGGED = (*KEPT, "it's in the diary now")
+UNDONE = ("back how it was", "ok, that never happened", "like it never happened")
+TAKEN_OFF = ("off it goes", "ok, out it goes")
+# Any of them, which his reaction takes the place of when it comes after the check.
+SAVED = (*LOGGED, *UNDONE, *TAKEN_OFF)
 DROPPED = ("ok, forgot it", "no worries", "never mind then")
 # The longest a list's name gets in one of his lines.
 NAME_LIMIT = 28
@@ -435,6 +441,22 @@ def waiting_replies(outcomes, said, today, others=0):
         elif first.call.get("assumed"):
             rest.append({"text": "yesterday"})
     return fit([*reading, *([DIFFERENT_ONE] if others else []), *rest, NEVER_MIND])
+
+
+def saved_line(outcomes, seed):
+    """Say something true of what the check did, until his own reaction is there."""
+    fitting = {lines_for(outcome) for outcome in outcomes}
+    return pick(fitting.pop() if len(fitting) == 1 else KEPT, seed)
+
+
+def lines_for(outcome):
+    """Return the lines that are true of one change once it's made."""
+    tool, args = outcome.tool, outcome.args
+    dropped = tool == "set_status" and status_key(args.get("status")) == "dropped"
+    unrated = tool == "rate" and not args.get("stars") and not args.get("heart")
+    if tool == "remove_from_list" or dropped or unrated:
+        return TAKEN_OFF
+    return {"log": LOGGED, "undo": UNDONE}.get(tool, KEPT)
 
 
 def saved_replies(outcomes, media=None, *, later=False):

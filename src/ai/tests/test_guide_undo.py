@@ -6,6 +6,7 @@ from celery.app.task import Task
 from django.test import RequestFactory
 
 from ai import saves, tools
+from ai.guide import presets
 from ai.models import Turn
 from ai.tests.guide_support import (
     Scripted,
@@ -107,6 +108,17 @@ class UndoneChangeTests(UndoTestCase):
         self.assertEqual((turn["state"], turn["line"]), (Turn.WAITING, "take both back?"))
         self.assertEqual([view["title"]["standing"]["to"] for view in (turn["view"], saved["view"])], [1, 1])
         self.assertEqual([result.get("undone") for result in self.results()], [None, True, True, None])
+
+
+    def test_his_reaction_is_told_what_is_undone_and_never_that_it_is_saved(self):
+        self.save("log heat", tool_call("log", title=HEAT))
+        self.propose("no, zodiac", tool_call("undo"), tool_call("log", title=ZODIAC))
+        self.assertTrue(self.reaction.call_args.args[3].startswith("Undone: Logged Heat. saved. Logged Zodiac."))
+
+        turn = self.propose("just undo it", tool_call("undo"))
+        self.assertTrue(self.reaction.call_args.args[3].startswith("Undone: Logged Heat."))
+        self.assertNotIn("saved.", self.reaction.call_args.args[3])
+        self.assertIn(self.tap(turn).json()["turn"]["line"], presets.UNDONE)
 
 
 # Every unit progress is kept in: its kind of title, a place in one, and one further on.

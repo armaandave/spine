@@ -433,7 +433,7 @@ def save_calls(turn, scene):
         view = cards.fit(outcomes, scene).draw(scene, draft=False)
     turn.state, turn.view = Turn.SAVED, plain(view)
     turn.calls = [saved_call(outcome) for outcome in outcomes]
-    turn.line = turn.after or presets.pick(presets.SAVED, turn.pk)
+    turn.line = turn.after or presets.saved_line(outcomes, turn.pk)
     turn.replies = presets.saved_replies(outcomes, saved_media(view), later=bool(turn.trace.get("later")))
     return None
 
