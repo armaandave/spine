@@ -824,6 +824,7 @@ struct HomeView: View {
                 }
 
                 HomeStatusBarFade(model: glow)
+                HomeCornerTitle(art: viewModel.topArt, glow: glow)
                 HomeRefreshIndicator(model: refresh)
             }
             // A sheet's keyboard (a progress sheet's page field) must not lay Home out again underneath: that moved an
