@@ -294,16 +294,16 @@ private struct GuideDialogueContent: View {
         }
         .animation(.easeOut(duration: 0.15), value: typist.isWaitingForTap)
         .onChange(of: feed, initial: true) { _, feed in
+            // Before the line, not as the box appears: with Reduce Motion a line that is there from the start is finished by
+            // this first update, and his answers wait to hear that it was said.
+            typist.onWord = { GuideHaptics.word() }
+            typist.onFinish = { [key = page.key] in onSpoke(key) }
             typist.configure(font: uiFont, width: feed.width, maxLines: 3)
             typist.update(line: feed.line, isComplete: feed.isComplete, silent: feed.silent, canSpeak: feed.canSpeak)
         }
         .onChange(of: typist.isTalking, initial: true) { _, talking in onTalking(page.key, talking) }
         // What he says about a poster is no unfinished line: his answers stay where they are while it comes out.
         .onChange(of: typist.isOpen && aside == nil, initial: true) { _, open in onOpen(page.key, open) }
-        .onAppear {
-            typist.onWord = { GuideHaptics.word() }
-            typist.onFinish = { [key = page.key] in onSpoke(key) }
-        }
         .onDisappear {
             typist.stop()
             onTalking(page.key, false)
