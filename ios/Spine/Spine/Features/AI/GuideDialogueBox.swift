@@ -140,7 +140,7 @@ struct GuideDialogueBox: View {
         .opacity(page == nil || !canSpeak ? 0 : 1)
         .animation(.easeOut(duration: 0.25), value: canSpeak)
         .animation(direction == 0 ? .easeOut(duration: 0.2) : .smooth(duration: 0.32), value: page?.key)
-        .animation(.smooth(duration: 0.25), value: height)
+        .animation(.smooth(duration: GuideRide.period), value: height)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
             // A little less than the text has, so a line the pager keeps in three never takes four.
             textWidth = $0 - 2 * Self.sideInset - 4
