@@ -28,10 +28,10 @@ class RankedCutTests(GuideTestCase):
             DiaryEntry.objects.update(liked=True)
         return made
 
-    def read_and_hold(self, text, **arguments):
+    def read_and_hold(self, text, heading="Best films this year", **arguments):
         """Ask for a ranked read, as the model does, then hold it; return the turn."""
         read = tool_call("my_diary", **{"from": "2026-01-01", "limit": 100, **arguments})
-        held = tool_call("answer", hold="titles", result="r1", heading="Best films this year", facts="their best.")
+        held = tool_call("answer", hold="titles", result="r1", heading=heading, facts="their best.")
         return turn_of(self.say(text, calls(read), calls(held)))
 
     def test_the_best_is_four_stars_and_up_and_the_heading_says_so(self):
@@ -43,6 +43,14 @@ class RankedCutTests(GuideTestCase):
         self.assertEqual(view["total"], 5)
         self.assertEqual(view["heading"], "Best films this year, 4 stars and up")
         self.assertEqual([held["stars"] for held in view["titles"]], ["5.0", "5.0", "4.5", "4.5", "4.0"])
+
+    def test_a_heading_that_says_the_cut_itself_gets_it_no_second_time(self):
+        self.films([5, 4.5, 4, 3])
+
+        for heading in ("Best films, 4 stars and up", "Your 4 star and up films this year"):
+            turn = self.read_and_hold("my best films this year", heading, sort="stars")
+
+            self.assertEqual(turn["view"]["heading"], heading)
 
     def test_many_are_cut_to_the_top_forty(self):
         self.films([5] * 25 + [4.5] * 25 + [3] * 10)

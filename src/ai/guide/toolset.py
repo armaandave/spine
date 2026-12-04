@@ -295,6 +295,22 @@ def ranked_cut(ids, stars, ranked):
     return kept, words
 
 
+# The words of a cut that add nothing to its number, or to its "highest".
+SMALL_IN_CUT = frozenset(("and", "up", "under", "your", "rated"))
+
+
+def with_cut(heading, cut):
+    """Return a heading with what a ranked read kept, unless it says that itself.
+
+    The model is told the cut and often writes it too, in its own words: "Best films, 4
+    stars and up", "Your 4 star and up films this year".
+    """
+    if not heading:
+        return cut.capitalize()
+    said, kept = (set(re.findall(r"\d+|[a-z]+", text.lower().replace("stars", "star"))) for text in (heading, cut))
+    return heading if kept - SMALL_IN_CUT <= said else f"{heading}, {cut}"
+
+
 # Reading.
 
 
@@ -473,7 +489,7 @@ def answer(context, args):
     elif hold in ("titles", "wall"):
         source = memory.source(tools.read_text(args, "result"))
         if source.cut:
-            heading = f"{heading}, {source.cut}" if heading else source.cut.capitalize()
+            heading = with_cut(heading, source.cut)
         if source.newest:
             finish.facts = f"{finish.facts} the days they asked about were empty: say so, then name the newest here, {source.newest}.".strip()
         finish.view = scene.titles_view(source.ids, total=source.total, heading=heading, dense=hold == "wall", stars=source.stars)
