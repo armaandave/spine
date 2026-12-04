@@ -8,6 +8,7 @@ struct AskSpineView: View {
     var body: some View {
         if let subject = model.subject, let chat = model.chat {
             AskSpineChat(model: model, subject: subject, chat: chat)
+                .accessibilityElement(children: .contain)
                 .accessibilityAddTraits(.isModal)
                 // The art is dark whatever the phone's setting: grey words and glass have to read on it.
                 .environment(\.colorScheme, .dark)

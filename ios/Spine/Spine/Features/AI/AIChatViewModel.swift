@@ -82,9 +82,11 @@ final class AIChatViewModel {
     private func answer(_ request: AIChatRequest, question: Int?) async {
         var ended = false
         var heard = false
+        var usedTools = false
         do {
             for try await event in repository.chat(request) {
                 heard = true
+                if case .step = event { usedTools = true }
                 ended = apply(event) || ended
             }
             if !ended {
@@ -101,6 +103,10 @@ final class AIChatViewModel {
             }
         }
         isAnswering = false
+        // It may have logged, rated or moved the title, and the title's page is right under the chat.
+        if usedTools, let subject {
+            MediaStateChange.post(ref: subject.ref)
+        }
     }
 
     /// The tap failed before the server answered: the question waits for a tap again.

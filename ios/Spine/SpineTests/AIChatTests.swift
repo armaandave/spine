@@ -167,10 +167,33 @@ final class AIChatTests: XCTestCase {
     }
 
     @MainActor
+    func testTheTitlesPageHearsWhenAnAnswerUsedTools() async {
+        let repository = ScriptedAIRepository(answers: [
+            [.chat(id: 9), .text("Yes."), .done],
+            [.chat(id: 9), .step("Log a title"), .text("Logged."), .done],
+        ])
+        let book = subject("book", id: "123", source: "hardcover")
+        let viewModel = AIChatViewModel(repository: repository, subject: book, onUnauthorized: {})
+        var changed: [MediaRef] = []
+        let observer = NotificationCenter.default.addObserver(forName: .mediaStateDidChange, object: nil, queue: nil) {
+            if let ref = $0.userInfo?["ref"] as? MediaRef { changed.append(ref) }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        viewModel.ask("Will I like it?")
+        await settle(viewModel)
+        XCTAssertEqual(changed, [])
+        viewModel.ask("Log it")
+        await settle(viewModel)
+        XCTAssertEqual(changed, [book.ref])
+    }
+
+    @MainActor
     func testAnEpisodeGoesByItsShowsIdWithItsNumbers() {
         let context = subject("episode", id: "1396", season: 5, episode: 14).context
 
         XCTAssertTrue(context.contains("tmdb/tv/1396, season 5, episode 14"), context)
+        XCTAssertTrue(context.contains("Title, from Show"), context)
     }
 
     @MainActor
@@ -201,6 +224,7 @@ final class AIChatTests: XCTestCase {
                 itemId: nil, source: source, mediaType: mediaType, mediaId: id, seasonNumber: season, episodeNumber: episode
             ),
             title: "Title",
+            showLine: episode == nil ? nil : "Show • S5 E14",
             year: "2022",
             posterURL: nil,
             posterOrientation: nil,

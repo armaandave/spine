@@ -51,7 +51,7 @@ final class AskSpineModel {
         guard phase == .open else { return }
         phase = .leaving
         Task {
-            try? await Task.sleep(for: .seconds(flies ? Self.leavingDuration : 0.2))
+            try? await Task.sleep(for: .seconds(flies ? Self.leavingDuration : 0.3))
             phase = .closed
             isPresented = false
         }

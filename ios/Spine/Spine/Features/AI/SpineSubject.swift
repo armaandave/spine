@@ -4,6 +4,8 @@ import Foundation
 struct SpineSubject: Equatable {
     let ref: MediaRef
     let title: String
+    /// An episode's show and place in it: "Breaking Bad • S1 E1".
+    let showLine: String?
     let year: String?
     let posterURL: String?
     let posterOrientation: PosterOrientation?
@@ -25,7 +27,8 @@ extension SpineSubject {
         self.init(
             ref: detail.ref,
             title: detail.displayTitle,
-            year: TrendingTileModel.year(from: detail.releaseDate),
+            showLine: detail.ref.isEpisode ? detail.subtitle : nil,
+            year: TrendingTileModel.year(of: detail),
             posterURL: detail.displayPosterURL,
             posterOrientation: detail.posterOrientation,
             accentHex: detail.posterAccentColor,
@@ -37,13 +40,14 @@ extension SpineSubject {
     /// Goes before each message, so the model knows which title "it" is. The id is the one its tools take: a season or
     /// an episode goes by its show's, with its numbers beside it. No status: that changes, and the tools read it live.
     var context: String {
+        let name = [title, showLine].compactMap { $0 }.joined(separator: ", from ")
         let about = [kind, year].compactMap { $0 }.joined(separator: ", ")
         let place = [
             "id \(ref.source)/\(ref.isTVFamily ? "tv" : ref.mediaType)/\(ref.mediaId)",
             ref.seasonNumber.map { "season \($0)" },
             ref.episodeNumber.map { "episode \($0)" },
         ].compactMap { $0 }.joined(separator: ", ")
-        return "[They're on the page of \(title) (\(about)), \(place). \"It\" and \"this\" mean that title.]"
+        return "[They're on the page of \(name) (\(about)), \(place). \"It\" and \"this\" mean that title.]"
     }
 
     /// Three things to ask that the page's own buttons can't do, for where they are with it.

@@ -2329,6 +2329,7 @@ private struct AskSpineHost: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .accessibilityHidden(model.isPresented)
             .overlay {
                 if model.isPresented {
                     // It animates itself in and out.
