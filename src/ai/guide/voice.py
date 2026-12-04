@@ -912,7 +912,7 @@ def write_line(recent, said, note, *, model=None):
 
 
 # Told with the second try at a reaction, when the first said nothing he may say.
-REACT = " (it's saved and settled: just say what you feel about it, and ask nothing.)"
+REACT = " (it's settled: just say what you feel about it, and ask nothing.)"
 
 
 def after_in_background(turn_id, recent, said, note, names=()):
