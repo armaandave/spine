@@ -101,6 +101,16 @@ class NamedFirstTests(OccasionTestCase):
         # Two names and no chart: this week's lists are left out of an occasion's set.
         self.assertEqual(sorted(found), ["Kitchen Groove", "Sunday Sauce"])
 
+    def test_three_named_for_a_feeling_are_the_whole_set(self):
+        planned = Item.objects.create(source=Sources.MUSICBRAINZ.value, media_type="music", media_id="own", title="Their Own", image="x", release_year=2024)
+        self.names = [album("Kitchen Groove", "1", 2023), album("Sunday Sauce", "2", 2021), album("Low Heat", "3", 2024)]
+
+        with patch.object(picks.Chooser, "shelf", side_effect=lambda *_args: [picks.Pick(planned, picks.SHELF, [(picks.WAITING, "waiting since june")], 1.0)]):
+            found = self.offered(mood="sad", said="something sad")
+
+        self.assertEqual(sorted(found), ["Kitchen Groove", "Low Heat", "Sunday Sauce"])
+        self.asked.assert_not_called()
+
     def test_with_nothing_named_in_time_it_is_what_everyone_is_on_and_not_what_nobody_knows(self):
         self.chart("Everyone's Album")
 

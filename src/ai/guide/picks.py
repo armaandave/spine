@@ -1181,12 +1181,7 @@ def offer(chooser, only, like, *, wide=False):
         pools[LOVED] += chooser.similar(like)
     feeling = (chooser.mood or chooser.new) and not like
     if feeling and only in (None, WORLD):
-        # A feeling, or what just came out, is something the charts can't say.
-        pools[WORLD] = chooser.discovered(SUGGEST_MAX, lead=True, wide=wide)
-        if chooser.mood and chooser.seen:
-            # Their own rows only know genres; the provider's know the feeling.
-            for source in (SHELF, LOVED):
-                pools[source] = [pick for pick in pools[source] if key_of(pick.item) in chooser.seen]
+        pools = felt(chooser, pools, occasion=occasion, wide=wide)
     pools = chooser.held(pools, only, wide=wide)
     most = chooser.most()
     tiered = chooser.tiered(only, like)
@@ -1215,6 +1210,22 @@ def offer(chooser, only, like, *, wide=False):
     chosen = chosen if occasion else shaped(chooser, chosen, tiered)
     chosen = assign(describe(not_older_first(speakable_first(chooser, dated(chooser, chosen), tiered=tiered))))
     return with_a_reason(chosen) if occasion else chosen
+
+
+def felt(chooser, pools, *, occasion, wide):
+    """Return the pools for a feeling or for what just came out, which no chart can say.
+
+    Three titles named for exactly that feeling are the whole set: their own rows only
+    know genres, and the providers' lists would only fill the row with what he can say
+    nothing of. Else it is what the providers find for it, and of their own only that.
+    """
+    if occasion and len(chooser.named_picks(chooser.named_titles(), wide=wide)) >= SUGGEST_MIN:
+        return {SHELF: [], LOVED: [], WORLD: []}
+    found = {**pools, WORLD: chooser.discovered(SUGGEST_MAX, lead=True, wide=wide)}
+    if chooser.mood and chooser.seen:
+        for source in (SHELF, LOVED):
+            found[source] = [pick for pick in pools[source] if key_of(pick.item) in chooser.seen]
+    return found
 
 
 def assemble(chooser, ranked_by, most, *, tiered):

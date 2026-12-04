@@ -264,6 +264,8 @@ class FindTests(SimpleTestCase):
 
     def test_an_edition_of_an_album_is_the_album_and_another_name_is_not(self):
         self.assertIsNotNone(self.find("Heaven or Las Vegas | Cocteau Twins", ("Heaven or Las Vegas (Remastered)", "Cocteau Twins · 1990 · Album")))
+        itself = ("Hounds of Love", "Kate Bush · 1985 · Album")
+        self.assertEqual(self.find("Hounds of Love | Kate Bush", ("Hounds of Love (2018 Remaster)", "Kate Bush · 2018 · Album"), itself), itself)
         self.assertIsNone(self.find("Heaven | Cocteau Twins", ("Heaven or Las Vegas", "Cocteau Twins · 1990 · Album")))
 
     def test_a_film_is_found_by_its_own_name_alone(self):

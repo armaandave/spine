@@ -189,7 +189,9 @@ def find(user, request, kind, name):
         return None
     finally:
         steps.close()
-    return next((row for row in first["results"] if row.get("ref") and called(row) == wanted and by in normalize_search_text(row.get("subtitle"))), None)
+    theirs = [row for row in first["results"] if row.get("ref") and called(row) == wanted and by in normalize_search_text(row.get("subtitle"))]
+    # The album itself before an anniversary edition of it.
+    return min(theirs, key=lambda row: normalize_search_text(row.get("display_title") or row.get("title")) != wanted, default=None)
 
 
 def called(row):
