@@ -3,6 +3,7 @@ from datetime import date
 from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
 
+from ai import model_api
 from ai.guide import fame, presets, proposals, voice
 from ai.tools import title_id
 from api.services import media as media_service
@@ -288,6 +289,13 @@ class LineCheckTests(SimpleTestCase):
         self.assertEqual(shown("which", " season", "?"), "which season?")
         self.assertEqual(shown("today", "?"), "today?")
         self.assertEqual(shown("\u0153yeah", " fair that"), "yeah fair that")
+
+    def test_the_odd_marks_before_a_reaction_are_cut(self):
+        reply = model_api.Reply(model="voice", text="\u03b2\u0153\u201c \u201cWuthering Heights\u201d already? season 1 is almost over")
+
+        line = voice.reaction(reply, "log it", ("saved.",), ("\u201cWuthering Heights\u201d",))
+
+        self.assertEqual(line, "\u201cwuthering heights\u201d already? season 1 is almost over")
 
     def test_numbers_are_read_as_digits_and_as_words(self):
         self.assertEqual(voice.numbers_in("150 films, and 41 of them since october"), {"150", "41"})

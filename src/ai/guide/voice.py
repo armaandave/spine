@@ -386,10 +386,11 @@ def unlabel(text, allowed=None):
     """Return the start of a line without the odd character or label in front of it.
 
     The character the host sometimes puts there can be a letter ("āsame"), so here any
-    that nobody wrote goes.
+    that nobody wrote goes, with the typographic marks that came right after it ("βœ“").
     """
     if allowed is not None:
-        text = "".join(dropwhile(lambda char: ord(char) > ASCII_END and char not in allowed, text))
+        start = "".join(dropwhile(lambda char: ord(char) > ASCII_END and char not in allowed, text))
+        text = start if start == text else start.lstrip("".join(TYPOGRAPHY))
     return LABEL.sub("", GLITCH.sub("", text)).lstrip()
 
 
@@ -718,7 +719,7 @@ def reaction(reply, said, given=(), names=()):
 
     Nothing of a line that asks about the save itself, or that was cut off, is right.
     """
-    line = clean(reply.text) if reply is not None and reply.finish != "length" else ""
+    line = clean(reply.text, marks_in(*given, said, *names)) if reply is not None and reply.finish != "length" else ""
     return "" if REOPENS.search(line) else settle(line, said, given, names)
 
 
