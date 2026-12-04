@@ -25,6 +25,7 @@ from ai.guide import (
     typed,
     verbs,
     voice,
+    why,
 )
 from ai.guide.scene import shows_of
 from ai.tools import (
@@ -103,6 +104,8 @@ class Finish:
     unfound: str = ""
     # How many titles of a suggestion were shown before, when all that is new was shown.
     repeats: int = 0
+    # What is true of each title of a suggestion, in plain words, for its lines.
+    title_facts: list | None = None
 
 
 class Memory:
@@ -826,6 +829,7 @@ def suggest(context, args):
         replies=read_replies(args),
         feeling=discover.MOODS[mood].wish if mood else "",
         repeats=len([item for item in items if item.pk in memory.offered]),
+        title_facts=why.facts_of(context.user, chosen),
     )
     return {"done": "Shown. Your turn is over."}
 

@@ -212,6 +212,10 @@ class Pick:
     older: bool = False
     # A title the model named for what they asked for: it fits it, not only the charts.
     named: bool = False
+    # What else could be said of it once one reason is chosen: (kind, the words); and
+    # the kind of the one that was.
+    also: list = field(default_factory=list)
+    because: str = ""
 
 
 # The provider pages: cached for a day, fetched beside the turn.
@@ -1269,10 +1273,10 @@ def speakable(chooser, pick):
     """Return whether there is something real to say of a pick: one he can talk about.
 
     One they named or have of their own, one with a reason of its own, or one whose page
-    says what it is about. Not a title that is only big this week with nothing known of
-    it, which he could say nothing true of.
+    says what it is about. Not a title that is only big this week or only "serious" with
+    nothing else known of it, which he could say nothing true of.
     """
-    return pick.named or pick.source != WORLD or any(kind != EVERYONE for kind, _ in pick.reasons) or bool(synopsis_of(chooser.page(pick.item)))
+    return pick.named or pick.source != WORLD or any(kind not in (EVERYONE, MOOD) for kind, _ in pick.reasons) or bool(synopsis_of(chooser.page(pick.item)))
 
 
 def speakable_first(chooser, picks, *, tiered):
@@ -1506,5 +1510,7 @@ def assign(picks):
         chosen = next(((kind, words) for kind, words in free if kind not in kinds), free[0] if free else (None, ""))
         kinds.add(chosen[0])
         used.add(chosen[1].lower())
+        pick.also = [(kind, words) for kind, words in pick.reasons if words and words != chosen[1]]
+        pick.because = chosen[0]
         pick.reasons = [chosen[1]]
     return picks
