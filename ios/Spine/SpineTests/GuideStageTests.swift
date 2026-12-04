@@ -368,6 +368,24 @@ final class GuideTypistTests: XCTestCase {
         XCTAssertFalse(typist.isOpen)
         XCTAssertEqual(finished, 1)
     }
+
+    func testWithReduceMotionALineThatIsThereFromTheStartIsHeardAsSaid() async throws {
+        var said: [Int] = []
+        let box = GuideDialogueBox(
+            page: GuidePage(key: 7, turnID: 0, line: "back already?", spoken: false), canSpeak: true, replies: [],
+            showsLatest: false, titles: [], onTalking: { _, _ in }, onOpen: { _, _ in }, onSpoke: { said.append($0) },
+            onReply: { _ in }, onLatest: {}, onOpenTitle: { _ in }
+        )
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: box.environment(\._accessibilityReduceMotion, true))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        await waitUntil { !said.isEmpty }
+
+        XCTAssertEqual(said, [7], "his answers wait to hear that the line was said")
+    }
 }
 
 final class GuideLinePagerTests: XCTestCase {

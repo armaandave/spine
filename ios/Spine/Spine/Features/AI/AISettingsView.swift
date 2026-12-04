@@ -31,7 +31,7 @@ struct AISettingsView: View {
                         .tint(.green)
                         .padding(16)
                     }
-                    Text("What you send, and what it reads from your Spine to answer, goes to an AI model through OpenRouter.")
+                    Text("What you send, and what it reads from your Spine to answer (your diary, library, lists and the names of people you follow), goes to AI models through OpenRouter.")
                         .font(.footnote)
                         .foregroundStyle(.white.opacity(0.46))
                         .padding(.horizontal, 3)
