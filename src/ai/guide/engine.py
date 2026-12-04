@@ -53,6 +53,8 @@ logger = logging.getLogger(__name__)
 TURN_LIMIT = 25.0
 # The fewest seconds his line gets when the rest of the turn took that long.
 LINE_LEAST = 3.0
+# Most characters of his first try that the second try is shown.
+SECOND_TRY_SHOWS = 200
 # Most rounds of tool calls in one turn; a model stuck in a loop stops here.
 MAX_ROUNDS = 6
 # Most reads one round runs, and most changes it proposes together.
@@ -923,7 +925,7 @@ class Exchange:
         if not line:
             self.trace["voice_retry"] = problem or "no words"
             line, again, rewritten = yield from self.speak(
-                f"{note} ({problem or 'write a line'})", by=by, stream=False, vet=vet, required=required, given=given
+                self.second_try(note, problem, written), by=by, stream=False, vet=vet, required=required, given=given
             )
             if not line:
                 self.trace["voice_problem"] = again or problem
@@ -935,6 +937,17 @@ class Exchange:
         if not shown:
             yield {"type": "line", "text": line}
         return line
+
+    @staticmethod
+    def second_try(note, problem, written):
+        """Return the note for his second try: what was wrong, and what he wrote.
+
+        Told only that a line is too long, a writer cuts it by a word or two and is
+        still over; shown its own words beside the limit, it writes a shorter line.
+        """
+        wrong = (problem or "write a line").rstrip(". ")
+        seen = " ".join((written or "").split())[:SECOND_TRY_SHOWS]
+        return f'{note} ({wrong}. you wrote: "{seen}")' if seen else f"{note} ({wrong})"
 
     @staticmethod
     def settled(line, required, given, said, counted, names=()):

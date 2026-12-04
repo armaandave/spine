@@ -1390,15 +1390,14 @@ class LineBoxTests(GuideTestCase):
         )
 
     def test_a_line_past_two_lines_is_written_again_with_how_long_it_may_be(self):
-        events = self.answer(
-            "have i seen arrival",
-            "yes you finished it and it really is such a patient film about time and grief and the choices we make",
-            "yes, a patient one",
-        )
+        first = "yes you finished it and it really is such a patient film about time and grief and the choices we make"
+        events = self.answer("have i seen arrival", first, "yes, a patient one")
 
         self.assertEqual(turn_of(events)["line"], "yes, a patient one")
         self.assertIn("too long", self.script.notes[1])
+        self.assertIn(f'you wrote: "{first}"', self.script.notes[1], "the second try is shown its own words")
         self.assertIn("two short lines", self.script.notes[0], "the first ask already says how long")
+        self.assertNotIn("you wrote", self.script.notes[0])
 
     def test_a_line_still_too_long_is_cut_to_whole_sentences(self):
         events = self.answer(
