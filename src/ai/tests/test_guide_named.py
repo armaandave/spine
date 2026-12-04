@@ -2,7 +2,6 @@
 
 import json
 import threading
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
@@ -200,28 +199,72 @@ class NamedTests(LengthTestCase):
         self.assertEqual(self.offered("game", max_minutes=WEEKEND), [])
 
 
+def writing(*pieces, cut=False):
+    """Return a model reply that comes in these pieces, and fails at the end if cut."""
+    yield from ({"type": "text", "text": piece} for piece in pieces)
+    if cut:
+        raise model_api.ModelError("late")
+
+
 class AskTests(SimpleTestCase):
     """The model's names are cleaned: the kinds asked, a few each, no repeats."""
 
-    def reply(self, text):
-        """Make the model say this text, and return what the names come to."""
-        with (
-            patch.object(named.model_api, "stream"),
-            patch.object(named.model_api, "warm_client"),
-            patch.object(named.model_api, "collect", return_value=SimpleNamespace(text=text)),
-        ):
-            return named.ask({"game": "16 hours at most to finish"})
+    def reply(self, *pieces, cut=False, kind="game", limit="16 hours at most to finish"):
+        """Make the model write this, and return what the names come to."""
+        with patch.object(named.model_api, "stream", return_value=writing(*pieces, cut=cut)), patch.object(named.model_api, "warm_client"):
+            return named.ask({kind: limit})
 
-    def test_only_the_kinds_asked_for_are_kept_without_repeats_and_no_more_than_eight(self):
+    def test_only_the_kinds_asked_for_are_kept_without_repeats_and_no_more_than_six(self):
         names = [f"Game {number}" for number in range(12)]
         body = json.dumps({"titles": {"game": ["Inside", "Inside", *names, 7], "book": ["Dune"]}})
 
-        self.assertEqual(self.reply(body), {"game": ["Inside", *names[:7]]})
+        self.assertEqual(self.reply(body), {"game": ["Inside", *names[:5]]})
+
+    def test_a_title_it_writes_as_longer_than_asked_for_or_of_no_known_length_is_out(self):
+        body = json.dumps({"titles": {"book": ["Foster | 88", "Project Hail Mary | 476", "Black Rain | 0", "Orbital"]}})
+
+        self.assertEqual(self.reply(body, kind="book", limit="200 pages at most"), {"book": ["Foster", "Orbital"]})
+
+    def test_an_album_keeps_its_artist_and_a_number_in_a_name_is_no_length(self):
+        body = json.dumps({"titles": {"music": ["Currents | Tame Impala", "Is This It | 311"]}})
+
+        self.assertEqual(self.reply(body, kind="music", limit=""), {"music": ["Currents | Tame Impala", "Is This It | 311"]})
+
+    def test_the_first_list_it_writes_is_taken_and_second_thoughts_are_not_waited_for(self):
+        pieces = ('{"titles": {"game": ["Inside"]', "}}", "\n\nWait, a correction", '{"titles": {"game": ["Limbo"]}}')
+
+        self.assertEqual(self.reply(*pieces, cut=True), {"game": ["Inside"]})
+
+    def test_one_that_runs_out_of_time_has_named_the_titles_it_finished(self):
+        self.assertEqual(self.reply('{"titles": {"game": ["Inside", "A Short Hike", "Oxenfree, the', cut=True), {"game": ["Inside", "A Short Hike"]})
 
     def test_a_reply_that_is_not_what_was_asked_for_names_none(self):
         self.assertEqual(self.reply("not json"), {})
         self.assertEqual(self.reply(json.dumps({"titles": "Inside"})), {})
 
     def test_a_model_that_fails_names_none(self):
-        with patch.object(named.model_api, "stream", side_effect=model_api.ModelError("down")), patch.object(named.model_api, "warm_client"):
-            self.assertEqual(named.ask({"game": "16 hours at most to finish"}), {})
+        self.assertEqual(self.reply(cut=True), {})
+
+
+class FindTests(SimpleTestCase):
+    """A name is taken only when the app's search has a title of exactly that name."""
+
+    def find(self, name, *rows, kind="music"):
+        """Have the search give these (title, subtitle), and return the title found."""
+        results = [{"ref": {"source": "apple_music", "media_type": kind, "media_id": str(place)}, "title": title, "subtitle": subtitle} for place, (title, subtitle) in enumerate(rows)]
+        with patch.object(named.media_service, "search_all_media_steps", side_effect=lambda **_asked: (step for step in [{"results": results}])) as self.search:
+            found = named.find(None, None, kind, name)
+        return found and (found["title"], found["subtitle"])
+
+    def test_an_album_is_looked_for_with_its_artist_and_is_theirs(self):
+        found = self.find("Honey | Robyn", ("Honey", "Samara Joy · 2024 · Album"), ("Honey", "Robyn · 2018 · Single"), ("Honey", "Robyn · 2018 · Album"))
+
+        self.assertEqual(found, ("Honey", "Robyn · 2018 · Album"))
+        self.assertEqual(self.search.call_args.kwargs["query"], "Honey Robyn")
+
+    def test_an_edition_of_an_album_is_the_album_and_another_name_is_not(self):
+        self.assertIsNotNone(self.find("Heaven or Las Vegas | Cocteau Twins", ("Heaven or Las Vegas (Remastered)", "Cocteau Twins · 1990 · Album")))
+        self.assertIsNone(self.find("Heaven | Cocteau Twins", ("Heaven or Las Vegas", "Cocteau Twins · 1990 · Album")))
+
+    def test_a_film_is_found_by_its_own_name_alone(self):
+        self.assertEqual(self.find("Past Lives", ("Past Lives Matter", None), ("Past Lives", None), kind="movie"), ("Past Lives", None))

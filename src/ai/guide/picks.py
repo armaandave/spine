@@ -97,6 +97,9 @@ SEQUEL_WAIT = 1.0
 # How long a title with no year waits for its page to say one.
 YEAR_WAIT = 1.0
 SPARE_ROWS = 3
+# From how long into a suggestion, in seconds, the providers' lists are looked at no
+# further than the first: someone is waiting, and each look is up to ``discover.WAIT``.
+LOOKS_BUDGET = 5.0
 # Providers' recommendations come most relevant first: unrated ones only count this far.
 UNRATED_TOP = 3
 GOOD_IMDB = 6.8
@@ -114,7 +117,8 @@ PAGE_MINUTES = 1.5
 # After it a suggestion goes on with what it knows. How many of a pool's are looked at.
 LENGTH_BUDGET = 4.0
 LENGTH_LOOK = 8
-NAMED_WAIT = LENGTH_BUDGET
+# How long the model's names and their lookups have, from when they are asked for.
+NAMED_WAIT = 5.2
 # The most kinds the model is asked to name titles of at once, the likeliest first.
 NAMED_KINDS = 3
 NAMED_ORDER = ("movie", "tv", "music", "book", "game", "anime", "manga", "comic")
@@ -450,6 +454,8 @@ class Chooser:
         self.length = LENGTH_TONIGHT["late" if local.hour >= 21 else "weekend" if local.weekday() >= 5 else "weeknight"]
         self.deadline = monotonic() + DETAIL_WAIT
         self.lengths_by = monotonic() + LENGTH_BUDGET
+        # Until when the providers' lists are looked at, and whether they were at all.
+        self.looks_by, self.looked = monotonic() + LOOKS_BUDGET, False
         self._known = None
         self._fits = None
         # Every title the providers' discover found for this ask, as (source, kind, id).
@@ -605,7 +611,7 @@ class Chooser:
         kinds = [kind for kind in NAMED_ORDER if kind in self.kinds and (kind in LENGTHED or self.for_occasion)][:NAMED_KINDS]
         asked = {kind: limit_words(kind, self.max_minutes) if self.max_minutes and kind in LENGTHED else "" for kind in kinds}
         if asked:
-            self.named_by = self.lengths_by
+            self.named_by = monotonic() + NAMED_WAIT
             # In this suggestion's context, so its requests count with the others'.
             self._names = _named_pool.submit(contextvars.copy_context().run, named.candidates, self.user, self.request, asked, self.said, self.wanted())
 
@@ -634,8 +640,8 @@ class Chooser:
                     self._named = []
                 return []
             items = discover.items_for([named.as_row(row) for row, _ in found])
-            for item, (_, page) in zip(items, found, strict=True):
-                year = year_of(page)
+            for item, (row, page) in zip(items, found, strict=True):
+                year = year_of(page) or row.get("year")
                 if year and not item.release_year:
                     item.release_year = year
                     Item.objects.filter(pk=item.pk, release_year__isnull=True).update(release_year=year)
@@ -1022,11 +1028,12 @@ class Chooser:
         skipped = {key_of(item) for item in Item.objects.filter(pk__in=self.blocked)}
         found = {}
         stages = [stage for stage in discover.stages(ask, self.today) if wide or not stage.wider]
-        late = monotonic() + discover.BUDGET
+        late = min(monotonic() + discover.BUDGET, self.looks_by)
         # Every look, the years widening; then the widest, further down its list.
         for stage, pages in [*((stage, (1,)) for stage in stages), (stages[-1], discover.DEEP_PAGES)]:
-            if monotonic() > late:
+            if self.looked and monotonic() > late:
                 break
+            self.looked = True
             for row in discover.rows(ask, stage, pages):
                 self.seen.add(row.key)
                 if row.key not in self.known and row.key not in skipped:
@@ -1072,14 +1079,15 @@ class Chooser:
 
         For when a provider is out (Hardcover's daily cap) and too little else fits:
         the length on a title's own record, a book's pages, says it fits, with nothing
-        asked of anyone. The newest first, and of those the ones on the most lists.
+        asked of anyone. Those on the most lists first, the newest of them: a book that
+        came out this week and is on none is one nobody has heard of.
         """
         kinds = [kind for kind in self.kinds if kind in LENGTHED]
         if want < 1 or not (self.max_minutes and kinds):
             return []
         fits = Q(media_type="book", total_pages__gt=0, total_pages__lte=int(self.max_minutes / PAGE_MINUTES)) | Q(runtime_minutes__gt=0, runtime_minutes__lte=self.max_minutes)
         rows = Item.objects.filter(fits, media_type__in=kinds, release_year__isnull=False, release_year__lte=self.today.year)
-        rows = rows.annotate(lists=Count("customlistitem__custom_list", distinct=True)).order_by("-release_year", "-lists", "pk")
+        rows = rows.annotate(lists=Count("customlistitem__custom_list", distinct=True)).order_by("-lists", "-release_year", "pk")
         found = [item for item in rows[: want * 30] if self.allowed(item) and self.fresh_enough(item)]
         found.sort(key=lambda item: (item.pk in self.ago, -self.ago.get(item.pk, 0)))
         found = self.not_sequels(found[: want + SPARE_ROWS])[:want]
@@ -1189,7 +1197,8 @@ def offer(chooser, only, like, *, wide=False):
             ranked = [pick for pick in ranked if not (pick.item.pk in taken or taken.add(pick.item.pk))]
             ranked_by[source] = one_older(ranked) if source == SHELF else ranked
         chosen = assemble(chooser, ranked_by, most, tiered=tiered)
-    if not chooser.enough(chosen, only, like) and only in (None, WORLD) and not feeling:
+    named_enough = sum(pick.named for pick in chosen) >= SUGGEST_MIN
+    if not chooser.enough(chosen, only, like) and only in (None, WORLD) and not feeling and not named_enough:
         # Too little fits what they asked: the providers' own good titles fill in, and
         # for "like this" the greats of what the title is.
         want = SUGGEST_MAX - len(chosen)
