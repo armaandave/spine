@@ -1225,6 +1225,8 @@ final class ProfileListDetailViewModel {
     private let listId: Int
     private let listRepository: ListRepository
     private let filterOptionsRepository: FilterOptionsRepository
+    /// The list's likes and comments, set again by every load.
+    private let engagement: PostEngagementModel?
     private let onUnauthorized: () -> Void
     private var nextPage: String?
     private var requestGeneration = 0
@@ -1233,11 +1235,13 @@ final class ProfileListDetailViewModel {
         listId: Int,
         listRepository: ListRepository,
         filterOptionsRepository: FilterOptionsRepository? = nil,
+        engagement: PostEngagementModel? = nil,
         onUnauthorized: @escaping () -> Void
     ) {
         self.listId = listId
         self.listRepository = listRepository
         self.filterOptionsRepository = filterOptionsRepository ?? APIFilterOptionsRepository(client: AppEnvironment.apiClient)
+        self.engagement = engagement
         self.onUnauthorized = onUnauthorized
     }
 
@@ -1273,6 +1277,7 @@ final class ProfileListDetailViewModel {
                 people = []
                 nextPage = APIPageCursor.nextPage(from: response.next)
                 streamingPendingCount = response.streaming?.pendingCount ?? 0
+                engagement?.seed(detail.engagement)
                 list = detail.withItems(response.results)
                 Task {
                     if await loadFilterOptions() {
@@ -1287,6 +1292,7 @@ final class ProfileListDetailViewModel {
                 filterOptions = .empty
                 people = Self.deduplicatedPeople(response.results)
                 nextPage = APIPageCursor.nextPage(from: response.next)
+                engagement?.seed(detail.engagement)
                 list = detail.withPeople(people)
             }
         } catch is CancellationError {
@@ -1331,6 +1337,7 @@ final class ProfileListDetailViewModel {
                 filteredItems = pages.reduce([]) { MediaSummary.appendingNewEntries($1.results, to: $0) }
                 nextPage = APIPageCursor.nextPage(from: last.next)
                 streamingPendingCount = pages.first?.streaming?.pendingCount ?? 0
+                engagement?.seed(detail.engagement)
                 list = detail.withItems(requestFilter.isActive ? current.items : filteredItems)
             case .people:
                 let pages = try await PagedReload.pages(covering: people.count) { page in
@@ -1340,6 +1347,7 @@ final class ProfileListDetailViewModel {
                 guard isCurrent(), let last = pages.last else { return }
                 people = Self.deduplicatedPeople(pages.flatMap(\.results))
                 nextPage = APIPageCursor.nextPage(from: last.next)
+                engagement?.seed(detail.engagement)
                 list = detail.withPeople(people)
             }
         } catch is CancellationError {
@@ -1664,7 +1672,9 @@ private extension CustomListDetail {
             completion: completion,
             collaborators: collaborators,
             featured: featured,
-            canShare: canShare
+            canShare: canShare,
+            viewerHasLiked: viewerHasLiked,
+            commentCount: commentCount
         )
     }
 
@@ -1691,7 +1701,9 @@ private extension CustomListDetail {
             completion: completion,
             collaborators: collaborators,
             featured: featured,
-            canShare: canShare
+            canShare: canShare,
+            viewerHasLiked: viewerHasLiked,
+            commentCount: commentCount
         )
     }
 }
@@ -1705,6 +1717,13 @@ struct ProfileListDetailView: View {
     @State private var selectedPerson: PersonRef?
     @State private var isDeleteAlertPresented = false
     @State private var isSharing = false
+    /// The list's likes and comments.
+    @State private var engagement: PostEngagementModel
+    @State private var isShowingComments = false
+    /// The profile picked in the comments; it opens once they've closed.
+    @State private var pickedCommenter: CommenterSelection?
+    @State private var openedCommenter: CommenterSelection?
+    @State private var actionsPress = ListActionsPress()
     @State private var topSafeAreaInset: CGFloat = 0
     @State private var statusBarHeight: CGFloat = 0
     @State private var listHeaderWidth: CGFloat = 0
@@ -1731,6 +1750,8 @@ struct ProfileListDetailView: View {
     private let selectedTab: AppTab
     private let onSelectTab: (AppTab) -> Void
     private let onUnauthorized: () -> Void
+    /// The list opens with its comments over it, as a notification about one of them does.
+    private let showsComments: Bool
     /// The featured card the list was opened from, for its metadata, live banner and source link.
     private let featured: FeaturedListCard?
 
@@ -1742,6 +1763,7 @@ struct ProfileListDetailView: View {
 
     init(
         listId: Int,
+        showsComments: Bool = false,
         featured: FeaturedListCard? = nil,
         profileRepository: ProfileRepository,
         listRepository: ListRepository,
@@ -1783,9 +1805,17 @@ struct ProfileListDetailView: View {
         self.onSelectTab = onSelectTab
         self.onUnauthorized = onUnauthorized
         self.featured = featured
+        let engagement = PostEngagementModel(
+            post: .list(listId),
+            repository: activityRepository,
+            onUnauthorized: onUnauthorized
+        )
+        _engagement = State(initialValue: engagement)
+        self.showsComments = showsComments
         _viewModel = State(initialValue: ProfileListDetailViewModel(
             listId: listId,
             listRepository: listRepository,
+            engagement: engagement,
             onUnauthorized: onUnauthorized
         ))
     }
@@ -1981,6 +2011,19 @@ struct ProfileListDetailView: View {
         .sheet(isPresented: $isSharing) {
             shareSheet
         }
+        .sheet(isPresented: $isShowingComments, onDismiss: {
+            openedCommenter = pickedCommenter
+            pickedCommenter = nil
+        }) {
+            ListCommentsSheet(model: engagement) { username in
+                pickedCommenter = CommenterSelection(username: username)
+                isShowingComments = false
+            }
+        }
+        // Back from a commenter's profile is back to the comments.
+        .pushDestination(item: $openedCommenter, onDismiss: { isShowingComments = true }) { commenter in
+            UserProfileDestination(username: commenter.username)
+        }
         .alert("Delete List?", isPresented: $isDeleteAlertPresented) {
             Button("Delete", role: .destructive) {
                 Task {
@@ -1997,6 +2040,14 @@ struct ProfileListDetailView: View {
             if viewModel.list == nil {
                 await viewModel.load()
             }
+            // Ready before the bubble is tapped.
+            if engagement.engagement.commentCount > 0 {
+                await engagement.loadCommentsIfNeeded()
+            }
+        }
+        // Once the list is there, whichever try loaded it.
+        .onChange(of: viewModel.list == nil) {
+            isShowingComments = showsComments
         }
         .onReceive(NotificationCenter.default.publisher(for: .customListsDidChange)) { notification in
             guard CustomListChange.listId(from: notification) == viewModel.list?.id,
@@ -2275,6 +2326,11 @@ struct ProfileListDetailView: View {
                     CompletionBar(progress: completion)
                         .accessibilityLabel("\(list.name) completion")
                 }
+            }
+        } actions: {
+            ListActionsRow(model: engagement, press: actionsPress) {
+                engagement.actionErrorMessage = nil
+                isShowingComments = true
             }
         }
     }
@@ -2568,6 +2624,13 @@ struct ProfileListDetailView: View {
     }
 }
 
+/// Someone whose picture was tapped in a list's comments.
+private struct CommenterSelection: Identifiable {
+    let username: String
+
+    var id: String { username }
+}
+
 enum CustomListBackdropSelection {
     /// What the list header shows, in the media page's order: a backdrop, else a blurred cover.
     enum Artwork: Equatable {
@@ -2795,9 +2858,9 @@ private final class ProfileListScroll {
 }
 
 /// A list's glass plate, condensing like Library's: once it reaches the top buttons it stays under them and shrinks
-/// to a slim bar with only the name and the count row. The owner, description and tags fold away in the first third
-/// of the scroll and the name scales down to 0.62. Without `scroll` it is the plate at rest.
-private struct ProfileListPlate<Top: View, Below: View, Meta: View>: View {
+/// to a slim bar with only the name and the count row. The owner, description, tags, heart and comments fold away in the
+/// first third of the scroll and the name scales down to 0.62. Without `scroll` it is the plate at rest.
+private struct ProfileListPlate<Top: View, Below: View, Meta: View, Actions: View>: View {
     let scroll: ProfileListScroll?
     let name: String
     /// The description or tags; without either, nothing sits between the name and the count row.
@@ -2805,12 +2868,14 @@ private struct ProfileListPlate<Top: View, Below: View, Meta: View>: View {
     private let top: Top
     private let below: Below
     private let meta: Meta
+    private let actions: Actions
 
     /// Each part's own height, which it shrinks from.
     @State private var topHeight: CGFloat?
     @State private var nameHeight: CGFloat?
     @State private var belowHeight: CGFloat?
     @State private var metaHeight: CGFloat?
+    @State private var actionsHeight: CGFloat?
 
     init(
         scroll: ProfileListScroll?,
@@ -2818,7 +2883,8 @@ private struct ProfileListPlate<Top: View, Below: View, Meta: View>: View {
         hasBelow: Bool,
         @ViewBuilder top: () -> Top,
         @ViewBuilder below: () -> Below,
-        @ViewBuilder meta: () -> Meta
+        @ViewBuilder meta: () -> Meta,
+        @ViewBuilder actions: () -> Actions
     ) {
         self.scroll = scroll
         self.name = name
@@ -2826,6 +2892,7 @@ private struct ProfileListPlate<Top: View, Below: View, Meta: View>: View {
         self.top = top()
         self.below = below()
         self.meta = meta()
+        self.actions = actions()
     }
 
     /// How much the plate shrinks from full to slim, from its parts' own heights and the padding it drops.
@@ -2835,6 +2902,7 @@ private struct ProfileListPlate<Top: View, Below: View, Meta: View>: View {
             + (hasBelow ? belowHeight ?? 0 : 0)
             + (nameHeight ?? 0) * (1 - 0.62)
             + max(44 - meta, 0)
+            + (actionsHeight ?? 0)
             + (10 - 4) + (20 - 11) + (9 - 11)
     }
 
@@ -2896,6 +2964,14 @@ private struct ProfileListPlate<Top: View, Below: View, Meta: View>: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { metaHeight = $0 }
                 .frame(minHeight: LibraryPlateLayout.mix(44, 0, eased))
                 .padding(.top, LibraryPlateLayout.mix(10, 4, eased))
+
+            actions
+                .padding(.bottom, 9)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { actionsHeight = $0 }
+                .frame(height: actionsHeight.map { $0 * (1 - eased) }, alignment: .top)
+                .opacity(fold)
+                .allowsHitTesting(fold > 0)
         }
         .padding(.horizontal, 20)
         .padding(.top, LibraryPlateLayout.mix(20, 11, eased))
@@ -2903,7 +2979,10 @@ private struct ProfileListPlate<Top: View, Below: View, Meta: View>: View {
         .padding(.bottom, LibraryPlateLayout.mix(9, 11, eased))
         .frame(maxWidth: .infinity, alignment: .leading)
         .clipShape(shape)
-        .glassEffect(.regular, in: shape)
+        // Behind the content, not around it: glass turns the black in what it holds, like the buttons' shadows, grey.
+        .background {
+            Color.clear.glassEffect(.regular, in: shape)
+        }
         // The page is always dark; light glass would wash out the white text.
         .environment(\.colorScheme, .dark)
     }

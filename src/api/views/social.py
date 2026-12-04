@@ -108,7 +108,7 @@ class PostCommentsView(APIView):
         comments = (
             Comment.objects.visible_to(request.user)
             .filter(**self.comment_filter(request, **target))
-            .select_related("user", "diary_entry", "progress_post")
+            .select_related("user", "diary_entry", "progress_post", "custom_list")
             # A thread is its top comment's id, so replies follow it across pages.
             .annotate(thread=Coalesce("parent_id", "id"))
             .order_by("thread", "created_at", "id")
@@ -139,12 +139,12 @@ class DiaryCommentsView(PostCommentsView):
     """Comments on a log."""
 
     def comment_filter(self, request, entry_id):
-        return {"diary_entry": self.write_target(request, entry_id)["entry"]}
+        return {"diary_entry": self.write_target(request, entry_id)["diary_entry"]}
 
     def write_target(self, request, entry_id):
         entry = social_service.viewable_diary_entry(request.user, entry_id)
         exposure.require_media_type(entry.item.media_type)
-        return {"entry": entry}
+        return {"diary_entry": entry, "owner": entry.user}
 
 
 class ProgressPostCommentsView(PostCommentsView):
@@ -160,7 +160,19 @@ class ProgressPostCommentsView(PostCommentsView):
         }
 
     def write_target(self, request, progress_id):
-        return {"post": activity_service.progress_post(request.user, progress_id)}
+        post = activity_service.progress_post(request.user, progress_id)
+        return {"progress_post": post, "owner": post.actor}
+
+
+class ListCommentsView(PostCommentsView):
+    """Comments on a list."""
+
+    def comment_filter(self, request, list_id):
+        return {"custom_list": social_service.viewable_list(request.user, list_id)}
+
+    def write_target(self, request, list_id):
+        custom_list = social_service.viewable_list(request.user, list_id)
+        return {"custom_list": custom_list, "owner": custom_list.owner}
 
 
 class CommentDetailView(APIView):

@@ -1908,6 +1908,7 @@ struct APIActivityRepository: ActivityRepository {
         switch post {
         case let .log(id): "/diary/\(id)/"
         case let .progress(id): "/progress/\(id)/"
+        case let .list(id): "/lists/\(id)/"
         }
     }
 
