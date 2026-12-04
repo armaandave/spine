@@ -6241,13 +6241,12 @@ struct BackdropArtwork: View {
 /// A section's heading, on a title's page and on Profile.
 struct SectionLabel: View {
     let title: String
-    var color: Color = .white
 
     var body: some View {
         Text(title)
             .font(HomePlastinate.Display.font(size: 12, weight: HomePlastinate.Text.friendsWeight))
             .tracking(-0.2)
-            .foregroundStyle(color)
+            .foregroundStyle(.white.opacity(0.58))
     }
 }
 
