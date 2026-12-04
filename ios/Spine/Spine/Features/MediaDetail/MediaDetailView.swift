@@ -5597,7 +5597,6 @@ private enum MediaDetailLayout {
     static let ratingBadgeSize: CGFloat = 24
     static let ratingPillVerticalPadding: CGFloat = 6
     static var ratingPillHeight: CGFloat { ratingBadgeSize + ratingPillVerticalPadding * 2 }
-    static let recommendationPosterSize = CGSize(width: 100, height: 150)
 }
 
 enum SpinePalette {
@@ -8911,16 +8910,15 @@ private struct SeasonsSection: View {
 
     var body: some View {
         if !cards.isEmpty {
-            let glassHeight = PosterName.height(for: cards.map { PosterName($0.title, note: label($0)) })
             VStack(alignment: .leading, spacing: 14) {
                 SectionLabel(title: "Seasons")
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 10) {
+                    HStack(alignment: .top, spacing: 10) {
                         ForEach(cards) { card in
                             Button {
                                 onSelect(card)
                             } label: {
-                                TVSeasonCard(card: card, label: label(card), glassHeight: glassHeight, hold: hold(card))
+                                TVSeasonCard(card: card, label: label(card), hold: hold(card))
                             }
                             .buttonStyle(.plain)
                             .accessibilityHint("Opens \(card.title)")
@@ -9354,16 +9352,7 @@ extension View {
     }
 }
 
-/// A related card is its artwork and the glass under it that holds its name. Square album covers make shorter cards than
-/// 2:3 posters, so each row is as tall as its tallest artwork.
 enum RelatedCardLayout {
-    static func height(for items: [MediaSummary], glassHeight: CGFloat) -> CGFloat {
-        let artwork = items
-            .map { PosterSlot.carousel.artworkSize(mediaType: $0.ref.mediaType, orientation: $0.posterOrientation).height }
-            .max() ?? PosterSlot.carousel.size.height
-        return artwork + glassHeight
-    }
-
     /// The badge on the card's artwork, such as an anime's "Sequel". Album cards show none: their relation
     /// ("Deluxe", "Original album") is read by VoiceOver only.
     static func badge(_ item: MediaSummary) -> String? {
@@ -9402,8 +9391,6 @@ private struct RecommendationsSection: View {
             sections.flatMap { $0.items.map(\.displayTitle) }, on: [title] + sections.map(\.title)
         )
         ForEach(sections) { section in
-            let names = section.items.map { PosterName(shortened[$0.displayTitle] ?? $0.displayTitle) }
-            let glassHeight = PosterName.height(for: names)
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 12) {
                     if (section.id == "series" || section.id == "collection"),
@@ -9428,26 +9415,34 @@ private struct RecommendationsSection: View {
                 }
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .top, spacing: 10) {
-                        ForEach(Array(zip(section.items, names)), id: \.0.id) { item, name in
+                    HStack(alignment: .top, spacing: 10) {
+                        ForEach(section.items) { item in
                             Button {
                                 onSelect(item)
                             } label: {
-                                NamedPoster(
-                                    name: name,
-                                    glassHeight: glassHeight,
-                                    url: item.displayPosterURL,
-                                    title: item.displayTitle,
-                                    mediaType: item.ref.mediaType,
-                                    orientation: item.posterOrientation,
-                                    badge: RelatedCardLayout.badge(item)
-                                )
-                                .posterHoldMenu(item)
-                                .frame(
-                                    width: MediaDetailLayout.recommendationPosterSize.width,
-                                    height: RelatedCardLayout.height(for: section.items, glassHeight: glassHeight),
-                                    alignment: .top
-                                )
+                                VStack(alignment: .leading, spacing: 6) {
+                                    MediaArtwork(
+                                        url: item.displayPosterURL,
+                                        title: item.displayTitle,
+                                        slot: .carousel,
+                                        mediaType: item.ref.mediaType,
+                                        orientation: item.posterOrientation
+                                    )
+                                    .posterHoldMenu(item)
+                                    .overlay(alignment: .bottomLeading) {
+                                        if let badge = RelatedCardLayout.badge(item) {
+                                            Text(badge)
+                                                .font(.system(size: 9, weight: .heavy))
+                                                .foregroundStyle(.white.opacity(0.92))
+                                                .lineLimit(1)
+                                                .padding(.horizontal, 7)
+                                                .frame(height: 20)
+                                                .background(.black.opacity(0.72), in: Capsule())
+                                                .padding(6)
+                                        }
+                                    }
+                                    PosterName(name: shortened[item.displayTitle] ?? item.displayTitle)
+                                }
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(RelatedCardLayout.accessibilityLabel(item))

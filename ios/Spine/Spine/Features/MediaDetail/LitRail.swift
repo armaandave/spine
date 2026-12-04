@@ -20,11 +20,11 @@ struct LitPoster: Equatable {
 
 /// Where a lit rail's posters sit: the list as if scrolled until this title is in the middle, or as near it as the
 /// list's ends let it come. The first place starts the rail and the last ends it.
-nonisolated enum LitRailLayout {
+enum LitRailLayout {
     static let posterWidth = PosterSlot.listRail.size.width
     static let spacing: CGFloat = 6
     static let inset: CGFloat = 16
-    static let cornerRadius: CGFloat = 26
+    nonisolated static let cornerRadius: CGFloat = 26
 
     /// The x of the first of the rail's own posters, which `before` others of the list come before.
     static func firstX(index: Int, before: Int, count: Int, width: CGFloat) -> CGFloat {
