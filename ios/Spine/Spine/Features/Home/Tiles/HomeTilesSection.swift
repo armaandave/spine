@@ -265,6 +265,7 @@ private struct HomeTile: View {
                 TileMotion.openProgress(swiped: state.swipeOpenedTile != nil, reduceMotion: reduceMotion),
                 value: state.open != nil
             )
+            .modifier(HeadingPull(glow: glow))
             if isOpen {
                 TileDetailPanel(tile: tile, model: model, state: state, actions: actions)
                     .modifier(TilePanelPlacement(tile: tile, contentWidth: contentWidth))

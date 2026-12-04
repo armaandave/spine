@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import SwiftUI
 
 /// The closed row's pull: as the page scrolls, the six posters are reeled up into the word's prongs along their own
 /// strands, one after another in a ripple from the cord outward, alternating sides. Everything about it is one pure
@@ -9,7 +10,7 @@ import Foundation
 ///   the top of Home's content, just under the status bar, eased in: slow at first, faster as the row nears the top. The
 ///   posters keep the top of the screen filled until the row itself has gone: the inner ones are mostly into the prongs
 ///   as the word reaches the top of the screen, the outer ones are pulled off the top as the row follows, and the
-///   headings simply scroll away under them. No scroll leaves a bigger empty band than the strands' own room at rest.
+///   headings go right behind them (`heading`).
 /// - Each poster starts after its own delay (the inner one of the left group at 0, then the inner one of the right group
 ///   at 0.07, the left group's middle at 0.14, and so on out to the right group's outer one at 0.35) and takes 0.65 of
 ///   `p`, eased in and out: no springs, no overshoot.
@@ -113,6 +114,26 @@ nonisolated enum ClosedRowPull {
         )
     }
 
+    // MARK: The headings
+
+    /// How far a heading's top is below the top of Home's content (the status bar's bottom) when it starts to leave, as the
+    /// last posters reach the status bar, and how far the page scrolls until it is gone.
+    static let headingLeavesAt: CGFloat = 112
+    static let headingTravel: CGFloat = 72
+    /// How far ahead of the page a heading has run by then: enough to take it to the status bar, never behind the clock.
+    static let headingLift: CGFloat = 48
+    /// A heading is fully there until this share of its way out, and gone at the end of it.
+    static let headingFadeFrom: CGFloat = 0.3
+
+    /// The closed row's headings (with their counts) at `scroll`: they follow the last posters off the top, slowly at first
+    /// and then faster than the page, fading as they go, so nothing is left to slide behind the clock.
+    static func heading(scroll: CGFloat, layout: HomeHeaderLayout) -> (lift: CGFloat, opacity: Double) {
+        let start = layout.rowTop + TileGeometry.titleClosedTop - headingLeavesAt
+        let t = min(max((scroll - start) / headingTravel, 0), 1)
+        let fade = min(max((t - headingFadeFrom) / (1 - headingFadeFrom), 0), 1)
+        return (headingLift * t * t, Double(1 - fade * fade * (3 - 2 * fade)))
+    }
+
     /// The part of `line`'s cubic from its start to the point `s` of the way along it (de Casteljau).
     static func trimmed(_ line: HomeLine, to s: CGFloat) -> HomeLine {
         func lerp(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
@@ -129,5 +150,21 @@ nonisolated enum ClosedRowPull {
         cut.control2 = p012
         cut.end = p0123
         return cut
+    }
+}
+
+/// Sends a closed tile's heading off the top right behind its posters as the page scrolls (`ClosedRowPull.heading`): only
+/// an offset and an opacity. Under Reduce Motion the posters stay in their row, and the heading scrolls away with them.
+struct HeadingPull: ViewModifier {
+    let glow: HomeGlowModel
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let layout = HomeHeaderLayout(width: glow.screenWidth, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
+        let pull = ClosedRowPull.heading(scroll: reduceMotion ? 0 : glow.scrollOffset, layout: layout)
+        content
+            .offset(y: -pull.lift)
+            .opacity(pull.opacity)
     }
 }
