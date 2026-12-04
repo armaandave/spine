@@ -11,10 +11,10 @@ struct AppShellView: View {
     @State private var mediaLensStore = MediaLensStore()
     @State private var profileTabImage = ProfileTabImage.fallback
     @State private var appNavigationState = AppNavigationState()
-    @State private var openedPushRoute: PushRoute?
-    @State private var linkProblem: String?
+    /// What tapped pushes and share links opened, on top of everything here.
+    @State private var openedPages = OpenedPages()
     @Environment(ShareLinkInbox.self) private var links
-    /// What every poster's hold menu runs through.
+    /// What every poster's hold menu runs through. A page opened on top has its own.
     @State private var posterHold: PosterHoldController
     /// What you did today on each title: Home's tiles and every media page's Your Tracking bar read it.
     @State private var todayStore: HomeTodayStore
@@ -25,18 +25,22 @@ struct AppShellView: View {
     init(session: AppSession) {
         self.session = session
         _selectedTab = State(initialValue: session.signedInEntryPoint == .search ? .search : .home)
-        _posterHold = State(initialValue: PosterHoldController(
+        _posterHold = State(initialValue: Self.makePosterHold(session))
+        _todayStore = State(initialValue: HomeTodayStore(
+            activityRepository: session.repositories.activity,
+            onUnauthorized: { Task { await session.logout() } }
+        ))
+    }
+
+    private static func makePosterHold(_ session: AppSession) -> PosterHoldController {
+        PosterHoldController(
             mediaRepository: session.repositories.media,
             trackingRepository: session.repositories.tracking,
             diaryRepository: session.repositories.diary,
             listRepository: session.repositories.lists,
             peopleRepository: session.repositories.people,
             onUnauthorized: { Task { await session.logout() } }
-        ))
-        _todayStore = State(initialValue: HomeTodayStore(
-            activityRepository: session.repositories.activity,
-            onUnauthorized: { Task { await session.logout() } }
-        ))
+        )
     }
 
     private var currentUserId: Int? {
@@ -256,17 +260,7 @@ struct AppShellView: View {
         .environment(todayStore)
         .environment(\.titlePageBuilder, titlePageBuilder)
         .environment(\.askSpineRepository, askSpineRepository)
-        .posterHoldHost(posterHold, isActive: openedPushRoute == nil)
-        .fullScreenCover(item: $openedPushRoute) { route in
-            pushRouteDestination(route)
-                .environment(\.userProfileBuilder, profileBuilder)
-                .environment(\.pushRouteBuilder, routeBuilder)
-                .environment(posterHold)
-                .environment(todayStore)
-                .environment(\.titlePageBuilder, titlePageBuilder)
-                .environment(\.askSpineRepository, askSpineRepository)
-                .posterHoldHost(posterHold)
-        }
+        .posterHoldHost(posterHold)
         .onChange(of: push?.pendingRoute, initial: true) {
             openPendingPushRoute()
         }
@@ -278,11 +272,9 @@ struct AppShellView: View {
             openPendingPushRoute()
             openPendingLink()
         }
-        .alert(linkProblem ?? "", isPresented: Binding(
-            get: { linkProblem != nil },
-            set: { if !$0 { linkProblem = nil } }
-        )) {
-            Button("OK", role: .cancel) {}
+        // Signed out: the pages are windows of their own, so they don't go with this view.
+        .onDisappear {
+            openedPages.closeAll()
         }
         .task(id: currentUserId) {
             guard currentUserId != nil else { return }
@@ -307,6 +299,7 @@ struct AppShellView: View {
             session.profileDidUpdate(profile)
         }
         .onChange(of: scenePhase) {
+            openedPages.scenePhase = scenePhase
             guard scenePhase == .active else { return }
             session.letterboxdImportCoordinator.resumeIfNeeded()
             session.storygraphImportCoordinator.resumeIfNeeded()
@@ -350,7 +343,8 @@ struct AppShellView: View {
     private func openPendingPushRoute() {
         guard let route = push?.pendingRoute, currentUserId != nil else { return }
         push?.pendingRoute = nil
-        openedPushRoute = route
+        // After SwiftUI's update, not in it: a page opened in it while the keyboard is up starts the open sheet over.
+        Task { open(route) }
     }
 
     /// Opens a share link: a profile or a title's page; a log or a list when you can see it, else the card it was sent
@@ -362,26 +356,32 @@ struct AppShellView: View {
             do {
                 let resolution = try await session.repositories.diary.resolveShareLink(url)
                 if let username = resolution.profile {
-                    openedPushRoute = .profile(username: username)
+                    open(.profile(username: username))
                 } else if let ref = resolution.media {
-                    openedPushRoute = .media(ref)
+                    open(.media(ref))
                 } else if let listId = resolution.listId, resolution.canView == true {
-                    openedPushRoute = .list(id: listId)
+                    open(.list(id: listId))
                 } else if let entryId = resolution.entryId {
-                    openedPushRoute = resolution.canView == true ? .log(entryId: entryId) : .sharedLog(resolution)
+                    open(resolution.canView == true ? .log(entryId: entryId) : .sharedLog(resolution))
                 } else if resolution.pictureUrl != nil {
-                    openedPushRoute = .sharedLog(resolution)
+                    open(.sharedLog(resolution))
                 } else {
-                    linkProblem = "This link doesn't open anything you can see."
+                    say("This link doesn't open anything you can see.")
                 }
             } catch APIError.unauthorized {
                 unauthorized()
             } catch let APIError.httpStatus(code, _) where code == 410 {
-                linkProblem = url.pathComponents.contains("list") ? "This list was deleted." : "This log was deleted."
+                say(url.pathComponents.contains("list") ? "This list was deleted." : "This log was deleted.")
             } catch {
-                linkProblem = "This link doesn't open anything you can see."
+                say("This link doesn't open anything you can see.")
             }
         }
+    }
+
+    private func say(_ message: String) {
+        // Signed out while the link was being looked up.
+        guard currentUserId != nil else { return }
+        openedPages.say(message)
     }
 
     private func logout() {
@@ -444,8 +444,25 @@ struct AppShellView: View {
         }
     }
 
-    /// What a tapped push or share link opens, over whatever tab is showing. The profile, post and list pages' own Back
-    /// closes it.
+    /// Opens what a tapped push or share link is for, on top of whatever is open, with everything pages take from this
+    /// view.
+    private func open(_ route: PushRoute) {
+        // Signed out while the link was being looked up.
+        guard currentUserId != nil else { return }
+        let posterHold = Self.makePosterHold(session)
+        openedPages.open {
+            pushRouteDestination(route)
+                .environment(\.userProfileBuilder, profileBuilder)
+                .environment(\.pushRouteBuilder, routeBuilder)
+                .environment(posterHold)
+                .environment(todayStore)
+                .environment(\.titlePageBuilder, titlePageBuilder)
+                .environment(\.askSpineRepository, askSpineRepository)
+                .posterHoldHost(posterHold)
+        }
+    }
+
+    /// The page on a stack of its own. The profile, post and list pages' own Back closes it.
     @ViewBuilder
     private func pushRouteDestination(_ route: PushRoute) -> some View {
         NavigationStack {
@@ -453,9 +470,7 @@ struct AppShellView: View {
                 routePage(route)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button(role: .close) {
-                                openedPushRoute = nil
-                            }
+                            ClosePageButton()
                         }
                     }
             } else {
@@ -471,9 +486,9 @@ struct AppShellView: View {
         }
     }
 
-    /// A page that switches tabs closes the cover a push or share link opened it in first.
+    /// A page that switches tabs closes the pages pushes and share links opened over the tabs first.
     private func selectTabClosingRoute(_ tab: AppTab) {
-        openedPushRoute = nil
+        openedPages.closeAll()
         selectedTab = tab
     }
 
@@ -504,9 +519,7 @@ struct AppShellView: View {
                 onUnauthorized: unauthorized
             )
         case let .sharedLog(resolution):
-            SharedLogPictureView(resolution: resolution) {
-                openedPushRoute = nil
-            }
+            SharedLogPictureView(resolution: resolution)
         case let .progress(id):
             ProgressPostDetailView(
                 progressId: id,
@@ -548,6 +561,16 @@ struct AppShellView: View {
                 onSelectTab: selectTabClosingRoute,
                 onUnauthorized: unauthorized
             )
+        }
+    }
+}
+
+private struct ClosePageButton: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Button(role: .close) {
+            dismiss()
         }
     }
 }

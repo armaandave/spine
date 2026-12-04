@@ -62,10 +62,9 @@ extension View {
         }
     }
 
-    /// Shows what the hold menus ask: their questions, notices and the Add to List sheet. `isActive` is false while a
-    /// cover over this view shows them instead.
-    func posterHoldHost(_ controller: PosterHoldController, isActive: Bool = true) -> some View {
-        modifier(PosterHoldHost(controller: controller, isActive: isActive))
+    /// Shows what the hold menus ask: their questions, notices and the Add to List sheet.
+    func posterHoldHost(_ controller: PosterHoldController) -> some View {
+        modifier(PosterHoldHost(controller: controller))
     }
 }
 
@@ -180,10 +179,9 @@ private struct PosterHoldMenuModifier<Place: View>: ViewModifier {
 }
 
 /// The hold menus' questions (Remove from Library, a show's eye that asks first), notices and the Add to List sheet,
-/// shown once at the top of the app.
+/// shown once at the top of the app, or of a page opened over it.
 private struct PosterHoldHost: ViewModifier {
     let controller: PosterHoldController
-    let isActive: Bool
 
     /// The question up: the title model's own (a show or anime), else the menu's.
     private enum Asking: Identifiable {
@@ -206,7 +204,6 @@ private struct PosterHoldHost: ViewModifier {
     }
 
     private var asking: Asking? {
-        guard isActive else { return nil }
         if let model = controller.active, let confirmation = model.tvConfirmation {
             return .tv(confirmation, model)
         }
@@ -214,7 +211,6 @@ private struct PosterHoldHost: ViewModifier {
     }
 
     private var message: String? {
-        guard isActive else { return nil }
         if let notice = controller.notice { return notice }
         guard let model = controller.active else { return nil }
         return model.tvNotice ?? model.quickActionErrorMessage ?? model.likeErrorMessage
@@ -222,10 +218,7 @@ private struct PosterHoldHost: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .sheet(item: Binding(
-                get: { isActive ? controller.addToList : nil },
-                set: { controller.addToList = $0 }
-            )) { media in
+            .sheet(item: Binding(get: { controller.addToList }, set: { controller.addToList = $0 })) { media in
                 AddToListSheet(
                     target: .media(media.ref),
                     initialMedia: media,

@@ -25,8 +25,9 @@ final class PosterHoldTitle {
 /// model's queue, and a screen (a log, a sheet) opens on the title's page as a handoff.
 ///
 /// The eye and the bookmark flip where they were tapped, with a tap you feel, and the menu stays open; a write that
-/// fails flips back with an error buzz. One per signed-in app, in the environment from `AppShellView`, where
-/// `posterHoldHost` shows its questions, notices and the Add to List sheet.
+/// fails flips back with an error buzz. One for the signed-in app, and one for each page opened on top of it
+/// (`OpenedPages`), in the environment from `AppShellView`, where `posterHoldHost` shows its questions, notices and the
+/// Add to List sheet.
 @MainActor
 @Observable
 final class PosterHoldController {
