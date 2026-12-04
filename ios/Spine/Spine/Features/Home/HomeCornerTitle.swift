@@ -31,9 +31,7 @@ struct HomeCornerTitle: View {
         .modifier(HomeCornerScrollFade(glow: glow))
         .ignoresSafeArea()
         .allowsHitTesting(false)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title.map { "Picture from \($0)" } ?? "")
-        .accessibilityHidden(title == nil || open)
+        .accessibilityHidden(open)
     }
 }
 
@@ -65,6 +63,8 @@ private struct HomeCornerLetters: View {
             .onChange(of: [radius, spec.room], initial: true) {
                 outline = CornerLettering.path(title, radius: radius, room: spec.room, style: spec.style).map(Path.init)
             }
+            .accessibilityElement()
+            .accessibilityLabel("Picture from \(title)")
     }
 }
 
