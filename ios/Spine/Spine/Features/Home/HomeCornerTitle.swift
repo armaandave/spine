@@ -70,9 +70,9 @@ private struct HomeCornerLetters: View {
 nonisolated enum HomeCornerSpec {
     static let style = CornerLetteringStyle(
         edgeGap: 4.5,
-        capHeight: 6.5,
-        swell: 5,
-        swellSpan: 60,
+        capHeight: 7,
+        swell: 1.8,
+        swellSpan: 85,
         tracking: 1.2,
         smallestScale: 0.75,
         font: { UIFont.systemFont(ofSize: $0, weight: .bold, width: .expanded) as CTFont }
