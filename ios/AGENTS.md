@@ -114,7 +114,7 @@ Design iOS models against the v1 API in the code: routes in `src/api/urls.py`, J
 5. Diary list + log entry
 6. Profile (self) — stats, recent activity placeholder
 7. Settings — base URL for dev, about/attribution (TMDB etc.)
-8. Social — find and follow people (Search's Users lens), follow requests, followers lists, other people's profiles read-only, Home activity from the people you follow, likes and comments on it, friends on a title's page, a notifications page (the Notifications row on your profile), and follow, like and comment pushes (`Features/Social/`)
+8. Social — find and follow people (Search's Users lens), follow requests, followers lists, other people's profiles read-only, Home activity from the people you follow, likes and comments on it and on lists, friends on a title's page, a notifications page (the Notifications row on your profile), and follow, like and comment pushes (`Features/Social/`)
 
 **Out of scope for v1:**
 

@@ -93,16 +93,22 @@ enum PushRoute: Equatable {
     case sharedLog(ShareLinkResolution)
     /// A day's progress, by the address the feed opens it with.
     case progress(id: Int)
-    case list(id: Int)
+    /// A list, with its comments open over it when a notification is about one of them.
+    case list(id: Int, showsComments: Bool = false)
     /// A shared title's media page.
     case media(MediaRef)
 
     nonisolated init?(userInfo: [AnyHashable: Any]) {
         guard let route = userInfo["route"] as? [String: Any], let kind = route["kind"] as? String else { return nil }
-        self.init(kind: kind, username: route["username"] as? String, id: (route["id"] as? NSNumber)?.intValue)
+        self.init(
+            kind: kind,
+            username: route["username"] as? String,
+            id: (route["id"] as? NSNumber)?.intValue,
+            comments: route["comments"] as? Bool
+        )
     }
 
-    nonisolated init?(kind: String, username: String?, id: Int?) {
+    nonisolated init?(kind: String, username: String?, id: Int?, comments: Bool? = nil) {
         switch (kind, username, id) {
         case let ("profile", username?, _) where !username.isEmpty:
             self = .profile(username: username)
@@ -113,7 +119,7 @@ enum PushRoute: Equatable {
         case let ("progress", _, id?):
             self = .progress(id: id)
         case let ("list", _, id?):
-            self = .list(id: id)
+            self = .list(id: id, showsComments: comments == true)
         default:
             return nil
         }
@@ -126,6 +132,7 @@ struct AppNotification: Decodable, Identifiable, Equatable {
         let kind: String
         let username: String?
         let id: Int?
+        let comments: Bool?
     }
 
     let id: Int
@@ -140,7 +147,7 @@ struct AppNotification: Decodable, Identifiable, Equatable {
     let createdAt: String?
 
     var pushRoute: PushRoute? {
-        PushRoute(kind: route.kind, username: route.username, id: route.id)
+        PushRoute(kind: route.kind, username: route.username, id: route.id, comments: route.comments)
     }
 }
 

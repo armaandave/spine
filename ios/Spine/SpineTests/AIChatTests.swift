@@ -140,6 +140,101 @@ final class AIChatTests: XCTestCase {
     }
 
     @MainActor
+    func testAChatAboutATitleSendsItWithEveryMessageButShowsOnlyYourWords() async {
+        let repository = ScriptedAIRepository(answers: [
+            [.chat(id: 9), .text("Yes."), .done],
+            [.chat(id: 9), .text("Football."), .done],
+        ])
+        let book = subject("book", id: "123", source: "hardcover")
+        let viewModel = AIChatViewModel(repository: repository, subject: book, onUnauthorized: {})
+
+        viewModel.draft = "half-typed"
+        viewModel.ask("Will I like it?")
+        await settle(viewModel)
+        XCTAssertEqual(viewModel.draft, "half-typed")
+        viewModel.draft = "What is it about?"
+        viewModel.send()
+        await settle(viewModel)
+
+        XCTAssertTrue(book.context.contains("hardcover/book/123"))
+        XCTAssertEqual(repository.requests, [
+            AIChatRequest(message: "\(book.context)\n\nWill I like it?"),
+            AIChatRequest(message: "\(book.context)\n\nWhat is it about?", chat: 9),
+        ])
+        XCTAssertEqual(viewModel.entries.map(\.line), [
+            .mine("Will I like it?"), .answer("Yes."), .mine("What is it about?"), .answer("Football."),
+        ])
+    }
+
+    @MainActor
+    func testTheTitlesPageHearsWhenAnAnswerUsedTools() async {
+        let repository = ScriptedAIRepository(answers: [
+            [.chat(id: 9), .text("Yes."), .done],
+            [.chat(id: 9), .step("Log a title"), .text("Logged."), .done],
+        ])
+        let book = subject("book", id: "123", source: "hardcover")
+        let viewModel = AIChatViewModel(repository: repository, subject: book, onUnauthorized: {})
+        var changed: [MediaRef] = []
+        let observer = NotificationCenter.default.addObserver(forName: .mediaStateDidChange, object: nil, queue: nil) {
+            if let ref = $0.userInfo?["ref"] as? MediaRef { changed.append(ref) }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        viewModel.ask("Will I like it?")
+        await settle(viewModel)
+        XCTAssertEqual(changed, [])
+        viewModel.ask("Log it")
+        await settle(viewModel)
+        XCTAssertEqual(changed, [book.ref])
+    }
+
+    @MainActor
+    func testAnEpisodeGoesByItsShowsIdWithItsNumbers() {
+        let context = subject("episode", id: "1396", season: 5, episode: 14).context
+
+        XCTAssertTrue(context.contains("tmdb/tv/1396, season 5, episode 14"), context)
+        XCTAssertTrue(context.contains("Title, from Show"), context)
+    }
+
+    @MainActor
+    func testPromptsFollowWhereYouAreWithTheTitle() {
+        func labels(_ status: String?, finished: Bool = false) -> [String] {
+            subject("book", id: "123", status: status, isFinished: finished).prompts.map(\.label)
+        }
+
+        XCTAssertEqual(labels("Planning"), labels(nil))
+        XCTAssertNotEqual(labels("In progress"), labels(nil))
+        XCTAssertNotEqual(labels("Dropped"), labels("In progress"))
+        XCTAssertEqual(labels("Completed"), labels(nil, finished: true))
+        XCTAssertTrue(Set(labels("Completed")).isDisjoint(with: labels(nil) + labels("In progress")))
+    }
+
+    @MainActor
+    private func subject(
+        _ mediaType: String,
+        id: String,
+        source: String = "tmdb",
+        season: Int? = nil,
+        episode: Int? = nil,
+        status: String? = nil,
+        isFinished: Bool = false
+    ) -> SpineSubject {
+        SpineSubject(
+            ref: MediaRef(
+                itemId: nil, source: source, mediaType: mediaType, mediaId: id, seasonNumber: season, episodeNumber: episode
+            ),
+            title: "Title",
+            showLine: episode == nil ? nil : "Show • S5 E14",
+            year: "2022",
+            posterURL: nil,
+            posterOrientation: nil,
+            accentHex: nil,
+            isFinished: isFinished,
+            status: status
+        )
+    }
+
+    @MainActor
     private func event(_ json: String) throws -> AIChatEvent? {
         try AIChatEvent.decode(Data(json.utf8))
     }

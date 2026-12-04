@@ -91,7 +91,7 @@ final class HomeTodayStore {
             let counts: Bool = switch row.post {
             case .progress: row.type == "progress_updated"
             case .log: row.type == "diary_created" && row.object.isRewatch != true
-            case nil: false
+            case .list, nil: false
             }
             guard
                 counts,

@@ -225,6 +225,13 @@ struct CustomListDetail: Codable, Identifiable, Hashable {
     let featured: FeaturedListCard?
     /// Whether you may share the list: it's yours, or it's public on a public account.
     let canShare: Bool
+    let viewerHasLiked: Bool
+    let commentCount: Int
+
+    /// The list's likes and comments, as its page shows them.
+    var engagement: PostEngagement {
+        PostEngagement(hasLiked: viewerHasLiked, likeCount: likeCount, commentCount: commentCount)
+    }
 
     init(
         id: Int,
@@ -248,7 +255,9 @@ struct CustomListDetail: Codable, Identifiable, Hashable {
         completion: CompletionProgress? = nil,
         collaborators: [UserSummary] = [],
         featured: FeaturedListCard? = nil,
-        canShare: Bool = false
+        canShare: Bool = false,
+        viewerHasLiked: Bool = false,
+        commentCount: Int = 0
     ) {
         self.id = id
         self.name = name
@@ -272,6 +281,8 @@ struct CustomListDetail: Codable, Identifiable, Hashable {
         self.collaborators = collaborators
         self.featured = featured
         self.canShare = canShare
+        self.viewerHasLiked = viewerHasLiked
+        self.commentCount = commentCount
     }
 
     enum CodingKeys: String, CodingKey {
@@ -297,6 +308,8 @@ struct CustomListDetail: Codable, Identifiable, Hashable {
         case collaborators
         case featured
         case canShare
+        case viewerHasLiked
+        case commentCount
     }
 
     init(from decoder: Decoder) throws {
@@ -325,6 +338,8 @@ struct CustomListDetail: Codable, Identifiable, Hashable {
         // A featured block that can't be decoded is left out rather than failing the list.
         featured = (try? container.decodeIfPresent(FeaturedListCard.self, forKey: .featured)) ?? nil
         canShare = try container.decodeIfPresent(Bool.self, forKey: .canShare) ?? false
+        viewerHasLiked = try container.decodeIfPresent(Bool.self, forKey: .viewerHasLiked) ?? false
+        commentCount = try container.decodeIfPresent(Int.self, forKey: .commentCount) ?? 0
     }
 }
 

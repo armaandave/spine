@@ -55,6 +55,30 @@ final class InPlaceRefreshTests: XCTestCase {
         XCTAssertEqual(viewModel.list?.mediaTypes, ["movie"])
     }
 
+    func testEveryLoadOfAListSetsItsLikesAndCommentsAndAnEditDoesnt() async throws {
+        let repository = PagedListRepository(pages: try Self.listPages(count: 4, pageSize: 2))
+        let engagement = PostEngagementModel(post: .list(7), repository: SurfacesActivityRepository(), onUnauthorized: {})
+        let viewModel = ProfileListDetailViewModel(
+            listId: 7,
+            listRepository: repository,
+            filterOptionsRepository: EmptyFilterOptionsRepository(),
+            engagement: engagement,
+            onUnauthorized: {}
+        )
+        await viewModel.load()
+        XCTAssertEqual(engagement.engagement, PostEngagement(hasLiked: true, likeCount: 3, commentCount: 4))
+
+        // Pull to refresh sets them again.
+        engagement.seed(PostEngagement(hasLiked: false, likeCount: 2, commentCount: 5))
+        await viewModel.refreshLoadedItems()
+        XCTAssertEqual(engagement.engagement, PostEngagement(hasLiked: true, likeCount: 3, commentCount: 4))
+
+        // What an edit sends back says nothing about them.
+        let edited = await viewModel.update(CustomListWriteRequest(name: "Top 250"))
+        XCTAssertTrue(edited)
+        XCTAssertEqual(engagement.engagement, PostEngagement(hasLiked: true, likeCount: 3, commentCount: 4))
+    }
+
     func testListRefreshKeepsTheNextPageToLoad() async throws {
         let repository = PagedListRepository(pages: try Self.listPages(count: 6, pageSize: 2))
         let viewModel = ProfileListDetailViewModel(
@@ -313,11 +337,15 @@ private final class PagedListRepository: ListRepository {
     }
 
     func detail(id: Int) async throws -> CustomListDetail {
+        try detail(id: id, engagement: #""like_count": 3, "viewer_has_liked": true, "comment_count": 4,"#)
+    }
+
+    private func detail(id: Int, engagement: String) throws -> CustomListDetail {
         let json = """
         {"id": \(id), "name": "IMDb Top 250", "slug": "imdb-top-250", "description": "", "visibility": "public",
          "is_ranked": true, "list_type": "media", "media_types": ["movie"],
          "owner": {"id": 1, "username": "Spine", "display_name": "Spine", "avatar_url": null},
-         "items_count": \(pages.reduce(0) { $0 + $1.count }), "like_count": 0, "items": []}
+         "items_count": \(pages.reduce(0) { $0 + $1.count }), \(engagement) "items": []}
         """
         return try JSONDecoder.api.decode(CustomListDetail.self, from: Data(json.utf8))
     }
@@ -332,7 +360,9 @@ private final class PagedListRepository: ListRepository {
     func list(membershipFor ref: MediaRef?) async throws -> [CustomListSummary] { [] }
     func peopleLists(membershipFor ref: PersonRef) async throws -> [CustomListSummary] { [] }
     func create(_ request: CustomListWriteRequest) async throws -> CustomListSummary { fatalError("unused") }
-    func update(id: Int, _ request: CustomListWriteRequest) async throws -> CustomListDetail { fatalError("unused") }
+    func update(id: Int, _ request: CustomListWriteRequest) async throws -> CustomListDetail {
+        try detail(id: id, engagement: #""like_count": 3,"#)
+    }
     func delete(id: Int) async throws {}
     func addItem(listId: Int, ref: MediaRef) async throws -> MediaSummary { fatalError("unused") }
     func removeItem(listId: Int, itemId: Int) async throws {}

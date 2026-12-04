@@ -1,4 +1,4 @@
-"""Likes and comments on a log or a day's progress (activity contract AC-7)."""
+"""Likes and comments on a log, a day's progress (activity contract AC-7) or a list."""
 
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -16,6 +16,7 @@ from rest_framework.test import APIClient
 from api.tests.feed_fixtures import address_of, show_with_episodes, tick
 from app import book_tracking
 from app.models import DiaryEntry, Item, MediaTypes, Sources
+from lists.models import CustomList
 from social.models import (
     Block,
     Comment,
@@ -253,9 +254,57 @@ class CommentTests(PostTestCase):
         entry = self.log()
         post = ProgressPost.objects.create(actor=self.owner, title_key="item:1", day=at(24).date())
 
-        for targets in ({}, {"diary_entry": entry, "progress_post": post}):
+        custom_list = CustomList.objects.create(owner=self.owner, name="Quiet films")
+
+        for targets in (
+            {},
+            {"diary_entry": entry, "progress_post": post},
+            {"diary_entry": entry, "custom_list": custom_list},
+        ):
             with self.assertRaises(IntegrityError), transaction.atomic():
                 Comment.objects.create(user=self.friend, body="Nowhere", **targets)
+
+
+class ListEngagementTests(PostTestCase):
+    """Likes and comments on a list, as its page reads them."""
+
+    def make_list(self, visibility=CustomList.Visibility.PUBLIC):
+        return CustomList.objects.create(owner=self.owner, name="Quiet films", visibility=visibility)
+
+    def detail(self, custom_list, user):
+        return self.as_user(user).get(f"/api/v1/lists/{custom_list.id}/").data
+
+    def test_a_lists_page_says_how_many_liked_and_commented_and_whether_you_did(self):
+        custom_list = self.make_list()
+        path = f"/api/v1/lists/{custom_list.id}/"
+
+        self.as_user(self.friend).post(f"{path}like/")
+        first = self.client.post(f"{path}comments/", {"body": "  Where's Aftersun?  "})
+        reply = self.as_user(self.owner).post(f"{path}comments/", {"body": "Adding it", "parent_id": first.data["id"]})
+
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(reply.data["parent_id"], first.data["id"])
+        comments = self.client.get(f"{path}comments/").data["results"]
+        self.assertEqual([comment["body"] for comment in comments], ["Where's Aftersun?", "Adding it"])
+        for user, has_liked in ((self.friend, True), (self.stranger, False)):
+            data = self.detail(custom_list, user)
+            self.assertEqual((data["like_count"], data["comment_count"], data["viewer_has_liked"]), (1, 2, has_liked))
+
+    def test_only_people_who_can_open_a_private_list_read_or_write_its_comments(self):
+        custom_list = self.make_list(visibility=CustomList.Visibility.PRIVATE)
+        custom_list.collaborators.add(self.friend)
+        path = f"/api/v1/lists/{custom_list.id}/comments/"
+
+        self.assertEqual(self.as_user(self.friend).post(path, {"body": "Ours"}).status_code, status.HTTP_201_CREATED)
+        self.assertEqual(self.as_user(self.stranger).get(path).status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self.client.post(path, {"body": "Hi"}).status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_a_lists_owner_can_delete_a_comment_on_it_and_others_cant(self):
+        comment = Comment.objects.create(user=self.friend, custom_list=self.make_list(), body="Bye")
+        path = f"/api/v1/comments/{comment.id}/"
+
+        self.assertEqual(self.as_user(self.stranger).delete(path).status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self.as_user(self.owner).delete(path).status_code, status.HTTP_204_NO_CONTENT)
 
 
 class ReplyTests(PostTestCase):

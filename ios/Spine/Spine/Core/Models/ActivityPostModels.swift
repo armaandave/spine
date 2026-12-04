@@ -1,14 +1,17 @@
 import Foundation
 
-/// What a like or comment attaches to: a log, or a day's progress (activity contract AC-6).
+/// What a like or comment attaches to: a log, a day's progress (activity contract AC-6), or a list. Lists aren't
+/// activity, so no row of the feed is one.
 enum ActivityPostRef: Hashable, Identifiable {
     case log(Int)
     case progress(Int)
+    case list(Int)
 
     var id: String {
         switch self {
         case let .log(id): "log-\(id)"
         case let .progress(id): "progress-\(id)"
+        case let .list(id): "list-\(id)"
         }
     }
 }

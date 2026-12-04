@@ -687,7 +687,9 @@
     "tags": [],
     "updated_at": "2026-07-16T12:00:00Z",
     "visibility": "public",
-    "can_share": true
+    "can_share": true,
+    "viewer_has_liked": false,
+    "comment_count": 0
   },
   "list_item_add": {
     "item": {

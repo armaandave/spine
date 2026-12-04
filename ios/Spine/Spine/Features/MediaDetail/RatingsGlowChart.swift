@@ -2,12 +2,12 @@ import SwiftUI
 
 /// The numbers behind the ratings chart: where each of the ten half-star steps sits, the smooth curve through them
 /// (monotone cubic, so it never overshoots between steps and runs flat along the floor where nobody rated), and where
-/// each face in the row under the box sits. Pure, so each rule is tested on its own.
+/// each face in the row under it sits. Pure, so each rule is tested on its own.
 enum RatingsChartGeometry {
     static let stepCount = 10
     /// Just the curve and room for the glow under the floor: no axis.
     static let height: CGFloat = floorY + 12
-    /// Room left of the first step and right of the last, so the curve ends inside the box with a little air.
+    /// Room left of the first step and right of the last, so the curve ends with a little air.
     static let inset: CGFloat = 24
     /// The busiest step's peak sits `peakTop` below the chart's top, just under the header's last line (the
     /// number, or "N reviews"), so the line comes as close to the number as it can without ever touching it.
@@ -147,7 +147,7 @@ enum RatingsChartGeometry {
 
     // MARK: Faces row
 
-    /// A face in the row under the box.
+    /// A face in the row under the chart.
     static let faceSize: CGFloat = 20
     /// How far apart the centers of faces at one rating sit (they overlap by 8 pt).
     static let faceStep: CGFloat = 12
@@ -254,7 +254,8 @@ enum MediaPageTint {
 }
 
 /// The header (the average, big, in the title's color, with white stars beside it) and the glowing curve under it,
-/// with the average as a white hairline and the people who rated as a row of faces under the box.
+/// with the average as a white hairline and the people who rated as a row of faces below. It has no box: it sits straight
+/// on the page.
 struct RatingsGlowChart: View {
     typealias G = RatingsChartGeometry
 
@@ -273,18 +274,11 @@ struct RatingsGlowChart: View {
     @State private var appeared = false
 
     /// The number's line, then "N reviews ›" under it; just the number's line when there are no reviews.
-    private var headerHeight: CGFloat { reviewsTitle == nil ? 58 : 80 }
-    /// The number's own line box: its top sits 10 pt down (20 pt from the box's top).
+    private var headerHeight: CGFloat { reviewsTitle == nil ? 48 : 70 }
+    /// The number's own line box.
     private static let numberHeight: CGFloat = 48
     /// The reviews line under the number (its text; the button's tap area reaches past it).
     private static let reviewsLineHeight: CGFloat = 18
-    /// Air above the header, so the box's top edge sits 2 pt above the number's line.
-    private static let topInset: CGFloat = 8
-    /// The Inner light box: from 6 pt down to the floor, 1 pt in from each side. It has no bottom edge.
-    private static let boxTop: CGFloat = 6
-    private static let boxRadius: CGFloat = 20
-    /// Where the number sits from the chart's left edge (the board's 22 pt; the box is 1 pt in).
-    private static let sideInset: CGFloat = 22
 
     /// Inter Tight Black: the bundled variable font (`Resources/Fonts`, registered under `UIAppFonts`) with its
     /// weight axis set to 900 through the font descriptor. A fixed 44 pt, like the board's fixed 48 pt header,
@@ -304,20 +298,14 @@ struct RatingsGlowChart: View {
     var body: some View {
         GeometryReader { geometry in
             let width = geometry.size.width
-            ZStack(alignment: .topLeading) {
-                innerLightBox
-                    .frame(width: width - 2, height: G.floorY + Self.topInset + headerHeight - Self.boxTop)
-                    .offset(x: 1, y: Self.boxTop)
-                VStack(alignment: .leading, spacing: 0) {
-                    header
-                    chart(width: width)
-                    if !people.isEmpty { faces(width: width).transition(.opacity) }
-                }
-                .padding(.top, Self.topInset)
-                .accessibilityElement(children: .contain)
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                chart(width: width)
+                if !people.isEmpty { faces(width: width).transition(.opacity) }
             }
+            .accessibilityElement(children: .contain)
         }
-        .frame(height: Self.topInset + headerHeight + G.height + (people.isEmpty ? 0 : G.facesRowHeight))
+        .frame(height: headerHeight + G.height + (people.isEmpty ? 0 : G.facesRowHeight))
         // Friends load after the chart: the row's room opens smoothly instead of shoving the page.
         .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: people.isEmpty)
         .onAppear {
@@ -328,38 +316,6 @@ struct RatingsGlowChart: View {
         .onScrollVisibilityChange(threshold: 0.3) { visible in
             if visible { appeared = true }
         }
-    }
-
-    // MARK: Box
-
-    /// No stroke and no fill: only a soft white glow just inside the top and sides, fading out toward the bottom so
-    /// the curve itself reads as the box's floor.
-    private var innerLightBox: some View {
-        // CSS `inset 0 0 18px rgba(255,255,255,.08)`: the area outside the box, blurred, clipped to the box.
-        GeometryReader { geometry in
-            let box = CGRect(origin: .zero, size: geometry.size)
-            Path { path in
-                path.addRect(box.insetBy(dx: -40, dy: -40))
-                path.addRoundedRect(in: box, cornerSize: CGSize(width: Self.boxRadius, height: Self.boxRadius), style: .circular)
-            }
-            .fill(Color.white.opacity(0.08), style: FillStyle(eoFill: true))
-            .blur(radius: 9)
-            .clipShape(RoundedRectangle(cornerRadius: Self.boxRadius, style: .circular))
-            .mask(
-                LinearGradient(
-                    stops: [
-                        .init(color: .black, location: 0),
-                        .init(color: .black, location: 0.35),
-                        .init(color: .clear, location: 0.92),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-        }
-        .drawingGroup()
-        .allowsHitTesting(false)
-            .accessibilityHidden(true)
     }
 
     // MARK: Header
@@ -401,8 +357,6 @@ struct RatingsGlowChart: View {
                 .accessibilityHint("Opens every written review")
             }
         }
-        .padding(.top, 10)
-        .padding(.horizontal, Self.sideInset)
         .frame(maxWidth: .infinity, minHeight: headerHeight, maxHeight: headerHeight, alignment: .topLeading)
     }
 
@@ -453,7 +407,7 @@ struct RatingsGlowChart: View {
             .allowsHitTesting(false)
     }
 
-    /// One row of faces just under the box, each centered at its rating's x, overlapping where ratings match.
+    /// One row of faces just under the chart, each centered at its rating's x, overlapping where ratings match.
     private func faces(width: CGFloat) -> some View {
         let animate = !reduceMotion
         let slots = G.faceSlots(

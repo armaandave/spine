@@ -46,6 +46,7 @@ protocol MediaRepository {
     /// Gives the title its share link, keeping `card` (the link card, a JPEG) as its picture.
     func share(ref: MediaRef, card: Data?) async throws -> ShareLinkResponse
     func friends(ref: MediaRef) async throws -> MediaFriendsResponse
+    func lists(ref: MediaRef) async throws -> MediaLists
     func anilistReviews(ref: MediaRef, page: Int) async throws -> AniListReviewPage
     func posters(ref: MediaRef) async throws -> [PosterOption]
     func savePoster(ref: MediaRef, posterURL: String) async throws -> PosterSaveResponse
@@ -165,6 +166,10 @@ extension MediaRepository {
 
     func friends(ref _: MediaRef) async throws -> MediaFriendsResponse {
         MediaFriendsResponse(count: 0, results: [])
+    }
+
+    func lists(ref _: MediaRef) async throws -> MediaLists {
+        MediaLists()
     }
 }
 
@@ -1171,6 +1176,26 @@ struct APIMediaRepository: MediaRepository {
         }
     }
 
+    func lists(ref: MediaRef) async throws -> MediaLists {
+        var query: [URLQueryItem] = []
+        if let seasonNumber = ref.seasonNumber {
+            query.append(URLQueryItem(name: "season_number", value: String(seasonNumber)))
+        }
+        if let episodeNumber = ref.episodeNumber {
+            query.append(URLQueryItem(name: "episode_number", value: String(episodeNumber)))
+        }
+        do {
+            return try await client.get(
+                "/media/\(ref.source)/\(ref.mediaType)/\(ref.mediaId)/lists/",
+                query: query,
+                authenticated: true
+            )
+        } catch APIError.httpStatus(404, _), APIError.httpStatus(501, _) {
+            // A server from before this.
+            return MediaLists()
+        }
+    }
+
     func anilistReviews(ref: MediaRef, page: Int) async throws -> AniListReviewPage {
         try await client.get(
             "/media/\(ref.source)/\(ref.mediaType)/\(ref.mediaId)/anilist-reviews/",
@@ -1883,6 +1908,7 @@ struct APIActivityRepository: ActivityRepository {
         switch post {
         case let .log(id): "/diary/\(id)/"
         case let .progress(id): "/progress/\(id)/"
+        case let .list(id): "/lists/\(id)/"
         }
     }
 
