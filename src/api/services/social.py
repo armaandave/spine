@@ -140,16 +140,7 @@ def set_like(user, *, target_type, target_id, liked):
             raise Http404
         owner = entry.user
     elif target_type == ContentLike.CUSTOM_LIST:
-        custom_list = get_object_or_404(
-            CustomList.objects.select_related("owner").prefetch_related("collaborators"),
-            id=target_id,
-        )
-        if users_blocked(user, custom_list.owner) or (
-            custom_list.visibility == CustomList.Visibility.PRIVATE
-            and not custom_list.user_can_view(user)
-        ):
-            raise Http404
-        owner = custom_list.owner
+        owner = viewable_list(user, target_id).owner
     elif target_type == ContentLike.PROGRESS_POST:
         post = get_object_or_404(ProgressPost.objects.select_related("actor"), id=target_id)
         if not can_view_user_profile(user, post.actor):
@@ -196,33 +187,43 @@ def viewable_diary_entry(viewer, entry_id):
     return entry
 
 
-def add_comment(user, body, *, entry=None, post=None, parent_id=None):
-    """Comment on a log or a day's progress the user can see, or reply to a comment.
+def viewable_list(viewer, list_id):
+    """Return a list the viewer may open, or 404."""
+    custom_list = get_object_or_404(
+        CustomList.objects.select_related("owner").prefetch_related("collaborators"),
+        id=list_id,
+    )
+    if users_blocked(viewer, custom_list.owner) or (
+        custom_list.visibility == CustomList.Visibility.PRIVATE and not custom_list.user_can_view(viewer)
+    ):
+        raise Http404
+    return custom_list
 
-    A reply to a reply joins its thread, so replies stay one level deep.
+
+def add_comment(user, body, *, owner, parent_id=None, **target):
+    """Comment on something of ``owner``'s the user can see, or reply to a comment.
+
+    ``target`` is the comment's field for what it's on: a log, a day's progress or a
+    list. A reply to a reply joins its thread, so replies stay one level deep.
     """
     with transaction.atomic():
-        parent = _locked_thread(user, parent_id, entry=entry, post=post) if parent_id is not None else None
-        comment = Comment.objects.create(user=user, body=body, diary_entry=entry, progress_post=post, parent=parent)
+        parent = _locked_thread(user, parent_id, target) if parent_id is not None else None
+        comment = Comment.objects.create(user=user, body=body, parent=parent, **target)
     replied_to = get_user_model().objects.filter(comments__id=parent_id).first() if parent_id is not None else None
-    notifications.commented(comment, owner=entry.user if entry else post.actor, replied_to=replied_to)
-    SocialAuditLog.objects.create(
-        actor=user,
-        action="comment",
-        target_type=ContentLike.DIARY_ENTRY if entry else ContentLike.PROGRESS_POST,
-        target_id=entry.id if entry else post.id,
-    )
+    notifications.commented(comment, owner=owner, replied_to=replied_to)
+    target_type, target_id = comment.target
+    SocialAuditLog.objects.create(actor=user, action="comment", target_type=target_type, target_id=target_id)
     return comment
 
 
-def _locked_thread(user, comment_id, *, entry, post):
+def _locked_thread(user, comment_id, target):
     """Return the thread a reply to ``comment_id`` joins, locked until it's saved.
 
     A delete takes the same lock, so it can't remove the thread from under a new reply.
     """
     target = (
         Comment.objects.visible_to(user)
-        .filter(diary_entry=entry, progress_post=post, id=comment_id)
+        .filter(id=comment_id, **target)
         .values("parent_id", "is_deleted")
         .first()
     )
@@ -235,8 +236,7 @@ def _locked_thread(user, comment_id, *, entry, post):
 
 def can_delete_comment(user, comment):
     """Let a comment's author, the post's owner, and admins delete it."""
-    owner_id = comment.diary_entry.user_id if comment.diary_entry_id else comment.progress_post.actor_id
-    return user.is_staff or user.id in {comment.user_id, owner_id}
+    return user.is_staff or user.id in {comment.user_id, comment.target_owner_id}
 
 
 def delete_comment(user, comment_id):
@@ -250,18 +250,19 @@ def delete_comment(user, comment_id):
 
 def _delete_comment(user, comment_id):
     comment = get_object_or_404(
-        Comment.objects.visible_to(user).select_related("diary_entry", "progress_post"),
+        Comment.objects.visible_to(user).select_related("diary_entry", "progress_post", "custom_list"),
         id=comment_id,
         is_deleted=False,
     )
     if not can_delete_comment(user, comment):
         raise Http404
+    target_type, target_id = comment.target
     SocialAuditLog.objects.create(
         actor=user,
         action="comment_delete",
         target_user=comment.user,
-        target_type=ContentLike.DIARY_ENTRY if comment.diary_entry_id else ContentLike.PROGRESS_POST,
-        target_id=comment.diary_entry_id or comment.progress_post_id,
+        target_type=target_type,
+        target_id=target_id,
     )
     if comment.replies.exists():
         # Its replies still need something to answer: it stays as "Comment deleted".

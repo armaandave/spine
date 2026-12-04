@@ -715,6 +715,12 @@ class ListDetailView(APIView):
         if featured is not None:
             payload["featured"] = featured
         payload["can_share"] = sharing.can_share_list(custom_list, request.user)
+        payload["viewer_has_liked"] = ContentLike.objects.filter(
+            user=request.user,
+            target_type=ContentLike.CUSTOM_LIST,
+            target_id=custom_list.id,
+        ).exists()
+        payload["comment_count"] = custom_list.comments.visible_to(request.user).counted().count()
         return Response(payload)
 
     def patch(self, request, list_id):

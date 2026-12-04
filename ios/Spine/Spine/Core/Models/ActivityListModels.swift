@@ -142,7 +142,7 @@ enum ActivityListPresentation {
             words = pages.map { inserting($0, after: label, in: headline) } ?? headline
         case .log:
             words = label.map { "+" + [$0, pages].compactMap { $0 }.joined(separator: " ") }
-        case nil:
+        case .list, nil:
             words = nil
         }
         let parts = [words, ActivityFeedPresentation.clean(activity.object.timeLabel)].compactMap { $0 }

@@ -85,6 +85,7 @@ from api.views.media import (
     SeasonEpisodesView,
     TVSeasonsView,
 )
+from api.views.media_lists import MediaListsView
 from api.views.profile import (
     AvatarView,
     HOFItemView,
@@ -110,6 +111,7 @@ from api.views.social import (
     FollowRequestsView,
     FollowView,
     GenericLikeView,
+    ListCommentsView,
     NotificationSettingsView,
     NotificationsSeenView,
     NotificationsUnseenView,
@@ -228,6 +230,7 @@ urlpatterns = [
     path("media/<str:source>/<str:media_type>/<str:media_id>/community/", CommunityStatsView.as_view(), name="api-media-community"),
     path("media/<str:source>/<str:media_type>/<str:media_id>/reviews/", MediaReviewsView.as_view(), name="api-media-reviews"),
     path("media/<str:source>/<str:media_type>/<str:media_id>/friends/", MediaFriendsView.as_view(), name="api-media-friends"),
+    path("media/<str:source>/<str:media_type>/<str:media_id>/lists/", MediaListsView.as_view(), name="api-media-lists"),
     path(
         "media/<str:source>/<str:media_type>/<str:media_id>/anilist-reviews/",
         AniListReviewsView.as_view(),
@@ -346,6 +349,7 @@ urlpatterns = [
     path("lists/<int:list_id>/collaborators/<int:user_id>/", ListCollaboratorDetailView.as_view(), name="api-list-collaborator-detail"),
     path("lists/<int:list_id>/share/", ListShareView.as_view(), name="api-list-share"),
     path("lists/<int:list_id>/like/", ListLikeView.as_view(), name="api-list-like"),
+    path("lists/<int:list_id>/comments/", ListCommentsView.as_view(), name="api-list-comments"),
     path("feed/", FeedView.as_view(), name="api-feed"),
     path("follow-requests/", FollowRequestsView.as_view(), name="api-follow-requests"),
     path("follow-requests/<int:request_id>/<str:action>/", FollowRequestActionView.as_view(), name="api-follow-request-action"),

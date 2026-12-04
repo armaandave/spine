@@ -15,6 +15,7 @@ final class MediaDetailViewModel {
     var reviews: [MediaReview] = []
     var reviewCount = 0
     var friends: [MediaFriend] = []
+    var lists = MediaLists()
     var isLoading = true
     var isLoadingReviews = false
     var isSavingProgress = false
@@ -58,6 +59,8 @@ final class MediaDetailViewModel {
     @ObservationIgnored private var scheduledNeed = RefreshNeed.none
     /// A saved log's envelope, handed to `tvFollowUp` once its composer has closed.
     @ObservationIgnored private var deferredTVEnvelope: TVWriteEnvelope?
+    @ObservationIgnored private var listLoads = 0
+    @ObservationIgnored private var shownListLoad = 0
 
     /// The opening ref until a music page loads, then the ref the album answered with (MusicBrainz → Apple Music).
     private(set) var ref: MediaRef
@@ -308,6 +311,23 @@ final class MediaDetailViewModel {
     func loadFriends() async {
         do {
             friends = try await mediaRepository.friends(ref: ref).results
+        } catch {
+            if case APIError.unauthorized = error {
+                onUnauthorized()
+            }
+        }
+    }
+
+    /// An extra, as Friends is. Only the title's page asks for these (`loadsMediaLists`), not Home's sheets. Adding the
+    /// title to several lists loads them several times over, and an older answer never replaces a newer one.
+    func loadLists() async {
+        listLoads += 1
+        let load = listLoads
+        do {
+            let loaded = try await mediaRepository.lists(ref: ref)
+            guard load > shownListLoad else { return }
+            shownListLoad = load
+            if loaded != lists { lists = loaded }
         } catch {
             if case APIError.unauthorized = error {
                 onUnauthorized()
@@ -2125,6 +2145,7 @@ struct MediaDetailView: View {
     @Namespace private var posterTransitionNamespace
     @State private var selectedID: MediaRef.ID?
     @State private var presentedPoster: PosterViewerItem?
+    @State private var presentedLists: MediaListsPresentation?
 
     private let ref: MediaRef
     private let browsingContext: MediaBrowsingContext?
@@ -2217,8 +2238,21 @@ struct MediaDetailView: View {
                     }
                 }
                 .ignoresSafeArea(edges: .top)
-                .scrollDisabled(presentedPoster != nil)
-                .accessibilityHidden(presentedPoster != nil)
+                .scrollDisabled(isCovered)
+                .accessibilityHidden(isCovered)
+            }
+
+            if let presentedLists {
+                MediaListsPage(
+                    viewModel: presentedLists.viewModel,
+                    poster: presentedLists.poster,
+                    flight: presentedLists.flight,
+                    viewerId: currentUserId,
+                    selectedTab: selectedTab,
+                    onClosed: { self.presentedLists = nil },
+                    listPage: presentedLists.listPage
+                )
+                .transition(.identity)
             }
 
             if let presentedPoster {
@@ -2231,9 +2265,12 @@ struct MediaDetailView: View {
             }
         }
         // The page draws its own Home and Search buttons beside its rail. A poster opened full screen takes the
-        // swipes until it closes.
-        .navigationPage(.exploring, showsExplorationButtons: false, allowsSwipeBack: presentedPoster == nil)
+        // swipes until it closes, and so do the title's lists.
+        .navigationPage(.exploring, showsExplorationButtons: false, allowsSwipeBack: !isCovered)
     }
+
+    /// A poster opened full screen or the title's lists are over the page.
+    private var isCovered: Bool { presentedPoster != nil || presentedLists != nil }
 
     private func selectedIndex(in context: MediaBrowsingContext) -> Int {
         context.refs.firstIndex(where: { $0.id == selectedID }) ?? 0
@@ -2260,6 +2297,7 @@ struct MediaDetailView: View {
             posterTransitionNamespace: posterTransitionNamespace,
             presentedPosterID: presentedPoster?.id,
             onOpenPoster: presentPoster,
+            onOpenLists: { presentedLists = $0 },
             onSelectTab: onSelectTab,
             onUnauthorized: onUnauthorized,
             onReturnToOriginSeason: onReturnToOriginSeason,
@@ -2374,11 +2412,13 @@ private struct MediaDetailPageView: View {
     @State private var isQuickActionAlertPresented = false
     @State private var isLikeAlertPresented = false
     @State private var showsTitleLogo = true
+    @State private var titleLock = TitleLock()
     @State private var topSafeAreaInset: CGFloat = 0
     @State private var ratingPicker = MediaRatingPickerState()
-    @State private var albumBackdropTint: Color?
+    @State private var backdropTint: Color?
     @State private var viewerAvatarURL: String?
     @State private var didRunRailHandoff = false
+    @State private var litPosterFlight = LitPosterFlight()
 
     private let mediaRepository: MediaRepository
     private let musicRepository: MusicRepository
@@ -2392,6 +2432,7 @@ private struct MediaDetailPageView: View {
     private let posterTransitionNamespace: Namespace.ID
     private let presentedPosterID: PosterViewerItem.ID?
     private let onOpenPoster: (PosterViewerItem) -> Void
+    private let onOpenLists: (MediaListsPresentation) -> Void
     private let onSelectTab: (AppTab) -> Void
     private let onUnauthorized: () -> Void
     private let onReturnToOriginSeason: (() -> Void)?
@@ -2416,6 +2457,7 @@ private struct MediaDetailPageView: View {
         posterTransitionNamespace: Namespace.ID,
         presentedPosterID: PosterViewerItem.ID?,
         onOpenPoster: @escaping (PosterViewerItem) -> Void,
+        onOpenLists: @escaping (MediaListsPresentation) -> Void,
         onSelectTab: @escaping (AppTab) -> Void = { _ in },
         onUnauthorized: @escaping () -> Void = {},
         onReturnToOriginSeason: (() -> Void)? = nil,
@@ -2437,6 +2479,7 @@ private struct MediaDetailPageView: View {
         self.posterTransitionNamespace = posterTransitionNamespace
         self.presentedPosterID = presentedPosterID
         self.onOpenPoster = onOpenPoster
+        self.onOpenLists = onOpenLists
         self.onSelectTab = onSelectTab
         self.onUnauthorized = onUnauthorized
         self.onReturnToOriginSeason = onReturnToOriginSeason
@@ -2463,8 +2506,8 @@ private struct MediaDetailPageView: View {
                 )
                     .spineContentTransition(value: contentPhase)
                     .background {
-                        if let albumBackdropTint {
-                            AlbumBackdrop(tint: albumBackdropTint)
+                        if let backdropTint {
+                            AlbumBackdrop(tint: backdropTint)
                                 .transition(.opacity)
                         }
                     }
@@ -2479,6 +2522,9 @@ private struct MediaDetailPageView: View {
             )
             .scrollContentBackground(.hidden)
             .ignoresSafeArea(edges: .top)
+            .loadsMediaLists(viewModel)
+
+            titleLockLayer
 
             topButtons
                 .padding(.horizontal, 16)
@@ -2504,6 +2550,7 @@ private struct MediaDetailPageView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
         }
+        .coordinateSpace(.named(TitleLock.space))
         .navigationBarBackButtonHidden()
         .background {
             GeometryReader { proxy in
@@ -2962,14 +3009,14 @@ private struct MediaDetailPageView: View {
         .task(id: viewModel.goodreadsPage) {
             await viewModel.loadGoodreadsRating()
         }
-        .task(id: albumArtworkURL) {
+        .task(id: backdropColorSource) {
             var tint: Color?
-            if let albumArtworkURL {
-                tint = await AlbumBackdropColor.load(url: albumArtworkURL)
+            if let backdropColorSource {
+                tint = await AlbumBackdropColor.load(backdropColorSource)
             }
             guard !Task.isCancelled else { return }
             withAnimation(.easeOut(duration: reduceMotion ? SpineMotion.reducedDuration : 0.45)) {
-                albumBackdropTint = tint
+                backdropTint = tint
             }
         }
         .onChange(of: viewModel.detail?.id) {
@@ -3010,11 +3057,19 @@ private struct MediaDetailPageView: View {
         )
     }
 
-    /// The image an album page takes its background color from, the one its hero draws; nil for every other
-    /// media type.
-    private var albumArtworkURL: URL? {
-        guard let detail = viewModel.detail, detail.ref.mediaType == "music" else { return nil }
-        return (detail.displayBackdropURL ?? detail.displayPosterURL).flatMap(URL.init(string:))
+    /// The picture at the top of the page, whose color the page carries on in: an album's cover, an episode's still, a
+    /// title's backdrop, or its blurred poster without one. The shapes are about what each is cropped to.
+    private var backdropColorSource: AlbumBackdropColor.Source? {
+        guard let detail = viewModel.detail else { return nil }
+        func source(_ picture: String?, footAspect: CGFloat? = nil, usesStrips: Bool = false) -> AlbumBackdropColor.Source? {
+            picture.flatMap(URL.init(string:)).map {
+                AlbumBackdropColor.Source(url: $0, footAspect: footAspect, usesStrips: usesStrips)
+            }
+        }
+        if detail.ref.mediaType == "music" { return source(detail.displayBackdropURL ?? detail.displayPosterURL) }
+        return source(detail.episodeStillURL, footAspect: 0.84, usesStrips: true)
+            ?? source(detail.displayBackdropURL, footAspect: 1.94, usesStrips: true)
+            ?? source(detail.displayPosterURL, footAspect: 0.66)
     }
 
     private func applyPendingPosterSave() {
@@ -3050,6 +3105,20 @@ private struct MediaDetailPageView: View {
                 makeLinkRequest: { card in
                     try await mediaRepository.share(ref: detail.ref, card: card)
                 }
+            )
+        }
+    }
+
+    /// The logo once it's locked between the top buttons. An episode's page shows its title in words.
+    @ViewBuilder
+    private var titleLockLayer: some View {
+        if let detail = viewModel.detail {
+            let isEpisode = detail.ref.mediaType == "episode"
+            TitleLockLayer(
+                lock: titleLock,
+                title: isEpisode ? detail.title : detail.displayTitle,
+                logoURL: !isEpisode && showsTitleLogo ? detail.displayLogoURL.flatMap(URL.init(string:)) : nil,
+                topInset: resolvedTopSafeAreaInset
             )
         }
     }
@@ -3809,8 +3878,7 @@ private struct MediaDetailPageView: View {
                 .padding(.bottom, 8)
                 .padding(.top, resolvedTopSafeAreaInset + heroPosterTopOffset(for: detail))
                 .background {
-                    ZStack(alignment: .top) {
-                        HeroArtwork(detail: detail)
+                    Group {
                         if let backdropURL = backdropURLString(for: detail) {
                             GeometryReader { proxy in
                                 // The picture starts under the status bar and ends where the strip always has; the
@@ -3825,6 +3893,8 @@ private struct MediaDetailPageView: View {
                                         openBackdropPicker(for: detail)
                                     }
                             }
+                        } else {
+                            HeroArtwork(detail: detail)
                         }
                     }
                     .offset(y: BackdropLayout.safeAreaCompensation(for: resolvedTopSafeAreaInset))
@@ -3871,7 +3941,7 @@ private struct MediaDetailPageView: View {
             .padding(.top, resolvedTopSafeAreaInset + MediaDetailLayout.heroPosterTopOffset)
             .padding(.bottom, 18)
             .background {
-                HeroArtwork(detail: detail, fadesToTransparent: true)
+                HeroArtwork(detail: detail)
                     .offset(y: BackdropLayout.safeAreaCompensation(for: resolvedTopSafeAreaInset))
             }
 
@@ -3998,6 +4068,7 @@ private struct MediaDetailPageView: View {
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
                 .minimumScaleFactor(0.72)
                 .accessibilityAddTraits(.isHeader)
+                .titleLockSlot(titleLock, isLogo: false, topInset: resolvedTopSafeAreaInset)
 
             if let context = episodeParentContext(detail) {
                 Group {
@@ -4136,6 +4207,7 @@ private struct MediaDetailPageView: View {
                 ? { openLogoPicker(for: detail) }
                 : nil
         )
+        .titleLockSlot(titleLock, isLogo: isShowingTitleLogo(detail), topInset: resolvedTopSafeAreaInset)
     }
 
     @ViewBuilder
@@ -4493,6 +4565,7 @@ private struct MediaDetailPageView: View {
                         onEdit: { viewModel.formErrorMessage = nil; editingGamePlaythrough = $0 },
                         onDeleteUndated: { viewModel.performGameAction("delete_undated_completion", for: detail) })
                 }
+                listsSection(detail)
             }
             .padding(.horizontal, 14)
             .padding(.top, 8)
@@ -4539,6 +4612,7 @@ private struct MediaDetailPageView: View {
                     presentedCompany = company
                 }
             )
+            listsSection(detail)
             Text(MusicAlbumPresentation.providerAttribution(detail))
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.white.opacity(0.46))
@@ -4569,7 +4643,6 @@ private struct MediaDetailPageView: View {
     private func friendsSection(_ detail: MediaDetail) -> some View {
         MediaFriendsSection(
             ref: detail.ref,
-            posterURL: detail.displayPosterURL,
             friends: viewModel.friends,
             onSeeAll: { isFriendsListPresented = true }
         ) { friend in
@@ -4579,6 +4652,44 @@ private struct MediaDetailPageView: View {
                 presentedFriend = friend.user
             }
         }
+    }
+
+    private func listsSection(_ detail: MediaDetail) -> some View {
+        let poster = LitPoster(detail: detail)
+        return MediaListsSection(
+            lists: viewModel.lists,
+            poster: poster,
+            viewerId: currentUserId,
+            flight: litPosterFlight,
+            onSeeAll: {
+                onOpenLists(MediaListsPresentation(
+                    viewModel: viewModel,
+                    poster: poster,
+                    flight: litPosterFlight,
+                    listPage: listPage
+                ))
+            },
+            listPage: listPage
+        )
+    }
+
+    private func listPage(_ row: MediaListRow) -> ProfileListDetailView {
+        let repositories = AppRepositories.current()
+        return ProfileListDetailView(
+            listId: row.id,
+            featured: row.featured,
+            profileRepository: repositories.profile,
+            listRepository: listRepository,
+            peopleRepository: peopleRepository,
+            mediaRepository: mediaRepository,
+            trackingRepository: trackingRepository,
+            diaryRepository: diaryRepository,
+            activityRepository: repositories.activity,
+            currentUserId: currentUserId,
+            selectedTab: selectedTab,
+            onSelectTab: onSelectTab,
+            onUnauthorized: onUnauthorized
+        )
     }
 
     /// A long title's whole list, in the sheet Home's card opens, on this page's model (AN-101).
@@ -5519,7 +5630,7 @@ struct SpinePageBackground: View {
     }
 }
 
-private struct CircleIconButton: View {
+struct CircleIconButton: View {
     let systemName: String
     let label: String
     let action: () -> Void
@@ -5866,8 +5977,6 @@ private struct EpisodeHeroArtwork: View {
                     stops: [
                         .init(color: .clear, location: 0.25),
                         .init(color: .black.opacity(0.2), location: 0.5),
-                        .init(color: SpinePalette.pageBackground.opacity(0.72), location: 0.72),
-                        .init(color: SpinePalette.pageBackground, location: 1),
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -5880,6 +5989,18 @@ private struct EpisodeHeroArtwork: View {
                 )
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
+            // Fades out to the title's color behind the page.
+            .mask {
+                LinearGradient(
+                    stops: [
+                        .init(color: .white, location: 0.5),
+                        .init(color: .white.opacity(0.35), location: 0.72),
+                        .init(color: .clear, location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
         }
         .clipped()
         .accessibilityElement(children: .ignore)
@@ -5934,15 +6055,15 @@ struct HeroArtwork: View {
     private let artworkURL: URL?
     private let usesPosterFallback: Bool
     private let accentColor: Color
-    /// Fades out to whatever is behind it instead of into the page's near-black, so an album page's color
-    /// can continue below the hero.
+    /// Fades out to whatever is behind it instead of into the page's near-black, so a title's color can continue
+    /// below the hero.
     private let fadesToTransparent: Bool
 
-    init(detail: MediaDetail, fadesToTransparent: Bool = false) {
+    init(detail: MediaDetail) {
         artworkURL = URL(string: detail.displayBackdropURL ?? detail.displayPosterURL ?? "")
         usesPosterFallback = detail.displayBackdropURL == nil && detail.displayPosterURL != nil
         accentColor = Color(hex: detail.posterAccentColor) ?? SpinePalette.pageBackground
-        self.fadesToTransparent = fadesToTransparent
+        fadesToTransparent = true
     }
 
     init(artworkURL: URL?, accentColor: Color = SpinePalette.pageBackground) {
@@ -6052,7 +6173,7 @@ struct HeroArtwork: View {
 /// `pictureTop` down the frame, under the status bar, and still ends at the frame's bottom: it is cropped wider than
 /// 3:2 to fit, so no more of it goes under the poster than before. A busy top gets no strip, and the picture fills the
 /// frame as it always has. Either way the status bar's shade sits over the whole frame and the picture fades out over
-/// its own lower part.
+/// its own lower part, into a melt of its own colors that runs on below the frame (`BackdropMelt`).
 struct BackdropArtwork: View {
     let urlString: String
     var pictureTop: CGFloat = 0
@@ -6090,11 +6211,10 @@ struct BackdropArtwork: View {
                 }
             }
         }
-        .clipped()
     }
 
-    /// The picture, the status bar's shade over the whole frame, and the picture fading out over its own lower part,
-    /// the picture starting `top` down the frame and `pictureHeight` tall.
+    /// The picture, the status bar's shade over the whole frame, and the picture fading out over its own lower part into
+    /// its melt, the picture starting `top` down the frame and `pictureHeight` tall.
     private func layers<Picture: View>(
         top: CGFloat,
         pictureHeight: CGFloat,
@@ -6131,17 +6251,22 @@ struct BackdropArtwork: View {
                 .frame(height: pictureHeight)
             }
         }
+        .background(alignment: .top) {
+            BackdropMelt(url: URL(string: urlString), pictureHeight: pictureHeight)
+                .offset(y: top + pictureHeight * BackdropMeltProcessor.start)
+        }
     }
 }
 
+/// A section's heading, on a title's page and on Profile.
 struct SectionLabel: View {
     let title: String
 
     var body: some View {
-        Text(title.uppercased())
-            .font(.system(size: 11, weight: .heavy))
-            .foregroundStyle(.white.opacity(0.62))
-            .tracking(0)
+        Text(title)
+            .font(HomePlastinate.Display.font(size: 12, weight: HomePlastinate.Text.friendsWeight))
+            .tracking(-0.2)
+            .foregroundStyle(.white.opacity(0.58))
     }
 }
 
@@ -6461,7 +6586,7 @@ private struct BookReadingHistorySection: View {
         if !dnfJourneys.isEmpty || book.undatedRead != nil {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
-                    SectionLabel(title: "Reading History")
+                    SectionLabel(title: "Reading history")
                     Spacer()
                     if book.lifetimeReadCount > 0 {
                         Text("\(book.lifetimeReadCount) lifetime read\(book.lifetimeReadCount == 1 ? "" : "s")")
@@ -6675,9 +6800,8 @@ struct TrackingSummarySection: View {
 
     /// Where the title stood when today's part last changed, so progress made on this page lights up at once.
     @State private var baseline: Double?
-    /// The poster's colors when the server sent none, counted on this phone, and the title's color for the wash.
+    /// The poster's colors when the server sent none, counted on this phone.
     @State private var countedSwatches: [PosterSwatch]?
-    @State private var tint: Color?
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
@@ -6685,8 +6809,6 @@ struct TrackingSummarySection: View {
             // No section label: "You" on the card says whose it is.
             TrackingCard(
                 model: card,
-                posterURL: detail.displayPosterURL,
-                tint: tint,
                 palette: meterPalette,
                 avatarURL: avatarURL,
                 onOpenDiary: card.opensDiary ? onOpenDiaryEntry : nil,
@@ -6698,7 +6820,6 @@ struct TrackingSummarySection: View {
             .task(id: detail.displayPosterURL) {
                 let url = detail.displayPosterURL.flatMap(URL.init(string:))
                 countedSwatches = await PosterPaletteStore.homePicture.swatches(server: detail.posterPalette, url: url)
-                tint = countedSwatches.flatMap { HomeTitleTint.color(from: $0)?.color }
             }
             .onChange(of: current, initial: true) { captureBaseline() }
             .onChange(of: state != nil) { captureBaseline() }
@@ -6990,21 +7111,17 @@ private struct MediaFactsSection: View {
 
     var body: some View {
         if !rows.isEmpty {
-            VStack(alignment: .leading, spacing: 14) {
-                SectionLabel(title: "Details")
-
-                VStack(spacing: 0) {
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                        DetailFactRowView(
-                            row: row,
-                            showsDivider: index > 0,
-                            onPersonSelected: onPersonSelected,
-                            onCompanySelected: onCompanySelected
-                        )
-                    }
+            VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                    DetailFactRowView(
+                        row: row,
+                        showsDivider: index > 0,
+                        onPersonSelected: onPersonSelected,
+                        onCompanySelected: onCompanySelected
+                    )
                 }
-                .mediaDetailGroupSurface()
             }
+            .mediaDetailGroupSurface()
         }
     }
 }
@@ -8588,12 +8705,8 @@ private struct CreditSection: View {
     var body: some View {
         if !visiblePeople.isEmpty {
             VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 12) {
-                    SectionLabel(title: title)
-                    Spacer(minLength: 0)
-                    if !cast.isEmpty && !crew.isEmpty {
-                        creditTabs
-                    }
+                if !cast.isEmpty && !crew.isEmpty {
+                    creditTabs
                 }
 
                 // Swapping identity per tab crossfades the two lists inside one card.
@@ -8836,7 +8949,9 @@ private struct SeasonsSection: View {
                             .frame(width: MediaDetailLayout.seasonPosterSize.width, alignment: .topLeading)
                         }
                     }
+                    .padding(.horizontal, 14)
                 }
+                .padding(.horizontal, -14)
             }
         }
     }
@@ -9313,11 +9428,11 @@ private struct RecommendationsSection: View {
                         Button {
                             onSelectSection(section)
                         } label: {
-                            HStack(spacing: 6) {
+                            HStack(spacing: 3) {
                                 SectionLabel(title: section.title)
                                 Image(systemName: "chevron.right")
-                                    .font(.system(size: 9, weight: .heavy))
-                                    .foregroundStyle(.white.opacity(0.42))
+                                    .font(.system(size: 8, weight: .bold))
+                                    .foregroundStyle(.white.opacity(0.58))
                             }
                         }
                         .buttonStyle(.plain)
@@ -9357,7 +9472,9 @@ private struct RecommendationsSection: View {
                                         }
                                     }
                                     Text(item.displayTitle)
-                                        .font(.system(size: 12, weight: .heavy))
+                                        .font(HomePlastinate.Display.font(size: 12, weight: 800))
+                                        // Its letters are set close for headings; names are as open as in the system font.
+                                        .tracking(0.3)
                                         .foregroundStyle(.white)
                                         .lineLimit(2)
                                         .frame(height: RelatedCardLayout.titleHeight, alignment: .topLeading)
@@ -9372,7 +9489,10 @@ private struct RecommendationsSection: View {
                             .accessibilityLabel(RelatedCardLayout.accessibilityLabel(item))
                         }
                     }
+                    .padding(.horizontal, 14)
                 }
+                // To the screen's edges.
+                .padding(.horizontal, -14)
             }
         }
     }

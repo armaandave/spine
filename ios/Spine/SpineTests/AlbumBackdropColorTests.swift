@@ -98,6 +98,51 @@ final class AlbumBackdropColorTests: XCTestCase {
         XCTAssertEqual(tint.saturation, 0.5, accuracy: 0.001)
     }
 
+    func testAPageCarriesOnInTheLastRowsItShows() throws {
+        // Cropped to 2:1 from its top, the page shows the first half of this square: blue, then green at the very end.
+        let picture = makeCover([
+            (UIColor(hue: 220 / 360, saturation: 0.8, brightness: 0.8, alpha: 1), 0.34),
+            (UIColor(hue: 120 / 360, saturation: 0.8, brightness: 0.8, alpha: 1), 0.16),
+            (UIColor(hue: 0, saturation: 0.8, brightness: 0.8, alpha: 1), 0.5),
+        ])
+
+        let foot = try XCTUnwrap(AlbumBackdropColor.foot(of: picture, aspect: 2))
+        XCTAssertEqual(foot.hue * 360, 120, accuracy: 6)
+    }
+
+    func testAPaleFootStaysAsLightAsThePageMayBe() {
+        let tint = AlbumBackdropColor.tint(forFoot: .init(hue: 0.58, saturation: 0.08, brightness: 0.9))
+
+        XCTAssertEqual(tint.brightness, 0.24, accuracy: 0.001)
+        XCTAssertGreaterThan(tint.saturation, 0.08)
+    }
+
+    func testTheMeltStartsInThePicturesEndAndFadesToNothing() throws {
+        let picture = UIImage(cgImage: makeCover([(.red, 0.5), (.blue, 0.5)]))
+        let melt = try XCTUnwrap(BackdropMeltProcessor(aspect: 1).process(picture)?.cgImage)
+
+        // Half the picture, then all of its reflection.
+        XCTAssertEqual(melt.width, 300)
+        XCTAssertEqual(melt.height, 450)
+        // The picture's bottom edge is a third of the way down, where its blue meets its own reflection.
+        let edge = try pixel(of: melt, row: 150)
+        XCTAssertGreaterThan(edge.blue, 0.9 * edge.alpha)
+        XCTAssertEqual(try pixel(of: melt, row: 0).alpha, BackdropMeltProcessor.strength, accuracy: 0.01)
+        XCTAssertLessThan(try pixel(of: melt, row: 449).alpha, 0.01)
+    }
+
+    private func pixel(of image: CGImage, row: Int) throws -> (blue: Double, alpha: Double) {
+        var bytes = [UInt8](repeating: 0, count: 4)
+        let context = try XCTUnwrap(CGContext(
+            data: &bytes, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let one = try XCTUnwrap(image.cropping(to: CGRect(x: image.width / 2, y: row, width: 1, height: 1)))
+        context.draw(one, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return (Double(bytes[2]) / 255, Double(bytes[3]) / 255)
+    }
+
     /// Horizontal bands of color, each taking the given share of the cover's height.
     private func makeCover(_ bands: [(UIColor, CGFloat)]) -> CGImage {
         let side: CGFloat = 300
