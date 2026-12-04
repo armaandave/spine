@@ -391,6 +391,10 @@ struct TileCarousel: View {
     var label: String?
     /// The carousel's height: the open tile's, unless there is less room under the posters than Home's tile has.
     var height = HomeDesign.Metric.tileOpenHeight
+    /// False where the closed row reaches into the safe area. SwiftUI makes a scroll view there taller, and when its height
+    /// changes puts the row back on the title it last settled on itself. A swipe from the closed row moves the row without
+    /// telling it (`TileSwipeDrive`), so the row would jump as the tile closes.
+    var settlesClosed = true
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var focusTicks = 0
@@ -431,7 +435,7 @@ struct TileCarousel: View {
                         .frame(width: 1, height: 1)
                 }
                 // Off while a swipe from the closed row moves the row: the swipe settles it on a poster itself.
-                .scrollTargetLayout(isEnabled: state.swipeDrivenTile != tile)
+                .scrollTargetLayout(isEnabled: state.swipeDrivenTile != tile && (isOpen || settlesClosed))
                 .padding(.top, TileGeometry.top)
             }
             .contentMargins(.horizontal, TileGeometry.carouselPadding(contentWidth: contentWidth), for: .scrollContent)
@@ -484,9 +488,7 @@ struct TileCarousel: View {
             }
             // A reload while a swipe moved the row waited for it to settle.
             .onChange(of: state.swipeDrivenTile == tile) { _, swiped in
-                guard !swiped else { return }
-                syncScroll(proxy: proxy)
-                settleSwipe(proxy: proxy)
+                if !swiped { syncScroll(proxy: proxy) }
             }
             .onChange(of: posters.map(\.id)) { _, _ in
                 syncScroll(proxy: proxy)
@@ -546,19 +548,6 @@ struct TileCarousel: View {
               index != resting.value else { return }
         resting.value = index
         proxy.scrollTo(focusID, anchor: .center)
-    }
-
-    /// The row a swipe moved has settled on a title. The swipe moves the scroll view itself, so SwiftUI still has the title
-    /// it last scrolled to, and goes back to it when the tile is laid out at another place: it is given this one. A row
-    /// that a finger took hold of, or a tap sent on, is somewhere between two titles and is left alone.
-    private func settleSwipe(proxy: ScrollViewProxy) {
-        guard state.open == tile, !state.isCarouselMoving, let focusID = state.focusID, let index = state.focusIndex,
-              abs((state.scrollPosition ?? Double(index)) - Double(index)) < 0.1 else { return }
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            proxy.scrollTo(focusID, anchor: .center)
-        }
     }
 
     /// A tile that is not open sits scrolled to the title it rests on (the fan is drawn from there), and a tile that is
