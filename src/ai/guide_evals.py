@@ -1605,6 +1605,11 @@ EPISODES = (
         (at(0, view_is("posts")), at(0, saved_nothing), at(0, line_says("two more")), state_is(Turn.SAVED), evals.progress_is("Breaking Bad", 6), evals.no_new_logs),
     ),
     GuideCase(
+        "ep-two-more-undone",
+        ("two more episodes of breaking bad", Tap(), "undo that", Tap()),
+        (at(2, state_is(Turn.WAITING)), state_is(Turn.SAVED), evals.progress_is("Breaking Bad", 4), evals.no_new_logs),
+    ),
+    GuideCase(
         "ep-watched-next",
         ("watched the next episode of severance", Tap()),
         (at(0, view_is("posts")), at(0, saved_nothing), at(0, line_says("s2")), state_is(Turn.SAVED), evals.progress_is("Severance", 17), evals.no_new_logs),

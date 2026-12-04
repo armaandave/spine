@@ -1007,7 +1007,7 @@ class Exchange:
         if finish.kind not in ("suggest", "ask"):
             finish.facts = counts.right(finish.facts, self.memory.how_many)
         view = finish.view = plain(finish.view)
-        trouble = finish.talk and view is None and bool(voice.in_trouble(self.text))
+        trouble = finish.talk and view is None and (finish.trouble or bool(voice.in_trouble(self.text)))
         chips = self.chips_for(finish, view, trouble)
         note = self.note_for(finish, self.finish_facts(finish), trouble)
         wall = view is not None and view["kind"] == "titles" and view.get("dense")
@@ -1034,6 +1034,7 @@ class Exchange:
             heading=heading,
             names=notes.names_on(view),
             stand_in=turn.line,
+            trouble=trouble,
         )
         if later is not None:
             sent, turn.view = turn.view, why.end(later, turn.view)
@@ -1056,7 +1057,7 @@ class Exchange:
         talk = not self.trace["tools"]
         yield from self.end_with_finish(toolset.Finish(kind="nothing", facts=text.strip(), talk=talk))
 
-    def say(self, note, *, count=None, heading="", names=(), stand_in=""):
+    def say(self, note, *, count=None, heading="", names=(), stand_in="", trouble=False):
         """Write his line with the voice model, yielding it as it comes.
 
         A sentence reaches the screen only once it is whole and the line so far is
@@ -1070,6 +1071,9 @@ class Exchange:
         line isn't shown piece by piece, and when the second try is wrong too, the line
         comes from the data. Both tries together have a line's time, and the stand-in is
         there for a voice that doesn't answer in it.
+
+        To someone in ``trouble`` a kind word alone is not enough: a line that points
+        to no one who can help is the stand-in, which does.
         """
         now = monotonic()
         by = max(min(now + voice.LINE_TIME, self.deadline), now + LINE_LEAST)
@@ -1082,8 +1086,9 @@ class Exchange:
         def vet(line):
             return self.problem_with(line, None, given, said, names)
 
-        line, problem, written = yield from self.speak(note, by=by, stream=required is None, vet=vet, required=required, given=given)
-        shown = bool(line) and required is None
+        stream = required is None and not trouble
+        line, problem, written = yield from self.speak(note, by=by, stream=stream, vet=vet, required=required, given=given)
+        shown = bool(line) and stream
         if not line:
             self.trace["voice_retry"] = problem or "no words"
             line, again, rewritten = yield from self.speak(
@@ -1093,6 +1098,8 @@ class Exchange:
                 self.trace["voice_problem"] = again or problem
                 counted = (count, heading)
                 line = self.settled(rewritten, required, given, said, counted, names) or self.settled(written, required, given, said, counted, names)
+        if trouble and not voice.REACHES.search(line or ""):
+            line = ""
         if not line:
             self.trace["stand_in"] = True
         line = line or stand_in

@@ -101,6 +101,21 @@ class NamedFirstTests(OccasionTestCase):
         # Two names and no chart: this week's lists are left out of an occasion's set.
         self.assertEqual(sorted(found), ["Kitchen Groove", "Sunday Sauce"])
 
+    def test_three_named_for_a_feeling_are_the_whole_set(self):
+        planned = Item.objects.create(source=Sources.MUSICBRAINZ.value, media_type="music", media_id="own", title="Their Own", image="x", release_year=2024)
+        self.names = [album("Kitchen Groove", "1", 2023), album("Sunday Sauce", "2", 2021), album("Low Heat", "3", 2024)]
+
+        with patch.object(picks.Chooser, "shelf", side_effect=lambda *_args: [picks.Pick(planned, picks.SHELF, [(picks.WAITING, "waiting since june")], 1.0)]):
+            found = self.offered(mood="sad", said="something sad")
+
+        self.assertEqual(sorted(found), ["Kitchen Groove", "Low Heat", "Sunday Sauce"])
+        self.asked.assert_not_called()
+
+    def test_with_nothing_named_in_time_it_is_what_everyone_is_on_and_not_what_nobody_knows(self):
+        self.chart("Everyone's Album")
+
+        self.assertEqual(self.offered(occasion="cooking"), ["Everyone's Album"])
+
     def test_the_names_come_before_what_they_loved_and_that_before_the_planning(self):
         liked = Item.objects.create(source=Sources.MUSICBRAINZ.value, media_type="music", media_id="loved", title="Their Favorite", image="x", release_year=2022)
         self.love(liked)
@@ -181,6 +196,26 @@ class WithAReasonTests(OccasionTestCase):
         self.assertEqual(sorted(found), ["Kitchen Groove", "Low Heat", "Sunday Sauce"])
 
 
+class TimeTests(OccasionTestCase):
+    """Someone is waiting: the providers' lists are not looked at forever."""
+
+    def test_three_named_for_exactly_this_are_enough_and_no_list_is_looked_at(self):
+        self.names = [album("New A", "1", 2024), album("Old Soul", "2", 1995), album("Older Still", "3", 1980)]
+
+        self.assertEqual(self.offered(occasion="cooking"), ["New A", "Old Soul", "Older Still"])
+        self.asked.assert_not_called()
+
+    def test_past_its_time_a_suggestion_takes_the_one_look_it_hasnt_had_and_no_more(self):
+        with patch.object(picks, "LOOKS_BUDGET", -1):
+            self.offered(occasion="cooking")
+        late = self.asked.call_count
+        self.asked.reset_mock()
+        self.offered(occasion="cooking")
+
+        self.assertEqual(late, 1)
+        self.assertGreater(self.asked.call_count, 1)
+
+
 class RecentFirstTests(OccasionTestCase):
     """At least half are recent, and recent ones come first, in every kind."""
 
@@ -194,7 +229,7 @@ class RecentFirstTests(OccasionTestCase):
         self.assertEqual(sorted(found[2:]), ["Another Old", "Old Classic"])
 
     def test_the_model_is_asked_for_titles_of_the_last_ten_years_first(self):
-        with patch.object(named.model_api, "stream") as stream, patch.object(named.model_api, "warm_client"), patch.object(named.model_api, "collect", return_value=SimpleNamespace(text="{}")):
+        with patch.object(named.model_api, "stream") as stream, patch.object(named.model_api, "warm_client"):
             named.ask({"book": "200 pages at most"}, "a short book for the plane", "the plane")
 
         body = stream.call_args.args[0][1]["content"]

@@ -52,6 +52,13 @@ class GateTests(SimpleTestCase):
         self.assertEqual("".join(out), "")
         self.assertEqual((gate.line, gate.problem), ("", "number"))
 
+    def test_a_dot_inside_a_name_or_a_number_ends_no_sentence(self):
+        out, gate = run("perfect for coyote vs.", " acme, with wile e. coyote and dr. strange. you", " gave it 3.5 stars")
+
+        self.assertEqual(out[0], "")
+        self.assertEqual(gate.line, "perfect for coyote vs. acme, with wile e. coyote and dr. strange. you gave it 3.5 stars")
+        self.assertEqual(voice.settle("coyote vs. acme it is. you gave it 3.5 stars", "coyote", ("3.5 stars",)), "coyote vs. acme it is. you gave it 3.5 stars")
+
     def test_a_false_start_before_a_blank_line_is_no_line(self):
         out, gate = run("no\n\nnothing moved yet. walt stays put")
 

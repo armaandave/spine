@@ -95,6 +95,8 @@ class Finish:
     talk: bool = False
     # What they say is sad, low or grieving: the replies under his words are gentle.
     gentle: bool = False
+    # What they say may mean they think of dying or of hurting themselves.
+    trouble: bool = False
     # What he says when his own words can't be written, instead of the kind's.
     stand_in: str = ""
     # A suggestion for a feeling: what they want, as he would say it ("a good cry").
@@ -499,6 +501,7 @@ def answer(context, args):
     # Under small talk the replies are the app's, never the model's.
     finish = Finish(kind=hold, facts=facts, replies=[] if talk else read_replies(args), talk=talk, opinion=opinion)
     finish.gentle = talk and args.get("gentle") is True
+    finish.trouble = talk and args.get("trouble") is True
     if hold == "title":
         item = held_item(context, tools.read_text(args, "title", required=True))
         if why := memory.refuse_kind(title_id_of(args)):
@@ -840,7 +843,9 @@ def suggest(context, args):
     like = liked_title(context, args)
     # A genre, a feeling or what just came out is to watch, unless they say otherwise.
     wanting = to or ("watch" if genre or mood or args.get("new") else None)
-    kinds = [media_type] if media_type else list(verbs.TO_KINDS.get(wanting) or picks.SUGGESTED_TYPES)
+    kinds = [media_type] if media_type else list(picks.SUGGESTED_TYPES)
+    if wanting and not media_type:
+        kinds = verbs.kinds_said(memory.said, verbs.TO_KINDS[wanting])
     chosen = picks.choose(
         context.user,
         context.request,
@@ -1014,6 +1019,10 @@ GUIDE_ONLY = [
             "gentle": {
                 "type": "boolean",
                 "description": "true with talk when they are sad, low, lonely or grieving: the app then shows gentle replies.",
+            },
+            "trouble": {
+                "type": "boolean",
+                "description": "true with talk when they may be thinking of dying, of not being here, or of hurting themselves.",
             },
             "opinion": {
                 "type": "boolean",

@@ -261,6 +261,8 @@ TROUBLE_STAND_IN = (
 LINE_TOKENS = 400
 # Seconds a line has to be written; past them he says a short one that is always right.
 LINE_TIME = 10.0
+# A line that points someone in trouble to a person who can help.
+REACHES = re.compile(r"\b(friend|family|someone|crisis line|a person)\b", re.IGNORECASE)
 # Characters his lines never use: no dashes, no markdown, no tags from the examples.
 MARKUP = re.compile(r"[*#`]")
 DASHES = re.compile(r"\s*[\u2014\u2013]\s*")
@@ -311,7 +313,10 @@ ASKED_WORDS = re.compile(
     r"|recap|describe|walk me through|break (it )?down|in detail|rundown|write (me )?(a|an|the)|the plot|the story)\b",
     re.IGNORECASE,
 )
-SENTENCE = re.compile(r"[^.!?]+[.!?]*")
+# Where a sentence ends: at its mark and a space, or at a line break. A dot after "vs",
+# "dr" or a letter alone ("coyote vs. acme", "wile e. coyote") is inside a name, and
+# one inside a number ("3.5 stars") has no space after it.
+SENTENCE_END = re.compile(r"(?<=[.!?])(?<!\bvs\.)(?<!\b[md]r\.)(?<!\bmrs\.)(?<!\b[mj]s\.)(?<!\b[sjm]t\.)(?<!\bvol\.)(?<!\b[a-z]\.)\s+|\n")
 # Praise that would be just as true of anybody, so it says nothing about this person:
 # "thats a real watching habit", "great choice", "solid pick", "quite the list".
 GENERIC = re.compile(
@@ -329,8 +334,9 @@ GENERIC = re.compile(
 )
 # Words of someone who may be in real trouble, not just having a bad day.
 TROUBLE = re.compile(
-    r"\b(kill(ing)? myself|end (it all|my life)|suicid\w*|(want|wanted|wanna)( to)? (die|disappear)|don'?t want to (be here|live|exist)"
+    r"\b(kill(ing)? myself|end(ing)? (it all|my life)|suicid\w*|(want|wanted|wanna)( to)? (die|disappear)|don'?t want to (be here|live|exist)"
     r"|hurt(ing)? myself|self[- ]?harm\w*|no reason to (live|go on)|can'?t go on|better off (dead|without me)"
+    r"|(take|taking) my (own )?life|off(ing)? myself|unalive|kms|rather be dead|(tired|sick) of (living|being alive)"
     r"|not worth living|cut(ting)? myself|no point (in )?(living|going on|anything)"
     r"|wish i (was|were) (dead|gone)|nobody would (miss|care)|(give up on|done with) (life|everything))\b",
     re.IGNORECASE,
@@ -383,10 +389,11 @@ def unlabel(text, allowed=None):
     """Return the start of a line without the odd character or label in front of it.
 
     The character the host sometimes puts there can be a letter ("āsame"), so here any
-    that nobody wrote goes.
+    that nobody wrote goes, with the typographic marks that came right after it ("βœ“").
     """
     if allowed is not None:
-        text = "".join(dropwhile(lambda char: ord(char) > ASCII_END and char not in allowed, text))
+        start = "".join(dropwhile(lambda char: ord(char) > ASCII_END and char not in allowed, text))
+        text = start if start == text else start.lstrip("".join(TYPOGRAPHY))
     return LABEL.sub("", GLITCH.sub("", text)).lstrip()
 
 
@@ -401,9 +408,6 @@ class Gate:
     is always the words that went out, and nothing else.
     """
 
-    # A line break ends a sentence too: a title on a line of its own is never glued to
-    # the sentence under it ("avatar 14 things waiting").
-    SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n")
     # How much of the start waits for a label such as "reply:" to be told from a word.
     OPENING = 8
     # A few words before a blank line are a false start, not a line: "no", then more.
@@ -436,7 +440,7 @@ class Gate:
         if self.done:
             return ""
         if cut and not self.waiting.rstrip().endswith((".", "!", "?")):
-            self.waiting = " ".join(self.SENTENCE_END.split(self.waiting)[:-1])
+            self.waiting = " ".join(SENTENCE_END.split(self.waiting)[:-1])
         return self.release(last=True)
 
     def written(self):
@@ -447,7 +451,7 @@ class Gate:
         """
         text = clean(self.raw, self.allowed)
         if self.cut and not text.rstrip().endswith((".", "!", "?")):
-            text = " ".join(self.SENTENCE_END.split(text)[:-1])
+            text = " ".join(SENTENCE_END.split(text)[:-1])
         return text
 
     def release(self, last):
@@ -462,7 +466,7 @@ class Gate:
             self.waiting, last = before, True
         out = []
         while not self.done:
-            found = self.SENTENCE_END.search(self.waiting)
+            found = SENTENCE_END.search(self.waiting)
             if found:
                 sentence, self.waiting = self.waiting[: found.start()], self.waiting[found.end() :]
             elif last and self.waiting.strip():
@@ -564,7 +568,7 @@ def labelled(line, *owned):
     they said, the titles on screen, the exchange so far).
     """
     mine = " ".join(owned).lower().replace("\u2019", "'")
-    for sentence in SENTENCE.findall(line or ""):
+    for sentence in SENTENCE_END.split(line or ""):
         found = LEADING_LABEL.match(sentence.strip())
         if found and f"{found.group(1).lower()}:" not in mine:
             return found.group(1)
@@ -651,7 +655,7 @@ def too_long(line, said):
     allowed = lines_allowed(said)
     if lines_in(line) > allowed:
         return f"too long at {len(line)} characters, {budget_note(said)}"
-    if allowed == LONG_LINES and any(lines_in(sentence.strip()) > PAGE_LINES for sentence in SENTENCE.findall(line)):
+    if allowed == LONG_LINES and any(lines_in(sentence.strip()) > PAGE_LINES for sentence in SENTENCE_END.split(line)):
         return "break it into shorter sentences, none over 90 characters"
     return ""
 
@@ -667,11 +671,12 @@ def trim_to_fit(line, said):
     if lines_in(line) <= allowed:
         return line
     kept = ""
-    for sentence in SENTENCE.findall(line):
-        if lines_in((kept + sentence).strip()) > allowed:
+    for sentence in SENTENCE_END.split(line):
+        longer = f"{kept} {sentence}".strip()
+        if lines_in(longer) > allowed:
             break
-        kept += sentence
-    return kept.strip()
+        kept = longer
+    return kept
 
 
 def settle(line, said, given=(), names=()):
@@ -685,7 +690,7 @@ def settle(line, said, given=(), names=()):
     """
     kept = [
         sentence.strip()
-        for sentence in SENTENCE.findall(line or "")
+        for sentence in SENTENCE_END.split(line or "")
         if sentence.strip()
         and not invented_numbers(sentence, *given)
         and not about_the_task(sentence, said)
@@ -715,7 +720,7 @@ def reaction(reply, said, given=(), names=()):
 
     Nothing of a line that asks about the save itself, or that was cut off, is right.
     """
-    line = clean(reply.text) if reply is not None and reply.finish != "length" else ""
+    line = clean(reply.text, marks_in(*given, said, *names)) if reply is not None and reply.finish != "length" else ""
     return "" if REOPENS.search(line) else settle(line, said, given, names)
 
 

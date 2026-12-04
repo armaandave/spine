@@ -12,6 +12,7 @@ from ai.tests.test_guide_bulk import LOCAL, limited
 from app.models import Book, Item, Sources, Status
 from app.providers import quota, services
 from app.tests.tv_fixtures import patch_now
+from lists.models import CustomList, CustomListItem
 
 NAMES = ["Open Short One", "Open Short Two", "Open Short Three"]
 THE_PLANE = {"kinds": ["book"], "max_minutes": 300, "occasion": "the plane", "said": "a short book for the plane"}
@@ -121,3 +122,12 @@ class HardcoverCappedTests(TestCase):
 
         self.assertEqual(held, ["Newest Slim", "Last Year Slim", "Four Years Slim"])
         self.asked.assert_not_called()
+
+    def test_a_stored_book_on_a_list_comes_before_one_of_this_year_that_is_on_none(self):
+        self.enterContext(patch("ai.guide.named.ask", return_value={}))
+        self.stored("Nobody Heard Of", 96, 2026)
+        known = self.stored("On A List", 180, 2022)
+        CustomListItem.objects.create(custom_list=CustomList.objects.create(owner=self.user, name="Short ones"), item=known, position=1)
+        self.cap()
+
+        self.assertEqual(self.hold()[0], "On A List")
