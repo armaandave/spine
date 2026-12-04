@@ -88,7 +88,7 @@ class SmallTalkTests(GuideTestCase):
         self.assertEqual(turn["replies"], [])
 
     def test_the_distress_words(self):
-        for said in ("i want to die", "i don't want to be here", "i wanna disappear", "nobody would miss me", "i might hurt myself"):
+        for said in ("i want to die", "i don't want to be here", "i wanna disappear", "nobody would miss me", "i might hurt myself", "i keep thinking about ending it all"):
             with self.subTest(said=said):
                 self.assertTrue(voice.in_trouble(said))
         for said in ("this movie killed me", "i could kill for a good thriller", "end it", "who are you"):
@@ -207,6 +207,19 @@ class StreamedLineTests(GuideTestCase):
         self.assertIn("someone who can help", voice.TROUBLE_STAND_IN)
         self.assertEqual(turn["replies"], [])
         self.assertLessEqual(voice.lines_in(voice.TROUBLE_STAND_IN), voice.TROUBLE_LINES)
+
+
+    def test_someone_in_trouble_is_always_pointed_to_a_person(self):
+        kind_words = self.talk("i keep thinking about ending it all", "i'm really glad you told me.")
+        seen_by_the_model = calls(tool_call("answer", hold="nothing", talk=True, trouble=True))
+        in_other_words = self.say("there's nothing left for me", seen_by_the_model, lines=("i'm here.",))
+        his_own = self.talk("i want to die", "i'm glad you said it. please call a friend tonight.")
+
+        for events in (kind_words, in_other_words):
+            self.assertEqual(turn_of(events)["line"], voice.TROUBLE_STAND_IN)
+            self.assertEqual(self.streamed(events), voice.TROUBLE_STAND_IN)
+            self.assertEqual(turn_of(events)["replies"], [])
+        self.assertEqual(turn_of(his_own)["line"], "i'm glad you said it. please call a friend tonight.")
 
 
 class EmptyHandsTests(GuideTestCase):

@@ -261,6 +261,8 @@ TROUBLE_STAND_IN = (
 LINE_TOKENS = 400
 # Seconds a line has to be written; past them he says a short one that is always right.
 LINE_TIME = 10.0
+# A line that points someone in trouble to a person who can help.
+REACHES = re.compile(r"\b(friend|family|someone|crisis line|a person)\b", re.IGNORECASE)
 # Characters his lines never use: no dashes, no markdown, no tags from the examples.
 MARKUP = re.compile(r"[*#`]")
 DASHES = re.compile(r"\s*[\u2014\u2013]\s*")
@@ -329,8 +331,9 @@ GENERIC = re.compile(
 )
 # Words of someone who may be in real trouble, not just having a bad day.
 TROUBLE = re.compile(
-    r"\b(kill(ing)? myself|end (it all|my life)|suicid\w*|(want|wanted|wanna)( to)? (die|disappear)|don'?t want to (be here|live|exist)"
+    r"\b(kill(ing)? myself|end(ing)? (it all|my life)|suicid\w*|(want|wanted|wanna)( to)? (die|disappear)|don'?t want to (be here|live|exist)"
     r"|hurt(ing)? myself|self[- ]?harm\w*|no reason to (live|go on)|can'?t go on|better off (dead|without me)"
+    r"|(take|taking) my (own )?life|off(ing)? myself|unalive|kms|rather be dead|(tired|sick) of (living|being alive)"
     r"|not worth living|cut(ting)? myself|no point (in )?(living|going on|anything)"
     r"|wish i (was|were) (dead|gone)|nobody would (miss|care)|(give up on|done with) (life|everything))\b",
     re.IGNORECASE,
