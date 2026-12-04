@@ -216,9 +216,11 @@ private struct TitleLockGlass: View {
     var body: some View {
         Color.clear
             .glassEffect(.regular, in: .rect)
-            // Glass bends what's at its edges, so only the bottom one is on the screen.
+            // Glass bends what's at its edges, so only the bottom one is on the page. The rest is cut off: the next title's
+            // page is right beside this one.
             .padding([.horizontal, .top], -60)
             .frame(height: height)
+            .clipped()
             .environment(\.colorScheme, .dark)
     }
 }
