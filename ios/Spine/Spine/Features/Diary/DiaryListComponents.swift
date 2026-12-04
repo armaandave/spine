@@ -9,20 +9,20 @@ struct DiaryEntryList<Destination: View>: View {
     let monthSections: [DiaryMonthSection]
     let artworkOverride: DiaryEntryArtworkOverride?
     let onMonthHeaderTap: ((String) -> Void)?
-    let loadingMonthID: String?
+    /// Where a month's first row is in the scroll view, as it moves.
+    let onFirstRowMove: ((String, CGFloat) -> Void)?
     @ViewBuilder let destination: (DiaryEntry) -> Destination
 
     init(
         entries: [DiaryEntry],
         artworkOverride: DiaryEntryArtworkOverride? = nil,
         onMonthHeaderTap: ((String) -> Void)? = nil,
-        loadingMonthID: String? = nil,
         @ViewBuilder destination: @escaping (DiaryEntry) -> Destination
     ) {
         self.monthSections = DiaryMonthSection.sections(from: entries)
         self.artworkOverride = artworkOverride
         self.onMonthHeaderTap = onMonthHeaderTap
-        self.loadingMonthID = loadingMonthID
+        self.onFirstRowMove = nil
         self.destination = destination
     }
 
@@ -30,22 +30,20 @@ struct DiaryEntryList<Destination: View>: View {
         monthSections: [DiaryMonthSection],
         artworkOverride: DiaryEntryArtworkOverride? = nil,
         onMonthHeaderTap: ((String) -> Void)? = nil,
-        loadingMonthID: String? = nil,
+        onFirstRowMove: ((String, CGFloat) -> Void)? = nil,
         @ViewBuilder destination: @escaping (DiaryEntry) -> Destination
     ) {
         self.monthSections = monthSections
         self.artworkOverride = artworkOverride
         self.onMonthHeaderTap = onMonthHeaderTap
-        self.loadingMonthID = loadingMonthID
+        self.onFirstRowMove = onFirstRowMove
         self.destination = destination
     }
 
     var body: some View {
         ForEach(monthSections) { section in
             expandedSection(section)
-            if section.id != monthSections.last?.id {
-                DiaryMonthGap()
-            }
+            DiaryMonthGap(isLast: section.id == monthSections.last?.id)
         }
     }
 
@@ -64,6 +62,14 @@ struct DiaryEntryList<Destination: View>: View {
                 }
                 .buttonStyle(DiaryRowButtonStyle())
                 .diaryCard(roundsTop: isFirst, roundsBottom: isLast, underTab: true)
+                .background {
+                    if isFirst, let onFirstRowMove {
+                        Color.clear
+                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).minY } action: {
+                                onFirstRowMove(section.id, $0)
+                            }
+                    }
+                }
             }
         } header: {
             monthHeader(for: section)
@@ -74,7 +80,6 @@ struct DiaryEntryList<Destination: View>: View {
     private func monthHeader(for section: DiaryMonthSection) -> some View {
         DiaryMonthHeader(
             title: section.title,
-            isLoading: loadingMonthID == section.id,
             action: headerAction(for: section)
         )
     }
@@ -85,42 +90,40 @@ struct DiaryEntryList<Destination: View>: View {
     }
 }
 
-/// Every month with logs, a card per year: tapping a month opens the diary there.
+/// Every month with logs, a card per year: tapping a month opens the diary there. For a lazy stack: each month is its
+/// own item, drawn as a slice of its year's card, so only the months near the screen load their posters.
 struct DiaryMonthIndex: View {
     let monthSections: [DiaryMonthSection]
     let onMonthHeaderTap: (String) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(DiaryYearGroup.groups(from: monthSections)) { group in
-                if let year = group.year {
-                    Text(year)
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(.white)
-                        .padding(.leading, 4)
-                        .padding(.bottom, 8)
-                        .accessibilityAddTraits(.isHeader)
-                }
+        ForEach(DiaryYearGroup.groups(from: monthSections)) { group in
+            if let year = group.year {
+                Text(year)
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(.white)
+                    .padding(.leading, 4)
+                    .padding(.bottom, 8)
+                    .accessibilityAddTraits(.isHeader)
+                    .id(year)
+            }
 
-                VStack(spacing: 0) {
-                    ForEach(group.sections) { section in
-                        Button {
-                            onMonthHeaderTap(section.id)
-                        } label: {
-                            DiaryMonthIndexRow(
-                                section: section,
-                                showsSeparator: section.id != group.sections.last?.id
-                            )
-                        }
-                        .buttonStyle(DiaryRowButtonStyle())
-                        .accessibilityLabel(section.title)
-                        .accessibilityValue(section.entries.count == 1 ? "1 log" : "\(section.entries.count) logs")
-                        .accessibilityHint("Shows diary entries for all months")
-                        .id(section.id)
-                    }
+            ForEach(group.sections) { section in
+                let isLast = section.id == group.sections.last?.id
+                Button {
+                    onMonthHeaderTap(section.id)
+                } label: {
+                    DiaryMonthIndexRow(section: section, showsSeparator: !isLast)
+                        // Any larger, and the name and the count don't fit on the card.
+                        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
                 }
-                .diaryCard()
-                .padding(.bottom, 22)
+                .buttonStyle(DiaryRowButtonStyle())
+                .accessibilityLabel(section.title)
+                .accessibilityValue(section.entries.count == 1 ? "1 log" : "\(section.entries.count) logs")
+                .accessibilityHint("Shows diary entries for all months")
+                .diaryCard(roundsTop: section.id == group.sections.first?.id, roundsBottom: isLast)
+                .padding(.bottom, isLast ? 22 : 0)
+                .id(section.id)
             }
         }
     }
@@ -153,25 +156,34 @@ struct DiaryYearGroup: Identifiable {
     }
 }
 
+/// A month's name, its posters and how many logs it has.
 private struct DiaryMonthIndexRow: View {
     let section: DiaryMonthSection
     let showsSeparator: Bool
+
+    /// As wide as "September", so every month's posters start in line.
+    @ScaledMetric(relativeTo: .body) private var nameWidth: CGFloat = 88
+    @ScaledMetric(relativeTo: .body) private var countWidth: CGFloat = 24
 
     var body: some View {
         HStack(spacing: 10) {
             Text(DiaryDateFormatter.monthName(from: section.titleDate) ?? section.title)
                 .font(.body)
                 .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(width: nameWidth, alignment: .leading)
 
-            Spacer(minLength: 8)
+            posters
 
             Text("\(section.entries.count)")
                 .font(.body)
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(0.5))
+                .frame(minWidth: countWidth, alignment: .trailing)
         }
         .padding(.horizontal, 16)
-        .frame(minHeight: 48)
+        .frame(minHeight: 55)
         .contentShape(Rectangle())
         .overlay(alignment: .bottom) {
             if showsSeparator {
@@ -179,6 +191,29 @@ private struct DiaryMonthIndexRow: View {
                     .padding(.leading, 16)
             }
         }
+    }
+
+    /// As many as fit, never one cut off.
+    private var posters: some View {
+        GeometryReader { proxy in
+            let slot = PosterSlot.diaryMonth
+            let spacing: CGFloat = 4
+            let count = max(0, Int((proxy.size.width + spacing) / (slot.size.width + spacing)))
+            HStack(spacing: spacing) {
+                ForEach(section.posters(count), id: \.displayPosterURL) { media in
+                    MediaArtwork(
+                        url: media.displayPosterURL,
+                        title: media.title,
+                        slot: slot,
+                        mediaType: media.ref.mediaType,
+                        orientation: media.posterOrientation,
+                        placeholderFill: .white.opacity(0.08)
+                    )
+                }
+            }
+            .frame(maxHeight: .infinity)
+        }
+        .frame(height: PosterSlot.diaryMonth.size.height)
     }
 }
 
@@ -257,7 +292,8 @@ extension View {
 
     /// The diary's glassy card, the same even translucent fill as the log sheet's cards.
     /// A row in the middle of a card rounds neither end. Under a month's tab (`underTab`), the card's top-leading
-    /// corner is the tab's, and while the month is pinned its rows slide under the card's top edge.
+    /// corner is square, since the tab rises out of it, and while the month is pinned its rows slide under the card's
+    /// top edge.
     func diaryCard(roundsTop: Bool = true, roundsBottom: Bool = true, underTab: Bool = false) -> some View {
         modifier(DiaryCard(roundsTop: roundsTop, roundsBottom: roundsBottom, underTab: underTab))
     }
@@ -284,21 +320,25 @@ private struct DiaryCard: ViewModifier {
             ),
             style: .continuous
         )
-        if underTab, pinnedTop != nil {
-            // A pinned month's card keeps its top edge at its tab's base: the rows' content fades out over the
-            // last 18 pt before it, and everything above it (the card's fill too) is cut away. The scroll view's
-            // coordinate space starts below its top inset, where headers pin, so the edge is the tab's height.
-            let edge = DiaryMonthHeader.height
-            content
-                .mask { DiaryPinnedEdgeFade(edge: edge) }
-                .background(LogComposerStyle.rowBackground)
-                .clipShape(shape)
-                .mask { DiaryPinnedEdgeCut(edge: edge) }
-        } else {
-            content
-                .background(LogComposerStyle.rowBackground)
-                .clipShape(shape)
+        Group {
+            if underTab, pinnedTop != nil {
+                // A pinned month's card keeps its top edge at its tab's base: the rows' content fades out over the
+                // last 18 pt before it, and everything above it (the card's fill too) is cut away. The scroll view's
+                // coordinate space starts below its top inset, where headers pin, so the edge is the tab's height.
+                let edge = DiaryMonthHeader.height
+                content
+                    .mask { DiaryPinnedEdgeFade(edge: edge, endsCard: roundsBottom) }
+                    .background(LogComposerStyle.rowBackground)
+                    .clipShape(shape)
+                    .mask { DiaryPinnedEdgeCut(edge: edge, endsCard: roundsBottom) }
+            } else {
+                content
+                    .background(LogComposerStyle.rowBackground)
+                    .clipShape(shape)
+            }
         }
+        // The month ends before its card does, so its tab leaves with the end of the card under it.
+        .padding(.bottom, roundsBottom && underTab ? -DiaryPinnedEdge.cardEnd : 0)
     }
 }
 
@@ -307,6 +347,9 @@ private struct DiaryCard: ViewModifier {
 /// Moved straight from the row's position (no state), and overdrawn below so a raised mask still covers the row.
 private struct DiaryPinnedEdgeCut: View {
     let edge: CGFloat
+    let endsCard: Bool
+
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         UnevenRoundedRectangle(
@@ -314,15 +357,21 @@ private struct DiaryPinnedEdgeCut: View {
             style: .continuous
         )
         .padding(.bottom, -DiaryPinnedEdge.overdraw)
-        .visualEffect { content, proxy in
-            content.offset(y: DiaryPinnedEdge.cut(edge: edge, rowTop: proxy.frame(in: .scrollView).minY))
+        .visualEffect { [edge, endsCard, displayScale] content, proxy in
+            content.offset(y: DiaryPinnedEdge.cut(
+                edge: edge, row: proxy.frame(in: .scrollView), endsCard: endsCard, displayScale: displayScale
+            ))
         }
     }
 }
 
-/// The rows' content fades out over the 18 pt before the pinned card edge; the card's fill stays crisp.
+/// The rows' content fades out over the 18 pt before the pinned card edge; the card's fill stays crisp. A row right
+/// under its tab is whole: the fade comes down onto it over the first 8 pt it moves under.
 private struct DiaryPinnedEdgeFade: View {
     let edge: CGFloat
+    let endsCard: Bool
+
+    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         VStack(spacing: 0) {
@@ -331,8 +380,11 @@ private struct DiaryPinnedEdgeFade: View {
             Rectangle()
         }
         .padding(.bottom, -DiaryPinnedEdge.overdraw)
-        .visualEffect { content, proxy in
-            content.offset(y: DiaryPinnedEdge.cut(edge: edge, rowTop: proxy.frame(in: .scrollView).minY))
+        .visualEffect { [edge, endsCard, displayScale] content, proxy in
+            let cut = DiaryPinnedEdge.cut(
+                edge: edge, row: proxy.frame(in: .scrollView), endsCard: endsCard, displayScale: displayScale
+            )
+            return content.offset(y: cut - min(8, max(0, 8 - cut)))
         }
     }
 }
@@ -342,22 +394,28 @@ nonisolated enum DiaryPinnedEdge {
     static let fade: CGFloat = 18
     /// How far below a row its masks reach, so lifting them over a row just under the edge leaves no gap.
     static let overdraw: CGFloat = 100
+    /// A pinned tab leaves with this much of its card still under it, both round ends whole, so it's never on its own.
+    static let cardEnd: CGFloat = 44
 
     /// How far into a row the pinned card edge is: positive once the row has started under it. Rows farther
-    /// below stop at -60, which already lifts the corner and the fade clear of them.
-    static func cut(edge: CGFloat, rowTop: CGFloat) -> CGFloat {
-        max(edge - rowTop, -60)
+    /// below stop at -60, which already lifts the corner and the fade clear of them. The end of the card is never
+    /// cut: the edge leaves with it, as the tab does.
+    /// Between whole pixels, where the tab and the row are drawn, so no mask ends partway into one and leaves a line.
+    static func cut(edge: CGFloat, row: CGRect, endsCard: Bool, displayScale: CGFloat) -> CGFloat {
+        func pixel(_ y: CGFloat) -> CGFloat { (y * displayScale).rounded() / displayScale }
+        let edge = endsCard ? min(edge, row.maxY - cardEnd) : edge
+        return max(pixel(edge) - pixel(row.minY), -60)
     }
 }
 
-/// The space between two months. It sits outside both months, so a pinned tab leaves as its card's bottom edge
-/// reaches it, never floating on its own.
+/// The space after a month: the end of its card, which the month itself stops short of (`diaryCard(underTab:)`), then
+/// 22 pt before the next month.
 struct DiaryMonthGap: View {
-    static let height: CGFloat = 22
+    let isLast: Bool
 
     var body: some View {
         Color.clear
-            .frame(height: Self.height)
+            .frame(height: DiaryPinnedEdge.cardEnd + (isLast ? 0 : 22))
             .accessibilityHidden(true)
     }
 }
@@ -383,6 +441,11 @@ extension DiaryMonthSection {
         var sectionIndexes: [String: Int] = [:]
         return entries.reduce(into: []) { sections, entry in
             let rawDate = entry.consumedAt ?? entry.createdAt
+            // A month already started needs no date parsing, too slow to repeat for a whole diary on every page.
+            if let month = rawDate?.prefix(7), let index = sectionIndexes[String(month)] {
+                sections[index].entries.append(entry)
+                return
+            }
             let id = DiaryDateFormatter.monthID(from: rawDate) ?? "undated"
             let title = DiaryDateFormatter.monthHeader(from: rawDate) ?? "Undated"
             if let index = sectionIndexes[id] {
@@ -409,19 +472,29 @@ struct DiaryMonthSection: Identifiable {
     var titleDate: String? {
         entries.first.flatMap { $0.consumedAt ?? $0.createdAt } ?? (id == "undated" ? nil : "\(id)-01")
     }
+
+    /// The month's first `limit` different posters: a title logged again, or a show's next episode, adds none.
+    func posters(_ limit: Int) -> [DiaryMedia] {
+        var seen = Set<String>()
+        var posters: [DiaryMedia] = []
+        for entry in entries {
+            guard posters.count < limit else { break }
+            guard let url = entry.media.displayPosterURL, !url.isEmpty, seen.insert(url).inserted else { continue }
+            posters.append(entry.media)
+        }
+        return posters
+    }
 }
 
-/// A month's title on a small tab that grows out of the top-leading corner of the month's card, in the card's
-/// fill: the card's corner is the tab's corner, and an inside curve takes the tab into the card's top edge. It stays
-/// pinned while that month scrolls under it, with the card's top edge under it (`diaryCard(underTab:)`); with an
-/// action, a tap opens the month index.
+/// A month's title on a small tab that rises out of the top-leading corner of the month's card, in the card's fill.
+/// It stays pinned while that month scrolls under it, with the card's top edge under it (`diaryCard(underTab:)`);
+/// with an action, a tap opens the month index.
 struct DiaryMonthHeader: View {
     let title: String
-    var isLoading = false
     var action: (() -> Void)? = nil
 
     /// The tab's height. A pinned month's card keeps its top edge this far below where headers pin.
-    static let height: CGFloat = 26
+    static let height: CGFloat = 36
 
     var body: some View {
         if let action {
@@ -429,9 +502,8 @@ struct DiaryMonthHeader: View {
                 strip
             }
             .buttonStyle(.plain)
-            .disabled(isLoading)
             .accessibilityLabel(title)
-            .accessibilityValue(isLoading ? "Loading" : "Expanded")
+            .accessibilityValue("Expanded")
             .accessibilityHint("Hides diary entries for all months")
         } else {
             strip
@@ -452,54 +524,46 @@ struct DiaryMonthHeader: View {
     }
 
     private var label: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 6) {
             Text(title)
                 // One line, so the tab never wraps.
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
 
             if action != nil {
-                if isLoading {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(.white.opacity(0.6))
-                } else {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.45))
-                        .accessibilityHidden(true)
-                }
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .accessibilityHidden(true)
             }
         }
-        .font(.system(size: 13, weight: .semibold))
+        .font(.system(size: 16, weight: .semibold))
         .foregroundStyle(.white)
-        .padding(.leading, 12)
-        .padding(.trailing, 9)
+        .padding(.horizontal, 16)
         .frame(height: Self.height)
     }
 }
 
-/// The month's tab, drawn in the frame of its words: a 10 pt corner on the leading side (the card's corner), a
-/// 9 pt corner on the trailing side, then an 8 pt inside curve past the frame into the card's top edge.
+/// The month's tab, drawn in the frame of its words: a rectangle with the same round corner on each side, then a small
+/// inside curve past the frame into the card's top edge.
 struct DiaryMonthTabShape: Shape {
-    static let leadingRadius: CGFloat = 10
-    static let trailingRadius: CGFloat = 9
-    static let joinRadius: CGFloat = 8
+    static let radius: CGFloat = 16
+    static let joinRadius: CGFloat = 10
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + Self.leadingRadius))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + Self.radius))
         path.addArc(
             tangent1End: CGPoint(x: rect.minX, y: rect.minY),
-            tangent2End: CGPoint(x: rect.minX + Self.leadingRadius, y: rect.minY),
-            radius: Self.leadingRadius
+            tangent2End: CGPoint(x: rect.minX + Self.radius, y: rect.minY),
+            radius: Self.radius
         )
-        path.addLine(to: CGPoint(x: rect.maxX - Self.trailingRadius, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - Self.radius, y: rect.minY))
         path.addArc(
             tangent1End: CGPoint(x: rect.maxX, y: rect.minY),
-            tangent2End: CGPoint(x: rect.maxX, y: rect.minY + Self.trailingRadius),
-            radius: Self.trailingRadius
+            tangent2End: CGPoint(x: rect.maxX, y: rect.minY + Self.radius),
+            radius: Self.radius
         )
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - Self.joinRadius))
         path.addArc(

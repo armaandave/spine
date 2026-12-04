@@ -299,7 +299,7 @@ struct PostEngagementSummary: View {
     }
 }
 
-/// The comments under a post, as its page shows them.
+/// The comments under a post, as its page shows them: how many, with a line from there to the edge, then the threads.
 struct PostCommentsSection: View {
     let model: PostEngagementModel
     /// Spoiler logs keep their comments hidden until the page's reveal.
@@ -328,9 +328,12 @@ struct PostCommentsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if model.engagement.commentCount > 0 {
-                Text(Self.countText(model.engagement.commentCount))
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.56))
+                HStack(spacing: 10) {
+                    Text(Self.countText(model.engagement.commentCount))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.56))
+                    PostHairline()
+                }
             }
 
             comments

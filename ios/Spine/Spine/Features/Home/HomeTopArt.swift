@@ -247,8 +247,8 @@ enum HomeTopArtSpec {
 /// the content, feed included (`HomeMeltCopies`), so there is no flat region and no seam. The strip starts under the
 /// status bar, with more of it grown from its own top behind the status bar (`HomePictureUnderStatusBar`); a busy top
 /// gets no grown part, and the strip starts at the top of the screen. It gives way to the glow while a tile is open:
-/// everything here fades out on its own, with the glow fully there under it, so there is no dip and nothing is
-/// flattened.
+/// it fades out as one picture (`HomeBackdropLayers`), with the glow fully there under it, so every point of the page
+/// crosses straight from one to the other and there is no dip.
 struct HomeTopArtView: View {
     let art: HomeTopArtModel
     let glow: HomeGlowModel
@@ -289,8 +289,10 @@ struct HomeTopArtView: View {
 }
 
 /// The picture's layers, top to bottom of the page: the page's black, the melt's copies, the sharp strip, and the two
-/// shades that keep the status bar and the word readable.
-private struct HomeBackdropLayers: View {
+/// shades that keep the status bar and the word readable. They fade as one picture: the copies overlap, and one that has
+/// half faded no longer hides the bottom edge of the copy under it, which cut the page in two just above the tiles'
+/// headings as a tile opened or closed.
+struct HomeBackdropLayers: View {
     let url: URL
     let width: CGFloat
     let topInset: CGFloat
@@ -343,6 +345,8 @@ private struct HomeBackdropLayers: View {
             .padding(.top, HomeTopArtSpec.bandTop * scale)
             .frame(maxHeight: .infinity, alignment: .top)
         }
+        // Only while it fades: at full strength there is nothing to flatten, so scrolling pays nothing for it.
+        .compositingGroup()
     }
 }
 
