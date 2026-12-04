@@ -484,7 +484,9 @@ struct TileCarousel: View {
             }
             // A reload while a swipe moved the row waited for it to settle.
             .onChange(of: state.swipeDrivenTile == tile) { _, swiped in
-                if !swiped { syncScroll(proxy: proxy) }
+                guard !swiped else { return }
+                syncScroll(proxy: proxy)
+                settleSwipe(proxy: proxy)
             }
             .onChange(of: posters.map(\.id)) { _, _ in
                 syncScroll(proxy: proxy)
@@ -544,6 +546,19 @@ struct TileCarousel: View {
               index != resting.value else { return }
         resting.value = index
         proxy.scrollTo(focusID, anchor: .center)
+    }
+
+    /// The row a swipe moved has settled on a title. The swipe moves the scroll view itself, so SwiftUI still has the title
+    /// it last scrolled to, and goes back to it when the tile is laid out at another place: it is given this one. A row
+    /// that a finger took hold of, or a tap sent on, is somewhere between two titles and is left alone.
+    private func settleSwipe(proxy: ScrollViewProxy) {
+        guard state.open == tile, !state.isCarouselMoving, let focusID = state.focusID, let index = state.focusIndex,
+              abs((state.scrollPosition ?? Double(index)) - Double(index)) < 0.1 else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            proxy.scrollTo(focusID, anchor: .center)
+        }
     }
 
     /// A tile that is not open sits scrolled to the title it rests on (the fan is drawn from there), and a tile that is

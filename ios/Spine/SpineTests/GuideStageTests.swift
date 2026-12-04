@@ -1352,7 +1352,7 @@ final class GuideStageModelTests: XCTestCase {
         XCTAssertFalse(model.isLineFading, "a poster with no reason of its own brings his first line back")
     }
 
-    func testClosingTheCarouselBringsHisFirstLineBack() async {
+    func testClosingTheCarouselOnItsFirstPosterBringsHisFirstLineBack() async {
         let turn = suggestionsTurn(why: ["same director", nil])
         let model = await modelOpeningOn(turn)
         model.pause = { _ in }
@@ -1363,6 +1363,19 @@ final class GuideStageModelTests: XCTestCase {
         await waitUntil { model.carouselLine == nil }
 
         XCTAssertFalse(model.isLineFading)
+    }
+
+    func testClosingTheCarouselFurtherAlongKeepsHisLineAboutThePosterTheRowStandsOn() async {
+        let turn = suggestionsTurn(why: ["same director", "the quiet one"])
+        let model = await modelOpeningOn(turn)
+        model.pause = { _ in }
+
+        model.carousel(front: ids(of: turn)[1], isMoving: false)
+        await waitUntil { model.carouselLine == "the quiet one" }
+        model.carousel(front: nil, isMoving: false)
+        for _ in 0 ..< 20 { await Task.yield() }
+
+        XCTAssertEqual(model.carouselLine, "the quiet one")
     }
 
     func testReasonsThatComeAfterTheCarouselIsOpenAreSaidWithoutMovingIt() async {

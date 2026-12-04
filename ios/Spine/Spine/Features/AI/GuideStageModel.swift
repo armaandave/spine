@@ -1064,10 +1064,13 @@ final class GuideStageModel {
     func carousel(front: String?, isMoving: Bool) {
         carouselTask?.cancel()
         isLineFading = false
+        let last = carouselFront?.id
         carouselFront = front.map { ($0, isMoving) }
         guard let front else {
-            // Closed: his first line comes back, already said.
-            carouselTask = Task { await swapLine(to: nil) }
+            // Closed: the row stands on the poster that was in front, and his line stays about it. Back on the first one, his
+            // first line comes back, already said.
+            let line = last == firstSuggestion ? nil : last.flatMap(aside)
+            carouselTask = Task { await swapLine(to: line) }
             return
         }
         guard !isMoving else { return }
@@ -1076,6 +1079,11 @@ final class GuideStageModel {
             guard !Task.isCancelled else { return }
             await swapLine(to: aside(for: front))
         }
+    }
+
+    private var firstSuggestion: String? {
+        guard case let .suggest(suggestions)? = current?.held else { return nil }
+        return suggestions.first?.id
     }
 
     /// His reason for the suggestion `id` on the page on screen, when he has one.
