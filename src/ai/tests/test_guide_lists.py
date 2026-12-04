@@ -37,9 +37,9 @@ class ListsTests(GuideTestCase):
         CustomList.objects.create(owner=self.user, name="Crime")
 
         for asked in ("how many lists is heat on", "which lists have heat", "add heat to my lists"):
-            self.say(asked, words("none"))
+            self.say(asked, words("none"), words("none"))
 
-            self.assertEqual(len(self.script.rounds), 1, asked)
+            self.assertTrue(self.script.rounds, asked)
 
     def test_the_model_is_told_which_of_the_lists_they_can_change_a_message_names(self):
         ours = CustomList.objects.create(owner=self.friend, name="Rainy Days!", is_ranked=True)

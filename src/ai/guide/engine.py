@@ -28,6 +28,7 @@ from ai.guide import (
     failures,
     history,
     notes,
+    opening,
     prefetch,
     prompt,
     proposals,
@@ -65,11 +66,18 @@ MOST_CHANGES = 40
 # Seconds before the tool model is asked again after it turned an ask down.
 RETRY_AFTER = 0.3
 TOO_MANY_STEPS = failures.TANGLED
-# What the tool model is told when it answers from the thread what was asked and shown
-# before: its words show nothing, and a question with a screen has it every time.
-CALL_AGAIN = "They asked this again, and your words show nothing of it. Call the tool as the first time did: the screen is there every time, even when the answer is the same."
+# What the tool model is told, once, when it ends in words a turn that has something to
+# show: titles it read, what it showed the first time they asked this, or a number.
+CALL_AGAIN = (
+    "They see only what a tool shows them, never your words. End this turn with a tool: answer, holding what you read; "
+    "ask, with the titles they can tap; or first the read this needs, then answer. What they asked before is shown again "
+    "every time, even when the answer is the same, and a number comes from a read of this turn. If there really is "
+    "nothing to show, say the same again."
+)
 # How many of their latest turns are looked through for the same ask.
 ASKED_BACK = 60
+# Words that ask which one they mean, which posters to tap do better.
+WHICH_ONE = re.compile(r"\b(?:which|you mean)\b[^.!?]*\?", re.IGNORECASE)
 CHANGE_ENDS = "Not run: a change you proposed ends the turn by itself."
 READ_FIRST = (
     "Not run: you read in this same round, so you hadn't seen what it found. "
@@ -201,6 +209,8 @@ class Exchange:
         self.steered = []
         # The names they typed that the model was told it had another title for.
         self.corrected = set()
+        # What the model answered in words, when it was told to call a tool instead.
+        self.told = None
         self.trace = {"rounds": [], "tools": [], "usage": []}
 
     def run(self):
@@ -209,7 +219,7 @@ class Exchange:
         quick = self.steering()
         if (yield from self.moves_in_code(messages, quick)):
             return
-        ran = reminded = False
+        ran = False
         for _ in range(MAX_ROUNDS):
             if self.superseded():
                 yield {"type": "error", "message": failures.LOST}
@@ -218,28 +228,73 @@ class Exchange:
             try:
                 reply = yield from self.wait_for(future, quick)
             except model_api.ModelError as error:
-                yield {"type": "error", "message": failures.for_model(error)}
+                yield from self.end_without_reply(failures.for_model(error), messages)
                 return
             quick = None
             if not reply.text and not reply.tool_calls:
-                yield {"type": "error", "message": failures.LOST}
+                yield from self.end_without_reply(failures.LOST, messages)
                 return
             message = reply.message()
             ChatMessage.objects.create(chat=self.chat, turn=self.turn, data=message, model=reply.model, usage=reply.usage)
             messages.append(message)
-            if not reply.tool_calls:
-                if not (ran or reminded) and self.asked_before():
-                    # The same ask as one shown before, answered from the thread.
-                    reminded = True
-                    messages.append({"role": "user", "content": CALL_AGAIN})
-                    continue
-                yield from self.end_with_words(reply.text)
-                return
-            ran = True
-            ended = yield from self.run_round(reply.tool_calls, messages)
+            if reply.tool_calls:
+                ran = True
+                ended = yield from self.run_round(reply.tool_calls, messages)
+            else:
+                ended = yield from self.take_words(reply.text, messages, ran=ran)
             if ended:
                 return
-        yield {"type": "error", "message": TOO_MANY_STEPS}
+        yield from self.end_without_reply(TOO_MANY_STEPS, messages)
+
+    def take_words(self, text, messages, *, ran):
+        """Take an answer in words, which show nothing; return if the turn ended.
+
+        A question about titles becomes the posters to tap. With something to show, the
+        model is told once to call the tool, and words again end the turn.
+        """
+        question = self.question_in(text)
+        if question is not None and (yield from self.call_in_code(question, messages)):
+            return True
+        if self.told is None and self.left_unshown(ran=ran):
+            self.told = text
+            messages.append({"role": "user", "content": CALL_AGAIN})
+            return False
+        yield from self.end_with_words(text, messages)
+        return True
+
+    def end_without_reply(self, message, messages):
+        """End the turn when the model gave no more: with the words it had, if any."""
+        if self.told is None:
+            yield {"type": "error", "message": message}
+        else:
+            yield from self.end_with_words(self.told, messages)
+
+    def left_unshown(self, *, ran):
+        """Return whether a turn that ends in words has something it should show.
+
+        That is the titles its last read found, unless the card of one their words name
+        shows anyway, and with nothing read: what was shown when they asked the same
+        before, and a number, which he never says from memory.
+        """
+        if self.memory.found is not None:
+            return self.held_for_words() is None
+        return not ran and (self.asked_before() or "how many" in alike(self.text))
+
+    def question_in(self, words):
+        """Return the `ask` for words that ask which title they mean, or None.
+
+        The titles are the ones he knows of by name: what they're in the middle of, and
+        what was found this turn. Told to call `ask`, the model asked in words again.
+        """
+        if not WHICH_ONE.search(words):
+            return None
+        middle = opening.recent_in_progress(self.user, prompt.IN_PROGRESS_LIMIT, media_type=self.media_type)
+        names = {f"{item.source}/{item.media_type}/{item.media_id}": item.shown_title for item in middle}
+        names |= {key: notes.title_of(row) for key, row in self.memory.rows.items()}
+        options = [{"title": key} for key, name in names.items() if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", words)]
+        if len(options) < 2:
+            return None
+        return prefetch.call_for(toolset.ASK, {"question": words, "options": options[: tools.ASK_LIMIT]}, self.turn.pk, "which")
 
     def asked_before(self):
         """Return whether they said these same words before and were shown something.
@@ -985,11 +1040,17 @@ class Exchange:
         self.finish_turn()
         yield {"type": "turn_done", "turn": thread.turn_json(turn)}
 
-    def end_with_words(self, text):
+    def end_with_words(self, text, messages):
         """End the turn when the model answered in words: rough notes for his line.
 
-        With nothing read this turn it was small talk, which his voice answers himself.
+        Titles its last read found are held all the same, when nothing their words name
+        is. With nothing read this turn it was small talk, which his voice answers
+        himself.
         """
+        if self.memory.found is not None and self.held_for_words() is None:
+            held = prefetch.call_for("answer", {**self.memory.found, "facts": f"{notes.ROUGH} {text.strip()}"}, self.turn.pk, "held")
+            if (yield from self.call_in_code(held, messages)):
+                return
         talk = not self.trace["tools"]
         yield from self.end_with_finish(toolset.Finish(kind="nothing", facts=text.strip(), talk=talk))
 

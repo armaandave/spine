@@ -10,9 +10,18 @@ from django.test import SimpleTestCase, TestCase
 from ai.guide import engine, facts, notes, replies, toolset, voice
 from ai.model_api import ModelError
 from ai.models import Turn
-from ai.tests.guide_support import Scripted, calls, kinds_of, tool_call, turn_of, words
+from ai.tests.guide_support import (
+    Scripted,
+    calls,
+    fails,
+    kinds_of,
+    tool_call,
+    turn_of,
+    words,
+)
 from ai.tests.test_guide import GuideTestCase
 from ai.tests.test_guide_counts import log
+from app.models import Game, Item, MediaTypes, Sources, Status
 from lists.models import CustomList, CustomListItem
 
 TODAY = date(2026, 12, 3)
@@ -216,6 +225,57 @@ class EmptyHandsTests(GuideTestCase):
         self.assertEqual(turn["view"]["kind"], "list")
         self.assertEqual(turn["view"]["list"]["name"], "Best of 2025")
         self.assertEqual(len(turn["replies"]), 2)
+
+    def films(self):
+        """Log two films; return the read that finds them."""
+        for number, name in enumerate(("Heat", "Arrival"), 1):
+            log(self.user, name, date(2026, 11, number), 5, media_id=number)
+        return calls(tool_call("my_diary", type="movie"))
+
+    def test_titles_read_and_only_told_in_words_are_asked_for_once_and_held(self):
+        hold = calls(tool_call("answer", hold="titles", result="r1", heading="Films", facts="their films."))
+
+        turn = turn_of(self.say("what films did i log", self.films(), words("Heat and Arrival."), hold))
+
+        self.assertEqual(self.script.rounds[2][-1], {"role": "user", "content": engine.CALL_AGAIN})
+        self.assertEqual((turn["view"]["kind"], turn["view"]["total"]), ("titles", 2))
+
+    def test_told_in_words_again_or_not_at_all_they_are_held_in_code(self):
+        read = self.films()
+
+        for again in ((words("I said it: Heat and Arrival."),), (fails(), fails())):
+            turn = turn_of(self.say("what films did i log", read, words("Heat and Arrival."), *again))
+
+            self.assertEqual((turn["view"]["kind"], turn["view"]["total"]), ("titles", 2))
+            self.assertIn(notes.ROUGH, self.script.notes[0])
+
+    def test_a_title_whose_page_he_read_is_held_the_same_way(self):
+        heat = self.movie("1", "Heat", year=1995)
+
+        with patch("ai.tools.api_calls.call", return_value={"ref": {"item_id": None}, "title": "Heat"}):
+            turn = turn_of(self.say("who is in it", calls(tool_call("get_title", title="tmdb/movie/1")), words("Al Pacino."), words("Al Pacino.")))
+
+        self.assertEqual(turn["view"]["title"]["media"]["ref"]["item_id"], heat.pk)
+
+    def test_a_read_that_found_nothing_may_be_told_in_words(self):
+        turn = turn_of(self.say("what films did i log", calls(tool_call("my_diary", type="movie")), words("None yet.")))
+
+        self.assertEqual((len(self.script.rounds), turn["view"]), (2, None))
+
+    def test_which_one_asked_in_words_is_posters_to_tap(self):
+        for number, name in enumerate(("Hades", "Celeste", "Inside"), 1):
+            item = Item.objects.create(source=Sources.IGDB.value, media_type=MediaTypes.GAME.value, media_id=str(number), title=name)
+            Game.objects.create(user=self.user, item=item, status=Status.IN_PROGRESS.value)
+
+        turn = turn_of(self.say("i'm at 40%", words("You have a few going. Which do you mean: Hades or Celeste?")))
+
+        self.assertEqual({row["media"]["title"] for row in turn["view"]["choices"]}, {"Hades", "Celeste"})
+        self.assertEqual(len(self.script.rounds), 1, "the model isn't asked again")
+
+    def test_how_many_is_read_and_never_answered_from_memory(self):
+        self.say("how many of those are films", words("Nine of them."), self.films(), words("Two."), words("Two."))
+
+        self.assertEqual(self.script.rounds[1][-1], {"role": "user", "content": engine.CALL_AGAIN})
 
     def test_an_opinion_holds_nothing_and_still_leads_somewhere(self):
         turn = turn_of(self.say("is heat overrated", words("Not at all."), lines=("no.",)))

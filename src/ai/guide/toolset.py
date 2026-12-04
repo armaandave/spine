@@ -136,6 +136,8 @@ class Memory:
         self.picked = picked
         # The name in a message that is one plain title and nothing more.
         self.plain = ""
+        # What `answer` takes to hold what the last read found, or None for nothing.
+        self.found = None
         # The titles suggested, the latest first, and the same as a set.
         self.shown = list(dict.fromkeys(offered))
         self.offered = set(self.shown)
@@ -188,6 +190,7 @@ class Memory:
         handle = f"r{len(self.sources) + 1}"
         self.sources[handle] = Source(ordered, len(ordered), own, counted, cut)
         self.tally(list(Item.objects.filter(pk__in=ordered).values_list("media_type", flat=True)))
+        self.found = {"hold": "wall" if counted else "titles", "result": handle} if ordered else None
         return handle
 
     def name_of(self, key):

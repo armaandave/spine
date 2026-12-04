@@ -343,6 +343,8 @@ NUMBER_WORDS = {
     )
 }
 NUMBER_WORDS |= {"thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+# A number set right against another: he argues with his notes ("heat says 5, not 4").
+SET_RIGHT = re.compile(rf", not (?:\d+|{'|'.join(word for word in NUMBER_WORDS if word != 'one')})\b", re.IGNORECASE)
 
 
 def clean(text, allowed=None):
@@ -549,7 +551,7 @@ def about_the_task(line, said=""):
 
     Words the person wrote themselves are theirs to say back.
     """
-    found = ABOUT_THE_TASK.search(line or "")
+    found = ABOUT_THE_TASK.search(line or "") or SET_RIGHT.search(line or "")
     return found.group() if found and found.group().lower() not in (said or "").lower() else ""
 
 

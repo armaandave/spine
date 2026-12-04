@@ -863,6 +863,8 @@ def get_title(context, args):
     ref = title_ref(args)
     numbers = {"season_number": ref.get("season_number"), "episode_number": ref.get("episode_number")}
     detail = context.get(f"media/{ref['source']}/{ref['media_type']}/{ref['media_id']}/", **numbers)
+    if context.memory:
+        context.memory.found = {"hold": "title", "title": args["title"]}
     facts = title_facts(detail)
     item_id = (detail.get("ref") or {}).get("item_id")
     if not item_id:

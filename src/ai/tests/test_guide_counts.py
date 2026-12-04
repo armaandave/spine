@@ -399,9 +399,9 @@ class CountTurnTests(GuideTestCase):
             counted.append(last_result(messages))
             return words("10")(messages)
 
-        self.say("how many films by the end of last year", calls(tool_call("count", type="movie", to="2025-12-31")), note)
+        self.say("how many films by the end of last year", calls(tool_call("count", type="movie", to="2025-12-31")), note, words("10"))
         backwards = {"from": "2026-11-30", "to": "2026-11-01"}
-        self.say("how many films in november", calls(tool_call("count", type="movie", **backwards)), note)
+        self.say("how many films in november", calls(tool_call("count", type="movie", **backwards)), note, words("10"))
 
         self.assertEqual([found.get("titles") for found in counted], [4, 3])
 

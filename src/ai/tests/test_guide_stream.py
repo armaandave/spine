@@ -115,8 +115,16 @@ class TaskTalkTests(SimpleTestCase):
             with self.subTest(line=line):
                 self.assertTrue(voice.about_the_task(line))
 
+    def test_a_number_set_right_against_another_is_him_arguing_with_his_notes(self):
+        argued = "dune part two and sinners on top. heat says 5 though, not 4"
+
+        self.assertTrue(voice.about_the_task(argued))
+        self.assertTrue(voice.about_the_task("nine, not seven, my bad"))
+        self.assertEqual(voice.settle(argued, "my best films", ("heat has 5, from 4 stars up",)), "dune part two and sinners on top.")
+        self.assertEqual(voice.about_the_task("5, not 4, it's fixed now", said="i gave it 5, not 4"), "")
+
     def test_a_friends_words_are_not(self):
-        for line in ("wait, 3 stars for arrival??", "nothing moved. walt stays put", "send me the text when you finish it"):
+        for line in ("it's about one man, not one city", "wait, 3 stars for arrival??", "nothing moved. walt stays put", "send me the text when you finish it"):
             with self.subTest(line=line):
                 self.assertEqual(voice.about_the_task(line), "")
 
