@@ -897,10 +897,10 @@ def comment_on_my_row():
     newest = client.get(f"/api/v1/users/{DEV_USERNAME}/activity/", {"page_size": 1}).json()["results"][0]
     if newest["type"] == "progress_updated":
         post = activity_service.progress_post(friend_user(), newest["object"]["id"])
-        social_service.add_comment(friend_user(), "Nice one.", post=post)
+        social_service.add_comment(friend_user(), "Nice one.", owner=post.actor, progress_post=post)
     else:
         entry = DiaryEntry.objects.get(pk=newest["object"]["id"], user=dev)
-        social_service.add_comment(friend_user(), "Nice one.", entry=entry)
+        social_service.add_comment(friend_user(), "Nice one.", owner=entry.user, diary_entry=entry)
 
 
 # Phase 5's Mac steps: the website's Planning add, a watchlist import, and the friend's
