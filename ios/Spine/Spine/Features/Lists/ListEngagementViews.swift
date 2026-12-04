@@ -18,6 +18,7 @@ struct ListActionsRow: View {
 
     private static let ink = Color.white.opacity(0.9)
     private static let rim = StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
+    private static let likeHaptic = UIImpactFeedbackGenerator(style: .medium)
 
     var body: some View {
         let engagement = model.engagement
@@ -48,6 +49,9 @@ struct ListActionsRow: View {
             }
         }
         .animation(.smooth(duration: 0.25), value: engagement)
+        .onChange(of: press.like) { _, pressed in
+            if pressed { Self.likeHaptic.prepare() }
+        }
     }
 
     private func button(
@@ -80,41 +84,50 @@ struct ListActionsRow: View {
 
     private func toggleLike() {
         // On the tap itself, so it never waits on the server.
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Self.likeHaptic.impactOccurred(intensity: model.engagement.hasLiked ? 0.6 : 1)
         Task { await model.toggleLike() }
     }
 }
 
-/// A circle of glass standing a little off the plate: lit from above, a bright edge on top, a soft shadow under it. Drawn,
-/// because the plate is already glass and glass on glass goes flat.
+/// A circle of clear glass standing a little off the plate: nothing inside it but the plate, a bright rim, and a soft
+/// shadow. Drawn, because the system's clear glass still tints what's under it.
 private struct ListActionCircle: View {
     var body: some View {
         Circle()
-            .fill(LinearGradient(colors: [.white.opacity(0.3), .white.opacity(0.07)], startPoint: .top, endPoint: .bottom))
-            // Light caught inside the bottom edge.
+            // Light caught just inside the rim.
             .fill(RadialGradient(
-                colors: [.white.opacity(0.16), .clear],
-                center: UnitPoint(x: 0.5, y: 1.1),
+                stops: [
+                    .init(color: .white.opacity(0), location: 0.72),
+                    .init(color: .white.opacity(0.12), location: 1)
+                ],
+                center: .center,
                 startRadius: 0,
-                endRadius: 20
+                endRadius: 18
             ))
+            // Brightest at the top left, where the light comes from, and again where it leaves at the bottom right.
             .strokeBorder(
-                LinearGradient(
+                AngularGradient(
                     stops: [
-                        .init(color: .white.opacity(0.75), location: 0),
-                        .init(color: .white.opacity(0.1), location: 0.5),
-                        .init(color: .white.opacity(0.35), location: 1)
+                        .init(color: .white.opacity(0.2), location: 0),
+                        .init(color: .white.opacity(0.6), location: 0.125),
+                        .init(color: .white.opacity(0.2), location: 0.3),
+                        .init(color: .white.opacity(0.2), location: 0.45),
+                        .init(color: .white.opacity(0.95), location: 0.66),
+                        .init(color: .white.opacity(0.2), location: 0.9),
+                        .init(color: .white.opacity(0.2), location: 1)
                     ],
-                    startPoint: UnitPoint(x: 0.3, y: 0),
-                    endPoint: UnitPoint(x: 0.7, y: 1)
+                    center: .center
                 ),
-                lineWidth: 0.75
+                lineWidth: 1
             )
             .background {
+                // Only around the circle: the glass itself stays clear.
                 Circle()
-                    .fill(.black.opacity(0.45))
+                    .fill(.black.opacity(0.5))
                     .blur(radius: 5)
                     .offset(y: 4)
+                    .overlay { Circle().blendMode(.destinationOut) }
+                    .compositingGroup()
             }
     }
 }

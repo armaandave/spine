@@ -2955,7 +2955,10 @@ private struct ProfileListPlate<Top: View, Below: View, Meta: View, Actions: Vie
         .padding(.bottom, LibraryPlateLayout.mix(9, 11, eased))
         .frame(maxWidth: .infinity, alignment: .leading)
         .clipShape(shape)
-        .glassEffect(.regular, in: shape)
+        // Behind the content, not around it: glass turns the black in what it holds, like the buttons' shadows, grey.
+        .background {
+            Color.clear.glassEffect(.regular, in: shape)
+        }
         // The page is always dark; light glass would wash out the white text.
         .environment(\.colorScheme, .dark)
     }
