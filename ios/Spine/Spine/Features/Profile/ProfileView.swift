@@ -1640,10 +1640,12 @@ struct ProfileView: View {
                             NavigationLink {
                                 listDetailView(listId: list.id)
                             } label: {
-                                CustomListRail(list: list)
+                                CustomListRail(list: list, showsDescription: true)
                             }
                             .buttonStyle(CustomListRailButtonStyle())
-                            .accessibilityLabel(list.railAccessibilityLabel)
+                            .accessibilityLabel(
+                                [list.railAccessibilityLabel, list.railDescription].compactMap { $0 }.joined(separator: ", ")
+                            )
                             .accessibilityHint("Opens list")
                         }
                     }
