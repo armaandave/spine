@@ -4475,7 +4475,6 @@ private struct MediaDetailPageView: View {
                           let series = relatedSections(detail).first(where: { $0.id == "series" }) {
                     RecommendationsSection(
                         sections: [series],
-                        title: detail.displayTitle,
                         onSelectSection: { _ in
                             presentedSeries = seriesRef(detail)
                         }
@@ -4533,7 +4532,6 @@ private struct MediaDetailPageView: View {
                     sections: relatedSections(detail).filter {
                         detail.ref.mediaType != "anime" || $0.id != "series"
                     },
-                    title: detail.displayTitle,
                     onSelectSection: { section in
                         if section.id == "series" || section.id == "collection" {
                             presentedSeries = seriesRef(detail)
@@ -4582,7 +4580,7 @@ private struct MediaDetailPageView: View {
                 }
             )
             // Other Versions, More by and You Might Also Like follow the tracklist, as in Apple Music.
-            RecommendationsSection(sections: relatedSections(detail), title: detail.displayTitle) { item in
+            RecommendationsSection(sections: relatedSections(detail)) { item in
                 presentedRef = item.ref
             }
             MediaFactsSection(
@@ -5597,6 +5595,8 @@ private enum MediaDetailLayout {
     static let ratingBadgeSize: CGFloat = 24
     static let ratingPillVerticalPadding: CGFloat = 6
     static var ratingPillHeight: CGFloat { ratingBadgeSize + ratingPillVerticalPadding * 2 }
+    static let recommendationPosterSize = CGSize(width: 100, height: 150)
+    static let seasonPosterSize = CGSize(width: 90, height: 135)
 }
 
 enum SpinePalette {
@@ -8913,15 +8913,21 @@ private struct SeasonsSection: View {
             VStack(alignment: .leading, spacing: 14) {
                 SectionLabel(title: "Seasons")
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 10) {
+                    HStack(alignment: .top, spacing: 12) {
                         ForEach(cards) { card in
                             Button {
                                 onSelect(card)
                             } label: {
-                                TVSeasonCard(card: card, label: label(card), hold: hold(card))
+                                TVSeasonCard(
+                                    card: card,
+                                    label: label(card),
+                                    width: MediaDetailLayout.seasonPosterSize.width,
+                                    hold: hold(card)
+                                )
                             }
                             .buttonStyle(.plain)
                             .accessibilityHint("Opens \(card.title)")
+                            .frame(width: MediaDetailLayout.seasonPosterSize.width, alignment: .topLeading)
                         }
                     }
                     .padding(.horizontal, 14)
@@ -9352,7 +9358,19 @@ extension View {
     }
 }
 
+/// A related card is its artwork, a gap and two lines of title. Square album covers make shorter cards than 2:3
+/// posters, so each row is as tall as its tallest artwork.
 enum RelatedCardLayout {
+    static let spacing: CGFloat = 8
+    static let titleHeight: CGFloat = 32
+
+    static func height(for items: [MediaSummary]) -> CGFloat {
+        let artwork = items
+            .map { PosterSlot.carousel.artworkSize(mediaType: $0.ref.mediaType, orientation: $0.posterOrientation).height }
+            .max() ?? PosterSlot.carousel.size.height
+        return artwork + spacing + titleHeight
+    }
+
     /// The badge on the card's artwork, such as an anime's "Sequel". Album cards show none: their relation
     /// ("Deluxe", "Original album") is read by VoiceOver only.
     static func badge(_ item: MediaSummary) -> String? {
@@ -9369,28 +9387,21 @@ enum RelatedCardLayout {
 
 private struct RecommendationsSection: View {
     let sections: [RelatedMediaSection]
-    /// The page's own.
-    let title: String
     let onSelectSection: ((RelatedMediaSection) -> Void)?
     let onSelect: (MediaSummary) -> Void
 
     init(
         sections: [RelatedMediaSection],
-        title: String,
         onSelectSection: ((RelatedMediaSection) -> Void)? = nil,
         onSelect: @escaping (MediaSummary) -> Void
     ) {
-        self.sections = sections.filter { !$0.items.isEmpty }
-        self.title = title
+        self.sections = sections
         self.onSelectSection = onSelectSection
         self.onSelect = onSelect
     }
 
     var body: some View {
-        let shortened = PosterName.shortened(
-            sections.flatMap { $0.items.map(\.displayTitle) }, on: [title] + sections.map(\.title)
-        )
-        ForEach(sections) { section in
+        ForEach(sections.filter { !$0.items.isEmpty }) { section in
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 12) {
                     if (section.id == "series" || section.id == "collection"),
@@ -9420,7 +9431,7 @@ private struct RecommendationsSection: View {
                             Button {
                                 onSelect(item)
                             } label: {
-                                VStack(alignment: .leading, spacing: 6) {
+                                VStack(alignment: .leading, spacing: RelatedCardLayout.spacing) {
                                     MediaArtwork(
                                         url: item.displayPosterURL,
                                         title: item.displayTitle,
@@ -9441,8 +9452,19 @@ private struct RecommendationsSection: View {
                                                 .padding(6)
                                         }
                                     }
-                                    PosterName(name: shortened[item.displayTitle] ?? item.displayTitle)
+                                    Text(item.displayTitle)
+                                        .font(HomePlastinate.Display.font(size: 12, weight: 800))
+                                        // Its letters are set close for headings; names are as open as in the system font.
+                                        .tracking(0.3)
+                                        .foregroundStyle(.white)
+                                        .lineLimit(2)
+                                        .frame(height: RelatedCardLayout.titleHeight, alignment: .topLeading)
                                 }
+                                .frame(
+                                    width: MediaDetailLayout.recommendationPosterSize.width,
+                                    height: RelatedCardLayout.height(for: section.items),
+                                    alignment: .topLeading
+                                )
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(RelatedCardLayout.accessibilityLabel(item))
@@ -9455,6 +9477,7 @@ private struct RecommendationsSection: View {
             }
         }
     }
+
 }
 
 extension MediaDetail {

@@ -136,15 +136,28 @@ struct TVSeasonCardModel: Identifiable, Hashable {
 struct TVSeasonCard: View {
     let card: TVSeasonCardModel
     let label: String?
+    let width: CGFloat
     /// The season as a title, with your state for it, for the poster's hold menu.
     let hold: (MediaSummary, UserMediaState?)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            MediaArtwork(url: card.imageUrl, title: card.title, slot: .carousel, mediaType: "season")
+        VStack(alignment: .leading, spacing: 8) {
+            MediaArtwork(url: card.imageUrl, title: card.title, slot: .seasonCard, mediaType: "season")
                 .posterHoldMenu(hold.0, viewer: hold.1)
-            PosterName(name: card.title, note: label)
+            Text(card.title)
+                .font(HomePlastinate.Display.font(size: 12, weight: 800))
+                .tracking(0.3)
+                .foregroundStyle(.white)
+                .lineLimit(2)
+            if let label {
+                Text(label)
+                    .font(HomePlastinate.Display.font(size: 11, weight: 600))
+                    .tracking(0.3)
+                    .foregroundStyle(.white.opacity(0.55))
+                    .lineLimit(2)
+            }
         }
+        .frame(width: width, alignment: .topLeading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([card.title, label].compactMap { $0 }.joined(separator: ", "))
     }
