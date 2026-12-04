@@ -658,8 +658,8 @@ enum NativeTabImages {
         (UIImage(systemName: "books.vertical"), UIImage(systemName: "books.vertical.fill")),
     ]
 
-    /// The AI tab's Spine vertebra: only its outline until selected, then filled to the same edge with the circle open.
-    /// The arms are a little thicker than the logo's, so there is room for them to be hollow.
+    /// The AI tab's Spine vertebra: only its outline until selected, then the logo itself.
+    /// The outline's arms are thicker than the logo's, so there is room for them to be hollow.
     private static let aiPair: (image: UIImage?, selectedImage: UIImage?) = (
         UIImage(named: "TabSpine")?.withRenderingMode(.alwaysTemplate),
         UIImage(named: "TabSpineFilled")?.withRenderingMode(.alwaysTemplate)
