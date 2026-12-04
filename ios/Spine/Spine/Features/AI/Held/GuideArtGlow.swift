@@ -32,6 +32,9 @@ struct GuideArtGlow: View {
                         }
                     }
                 }
+                // Only the pictures fade: SwiftUI fades each layer by itself, and a thinned black over them leaves a hard line.
+                .opacity(media == nil ? 0 : 1)
+                .animation(HomeDesign.Motion.glowCrossfade(reduceMotion: reduceMotion), value: media == nil)
             }
             // A plain overlay, not a mask: the page behind is black and the bottom stop is solid black.
             .overlay {
@@ -44,8 +47,6 @@ struct GuideArtGlow: View {
                 )
             }
             .clipped()
-            .opacity(media == nil ? 0 : 1)
-            .animation(HomeDesign.Motion.glowCrossfade(reduceMotion: reduceMotion), value: media == nil)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .allowsHitTesting(false)
             .accessibilityHidden(true)

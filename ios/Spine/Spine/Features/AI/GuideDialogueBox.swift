@@ -348,6 +348,8 @@ private struct GuideSpokenLine: View {
             .multilineTextAlignment(.center)
             .lineSpacing(GuideDialogueBox.lineSpacing)
             .textRenderer(GuideTypeRenderer(progress: typist.progress))
+            // One line takes another's place whole: in a fade SwiftUI would fly the old letters to the new ones' places.
+            .contentTransition(.identity)
             .frame(maxWidth: .infinity)
             .fixedSize(horizontal: false, vertical: true)
             .environment(\.openURL, OpenURLAction { url in
