@@ -664,10 +664,15 @@ struct OfflineImportRepository: ImportRepository {
         throw URLError(.notConnectedToInternet)
     }
 
+    func goodreadsShelves(fileData _: Data, fileName _: String) async throws -> [GoodreadsShelf] {
+        []
+    }
+
     func queueGoodreadsImport(
         fileData _: Data,
         fileName _: String,
         mode _: ImportMode,
+        shelfStatuses _: [String: String],
         progressHandler _: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         throw URLError(.notConnectedToInternet)
@@ -716,10 +721,15 @@ struct ParkedImportRepository: ImportRepository {
         throw URLError(.notConnectedToInternet)
     }
 
+    func goodreadsShelves(fileData _: Data, fileName _: String) async throws -> [GoodreadsShelf] {
+        []
+    }
+
     func queueGoodreadsImport(
         fileData _: Data,
         fileName _: String,
         mode _: ImportMode,
+        shelfStatuses _: [String: String],
         progressHandler _: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         throw URLError(.notConnectedToInternet)
@@ -794,10 +804,15 @@ struct StubImportRepository: ImportRepository {
         try await run(upload)
     }
 
+    func goodreadsShelves(fileData _: Data, fileName _: String) async throws -> [GoodreadsShelf] {
+        []
+    }
+
     func queueGoodreadsImport(
         fileData _: Data,
         fileName _: String,
         mode _: ImportMode,
+        shelfStatuses _: [String: String],
         progressHandler _: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         uploadCalls.increment()

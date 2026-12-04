@@ -11,7 +11,7 @@ struct GoodreadsImportView: View {
 
     private var isBusy: Bool {
         switch coordinator.phase {
-        case .uploading, .processing:
+        case .uploading, .sortingShelves, .processing:
             true
         case .idle, .succeeded, .failed:
             false

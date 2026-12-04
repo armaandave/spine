@@ -2,7 +2,7 @@ import csv
 import io
 import logging
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -35,6 +35,20 @@ STATUS_MAP = {
     "abandoned": Status.DROPPED.value,
     "dropped": Status.DROPPED.value,
 }
+# A shelf someone made can take the place of Goodreads' own three, and then the file doesn't
+# say whether its books were finished. These words in its name say they weren't; any other
+# name, such as a genre, is guessed as read.
+SHELF_GUESSES = (
+    (Status.DROPPED.value, re.compile(r"\b(dnf|did ?n[o ]?t finish|not finished|unfinished|abandoned|dropped|gave up|quit)\b")),
+    (Status.PAUSED.value, re.compile(r"\b(paused?|on hold|hiatus)\b")),
+    (
+        Status.PLANNING.value,
+        re.compile(
+            r"^to\b|\b(to (read|buy|get)|tbr|want|wish|wishlist|maybe|someday|later|next|unread|not read|not started|owned|buy|backlog)\b",
+        ),
+    ),
+    (Status.IN_PROGRESS.value, re.compile(r"^reading$|\b(currently|(now|still) reading|reading now|in progress|started)\b")),
+)
 ISBN_RE = re.compile(r"[\s=\"'-]+")
 
 
@@ -85,13 +99,37 @@ class GoodreadsRow:
         return self.status == Status.COMPLETED.value and self.date_read is not None
 
 
-def importer(file, user, mode):
+def importer(file, user, mode, shelf_statuses=None):
     """Import books from a Goodreads library CSV export."""
-    return GoodReadsImporter(file, user, mode).import_data()
+    return GoodReadsImporter(file, user, mode, shelf_statuses=shelf_statuses).import_data()
 
 
-def parse_export(file_or_bytes):
-    """Parse current and legacy Goodreads library CSV exports by header name."""
+def guess_status(shelf):
+    """Guess the status of the books on a shelf Goodreads doesn't define."""
+    if not shelf:
+        return Status.PLANNING.value
+    name = " ".join(re.findall(r"[a-z0-9]+", shelf.casefold()))
+    for status, words in SHELF_GUESSES:
+        if words.search(name):
+            return status
+    return Status.COMPLETED.value
+
+
+def custom_shelves(rows):
+    """Return the shelves whose status only their owner knows, biggest first, with our guess."""
+    counts = Counter(row.exclusive_shelf for row in rows if row.exclusive_shelf not in STATUS_MAP)
+    return [
+        {"name": shelf, "count": count, "status": guess_status(shelf)}
+        for shelf, count in counts.most_common()
+        if shelf
+    ]
+
+
+def parse_export(file_or_bytes, shelf_statuses=None):
+    """Parse current and legacy Goodreads library CSV exports by header name.
+
+    shelf_statuses holds the owner's answers about their custom shelves, by shelf name.
+    """
     payload = file_or_bytes.read() if hasattr(file_or_bytes, "read") else file_or_bytes
     if isinstance(payload, str):
         text = payload
@@ -109,13 +147,25 @@ def parse_export(file_or_bytes):
         msg = f"Unsupported Goodreads CSV format. Missing columns: {', '.join(sorted(missing))}."
         raise MediaImportError(msg)
 
-    return [_normalize_row(index, row) for index, row in enumerate(reader, start=1)]
+    answers = {shelf.casefold(): status for shelf, status in (shelf_statuses or {}).items()}
+    try:
+        return [_normalize_row(index, row, answers) for index, row in enumerate(reader, start=1)]
+    except csv.Error as error:
+        msg = "Invalid file format. Please upload a Goodreads CSV export."
+        raise MediaImportError(msg) from error
 
 
-def _normalize_row(index, row):
+def _normalize_row(index, row, answers):
     cleaned = {str(key).strip(): str(value or "").strip() for key, value in row.items() if key}
     exclusive_shelf = cleaned.get("Exclusive Shelf", "").casefold()
-    status = STATUS_MAP.get(exclusive_shelf, Status.PLANNING.value)
+    rating = _rating(cleaned.get("My Rating"))
+    date_read = _date(cleaned.get("Date Read"))
+    status = STATUS_MAP.get(exclusive_shelf)
+    if status is None:
+        status = answers.get(exclusive_shelf) or guess_status(exclusive_shelf)
+        # A date read or a rating says this one was finished, whatever its shelf is for.
+        if status == Status.PLANNING.value and (date_read or rating):
+            status = Status.COMPLETED.value
     return GoodreadsRow(
         index=index,
         raw=cleaned,
@@ -129,14 +179,14 @@ def _normalize_row(index, row):
         isbn13=_isbn(cleaned.get("ISBN13", ""), length=13),
         exclusive_shelf=exclusive_shelf,
         status=status,
-        status_was_fallback=exclusive_shelf not in STATUS_MAP,
-        rating=_rating(cleaned.get("My Rating")),
+        status_was_fallback=exclusive_shelf not in STATUS_MAP and exclusive_shelf not in answers,
+        rating=rating,
         publisher=cleaned.get("Publisher", ""),
         binding=cleaned.get("Binding", ""),
         number_of_pages=_positive_int(cleaned.get("Number of Pages")),
         year_published=_positive_int(cleaned.get("Year Published")),
         original_publication_year=_positive_int(cleaned.get("Original Publication Year")),
-        date_read=_date(cleaned.get("Date Read")),
+        date_read=date_read,
         date_added=_date(cleaned.get("Date Added")),
         bookshelves=_bookshelves(cleaned.get("Bookshelves", ""), exclusive_shelf),
         review=cleaned.get("My Review", ""),
@@ -231,16 +281,22 @@ class GoodreadsResolver:
 class GoodReadsImporter:
     """Import Goodreads library rows into Spine books and diary entries."""
 
-    def __init__(self, file, user, mode, resolver=None):
+    def __init__(self, file, user, mode, resolver=None, shelf_statuses=None):
         self.file = file
         self.user = user
         self.mode = mode
+        self.shelf_statuses = shelf_statuses
         self.resolver = resolver or GoodreadsResolver()
         self.warnings = []
         self.counts = defaultdict(int)
 
     def import_data(self):
-        rows = parse_export(self.file)
+        rows = parse_export(self.file, self.shelf_statuses)
+        self.warnings.extend(
+            f"{f'Goodreads shelf {row.exclusive_shelf!r}' if row.exclusive_shelf else row.title}: imported as {row.status}"
+            for row in rows
+            if row.status_was_fallback
+        )
         resolved = self.resolver.resolve_rows(rows)
 
         with transaction.atomic():
@@ -264,16 +320,10 @@ class GoodReadsImporter:
         progress_posts.forget_titles(self.user.pk, items)
 
     def _import_row(self, row, result):
-        label = row.title or f"Goodreads row {row.index}"
-        if row.status_was_fallback:
-            self.warnings.append(
-                f"{label}: Unknown Goodreads shelf {row.exclusive_shelf!r}; imported as Planning",
-            )
         if not result:
-            goodreads_id = f" (Goodreads ID {row.book_id})" if row.book_id else ""
-            self.warnings.append(
-                f"{label}{goodreads_id}: Couldn't resolve Goodreads book",
-            )
+            label = row.title or f"Goodreads row {row.index}"
+            author = f" by {row.author}" if row.author else ""
+            self.warnings.append(f"{label}{author}: Couldn't find this book")
             return
 
         item = self._get_or_create_item(row, result)

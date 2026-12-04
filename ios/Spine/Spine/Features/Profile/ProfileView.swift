@@ -3269,7 +3269,8 @@ private struct ProfileSettingsSheet: View {
     @ViewBuilder
     private var goodreadsImportStatus: some View {
         switch goodreadsImportCoordinator.phase {
-        case .idle:
+        // Sorting shelves never outlives its screen, whose ✕ cancels the import.
+        case .idle, .sortingShelves:
             EmptyView()
         case let .uploading(_, progress):
             Button {
@@ -3303,6 +3304,11 @@ private struct ProfileSettingsSheet: View {
             goodreadsCheckStatusButton
         case let .succeeded(message):
             importResultRow(systemName: "checkmark.circle.fill", message: message)
+            if !goodreadsImportCoordinator.problems.isEmpty {
+                Button("\(goodreadsImportCoordinator.problems.count) to check") {
+                    importStatusSource = .goodreads
+                }
+            }
             Button("Dismiss") {
                 goodreadsImportCoordinator.clearFinishedJob()
             }
