@@ -230,7 +230,7 @@ struct ActivityListContent: View {
                 onSelectTab: onSelectTab,
                 onUnauthorized: onUnauthorized
             )
-        case nil:
+        case .list, nil:
             if let planning = item.planning {
                 PlanningTitlesView(
                     activity: item,

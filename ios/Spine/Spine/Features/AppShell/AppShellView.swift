@@ -532,9 +532,10 @@ struct AppShellView: View {
                 onSelectTab: selectTabClosingRoute,
                 onUnauthorized: unauthorized
             )
-        case let .list(id):
+        case let .list(id, showsComments):
             ProfileListDetailView(
                 listId: id,
+                showsComments: showsComments,
                 profileRepository: repositories.profile,
                 listRepository: repositories.lists,
                 peopleRepository: repositories.people,

@@ -250,12 +250,26 @@ final class ActivityPostTests: XCTestCase {
         repository.comments = [comment(1)]
         let model = model(repository)
         model.draft = "Sent before the load came back"
-        await model.send()
+        repository.whileLoadingComments = { await model.send() }
 
         await model.loadComments()
 
         XCTAssertEqual(model.comments.map(\.id), [1, 5])
         XCTAssertEqual(model.engagement.commentCount, 2)
+    }
+
+    @MainActor
+    func testACommentOfYoursSomeoneDeletedGoesOnTheNextLoad() async {
+        let repository = FakePostRepository()
+        repository.nextComment = comment(5)
+        let model = model(repository)
+        model.draft = "Gone soon"
+        await model.send()
+
+        await model.loadComments()
+
+        XCTAssertEqual(model.comments.map(\.id), [])
+        XCTAssertEqual(model.engagement.commentCount, 0)
     }
 
     @MainActor
@@ -562,6 +576,7 @@ private final class FakePostRepository: ActivityRepository {
     var feedResponses: [ActivityCursorResponse] = []
     var beforeFeedResponse: (() async -> Void)?
     var commentsError: Error?
+    var whileLoadingComments: (() async -> Void)?
     var whileAdding: (() -> Void)?
     var whileLiking: (() async -> Void)?
     var likeResult: Result<LikeState, Error> = .success(LikeState(liked: true, likeCount: 1))
@@ -595,6 +610,7 @@ private final class FakePostRepository: ActivityRepository {
         if let commentsError {
             throw commentsError
         }
+        await whileLoadingComments?()
         return comments
     }
 
