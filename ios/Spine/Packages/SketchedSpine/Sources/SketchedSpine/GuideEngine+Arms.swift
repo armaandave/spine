@@ -61,6 +61,16 @@ struct Rope {
         }
     }
 
+    /// Something else has moved both of its ends, and it is taken along: each node as far as its place between them has gone.
+    /// Nothing of it trails, and whatever it was doing it goes on doing.
+    mutating func carry(start: V2, end: V2) {
+        let n = nodes.count
+        for i in 0 ..< n {
+            let f = Double(i) / Double(n - 1)
+            nodes[i] += start * (1 - f) + end * f
+        }
+    }
+
     /// One step: the nodes chase the curve from `p0` (leaving along `exit`) to `tip` (arriving along `land`).
     mutating func step(
         from p0: V2, exit: V2, to tip: V2, land: V2, pinned: Bool, u: Double, dt: Double, time: Double,
@@ -148,6 +158,9 @@ struct HoldState {
     /// that held it is drawn back into him over `drawnBack` seconds, which is also about how long it is kept.
     var handedOver = false
 
+    /// It was let go of and hangs from a thing he keeps: it is not taken back under him, across that one, but fades where it is.
+    var fadesInPlace = false
+
     /// How long the strand of a thing handed over takes to be drawn back into him.
     static let drawnBack = 0.25
 
@@ -234,6 +247,7 @@ struct HoldState {
         if phase == .leaving {
             phase = .held
             handedOver = false
+            fadesInPlace = false
             settled = false
         }
         return shift
@@ -293,7 +307,7 @@ struct HoldState {
             if leaveClock > Self.drawnBack + 0.05 { gone = true }
         case .leaving:
             leaveClock += dt
-            if reduce {
+            if reduce || fadesInPlace {
                 opacity -= dt / 0.2
             } else {
                 offset.step(to: tuckOffset, omega: 17, zeta: 0.9, dt: dt)
@@ -476,11 +490,18 @@ extension GuideEngine {
         let list = given.filter { !$0.handsOver }
         let handedOver = Set(given.filter(\.handsOver).map(\.id))
         let ids = Set(list.map(\.id))
+        var kept = ids
         for i in holds.indices where !ids.contains(holds[i].hold.id) && !holds[i].leaving {
             holds[i].beginLeaving(tuckAngle: rng.range(-0.3, 0.3), handedOver: handedOver.contains(holds[i].hold.id))
+            if let above = holds[i].hold.hangsFrom, kept.contains(above) {
+                holds[i].fadesInPlace = true
+                kept.insert(holds[i].hold.id)
+            }
         }
         var order: [String] = []
         var fresh = 0
+        /// What he has in his hands, and what joins it.
+        var inHand = Set(holds.filter { $0.phase == .held }.map(\.hold.id))
         defer {
             // He winds up and throws: up as the arms draw back, then forward and down as they let go.
             if fresh > 0, !reduceMotion {
@@ -499,6 +520,12 @@ extension GuideEngine {
                     blended = nil
                     cached = nil
                 }
+            } else if let above = h.hangsFrom, inHand.contains(above), let from = holds.first(where: { $0.hold.id == above }) {
+                // One more for a stack he holds: it drops out from under the one it hangs from, not from him and across them all.
+                var joined = HoldState(hold: h, tuck: from.stagePoint(V2(0.5, 1)), delay: 0, tuckAngle: 0, reduce: reduceMotion)
+                joined.scale.set(1)
+                holds.append(joined)
+                inHand.insert(h.id)
             } else {
                 let spread = (Double(fresh) - Double(list.count - 1) / 2) * 0.10 * height.x
                 let tuck = headPoint(V2(mark.tailPort)) + V2(spread, 0.22 * height.x)
@@ -512,6 +539,38 @@ extension GuideEngine {
         for h in holds where h.leaving && !order.contains(h.hold.id) { order.append(h.hold.id) }
         holdOrder = order
         assignGrips()
+    }
+
+    /// He and what he holds are moved by something else, a frame at a time: his arms, and the strands between stacked things, are
+    /// taken along with their ends.
+    func carry(centre: V2, height h: Double, holds list: [Guide.Hold]?) {
+        let sway = pivotOut - pivot.x
+        let arms = ropes
+        let armEnds = arms.map(ends)
+        let hangerEnds = hangers.map(ends)
+        place(centre: centre, height: h, animated: false)
+        // A place leaves out how he sways, which is not a way his arms have gone.
+        pivotOut = pivot.x + sway
+        if let list { hold(list) }
+        for r in arms.indices where ropes[r].holdID == arms[r].holdID && ropes[r].gripIndex == arms[r].gripIndex {
+            guard let before = armEnds[r], let now = ends(ropes[r]) else { continue }
+            ropes[r].carry(start: now.start - before.start, end: now.end - before.end)
+        }
+        for s in hangers.indices {
+            guard let before = hangerEnds[s], let now = ends(hangers[s]) else { continue }
+            hangers[s].rope.carry(start: now.start - before.start, end: now.end - before.end)
+        }
+        // What is drawn is what the last two steps left, and this frame's are done.
+        kin = makeKin()
+        prevKin = kin
+        blended = nil
+        cached = nil
+    }
+
+    /// Where an arm that holds something leaves him, and where it holds it.
+    private func ends(_ rope: Rope) -> (start: V2, end: V2)? {
+        guard let held = holds.first(where: { $0.hold.id == rope.holdID }), !held.leaving else { return nil }
+        return (portOf(rope).point, held.gripStage(rope.gripIndex))
     }
 
     /// Which arm holds which grip: the leftmost with the left wing, the rightmost with the right, the ones between with the

@@ -52,6 +52,25 @@ extension GuideEngine {
         return [V2(clamp(g.x - 0.2, 0.08, 0.92), g.y), V2(clamp(g.x + 0.2, 0.08, 0.92), g.y)]
     }
 
+    /// Both ends of one of the two strands from `parent` to `child`: a little inside the cards, so no end is ever seen.
+    private static func hangEnds(child c: HoldState, parent p: HoldState, side: Int) -> (start: V2, end: V2) {
+        let cu = hangUnits(of: c.hold)[side]
+        let restX = Double(c.hold.rest.minX) + cu.x * Double(c.hold.rest.width)
+        let pu = V2(
+            clamp((restX - Double(p.hold.rest.minX)) / max(Double(p.hold.rest.width), 1), 0.08, 0.92),
+            1 - 3 / max(Double(p.hold.rest.height), 1)
+        )
+        return (p.stagePoint(pu), c.stagePoint(V2(cu.x, cu.y + 3 / max(Double(c.hold.rest.height), 1))))
+    }
+
+    /// Where a strand between two stacked things starts and ends.
+    func ends(_ hanger: Hanger) -> (start: V2, end: V2)? {
+        guard let child = holds.first(where: { $0.hold.id == hanger.child }),
+              let parent = holds.first(where: { $0.hold.id == hanger.parent })
+        else { return nil }
+        return Self.hangEnds(child: child, parent: parent, side: hanger.side)
+    }
+
     private static func stableSeed(_ text: String) -> UInt64 {
         var h: UInt64 = 0xCBF2_9CE4_8422_2325
         for byte in text.utf8 { h = (h ^ UInt64(byte)) &* 0x0000_0100_0000_01B3 }
@@ -75,16 +94,7 @@ extension GuideEngine {
             guard let ci = holds.firstIndex(where: { $0.hold.id == w.child }), let pi = holds.firstIndex(where: { $0.hold.id == w.parent })
             else { continue }
             let c = holds[ci], p = holds[pi]
-            // Both ends: a little inside the cards, so no end is ever seen.
-            let units = Self.hangUnits(of: c.hold)
-            let cu = units[w.side]
-            let restX = Double(c.hold.rest.minX) + cu.x * Double(c.hold.rest.width)
-            let pu = V2(
-                clamp((restX - Double(p.hold.rest.minX)) / max(Double(p.hold.rest.width), 1), 0.08, 0.92),
-                1 - 3 / max(Double(p.hold.rest.height), 1)
-            )
-            let tip = c.stagePoint(V2(cu.x, cu.y + 3 / max(Double(c.hold.rest.height), 1)))
-            let from = p.stagePoint(pu)
+            let (from, tip) = Self.hangEnds(child: c, parent: p, side: w.side)
             let exit = V2(-sin(p.angle.x), cos(p.angle.x))
             let land = V2(-sin(c.angle.x), cos(c.angle.x))
             let index: Int

@@ -106,6 +106,9 @@ public final class Guide {
     /// flight even when he holds nothing.
     public internal(set) var isAccepting = false
 
+    /// How many times he was carried: the views, which have drawn him by then, draw him again for each.
+    private var carried = 0
+
     /// The stage's size, as `GuideBack` measures it: how wide it is sets how big the spine's bones may grow (nothing of
     /// the spine goes past a fifth of the width from his centre line).
     @ObservationIgnored var stageSize = CGSize(width: 402, height: 874)
@@ -147,6 +150,17 @@ public final class Guide {
         engine.hold(holds)
         if heldIDs != engine.heldIDs { heldIDs = engine.heldIDs }
         if movingIDs != engine.movingIDs { movingIDs = engine.movingIDs }
+    }
+
+    /// He and what he holds are moved by something else, a frame at a time (the keyboard's ride): he is there at once, his arms
+    /// are taken along with him and what they hold, and it is drawn in the very frame it is asked in, so nothing of him trails
+    /// behind. The `holds` are those of `hold`, the ones that were moved saying they `follows`; nil: what he holds is where it was.
+    public func carry(head: CGPoint, height: CGFloat, holds: [Hold]?) {
+        sync()
+        engine.carry(centre: V2(head), height: Double(height), holds: holds)
+        if heldIDs != engine.heldIDs { heldIDs = engine.heldIDs }
+        if movingIDs != engine.movingIDs { movingIDs = engine.movingIDs }
+        carried += 1
     }
 
     /// Where `id` is right now (`.gone` for anything he does not hold).
@@ -227,6 +241,7 @@ public final class Guide {
 
     /// The views call this once a frame: bring the simulation to `date` and make the frame.
     func tick(_ date: Date) -> GuideFrame {
+        _ = carried
         sync()
         let frame = engine.frame(at: date)
         publish()

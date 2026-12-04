@@ -1587,24 +1587,40 @@ final class GuideStageHoldingTests: XCTestCase {
         XCTAssertEqual(model.guide.heldIDs, ["a"])
     }
 
-    func testHisHandsGoAheadOfWhatTheyHoldOnlyWithTheKeyboardComingUp() async {
+    func testHisHandsAreAsFarOnTheWayAsWhatTheyHoldWithTheKeyboardComingUpAndGoingDown() async {
         let model = await modelHoldingOnePoster()
         let key = model.currentKey!
         let top = { try! XCTUnwrap(model.ride).current.holds[0].rest.minY }
 
         model.place(layout(compact: true))
         model.held([place(210)], for: key, isCompact: true)
-        model.springMoved(to: 0.5)
-        XCTAssertEqual(top(), 380 + (210 - 380) * GuideRide.hands(along: 0.5), accuracy: 0.01)
-        XCTAssertLessThan(top(), 295, "coming up they are ahead of the halfway of the way")
-        model.springMoved(to: 1)
+        model.springMoved(to: 0.25)
+        XCTAssertEqual(top(), 380 - 170 * 0.25, accuracy: 0.01)
+        model.springMoved(to: 0.9995)
+        XCTAssertNil(model.ride, "it doesn't wait for the last tenth of a point")
 
         model.place(layout(compact: false))
         model.held([place(380)], for: key, isCompact: false)
-        model.springMoved(to: 0.5)
-        XCTAssertEqual(top(), 295, accuracy: 0.01, "going down they are on the way with the rest")
+        model.springMoved(to: 0.25)
+        XCTAssertEqual(top(), 380 - 170 * 0.25, accuracy: 0.01)
         model.springMoved(to: 0)
         XCTAssertNil(model.ride)
+    }
+
+    func testACardTheShortStageHadNoRoomForComesAsTheStackArrives() async {
+        let model = await modelHoldingOnePoster()
+        let key = model.currentKey!
+        model.place(layout(compact: true))
+        model.held([place(210)], for: key, isCompact: true)
+        model.springMoved(to: 1)
+
+        model.place(layout(compact: false))
+        let hung = Guide.Hold(id: "b", rest: CGRect(x: 100, y: 560, width: 100, height: 90), hangsFrom: "a")
+        model.held([place(380), hung], for: key, isCompact: false)
+        model.springMoved(to: 0.5)
+        XCTAssertEqual(model.guide.heldIDs, ["a"])
+        model.springMoved(to: 0.05)
+        XCTAssertEqual(model.guide.heldIDs, ["a", "b"])
     }
 
     func testTheRideBeginsWithTheLayoutBothWaysAndNotWithOneThatCameWithoutTheSpring() async {
@@ -1705,21 +1721,6 @@ final class GuideRideTests: XCTestCase {
             XCTAssertLessThanOrEqual(head, 1, "he never passes where he is going")
             XCTAssertGreaterThanOrEqual(head, before, "he only goes on")
             before = head
-        }
-    }
-
-    func testHisHandsAreTakenAheadOnTheWayButNeverPastWhereTheyAreGoing() {
-        XCTAssertEqual(GuideRide.hands(along: 0), 0, "nothing jumps at the start")
-        XCTAssertEqual(GuideRide.hands(along: 1), 1)
-
-        var before = 0.0
-        for step in 0 ... 100 {
-            let along = Double(step) / 100
-            let hands = GuideRide.hands(along: along)
-            XCTAssertGreaterThanOrEqual(hands, along, "they lead")
-            XCTAssertLessThanOrEqual(hands, 1, "they never pass where they are going")
-            XCTAssertGreaterThanOrEqual(hands, before, "they only go on")
-            before = hands
         }
     }
 

@@ -258,7 +258,77 @@ final class GuideAcceptTests: XCTestCase {
         }
     }
 
+    /// The keyboard's ride, a frame at a time: he and the card go up by different ways, and down again.
+    func testCarriedWithWhatHeHoldsHisArmsKeepTheirShapeAndItIsAllDrawnInThatFrame() {
+        func card(_ y: Double) -> Guide.Hold {
+            Guide.Hold(
+                id: "card", rest: CGRect(x: 16, y: y, width: 370, height: 130),
+                grips: [CGPoint(x: 0.1, y: 0), CGPoint(x: 0.9, y: 0)], follows: true
+            )
+        }
+        let g = makeGuide()
+        g.place(head: CGPoint(x: 201, y: 240), height: 110, animated: false)
+        g.hold([card(384)])
+        g.advance(by: 3)
+        for goesUp in [true, false] {
+            for i in 1 ... 20 {
+                let x = Double(i) / 60 * 2 * .pi / 0.25
+                let along = 1 - (1 + x) * exp(-x)
+                let way = goesUp ? along : 1 - along
+                let top = 384 - 167 * way
+                g.advance(by: 1.0 / 60)
+                g.carry(head: CGPoint(x: 201, y: 240 - 130 * way), height: 110 - 20 * way, holds: [card(top)])
+
+                let drawn = g.engine.currentBlend()
+                XCTAssertEqual(drawn.pivot.y, g.engine.restPivot().y, accuracy: 6, "he is there, but for how he breathes")
+                for arm in drawn.arms {
+                    XCTAssertEqual(arm.nodes.last?.y ?? 0, top, accuracy: 0.01, "his hands are on its edge")
+                    XCTAssertLessThan(arm.nodes.map(\.y).max() ?? .infinity, top + 1, "no part of an arm hangs across it")
+                }
+            }
+        }
+    }
+
+    func testCarriedToWhereHeIsNothingOfHimMoves() {
+        let g = makeGuide()
+        g.carry(head: head, height: 90, holds: [card])
+        let before = g.engine.ropes.map(\.nodes)
+        for _ in 0 ..< 60 { g.carry(head: head, height: 90, holds: [card]) }
+        for (now, then) in zip(g.engine.ropes.map(\.nodes), before) {
+            for (a, b) in zip(now, then) { XCTAssertEqual((a - b).length, 0, accuracy: 1e-6, "how he sways does not add up") }
+        }
+    }
+
     // MARK: Stacked things
+
+    func testOneMoreForAStackHeHoldsDropsOutFromUnderTheOneItHangsFromAndOneLessFadesWhereItHangs() {
+        let g = makeGuide()
+        let top = Guide.Hold(id: "top", rest: CGRect(x: 36, y: 330, width: 330, height: 80), grips: [CGPoint(x: 0.12, y: 0), CGPoint(x: 0.88, y: 0)])
+        let middle = Guide.Hold(id: "middle", rest: CGRect(x: 36, y: 418, width: 330, height: 80), hangsFrom: "top")
+        let last = Guide.Hold(id: "last", rest: CGRect(x: 36, y: 506, width: 330, height: 80), hangsFrom: "middle")
+        g.hold([top])
+        g.advance(by: 3)
+
+        g.hold([top, middle, last])
+        for _ in 0 ..< 120 {
+            let middleTop = middle.rest.minY + g.pose("middle").offset.height
+            XCTAssertGreaterThan(middleTop, top.rest.maxY - 1, "never across the top one")
+            XCTAssertGreaterThan(last.rest.minY + g.pose("last").offset.height, middleTop + middle.rest.height - 1, "nor the next across that")
+            g.advance(by: 1.0 / 120)
+        }
+        g.advance(by: 2)
+        XCTAssertEqual(g.pose("last").opacity, 1)
+
+        g.hold([top])
+        g.advance(by: 0.1)
+        for id in ["middle", "last"] {
+            XCTAssertEqual(g.pose(id).offset, .zero)
+            XCTAssertEqual(g.pose(id).scale, 1)
+            XCTAssertLessThan(g.pose(id).opacity, 0.7)
+        }
+        g.advance(by: 0.3)
+        XCTAssertEqual(g.engine.heldIDs, ["top"])
+    }
 
     func testOnlyTheTopOfAStackIsGrippedAndTheOnesUnderItHangFromTheOneAboveByTwoShortStrands() {
         let g = makeGuide()

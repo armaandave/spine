@@ -97,12 +97,16 @@ struct GuideStageView: View {
                 size: proxy.size, safeTop: safeTop, isCompact: isCompact, heldTop: heldTop(in: proxy.size)
             )
             ZStack(alignment: .topLeading) {
+                // Down to the screen's edge, past the stage's: as the keyboard starts to come up, the stage is short at once and
+                // his hands are still below it.
                 GuideBack(guide: model.guide)
+                    .ignoresSafeArea(edges: .bottom)
                 heldThings(layout)
                     // Read after his words and before what they can answer.
                     .accessibilityElement(children: .contain)
                     .accessibilitySortPriority(2)
                 GuideFront(guide: model.guide)
+                    .ignoresSafeArea(edges: .bottom)
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
             .contentShape(Rectangle())
@@ -393,9 +397,14 @@ private struct GuideRideSpring: ViewModifier, Animatable {
     var value: Double
     let model: GuideStageModel
 
+    /// About as far as the room moves, in points. A spring is over when what is left of its way is next to nothing in its own
+    /// measure: with a way of 1 that is a good while before the room's is, and the keyboard turned round in between would have
+    /// the room go on from where it was and him start over.
+    private static let way = 128.0
+
     var animatableData: Double {
-        get { value }
-        set { value = newValue }
+        get { value * Self.way }
+        set { value = newValue / Self.way }
     }
 
     func body(content: Content) -> some View {
