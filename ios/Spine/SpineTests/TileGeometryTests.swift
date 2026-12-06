@@ -597,17 +597,37 @@ final class TileGeometryTests: XCTestCase {
 
     // MARK: Swipe
 
+    func testInProgressRunsRightToLeftSoASwipeRightBringsItsNextTitleIn() {
+        // Its row holds the list backwards: the first of five titles is the rightmost place, and back again.
+        XCTAssertTrue(TileGeometry.isMirrored(tile: 0))
+        XCTAssertFalse(TileGeometry.isMirrored(tile: 1))
+        XCTAssertEqual(TileGeometry.place(tile: 0, index: 0, count: 5), 4)
+        XCTAssertEqual(TileGeometry.place(tile: 0, index: 4, count: 5), 0)
+        XCTAssertEqual(TileGeometry.place(tile: 0, position: 1.25, count: 5), 2.75, accuracy: 0.0001)
+        XCTAssertEqual(TileGeometry.place(tile: 0, position: TileGeometry.place(tile: 0, position: 1.25, count: 5), count: 5), 1.25)
+        XCTAssertEqual(TileGeometry.place(tile: 1, index: 1, count: 5), 1)
+        // The title after the middle one sits a place left of it on In progress, right of it on Trending.
+        XCTAssertEqual(TileGeometry.places(tile: 0, from: 2, to: 3), -1)
+        XCTAssertEqual(TileGeometry.places(tile: 1, from: 2, to: 3), 1)
+        // So a finger moving right, toward the seam, moves In progress's row on to its later titles.
+        XCTAssertEqual(TileGeometry.swipePosition(tile: 0, rest: 0, travel: 134, count: 5), 1, accuracy: 0.0001)
+        XCTAssertEqual(TileGeometry.swipePosition(tile: 0, rest: 2, travel: -67, count: 5), 1.5, accuracy: 0.0001)
+        XCTAssertEqual(TileGeometry.swipePosition(tile: 0, rest: 0, travel: -200, count: 5), 0)
+        XCTAssertEqual(TileGeometry.swipeSpeed(tile: 0, velocity: 268), 2, accuracy: 0.0001)
+    }
+
     func testASwipeScrollsTheRowAsAnyCarouselDoes() {
-        // A finger moving left brings the later titles in and moving right the earlier ones, a title a poster step.
-        XCTAssertEqual(TileGeometry.swipePosition(rest: 0, travel: -134, count: 5), 1, accuracy: 0.0001)
-        XCTAssertEqual(TileGeometry.swipePosition(rest: 2, travel: 67, count: 5), 1.5, accuracy: 0.0001)
-        XCTAssertEqual(TileGeometry.swipePosition(rest: 2, travel: -67, count: 5), 2.5, accuracy: 0.0001)
+        // On Trending a finger moving left brings the later titles in and moving right the earlier ones, a title a
+        // poster step.
+        XCTAssertEqual(TileGeometry.swipePosition(tile: 1, rest: 0, travel: -134, count: 5), 1, accuracy: 0.0001)
+        XCTAssertEqual(TileGeometry.swipePosition(tile: 1, rest: 2, travel: 67, count: 5), 1.5, accuracy: 0.0001)
+        XCTAssertEqual(TileGeometry.swipePosition(tile: 1, rest: 2, travel: -67, count: 5), 2.5, accuracy: 0.0001)
         // Kept inside the list: a swipe back from the first title opens on it.
-        XCTAssertEqual(TileGeometry.swipePosition(rest: 0, travel: 200, count: 5), 0)
-        XCTAssertEqual(TileGeometry.swipePosition(rest: 3, travel: -2_000, count: 5), 4)
-        XCTAssertEqual(TileGeometry.swipePosition(rest: 0, travel: 50, count: 0), 0)
+        XCTAssertEqual(TileGeometry.swipePosition(tile: 1, rest: 0, travel: 200, count: 5), 0)
+        XCTAssertEqual(TileGeometry.swipePosition(tile: 1, rest: 3, travel: -2_000, count: 5), 4)
+        XCTAssertEqual(TileGeometry.swipePosition(tile: 1, rest: 0, travel: 50, count: 0), 0)
         // The row moves the other way to the finger.
-        XCTAssertEqual(TileGeometry.swipeSpeed(velocity: -268), 2, accuracy: 0.0001)
+        XCTAssertEqual(TileGeometry.swipeSpeed(tile: 1, velocity: -268), 2, accuracy: 0.0001)
     }
 
     func testASwipeLandsWhereAFlingWouldCarryIt() {
@@ -617,7 +637,7 @@ final class TileGeometryTests: XCTestCase {
         // A flick carries on as a scroll view's deceleration would: 600 pt a second glides about 300 pt, two posters and
         // a bit.
         XCTAssertEqual(TileGeometry.decelerationReach, 0.499, accuracy: 0.0001)
-        let flick = TileGeometry.swipeSpeed(velocity: -600)
+        let flick = TileGeometry.swipeSpeed(tile: 1, velocity: -600)
         XCTAssertEqual(TileGeometry.swipeLanding(position: 1, speed: flick, count: 10), 3)
         XCTAssertEqual(TileGeometry.swipeLanding(position: 3, speed: -flick, count: 10), 1)
         // Inside the list.
@@ -652,7 +672,7 @@ final class TileGeometryTests: XCTestCase {
 
     func testAFlungRowNeverSpeedsUpAfterTheFingerLifts() {
         for velocity in [-400.0, -600, -1_500, 900] {
-            let speed = TileGeometry.swipeSpeed(velocity: velocity)
+            let speed = TileGeometry.swipeSpeed(tile: 1, velocity: velocity)
             let landing = TileGeometry.swipeLanding(position: 4, speed: speed, count: 10)
             let glide = TileGeometry.SwipeGlide(from: 4, speed: speed, landing: landing)
             var last = abs(glide.velocity(at: 0))

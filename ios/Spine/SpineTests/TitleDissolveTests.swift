@@ -111,6 +111,11 @@ final class TitleSweepTests: XCTestCase {
         XCTAssertEqual(TitleSweep.order(center: 0, minX: 0, maxX: 100), 1)
         XCTAssertEqual(TitleSweep.order(center: 50, minX: 0, maxX: 100), 0.5)
         XCTAssertEqual(TitleSweep.order(center: 5, minX: 5, maxX: 5), 0, "a one-point span does not divide by zero")
+        // In progress's row is mirrored: its next title comes in from the left, so the leftmost letter goes first.
+        XCTAssertEqual(TitleSweep.order(center: 0, minX: 0, maxX: 100, mirrored: true), 0)
+        XCTAssertEqual(TitleSweep.order(center: 100, minX: 0, maxX: 100, mirrored: true), 1)
+        XCTAssertTrue(TitleDissolveStyle.inProgress.mirrored)
+        XCTAssertFalse(TitleDissolveStyle.trending.mirrored)
         // Early in the swipe the first letter has started and the last has not.
         XCTAssertGreaterThan(TitleSweep.progress(order: 0, s: 0.2), 0)
         XCTAssertEqual(TitleSweep.progress(order: 1, s: 0.2), 0)

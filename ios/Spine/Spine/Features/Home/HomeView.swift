@@ -709,6 +709,7 @@ struct HomeView: View {
     @StableInput private var activityRepository: ActivityRepository
     @StableInput private var listRepository: ListRepository
     @StableInput private var peopleRepository: PeopleRepository
+    @StableInput private var socialRepository: SocialRepository
     private let currentUserId: Int?
     private let selectedTab: AppTab
     @StableInput private var onSelectTab: (AppTab) -> Void
@@ -737,6 +738,7 @@ struct HomeView: View {
         self.activityRepository = activityRepository
         self.listRepository = listRepository
         self.peopleRepository = peopleRepository
+        self.socialRepository = socialRepository
         self.currentUserId = currentUserId
         self.selectedTab = selectedTab
         self.onSelectTab = onSelectTab
@@ -836,6 +838,9 @@ struct HomeView: View {
             }
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbarBackground(.hidden, for: .navigationBar)
+            .modifier(HomeNotificationsBell(
+                glow: glow, socialRepository: socialRepository, onUnauthorized: onUnauthorized
+            ))
             .task {
                 await viewModel.loadIfNeeded()
             }
@@ -1049,6 +1054,31 @@ struct HomeView: View {
             selectedRef = ref
         case .none:
             break
+        }
+    }
+}
+
+/// The bell at the top right: it opens your notifications, the page your profile's Notifications row opens. It goes while
+/// a tile is open, whose Close takes that corner. A modifier of its own, so a tile opening redraws the toolbar and not
+/// the page.
+private struct HomeNotificationsBell: ViewModifier {
+    let glow: HomeGlowModel
+    let socialRepository: SocialRepository
+    let onUnauthorized: () -> Void
+
+    func body(content: Content) -> some View {
+        content.toolbar {
+            if !glow.isOpen {
+                ToolbarItem(placement: .topBarTrailing) {
+                    NavigationLink {
+                        NotificationsView(repository: socialRepository, onUnauthorized: onUnauthorized)
+                    } label: {
+                        Image(systemName: "bell")
+                    }
+                    .accessibilityLabel("Notifications")
+                    .accessibilityIdentifier("home.notifications")
+                }
+            }
         }
     }
 }

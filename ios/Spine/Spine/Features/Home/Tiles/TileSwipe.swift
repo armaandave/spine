@@ -60,10 +60,10 @@ struct TileSidewaysPan: UIGestureRecognizerRepresentable {
     }
 }
 
-/// Moves a tile's carousel for a swipe that began on Home's closed row, the way any carousel scrolls: a finger moving
-/// left brings the next title in, moving right the one before. It follows the finger while it is down, then glides on at
-/// the finger's speed and settles on a title (`TileGeometry.SwipeGlide`). The tile opens a frame or two after the swipe
-/// begins (its posters mount first), and the row waits for it.
+/// Moves a tile's carousel for a swipe that began on Home's closed row, with the finger: Trending's next title comes in
+/// from the right, In progress's from the left (`TileGeometry.isMirrored`). It follows the finger while it is down, then
+/// glides on at the finger's speed and settles on a title (`TileGeometry.SwipeGlide`). The tile opens a frame or two
+/// after the swipe begins (its posters mount first), and the row waits for it.
 ///
 /// It moves the carousel's scroll view itself (`TileScrollViewProbe` finds it), once a frame on the screen's own frames.
 /// So a swipe costs what a finger scrolling the open row does: the posters and the strands follow the scroll as they do
@@ -108,8 +108,8 @@ final class TileSwipeDrive: NSObject {
 
     /// The finger has moved `travel` points sideways since the swipe began. The row takes it on the next frame.
     func move(travel: CGFloat) {
-        guard link != nil, glide == nil else { return }
-        position = TileGeometry.swipePosition(rest: rest, travel: travel, count: count)
+        guard link != nil, glide == nil, let tile else { return }
+        position = TileGeometry.swipePosition(tile: tile.index, rest: rest, travel: travel, count: count)
     }
 
     /// The finger has lifted with the row moving at `speed` titles a second: it glides onto the title a scroll view's own
@@ -153,11 +153,13 @@ final class TileSwipeDrive: NSObject {
         state.finishSwipe()
     }
 
-    /// Puts title `place` (fractional) in the middle of the carousel. The scroll distance counts from the first title in
-    /// the middle, so the room the content leaves before it (its inset) comes off.
+    /// Puts title `place` (fractional, in the list) in the middle of the carousel. The scroll distance counts from the
+    /// row's leftmost title in the middle (the last of a mirrored row), so the room the content leaves before it (its
+    /// inset) comes off.
     private func place(_ place: Double) {
-        guard let scrollView else { return }
-        let x = CGFloat(place) * TileGeometry.step - scrollView.adjustedContentInset.left
+        guard let scrollView, let tile else { return }
+        let left = TileGeometry.place(tile: tile.index, position: place, count: count)
+        let x = CGFloat(left) * TileGeometry.step - scrollView.adjustedContentInset.left
         if scrollView.contentOffset.x != x { scrollView.contentOffset.x = x }
     }
 }
