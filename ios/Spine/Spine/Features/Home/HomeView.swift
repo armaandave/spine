@@ -827,6 +827,7 @@ struct HomeView: View {
 
                 HomeStatusBarFade(model: glow)
                 HomeCornerTitle(art: viewModel.topArt, glow: glow)
+                HomeNotificationsBell(glow: glow, socialRepository: socialRepository, onUnauthorized: onUnauthorized)
                 HomeRefreshIndicator(model: refresh)
             }
             // A sheet's keyboard (a progress sheet's page field) must not lay Home out again underneath: that moved an
@@ -838,9 +839,6 @@ struct HomeView: View {
             }
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbarBackground(.hidden, for: .navigationBar)
-            .modifier(HomeNotificationsBell(
-                glow: glow, socialRepository: socialRepository, onUnauthorized: onUnauthorized
-            ))
             .task {
                 await viewModel.loadIfNeeded()
             }
@@ -1058,28 +1056,44 @@ struct HomeView: View {
     }
 }
 
-/// The bell at the top right: it opens your notifications, the page your profile's Notifications row opens. It goes while
-/// a tile is open, whose Close takes that corner. A modifier of its own, so a tile opening redraws the toolbar and not
+/// The bell at the top right: it opens your notifications, the page your profile's Notifications row opens. It sits where
+/// an open tile's Close does, the same glass circle, and goes while a tile is open. Home's own button, not a toolbar item:
+/// an item gives the empty navigation bar its height, which moved the picture down off the status bar and made the
+/// Notifications page's bar show before the page slid in. A view of its own, so a tile opening redraws the bell and not
 /// the page.
-private struct HomeNotificationsBell: ViewModifier {
+private struct HomeNotificationsBell: View {
     let glow: HomeGlowModel
     let socialRepository: SocialRepository
     let onUnauthorized: () -> Void
 
-    func body(content: Content) -> some View {
-        content.toolbar {
+    var body: some View {
+        ZStack {
             if !glow.isOpen {
-                ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink {
-                        NotificationsView(repository: socialRepository, onUnauthorized: onUnauthorized)
-                    } label: {
-                        Image(systemName: "bell")
-                    }
-                    .accessibilityLabel("Notifications")
-                    .accessibilityIdentifier("home.notifications")
+                NavigationLink {
+                    NotificationsView(repository: socialRepository, onUnauthorized: onUnauthorized)
+                } label: {
+                    Image(systemName: "bell")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(
+                            width: TileGeometry.closeSize + 2 * TileGeometry.closeTapOutset,
+                            height: TileGeometry.closeSize + 2 * TileGeometry.closeTapOutset
+                        )
+                        .contentShape(Circle())
                 }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: Circle().inset(by: TileGeometry.closeTapOutset))
+                .padding(-TileGeometry.closeTapOutset)
+                .accessibilityLabel("Notifications")
+                .accessibilityIdentifier("home.notifications")
+                .transition(.opacity)
             }
         }
+        .animation(.easeOut(duration: 0.15), value: glow.isOpen)
+        .padding(.top, OpenPose.chromeTopScreen)
+        .padding(.trailing, HomeDesign.Metric.pageMargin)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        .ignoresSafeArea(edges: .top)
     }
 }
 
