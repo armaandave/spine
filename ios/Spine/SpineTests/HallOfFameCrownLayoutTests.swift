@@ -304,6 +304,7 @@ final class HallOfFameCrownLayoutTests: XCTestCase {
 
     func testProfileHeroLayoutCollapsesMoreSlowly() {
         XCTAssertEqual(ProfileHeroCollapse.layoutProgress(for: -24), 0)
+        XCTAssertEqual(ProfileHeroCollapse.layoutProgress(for: 85), 0.15625, accuracy: 0.001)
         XCTAssertEqual(ProfileHeroCollapse.layoutProgress(for: 170), 0.5, accuracy: 0.001)
         XCTAssertLessThan(ProfileHeroCollapse.layoutProgress(for: 260), 1)
         XCTAssertEqual(ProfileHeroCollapse.layoutProgress(for: 340), 1)

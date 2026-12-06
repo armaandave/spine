@@ -1237,6 +1237,15 @@ struct ProfileView: View {
         let topClearance = HallOfFameCrownLayout.avatarTopClearance(collapseProgress: layoutProgress)
         let crownHeight = ProfileHeroBackdropLayout.crownHeight(for: layoutProgress) + topClearance
         let backdropContentOffset = backdropURL == nil ? 0 : ProfileHeroBackdropLayout.contentTopOffset
+        // The room above the name that the crown gives up as it folds goes back on top, so the hero keeps its height
+        // and the page under it moves with the finger instead of racing ahead until the crown has folded.
+        func crownBlockHeight(_ progress: CGFloat) -> CGFloat {
+            let clearance = HallOfFameCrownLayout.avatarTopClearance(collapseProgress: progress)
+            guard !allSlots.isEmpty else { return clearance }
+            return ProfileHeroBackdropLayout.crownHeight(for: progress) + clearance
+                + HallOfFameCrownLayout.nameOffset(for: allSlots, collapseProgress: progress)
+        }
+        let foldedRoom = crownBlockHeight(0) - crownBlockHeight(layoutProgress)
 
         return VStack(spacing: profileElementSpacing) {
             VStack(spacing: 8) {
@@ -1283,6 +1292,7 @@ struct ProfileView: View {
                     .padding(.bottom, HallOfFameCrownLayout.nameOffset(for: allSlots, collapseProgress: layoutProgress))
                 }
             }
+            .padding(.top, foldedRoom)
 
             VStack(spacing: 0) {
                 Text(profile.displayName)
@@ -1997,8 +2007,9 @@ enum ProfileHeroCollapse {
         easedProgress(for: scrollOffset, over: scrollDistance)
     }
 
+    /// Eased at both ends, so the avatar eases into and out of its slower drift instead of changing speed at once.
     static func layoutProgress(for scrollOffset: CGFloat) -> CGFloat {
-        clampedProgress(for: scrollOffset, over: layoutScrollDistance)
+        easedProgress(for: scrollOffset, over: layoutScrollDistance)
     }
 
     private static func easedProgress(for scrollOffset: CGFloat, over distance: CGFloat) -> CGFloat {
