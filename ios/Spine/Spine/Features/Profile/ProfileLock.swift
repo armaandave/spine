@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The profile's picture and @username, held in a slim glass bar between the top buttons once the page has scrolled the
-/// picture up to them, the way a title page holds its logo (`TitleLock`). The picture flies from its place to the bar
-/// and back; the crown has folded into it by then.
+/// The profile's picture, then its @handle line, held in a slim glass bar between the top buttons once the page has
+/// scrolled each up to them, the way a title page holds its logo (`TitleLock`). Each flies from its place to the bar
+/// and back; the crown has folded into the picture by then.
 enum ProfileLockLayout {
     static let avatarSize: CGFloat = 30
     static let avatarGap: CGFloat = 8
@@ -70,26 +70,33 @@ private struct ProfileLockHidden: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        content.opacity(ProfileLockFlight.isInPlace(min(progress, reach)) ? 1 : 0)
+        content.opacity(abs(min(progress, reach)) < 0.001 ? 1 : 0)
     }
 }
 
-/// The held picture and @username and the glass behind them, drawn over the page and under its buttons.
-struct ProfileLockLayer: View {
-    let lock: TitleLock
+/// The held picture and @handle line and the glass behind them, drawn over the page and under its buttons. Each locks on
+/// its own as it's scrolled past: the picture first, alone in the middle, then the @handle line, which the picture
+/// makes room for.
+struct ProfileLockLayer<Handle: View>: View {
+    let avatarLock: TitleLock
+    let handleLock: TitleLock
     let username: String
     let avatarURL: String?
     let topInset: CGFloat
     let leftButtonsWidth: CGFloat
     let rightButtonsWidth: CGFloat
+    @ViewBuilder let handle: () -> Handle
 
     var body: some View {
         GeometryReader { proxy in
             let origin = proxy.frame(in: .named(TitleLock.space)).origin
             ProfileLockFlight(
-                progress: lock.progress,
-                reach: lock.reach,
-                slot: lock.slot.offsetBy(dx: -origin.x, dy: -origin.y),
+                avatarProgress: avatarLock.progress,
+                handleProgress: handleLock.progress,
+                avatarReach: avatarLock.reach,
+                handleReach: handleLock.reach,
+                avatarSlot: avatarLock.slot.offsetBy(dx: -origin.x, dy: -origin.y),
+                handleSlot: handleLock.slot.offsetBy(dx: -origin.x, dy: -origin.y),
                 // Drawn from the top of the screen, so the glass covers the status bar; the page's own top sits below it.
                 dock: ProfileLockLayout.dock(
                     width: proxy.size.width,
@@ -97,8 +104,8 @@ struct ProfileLockLayer: View {
                     leftButtonsWidth: leftButtonsWidth,
                     rightButtonsWidth: rightButtonsWidth
                 ),
-                username: username,
-                avatarURL: avatarURL
+                avatarURL: avatarURL,
+                handle: handle()
             )
         }
         .ignoresSafeArea(edges: .top)
@@ -106,70 +113,74 @@ struct ProfileLockLayer: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("@\(username)")
         .accessibilityAddTraits(.isHeader)
-        .accessibilityHidden(!lock.isLocked)
-        .sensoryFeedback(.impact(weight: .light), trigger: lock.isLocked) { _, isLocked in isLocked }
+        .accessibilityHidden(!avatarLock.isLocked)
+        .sensoryFeedback(.impact(weight: .light), trigger: avatarLock.isLocked) { _, isLocked in isLocked }
+        .sensoryFeedback(.impact(weight: .light), trigger: handleLock.isLocked) { _, isLocked in isLocked }
     }
 }
 
-private struct ProfileLockFlight: View, Animatable {
-    var progress: CGFloat
-    let reach: CGFloat
-    let slot: CGRect
+private struct ProfileLockFlight<Handle: View>: View, Animatable {
+    var avatarProgress: CGFloat
+    var handleProgress: CGFloat
+    let avatarReach: CGFloat
+    let handleReach: CGFloat
+    let avatarSlot: CGRect
+    let handleSlot: CGRect
     let dock: CGRect
-    let username: String
     let avatarURL: String?
+    let handle: Handle
 
-    @State private var nameWidth: CGFloat = 0
-
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(avatarProgress, handleProgress) }
+        set {
+            avatarProgress = newValue.first
+            handleProgress = newValue.second
+        }
     }
-
-    private var shown: CGFloat { min(progress, reach) }
 
     static func isInPlace(_ shown: CGFloat) -> Bool {
         abs(shown) < 0.001
     }
 
     var body: some View {
+        let avatarShown = min(avatarProgress, avatarReach)
+        let handleShown = min(handleProgress, handleReach)
         let avatarSize = ProfileLockLayout.avatarSize
-        let nameSpace = max(0, dock.width - avatarSize - ProfileLockLayout.avatarGap)
-        let rowWidth = avatarSize + ProfileLockLayout.avatarGap + min(nameWidth, nameSpace)
+        let gap = ProfileLockLayout.avatarGap
+        // A long @handle shrinks to fit between the buttons.
+        let handleScale = min(1, max(0, dock.width - avatarSize - gap) / max(handleSlot.width, 1))
+        let handleWidth = handleSlot.width * handleScale
+        // The picture sits alone in the middle, and moves over as the @handle comes in beside it.
+        let rowWidth = avatarSize + (gap + handleWidth) * handleShown
         let rowMinX = dock.midX - rowWidth / 2
 
         ZStack(alignment: .top) {
             TitleLockGlass(height: dock.maxY + 10)
-                .opacity(shown)
+                .opacity(avatarShown)
 
-            name
-                .lineLimit(1)
-                .frame(width: min(nameWidth, nameSpace))
-                .background {
-                    name
-                        .fixedSize()
-                        .hidden()
-                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { nameWidth = $0 }
-                }
-                .opacity(shown)
+            handle
+                .frame(width: handleSlot.width, height: handleSlot.height)
+                .scaleEffect(between(1, handleScale, handleShown))
+                .opacity(Self.isInPlace(handleShown) ? 0 : 1)
                 .position(
-                    x: rowMinX + avatarSize + ProfileLockLayout.avatarGap + min(nameWidth, nameSpace) / 2,
-                    y: dock.midY
+                    x: between(handleSlot.midX, rowMinX + avatarSize + gap + handleWidth / 2, handleShown),
+                    y: between(handleSlot.midY, dock.midY, handleShown)
                 )
 
-            ProfileAvatarCircle(url: avatarURL, diameter: between(slot.width, avatarSize), shadowAmount: 1 - shown)
-                .opacity(Self.isInPlace(shown) ? 0 : 1)
-                .position(x: between(slot.midX, rowMinX + avatarSize / 2), y: between(slot.midY, dock.midY))
+            ProfileAvatarCircle(
+                url: avatarURL,
+                diameter: between(avatarSlot.width, avatarSize, avatarShown),
+                shadowAmount: 1 - avatarShown
+            )
+            .opacity(Self.isInPlace(avatarShown) ? 0 : 1)
+            .position(
+                x: between(avatarSlot.midX, rowMinX + avatarSize / 2, avatarShown),
+                y: between(avatarSlot.midY, dock.midY, avatarShown)
+            )
         }
     }
 
-    private var name: some View {
-        Text("@\(username)")
-            .font(.system(size: 16, weight: .heavy))
-            .foregroundStyle(.white)
-    }
-
-    private func between(_ start: CGFloat, _ end: CGFloat) -> CGFloat {
+    private func between(_ start: CGFloat, _ end: CGFloat, _ shown: CGFloat) -> CGFloat {
         start + (end - start) * shown
     }
 }

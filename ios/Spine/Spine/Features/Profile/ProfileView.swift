@@ -722,6 +722,7 @@ struct ProfileView: View {
     /// Only the hero reads it, so scrolling redraws the header, not the whole page.
     @State private var heroScroll = ProfileHeroScroll()
     @State private var profileLock = TitleLock()
+    @State private var handleLock = TitleLock()
     @State private var topSafeAreaInset: CGFloat = 0
     @State private var statusBarHeight: CGFloat = 0
     @State private var isProfileBackdropSearchPresented = false
@@ -1054,13 +1055,16 @@ struct ProfileView: View {
 
             if let profile = viewModel.profile {
                 ProfileLockLayer(
-                    lock: profileLock,
+                    avatarLock: profileLock,
+                    handleLock: handleLock,
                     username: profile.username,
                     avatarURL: profile.avatarUrl,
                     topInset: topSafeAreaInset,
                     leftButtonsWidth: isPushedProfile ? 16 + 42 : 0,
                     rightButtonsWidth: 16 + 38 + (canShare ? 8 + 38 : 0)
-                )
+                ) {
+                    handleLine(profile, backdropURL: profileBackdropURL(from: profile), linksToStats: false)
+                }
             }
 
             if isPushedProfile {
@@ -1327,31 +1331,8 @@ struct ProfileView: View {
                     .minimumScaleFactor(0.72)
                     .shadow(color: .black.opacity(backdropURL == nil ? 0 : 0.32), radius: 12, y: 6)
 
-                HStack(spacing: 8) {
-                    // The signature sits right after the @handle, where a badge would go (STAT-313).
-                    HStack(spacing: ProfileSignatureGeometry.gap) {
-                        Text("@\(profile.username)")
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                        if let ratings = viewModel.ratings?.ratings, ProfileSignatureGeometry.shows(ratings) {
-                            NavigationLink {
-                                statsView(profile)
-                            } label: {
-                                ProfileRatingsSignature(ratings: ratings, pictureURL: backdropURL)
-                            }
-                            .buttonStyle(.plain)
-                            // Its 44 pt tap area, taken back out so the line keeps the @handle's own height.
-                            .padding(.vertical, -ProfileSignatureGeometry.tapInset)
-                        }
-                    }
-                    if profile.isPrivate {
-                        Image(systemName: "lock.fill")
-                            .accessibilityLabel("Private")
-                    }
-                }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.62))
-                .shadow(color: .black.opacity(backdropURL == nil ? 0 : 0.26), radius: 8, y: 4)
+                handleLine(profile, backdropURL: backdropURL, linksToStats: true)
+                    .titleLockSlot(handleLock, isLogo: true, topInset: topSafeAreaInset)
             }
             .padding(.top, 3)
 
@@ -1407,6 +1388,41 @@ struct ProfileView: View {
                     }
             }
         }
+    }
+
+    /// The @handle, its ratings signature and the private lock: under the name, and held at the top once scrolled past.
+    private func handleLine(_ profile: UserProfile, backdropURL: String?, linksToStats: Bool) -> some View {
+        HStack(spacing: 8) {
+            // The signature sits right after the @handle, where a badge would go (STAT-313).
+            HStack(spacing: ProfileSignatureGeometry.gap) {
+                Text("@\(profile.username)")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if let ratings = viewModel.ratings?.ratings, ProfileSignatureGeometry.shows(ratings) {
+                    Group {
+                        if linksToStats {
+                            NavigationLink {
+                                statsView(profile)
+                            } label: {
+                                ProfileRatingsSignature(ratings: ratings, pictureURL: backdropURL)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            ProfileRatingsSignature(ratings: ratings, pictureURL: backdropURL)
+                        }
+                    }
+                    // Its 44 pt tap area, taken back out so the line keeps the @handle's own height.
+                    .padding(.vertical, -ProfileSignatureGeometry.tapInset)
+                }
+            }
+            if profile.isPrivate {
+                Image(systemName: "lock.fill")
+                    .accessibilityLabel("Private")
+            }
+        }
+        .font(.system(size: 14, weight: .semibold))
+        .foregroundStyle(.white.opacity(0.62))
+        .shadow(color: .black.opacity(backdropURL == nil ? 0 : 0.26), radius: 8, y: 4)
     }
 
     private func profileBackdropURL(from profile: UserProfile) -> String? {
