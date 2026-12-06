@@ -721,6 +721,7 @@ struct ProfileView: View {
     @State private var isHallOfFameEditorPresented = false
     /// Only the hero reads it, so scrolling redraws the header, not the whole page.
     @State private var heroScroll = ProfileHeroScroll()
+    @State private var profileLock = TitleLock()
     @State private var topSafeAreaInset: CGFloat = 0
     @State private var statusBarHeight: CGFloat = 0
     @State private var isProfileBackdropSearchPresented = false
@@ -1003,8 +1004,12 @@ struct ProfileView: View {
                             .padding(.top, 120)
                     } else if let profile = viewModel.profile {
                         VStack(alignment: .leading, spacing: 0) {
-                            ProfileHeroScrollReader(scroll: heroScroll, reduceMotion: reduceMotion) { collapse, layout in
-                                hero(profile, collapseProgress: collapse, layoutProgress: layout)
+                            ProfileHeroScrollReader(
+                                scroll: heroScroll,
+                                foldDistance: heroFoldDistance(profile),
+                                reduceMotion: reduceMotion
+                            ) { collapse in
+                                hero(profile, collapseProgress: collapse)
                             }
                             if profile.isRestricted {
                                 restrictedCard(profile)
@@ -1047,6 +1052,17 @@ struct ProfileView: View {
                 heroScroll.offset = offset
             }
 
+            if let profile = viewModel.profile {
+                ProfileLockLayer(
+                    lock: profileLock,
+                    username: profile.username,
+                    avatarURL: profile.avatarUrl,
+                    topInset: topSafeAreaInset,
+                    leftButtonsWidth: isPushedProfile ? 16 + 42 : 0,
+                    rightButtonsWidth: 16 + 38 + (canShare ? 8 + 38 : 0)
+                )
+            }
+
             if isPushedProfile {
                 Button {
                     dismiss()
@@ -1086,6 +1102,7 @@ struct ProfileView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
         }
+        .coordinateSpace(.named(TitleLock.space))
         // The status bar's real height, for where the backdrop's picture starts. (`topSafeAreaInset` reads 0 here,
         // since a background sits outside the safe area; the buttons and the hero are laid out around that.)
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { statusBarHeight = $0 }
@@ -1231,27 +1248,32 @@ struct ProfileView: View {
         )
     }
 
-    private func hero(_ profile: UserProfile, collapseProgress: CGFloat, layoutProgress: CGFloat) -> some View {
+    /// The hero's top padding, above the room kept over the avatar.
+    private func heroTopPadding(_ profile: UserProfile) -> CGFloat {
+        profileBackdropURL(from: profile) == nil
+            ? topSafeAreaInset + 28
+            : topSafeAreaInset + 74 + ProfileHeroBackdropLayout.contentTopOffset
+    }
+
+    /// The crown has folded into the avatar by the time the avatar locks at the top.
+    private func heroFoldDistance(_ profile: UserProfile) -> CGFloat {
+        let avatarTop = heroTopPadding(profile) + HallOfFameCrownLayout.avatarTopClearance(collapseProgress: 0)
+        return max(1, avatarTop - ProfileLockLayout.line(topInset: topSafeAreaInset))
+    }
+
+    private func hero(_ profile: UserProfile, collapseProgress: CGFloat) -> some View {
         let allSlots = favoriteSlots(from: profile)
         let backdropURL = profileBackdropURL(from: profile)
-        let topClearance = HallOfFameCrownLayout.avatarTopClearance(collapseProgress: layoutProgress)
-        let crownHeight = ProfileHeroBackdropLayout.crownHeight(for: layoutProgress) + topClearance
-        let backdropContentOffset = backdropURL == nil ? 0 : ProfileHeroBackdropLayout.contentTopOffset
-        // The room above the name that the crown gives up as it folds goes back on top, so the hero keeps its height
-        // and the page under it moves with the finger instead of racing ahead until the crown has folded.
-        func crownBlockHeight(_ progress: CGFloat) -> CGFloat {
-            let clearance = HallOfFameCrownLayout.avatarTopClearance(collapseProgress: progress)
-            guard !allSlots.isEmpty else { return clearance }
-            return ProfileHeroBackdropLayout.crownHeight(for: progress) + clearance
-                + HallOfFameCrownLayout.nameOffset(for: allSlots, collapseProgress: progress)
-        }
-        let foldedRoom = crownBlockHeight(0) - crownBlockHeight(layoutProgress)
+        let topClearance = HallOfFameCrownLayout.avatarTopClearance(collapseProgress: 0)
+        let crownHeight = ProfileHeroBackdropLayout.crownHeight + topClearance
 
         return VStack(spacing: profileElementSpacing) {
             VStack(spacing: 8) {
                 // With no favorites to fan out, only the avatar shows, in the same place as on every profile.
                 if allSlots.isEmpty {
                     avatar(profile)
+                        .profileLockSlot(profileLock, topInset: topSafeAreaInset)
+                        .profileLockHidden(profileLock)
                         .padding(.top, topClearance)
                         .padding(.bottom, 8)
 
@@ -1285,14 +1307,16 @@ struct ProfileView: View {
                         .zIndex(0)
 
                         avatar(profile)
+                            .profileLockSlot(profileLock, topInset: topSafeAreaInset)
                             .zIndex(1)
                     }
+                    // The folded crown sits behind the avatar, so it goes with it.
+                    .profileLockHidden(profileLock)
                     .padding(.top, topClearance)
                     .frame(height: crownHeight)
-                    .padding(.bottom, HallOfFameCrownLayout.nameOffset(for: allSlots, collapseProgress: layoutProgress))
+                    .padding(.bottom, HallOfFameCrownLayout.nameOffset(for: allSlots, collapseProgress: 0))
                 }
             }
-            .padding(.top, foldedRoom)
 
             VStack(spacing: 0) {
                 Text(profile.displayName)
@@ -1370,7 +1394,7 @@ struct ProfileView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 20)
-        .padding(.top, backdropURL == nil ? topSafeAreaInset + 28 : topSafeAreaInset + 74 + backdropContentOffset)
+        .padding(.top, heroTopPadding(profile))
         .background(alignment: .top) {
             if let backdropURL {
                 ProfileBackdropArtwork(urlString: backdropURL, pictureTop: statusBarHeight - BackdropLayout.topOffset)
@@ -1395,27 +1419,8 @@ struct ProfileView: View {
     }
 
     private func avatar(_ profile: UserProfile) -> some View {
-        SpineAsyncImage(url: URL(string: profile.avatarUrl ?? "")) { phase in
-            if case let .success(image) = phase {
-                image
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                Image(systemName: "person.crop.circle.fill")
-                    .resizable()
-                    .foregroundStyle(.white.opacity(0.36))
-                    .padding(10)
-            }
-        }
-        .frame(width: 128, height: 128)
-        .background(.white.opacity(0.08), in: Circle())
-        .clipShape(Circle())
-        .overlay {
-            Circle()
-                .stroke(.white.opacity(0.18), lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.44), radius: 22, y: 12)
-        .accessibilityLabel(profile.displayName)
+        ProfileAvatarCircle(url: profile.avatarUrl, diameter: HallOfFameCrownLayout.avatarDiameter)
+            .accessibilityLabel(profile.displayName)
     }
 
     /// The profile's backdrop. With a strip grown from its own top (`TopStripLoader`), the picture starts `pictureTop`
@@ -1481,10 +1486,7 @@ struct ProfileView: View {
     private enum ProfileHeroBackdropLayout {
         static let backdropHeight: CGFloat = 352.34375
         static let contentTopOffset: CGFloat = 44
-
-        static func crownHeight(for collapseProgress: CGFloat) -> CGFloat {
-            286 - 178 * collapseProgress
-        }
+        static let crownHeight: CGFloat = 286
     }
 
     /// Logs, Followers, Following and Lists. A restricted profile shows its counts but opens none of them.
@@ -1988,37 +1990,20 @@ final class ProfileHeroScroll {
 /// every frame.
 private struct ProfileHeroScrollReader<Content: View>: View {
     let scroll: ProfileHeroScroll
+    let foldDistance: CGFloat
     let reduceMotion: Bool
-    @ViewBuilder let content: (_ collapseProgress: CGFloat, _ layoutProgress: CGFloat) -> Content
+    @ViewBuilder let content: (_ collapseProgress: CGFloat) -> Content
 
     var body: some View {
-        content(
-            reduceMotion ? 0 : ProfileHeroCollapse.progress(for: scroll.offset),
-            reduceMotion ? 0 : ProfileHeroCollapse.layoutProgress(for: scroll.offset)
-        )
+        content(reduceMotion ? 0 : ProfileHeroCollapse.progress(for: scroll.offset, over: foldDistance))
     }
 }
 
 enum ProfileHeroCollapse {
-    static let scrollDistance: CGFloat = 260
-    static let layoutScrollDistance: CGFloat = 340
-
-    static func progress(for scrollOffset: CGFloat) -> CGFloat {
-        easedProgress(for: scrollOffset, over: scrollDistance)
-    }
-
-    /// Eased at both ends, so the avatar eases into and out of its slower drift instead of changing speed at once.
-    static func layoutProgress(for scrollOffset: CGFloat) -> CGFloat {
-        easedProgress(for: scrollOffset, over: layoutScrollDistance)
-    }
-
-    private static func easedProgress(for scrollOffset: CGFloat, over distance: CGFloat) -> CGFloat {
-        let progress = clampedProgress(for: scrollOffset, over: distance)
+    /// Eased at both ends, over the scroll it takes the avatar to reach the top.
+    static func progress(for scrollOffset: CGFloat, over distance: CGFloat) -> CGFloat {
+        let progress = min(1, max(0, scrollOffset / distance))
         return progress * progress * (3 - 2 * progress)
-    }
-
-    private static func clampedProgress(for scrollOffset: CGFloat, over distance: CGFloat) -> CGFloat {
-        min(1, max(0, scrollOffset / distance))
     }
 }
 
