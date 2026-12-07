@@ -725,6 +725,7 @@ struct ProfileView: View {
     @State private var handleLock = TitleLock()
     @State private var topSafeAreaInset: CGFloat = 0
     @State private var statusBarHeight: CGFloat = 0
+    @State private var screenWidth: CGFloat = 0
     @State private var isProfileBackdropSearchPresented = false
     @State private var pendingSocialAction: ProfileSocialAction?
 
@@ -1054,6 +1055,13 @@ struct ProfileView: View {
             }
 
             if let profile = viewModel.profile {
+                ScreenCornerTitle(
+                    title: ProfileFavorites.backdropTitle(for: profile),
+                    screenWidth: screenWidth,
+                    topInset: statusBarHeight > 0 ? statusBarHeight : nil
+                )
+                .modifier(ProfileCornerScrollFade(scroll: heroScroll))
+
                 ProfileLockLayer(
                     avatarLock: profileLock,
                     handleLock: handleLock,
@@ -1116,6 +1124,7 @@ struct ProfileView: View {
         // The status bar's real height, for where the backdrop's picture starts. (`topSafeAreaInset` reads 0 here,
         // since a background sits outside the safe area; the buttons and the hero are laid out around that.)
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { statusBarHeight = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { screenWidth = $0 }
         .background {
             GeometryReader { proxy in
                 Color.clear.preference(key: ProfileTopSafeAreaInsetKey.self, value: proxy.safeAreaInsets.top)
@@ -1973,6 +1982,16 @@ enum ProfileFavorites {
         return movie.displayBackdropURL
     }
 
+    /// The name of the title the profile's picture is from, for the screen's corner: nil when there's no picture, or a
+    /// chosen one saved before the app kept which title it was from.
+    static func backdropTitle(for profile: UserProfile) -> String? {
+        guard backdropURL(for: profile) != nil else { return nil }
+        if profile.profileBackdropUrl?.trimmedNonEmpty != nil {
+            return profile.profileBackdropItem?.displayTitle
+        }
+        return profile.hallOfFamePicks.first(where: { $0.ref.mediaType == "movie" })?.displayTitle
+    }
+
     /// The types a Hall of Fame pick can be, in the order pickers list them.
     static let mediaTypes = ["movie", "tv", "anime", "manga", "game", "book", "comic", "music"]
 
@@ -2011,6 +2030,16 @@ struct FavoriteSlot: Identifiable {
 @Observable
 final class ProfileHeroScroll {
     var offset: CGFloat = 0
+}
+
+/// The corner title goes by the time the page has moved 40 points, as on Home. Its own modifier, so a scroll redraws only
+/// this.
+private struct ProfileCornerScrollFade: ViewModifier {
+    let scroll: ProfileHeroScroll
+
+    func body(content: Content) -> some View {
+        content.opacity(1 - min(1, scroll.offset / 40))
+    }
 }
 
 /// The hero, redrawn as the page scrolls; the rest of the page isn't, so the This Year wall below doesn't redraw on
