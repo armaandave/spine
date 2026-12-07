@@ -322,7 +322,7 @@ final class FeedCardRenderTests: XCTestCase {
             }
         }
         XCTAssertEqual(kinds, ["ticks", "window", "bar"])
-        XCTAssertTrue(fixtures.contains { $0.details == [.spoilers] })
+        XCTAssertTrue(fixtures.contains { $0.details.contains { if case .spoilers = $0 { true } else { false } } })
         XCTAssertTrue(fixtures.contains { $0.details.contains { if case .review(_, 2) = $0 { true } else { false } } })
         XCTAssertTrue(fixtures.contains { $0.kind == .status })
         XCTAssertTrue(fixtures.contains { $0.kind == .start })

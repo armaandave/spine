@@ -359,6 +359,7 @@ final class AppSession {
         await repositories.auth.logout()
 
         userCache.clear()
+        SpoilerReveals.shared.clear()
         letterboxdImportCoordinator.clearFinishedJob()
         storygraphImportCoordinator.clearFinishedJob()
         goodreadsImportCoordinator.clearFinishedJob()

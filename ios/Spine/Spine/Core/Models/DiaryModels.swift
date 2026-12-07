@@ -88,11 +88,8 @@ struct LogFavorite: Codable, Hashable {
         )
     }
 
-    /// A favorite episode can give away a log marked as spoilers, so it waits behind the same reveal as the review.
-    /// A song can't.
-    func isHidden(containsSpoilers: Bool, revealed: Bool) -> Bool {
-        kind == .episode && containsSpoilers && !revealed
-    }
+    /// A favorite episode can give away a log marked as spoilers, so it's blurred with the review. A song can't.
+    var canSpoil: Bool { kind == .episode }
 
     /// The favorite song in its album's tracklist. Nil for an episode, an album that sent no songs, and a favorite
     /// saved before its album moved from MusicBrainz, whose ID is an old recording ID.

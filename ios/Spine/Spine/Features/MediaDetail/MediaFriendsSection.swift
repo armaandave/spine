@@ -1,9 +1,8 @@
 import SwiftUI
 
 extension MediaFriend {
-    /// Words to read on the card. A spoiler's words wait behind its log.
-    var showsReview: Bool { !review.isEmpty && !containsSpoilers }
-    var hidesReview: Bool { !review.isEmpty && containsSpoilers }
+    /// Words to read on the card, blurred when they have spoilers.
+    var showsReview: Bool { !review.isEmpty }
 
     /// Where they stand when there's no log to show, in the words the title's own page uses.
     func standingLabel(for ref: MediaRef) -> String? {
@@ -30,14 +29,13 @@ extension MediaFriend {
 }
 
 /// The marks on a friend's card, in the order the card draws them: the stars as glyphs (whole and half, none empty),
-/// then a heart, the rewatch arrow and the spoiler eye.
+/// then a heart and the rewatch arrow.
 struct FriendCardMarks: Equatable {
     var stars: [FeedMark] = []
     var liked = false
     var rewatch = false
-    var spoiler = false
 
-    var isEmpty: Bool { stars.isEmpty && !liked && !rewatch && !spoiler }
+    var isEmpty: Bool { stars.isEmpty && !liked && !rewatch }
 }
 
 /// What a card says under the name: their review, else their log date, else where they stand.
@@ -56,8 +54,7 @@ extension MediaFriend {
         FriendCardMarks(
             stars: (rating.map { PostPageStyle.starSymbols(rating: $0) } ?? []).compactMap(FeedMark.init(starSymbol:)),
             liked: liked,
-            rewatch: isRewatch,
-            spoiler: hidesReview
+            rewatch: isRewatch
         )
     }
 
@@ -73,12 +70,9 @@ extension MediaFriend {
     /// The card the rail draws: a wide one for a review (a spoiler's words blurred), else a slim one whose marks say the
     /// rest.
     func railCard(for ref: MediaRef) -> FriendRailCard {
-        if hidesReview {
-            return .review(title: reviewTitle.flatMap { $0.isEmpty ? nil : $0 }, text: review, isSpoiler: true)
-        }
         switch cardLine(for: ref) {
         case let .review(title, text)?:
-            return .review(title: title, text: text, isSpoiler: false)
+            return .review(title: title, text: text, isSpoiler: containsSpoilers)
         case let .status(word, progress)? where status != "Completed":
             // In progress says how far; paused and stopped say so.
             return .slim(note: status == "In progress" ? progress ?? word : word)
@@ -93,7 +87,7 @@ extension MediaFriend {
 
 /// A card in the rail. Every card is the rail's height; only a review takes the full width.
 enum FriendRailCard: Equatable {
-    /// A spoiler's words are blurred; its log has them behind a reveal.
+    /// A spoiler's words are blurred until a tap.
     case review(title: String?, text: String, isSpoiler: Bool)
     /// Photo, name and marks. `note` says where someone who hasn't finished stands: "5 of 10 episodes", "Paused".
     case slim(note: String?)
@@ -324,14 +318,12 @@ private struct MediaFriendCard: View {
             case let .review(title, text, isSpoiler):
                 CappedWidth(maxWidth: 244 - 28) {
                     VStack(alignment: .leading, spacing: 5) {
-                        topRow(marks: railMarks, avatarSize: 30, nameSize: 13, markSize: 10)
-                        if isSpoiler {
+                        topRow(marks: friend.cardMarks, avatarSize: 30, nameSize: 13, markSize: 10)
+                        // Tapping the blurred line shows it; the rest of the card still opens their log.
+                        SpoilerCover(entryId: friend.diaryEntryId, isMarked: isSpoiler, blur: 5, fontSize: 12) {
                             railReview(title: title, text: text)
-                                .blur(radius: 5)
-                                .accessibilityElement(children: .ignore)
-                                .accessibilityLabel("Review contains spoilers")
-                        } else {
-                            railReview(title: title, text: text)
+                                // Room for the italic line over a short review.
+                                .frame(minWidth: isSpoiler ? 180 : nil, alignment: .leading)
                         }
                     }
                 }
@@ -352,16 +344,9 @@ private struct MediaFriendCard: View {
         }
     }
 
-    /// Their marks without the spoiler eye: in the rail a spoiler shows as blurred words instead.
-    private var railMarks: FriendCardMarks {
-        var marks = friend.cardMarks
-        marks.spoiler = false
-        return marks
-    }
-
     /// Photo, name, then their marks, where they stand, or the eye when they finished it with no marks.
     private func slimCard(note: String?) -> some View {
-        let marks = railMarks
+        let marks = friend.cardMarks
         let card = CappedWidth(maxWidth: 117 - 24) {
             VStack(spacing: 3) {
                 UserAvatar(urlString: friend.user.avatarUrl, size: 28)
@@ -369,8 +354,7 @@ private struct MediaFriendCard: View {
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                // At 8 pt every mark at once (five stars, heart and rewatch, about 79 pt) fits the 93 pt inside. A
-                // spoiler review gets the wide card, so no spoiler eye comes here.
+                // At 8 pt every mark at once (five stars, heart and rewatch, about 79 pt) fits the 93 pt inside.
                 HStack(spacing: 4) {
                     if !marks.isEmpty {
                         marksRow(marks, size: 8, spacing: 4)
@@ -446,7 +430,7 @@ private struct MediaFriendCard: View {
         .frame(height: avatarSize, alignment: .leading)
     }
 
-    /// The stars as glyphs, then a heart, the rewatch arrow and the spoiler eye: the app's own glowing marks.
+    /// The stars as glyphs, then a heart and the rewatch arrow: the app's own glowing marks.
     private func marksRow(_ marks: FriendCardMarks, size: CGFloat, spacing: CGFloat = 8) -> some View {
         HStack(spacing: spacing) {
             if !marks.stars.isEmpty {
@@ -458,7 +442,6 @@ private struct MediaFriendCard: View {
             }
             if marks.liked { FeedMarkView(mark: .heart, ink: .dark, size: size) }
             if marks.rewatch { FeedMarkView(mark: .rewatch, ink: .dark, size: size) }
-            if marks.spoiler { FeedMarkView(mark: .spoiler, ink: .dark, size: size + 2) }
         }
         .frame(height: size + 4, alignment: .leading)
         .accessibilityElement(children: .ignore)
@@ -467,7 +450,6 @@ private struct MediaFriendCard: View {
                 friend.rating?.starCount.map { "Rated \($0) out of 5 stars" },
                 marks.liked ? "Liked" : nil,
                 marks.rewatch ? ref.repeatLabel : nil,
-                marks.spoiler ? "Review contains spoilers" : nil,
             ]
             .compactMap { $0 }
             .joined(separator: ", ")
@@ -478,18 +460,21 @@ private struct MediaFriendCard: View {
     private func lineView(_ line: FriendCardLine) -> some View {
         switch line {
         case let .review(title, text):
-            VStack(alignment: .leading, spacing: 0) {
-                if let title {
-                    Text(title)
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.94))
+            SpoilerCover(entryId: friend.diaryEntryId, isMarked: friend.containsSpoilers) {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let title {
+                        Text(title)
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.94))
+                    }
+                    Text(text)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.84))
                 }
-                Text(text)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.84))
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .lineSpacing(2)
-            .fixedSize(horizontal: false, vertical: true)
         case let .plain(text):
             Text(text)
                 .font(.system(size: 13, weight: .medium))

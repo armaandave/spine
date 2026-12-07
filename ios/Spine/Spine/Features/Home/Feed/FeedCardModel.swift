@@ -98,4 +98,9 @@ struct FeedCardModel: Identifiable, Equatable {
     /// A show's day names the season it ended in by the title ("S2", "Specials") when the row has no tag of its own:
     /// the card leaves where they are to its bar and its post page, so this keeps which season it was.
     var seasonTag: String? = nil
+
+    /// The log the card shows, if it shows one.
+    var diaryEntryId: Int? {
+        if case let .diary(id) = destination { id } else { nil }
+    }
 }

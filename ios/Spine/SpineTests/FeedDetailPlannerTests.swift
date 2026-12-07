@@ -23,10 +23,13 @@ final class FeedDetailPlannerTests: XCTestCase {
     // MARK: Priority without a meter
 
     func testSpoilersAloneWinOverEverything() {
-        XCTAssertEqual(rows(spoilers: true, review: longReview, favorite: song, quiet: "Billie Eilish"), [.spoilers])
+        XCTAssertEqual(
+            rows(headline: false, spoilers: true, review: longReview, favorite: song, quiet: "Billie Eilish"),
+            [.spoilers(text: longReview, lines: 2)]
+        )
     }
 
-    func testTheChipNeedsTextToHide() {
+    func testSpoilersNeedTextToHide() {
         XCTAssertEqual(rows(spoilers: true), [])
         XCTAssertEqual(rows(spoilers: true, review: "  \n"), [])
         XCTAssertEqual(
@@ -77,11 +80,13 @@ final class FeedDetailPlannerTests: XCTestCase {
         XCTAssertEqual(rows(meter: true), [])
     }
 
-    func testAChipThatCannotFitBesideAMeterAndHeadlineGivesNothingRatherThanTheReview() {
-        // 77 + 3 + 22 = 102 is past the meter's 81.
+    func testSpoilersThatCannotFitBesideAMeterAndHeadlineGiveNothingElse() {
+        // 77 + 4 + 19 = 100 is past the meter's 81.
         XCTAssertEqual(rows(meter: true, headline: true, spoilers: true, review: longReview), [])
-        // Without a headline the rows start at 55 and the chip fits: 55 + 3 + 22 = 80.
-        XCTAssertEqual(rows(meter: true, headline: false, spoilers: true, review: longReview), [.spoilers])
+        // Without a headline the rows start at 55 and one line fits: 55 + 4 + 19 = 78.
+        XCTAssertEqual(
+            rows(meter: true, headline: false, spoilers: true, review: longReview), [.spoilers(text: longReview, lines: 1)]
+        )
     }
 
     // MARK: Lines and budget
@@ -101,8 +106,8 @@ final class FeedDetailPlannerTests: XCTestCase {
     }
 
     func testRowHeightsAreTheMocks() {
-        XCTAssertEqual(FeedDetailRow.spoilers.height, 22)
-        XCTAssertEqual(FeedDetailRow.spoilers.topMargin, 3)
+        XCTAssertEqual(FeedDetailRow.spoilers(text: "s", lines: 2).height, 38)
+        XCTAssertEqual(FeedDetailRow.spoilers(text: "s", lines: 1).topMargin, 4)
         XCTAssertEqual(FeedDetailRow.review(text: "r", lines: 1).height, 19)
         XCTAssertEqual(FeedDetailRow.review(text: "r", lines: 2).height, 38)
         XCTAssertEqual(FeedDetailRow.review(text: "r", lines: 2).topMargin, 4)
@@ -141,12 +146,12 @@ final class FeedDetailPlannerTests: XCTestCase {
                                     for row in result {
                                         XCTAssertGreaterThanOrEqual(row.lines, 1, label)
                                     }
-                                    // The chip hides text: no review row ever beside it, and never without text.
-                                    if result.contains(.spoilers) {
+                                    // Blurred lines stand alone, and only ever blur text.
+                                    if result.contains(where: { if case .spoilers = $0 { true } else { false } }) {
                                         XCTAssertEqual(result.count, 1, label)
                                         XCTAssertNotNil(review?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty, label)
                                     }
-                                    // A flagged log never shows its review text.
+                                    // A flagged log never shows its review text unblurred.
                                     if spoilers, review?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty != nil {
                                         for row in result {
                                             if case .review = row { XCTFail("Spoiler review shown: \(label)") }
