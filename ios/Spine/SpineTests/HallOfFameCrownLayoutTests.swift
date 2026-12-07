@@ -291,22 +291,15 @@ final class HallOfFameCrownLayoutTests: XCTestCase {
     }
 
     func testProfileHeroCollapseProgressClampsAtRestAndRefreshPull() {
-        XCTAssertEqual(ProfileHeroCollapse.progress(for: 0), 0)
-        XCTAssertEqual(ProfileHeroCollapse.progress(for: -24), 0)
+        XCTAssertEqual(ProfileHeroCollapse.progress(for: 0, over: 260), 0)
+        XCTAssertEqual(ProfileHeroCollapse.progress(for: -24, over: 260), 0)
     }
 
-    func testProfileHeroCollapseProgressUsesLongEasedDistance() {
-        XCTAssertEqual(ProfileHeroCollapse.progress(for: 65), 0.15625, accuracy: 0.001)
-        XCTAssertEqual(ProfileHeroCollapse.progress(for: 130), 0.5, accuracy: 0.001)
-        XCTAssertEqual(ProfileHeroCollapse.progress(for: 260), 1)
-        XCTAssertEqual(ProfileHeroCollapse.progress(for: 300), 1)
-    }
-
-    func testProfileHeroLayoutCollapsesMoreSlowly() {
-        XCTAssertEqual(ProfileHeroCollapse.layoutProgress(for: -24), 0)
-        XCTAssertEqual(ProfileHeroCollapse.layoutProgress(for: 170), 0.5, accuracy: 0.001)
-        XCTAssertLessThan(ProfileHeroCollapse.layoutProgress(for: 260), 1)
-        XCTAssertEqual(ProfileHeroCollapse.layoutProgress(for: 340), 1)
+    func testProfileHeroCollapseProgressEasesOverItsDistance() {
+        XCTAssertEqual(ProfileHeroCollapse.progress(for: 65, over: 260), 0.15625, accuracy: 0.001)
+        XCTAssertEqual(ProfileHeroCollapse.progress(for: 130, over: 260), 0.5, accuracy: 0.001)
+        XCTAssertEqual(ProfileHeroCollapse.progress(for: 260, over: 260), 1)
+        XCTAssertEqual(ProfileHeroCollapse.progress(for: 300, over: 260), 1)
     }
 
     private func media(index: Int, mediaType: String) -> MediaSummary {
