@@ -18,11 +18,14 @@ Where a list's row already shows its source's icon, ``name_without_source`` leav
 source out of the list's name ("Oscars: Best Picture" is "Best Picture").
 """
 
+import hashlib
 import re
 from collections import Counter
+from functools import cache
 from pathlib import Path
 
 from django.conf import settings
+from django.contrib.staticfiles import finders
 from django.templatetags.static import static
 from django.utils.text import slugify
 
@@ -176,9 +179,24 @@ def name_without_source(name, source_name):
     return re.sub(r"^The (?=[\d,]+ )", "", short)  # The 100 Best Books of the 21st Century
 
 
+@cache
+def _icon_version(icon):
+    """Return a short hash of an icon file's bytes, or "" when it can't be found."""
+    path = finders.find(f"{ICON_FOLDER}/{icon}.png")
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:10] if path else ""
+
+
 def icon_url(icon, request):
-    """Return the absolute url of an icon file stem from ``shown``, or None for none."""
-    return request.build_absolute_uri(static(f"{ICON_FOLDER}/{icon}.png")) if icon else None
+    """Return the absolute url of an icon file stem from ``shown``, or None for none.
+
+    The url ends in a hash of the file (``?v=``), so a changed icon gets a new url: the
+    file is cached for 30 days by Cloudflare and the app under its old one.
+    """
+    if not icon:
+        return None
+    url = request.build_absolute_uri(static(f"{ICON_FOLDER}/{icon}.png"))
+    version = _icon_version(icon)
+    return f"{url}?v={version}" if version else url
 
 
 def shelf_sources(definitions, request):

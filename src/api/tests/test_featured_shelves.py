@@ -249,7 +249,7 @@ class ShelvesEndpointTests(FeaturedApiTestCase):
         # Lead names in order, then the rest by how many lists they made, then by name.
         self.assertEqual([source["name"] for source in movie["sources"]], ["Oscars", "Netflix", "B Blog", "A Zine"])
         oscars, netflix, blog, _ = movie["sources"]
-        self.assertTrue(oscars["icon_url"].endswith("/static/img/sources/oscars.png"))
+        self.assertTrue(oscars["icon_url"].split("?v=")[0].endswith("/static/img/sources/oscars.png"))
         self.assertEqual((netflix["lists"], blog["lists"]), (2, 2))
         self.assertIsNone(blog["icon_url"])
 
@@ -264,7 +264,7 @@ class ShelvesEndpointTests(FeaturedApiTestCase):
         cards = {card["slug"]: card for shelf in layer["shelves"] for card in shelf["lists"]}
         oscars, blog = cards["oscars-a"]["source"], cards["blog-a"]["source"]
         self.assertEqual((oscars["name"], oscars["short_name"], oscars["slug"]), ("The Academy", "Oscars", "oscars"))
-        self.assertTrue(oscars["icon_url"].endswith("/static/img/sources/oscars.png"))
+        self.assertTrue(oscars["icon_url"].split("?v=")[0].endswith("/static/img/sources/oscars.png"))
         # A source Search has no name or icon for keeps its own name (and page key).
         self.assertEqual(
             (blog["name"], blog["short_name"], blog["icon_url"], blog["slug"]),
@@ -424,7 +424,7 @@ class SourcePageTests(FeaturedApiTestCase):
         )
         netflix = self.page("netflix")
         self.assertEqual((netflix["slug"], netflix["name"], netflix["count"]), ("netflix", "Netflix", 2))
-        self.assertTrue(netflix["icon_url"].endswith("/static/img/sources/netflix.png"))
+        self.assertTrue(netflix["icon_url"].split("?v=")[0].endswith("/static/img/sources/netflix.png"))
         # By position, each in a user's lists' shape, previews included.
         self.assertEqual([row["slug"] for row in netflix["lists"]], ["netflix-tv", "netflix-films"])
         self.assertEqual(netflix["lists"][1]["items_count"], 2)
