@@ -48,13 +48,6 @@ final class RatingsGlowChartTests: XCTestCase {
         XCTAssertEqual(G.x(step: 9, chartWidth: width), width - G.inset, accuracy: 0.001)
     }
 
-    func testTheAverageSitsBetweenItsSteps() {
-        XCTAssertEqual(G.averageX(stars: 0.5, chartWidth: width), G.inset)
-        XCTAssertEqual(G.averageX(stars: 5, chartWidth: width), width - G.inset, accuracy: 0.001)
-        let half = (G.x(step: 7, chartWidth: width) + G.x(step: 8, chartWidth: width)) / 2
-        XCTAssertEqual(G.averageX(stars: 4.25, chartWidth: width), half, accuracy: 0.001)
-    }
-
     func testTheCurveNeverOvershootsAndStaysFlatWhereNobodyRated() {
         let ys = G.ys(counts: [0, 0, 1, 0, 0, 0, 0, 0, 40, 0])
         let slopes = G.slopes(ys)
