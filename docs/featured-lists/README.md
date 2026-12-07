@@ -264,7 +264,7 @@ All of it is additive.
     {"key": "movie", "title": "Movies", "media_type": "movie", "count": 42, "live_count": 0,
      "kind_counts": {"chart": 6, "award": 9, "canon": 14, "community": 10, "curator": 3},
      "lists": ["…≤12 cards"], "see_all": "/api/v1/lists/featured/shelves/?media_type=movie",
-     "sources": [{"name": "Oscars", "icon_url": "https://…/static/img/sources/oscars.png", "lists": 2}, "…"]},
+     "sources": [{"name": "Oscars", "icon_url": "https://…/static/img/sources/oscars.png?v=…", "lists": 2}, "…"]},
     {"key": "mixed", "title": "Across Media", "media_type": "mixed", "…": "…"}
   ]
 }
@@ -275,7 +275,7 @@ All of it is additive.
 - **Lists below their bar:** a list is omitted, here and on the legacy endpoint, while both its sync's `resolved_count / entry_count` and its stored rows / `entry_count` are below its own `min_resolve_rate`. List detail still serves it.
 - **"Now":** lists inside or within 24 h of a live window come first (inside before near, then by `position`). Then the charts in `order.NOW_PRIORITY` whose content changed in the last 7 days, in that order, at most 2 per media type (a chart with two media types counts against both; live lists don't count). At most 10 cards in all. A chart not in `NOW_PRIORITY` never appears in "Now".
 - **Within a shelf:** live lists (inside a window) first; then the keys in `order.SHELF_ORDER[<media type>]`, in that order; then every other list by `position`, then name. A list with two media types follows each shelf's own order. "Across Media" has no curated order.
-- **Sources** (every shelf, added for Search's landing): where the shelf's lists come from, one entry per name Search shows, with `lists` = how many of the shelf's lists it made. A definition's `source_name` shows as the name people know ("The Academy" as "Oscars") with its icon from `static/img/sources/`, both from `lists/featured/sources.py`; a source not listed there keeps its own name and has `icon_url: null`. Source names shown alike count once ("Recording Academy" and "The Recording Academy" are both "Grammys"). Order: the names in `sources.LEAD`, in that order, then the rest by `lists`, then name. Manually featured lists and lists without a `source_name` aren't counted. The registry tests fail on a name in `SOURCES` no list uses, a missing icon file, or a `LEAD` name nothing shows as.
+- **Sources** (every shelf, added for Search's landing): where the shelf's lists come from, one entry per name Search shows, with `lists` = how many of the shelf's lists it made. A definition's `source_name` shows as the name people know ("The Academy" as "Oscars") with its icon from `static/img/sources/` (its url ends in a hash of the file, so a changed icon gets past Cloudflare's and the app's caches), both from `lists/featured/sources.py`; a source not listed there keeps its own name and has `icon_url: null`. Source names shown alike count once ("Recording Academy" and "The Recording Academy" are both "Grammys"). Order: the names in `sources.LEAD`, in that order, then the rest by `lists`, then name. Manually featured lists and lists without a `source_name` aren't counted. The registry tests fail on a name in `SOURCES` no list uses, a missing icon file, or a `LEAD` name nothing shows as.
 
 ### How to change the order
 
@@ -295,7 +295,7 @@ All curation lives in `src/lists/featured/order.py`; the weekly review edits onl
 {"id": 12, "name": "Netflix Top 10: Films", "slug": "netflix-top-10-films", "description": "…",
  "is_ranked": true, "list_type": "media", "items_count": 10, "media_types": ["movie"], "kind": "chart",
  "source": {"name": "Netflix", "url": "https://www.netflix.com/tudum/top10",
-            "short_name": "Netflix", "icon_url": "https://…/static/img/sources/netflix.png", "slug": "netflix"},
+            "short_name": "Netflix", "icon_url": "https://…/static/img/sources/netflix.png?v=…", "slug": "netflix"},
  "cadence": "weekly", "period_label": "Week of Oct 13",
  "content_changed_at": "…", "last_synced_at": "…",
  "live": null,
@@ -312,7 +312,7 @@ All curation lives in `src/lists/featured/order.py`; the weekly review edits onl
 - Each preview item's `note` is chart movement against the list's previous content: `"▲2"`, `"▼1"` or `"NEW"`; `null` when its position didn't change, on a list's first sync, and for every kind other than `chart`. The writer stores it as `FeaturedListSync.item_notes` (`{"<item_id>": note}`) whenever it replaces a chart's items, so requests never scan snapshots.
 - People lists (`list_type: "people"`) count people in `items_count`; their `preview_items` is empty and `preview_people` holds their first people, in list order. Media-list cards have no `preview_people` key, and neither does the `featured` block on the legacy endpoint and list detail.
 
-**`GET /api/v1/lists/featured/sources/<slug>/`** (a source's page) returns `{"slug": "netflix", "name": "Netflix", "icon_url": "…/netflix.png", "count": 6, "lists": [lists]}`: every list Search shows from that source (`source.slug` on its cards), across media types, in the shape a user's lists come in (`/api/v1/lists/`, 12 preview items each), which the app shows as its Lists page does. Live lists come first, then the rest by `position`, which groups them by media type. The same lists are left out as on the shelves (below their bar, hidden media types, retired). `icon_url` is `null` for a source with no icon. An unknown key, or one whose lists are all left out, is a 404.
+**`GET /api/v1/lists/featured/sources/<slug>/`** (a source's page) returns `{"slug": "netflix", "name": "Netflix", "icon_url": "…/netflix.png?v=…", "count": 6, "lists": [lists]}`: every list Search shows from that source (`source.slug` on its cards), across media types, in the shape a user's lists come in (`/api/v1/lists/`, 12 preview items each), which the app shows as its Lists page does. Live lists come first, then the rest by `position`, which groups them by media type. The same lists are left out as on the shelves (below their bar, hidden media types, retired). `icon_url` is `null` for a source with no icon. An unknown key, or one whose lists are all left out, is a 404.
 
 **`GET /api/v1/media/<source>/<media_type>/<media_id>/lists/`** (the bottom of a title's page; `season_number` and `episode_number` as elsewhere) returns the lists a title is in, as `{"featured": {"count", "results"}, "community": {"count", "results"}}`. A list is `{"id", "name", "media_types", "items_count", "place", "places", "items", "index", "before"}`: `items` are the seven titles around this one in list order (all of them in a shorter list), `index` is where it stands in them, and `before` how many titles come before them.
 
