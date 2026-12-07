@@ -159,9 +159,10 @@ nonisolated enum TitleSweep {
 
     /// 0 for the first letter to change, 1 for the last: the rightmost letter changes first, because the content is
     /// pulled to the left by a swipe to the next title, and the same function run backwards sweeps the other way for
-    /// a swipe back.
-    static func order(center: Double, minX: Double, maxX: Double) -> Double {
-        min(max((maxX - center) / max(maxX - minX, 1), 0), 1)
+    /// a swipe back. A mirrored row (In progress's, `TileGeometry.isMirrored`) is pulled to the right by a swipe to the
+    /// next title, so its leftmost letter changes first.
+    static func order(center: Double, minX: Double, maxX: Double, mirrored: Bool = false) -> Double {
+        min(max((mirrored ? center - minX : maxX - center) / max(maxX - minX, 1), 0), 1)
     }
 
     /// How far a letter at `order` has got when the swipe is at `s`: 0 not started, 1 done.
@@ -183,8 +184,9 @@ nonisolated enum TitleSweep {
 
     /// What to draw for the swipe at `s` from the old line (at `oldOffset`) to the new line (at `newOffset`). A letter
     /// that is the same character in the same place in both stays put, so a shared start ("The ") does not flicker.
+    /// `mirrored` sweeps from the left (`order`).
     static func ops(
-        old: TitleLine, oldOffset: Double, new: TitleLine, newOffset: Double, s: Double
+        old: TitleLine, oldOffset: Double, new: TitleLine, newOffset: Double, s: Double, mirrored: Bool = false
     ) -> [TitleOp] {
         func whole(_ line: TitleLine, _ offset: Double) -> [TitleOp] {
             guard let first = line.glyphs.first else { return [] }
@@ -198,7 +200,7 @@ nonisolated enum TitleSweep {
         let maxX = lines.map { $0.1 + $0.0.width }.max() ?? 0
         func glyphProgress(_ glyph: TitleGlyph, _ offset: Double) -> Double {
             let center = offset + glyph.x + glyph.width / 2
-            return progress(order: order(center: center, minX: minX, maxX: maxX), s: s)
+            return progress(order: order(center: center, minX: minX, maxX: maxX, mirrored: mirrored), s: s)
         }
         let oldKeys = Set(old.glyphs.map { key($0, oldOffset) })
         let newKeys = Set(new.glyphs.map { key($0, newOffset) })
@@ -275,8 +277,11 @@ nonisolated struct TitleDissolveStyle {
     /// Room kept clear on each side of the line.
     var inset: Double
     var height: Double
+    /// The row it follows is mirrored, so the next title is pulled in from the left and the sweep starts there.
+    var mirrored = false
 
-    /// The In progress panel's title: white, left-aligned, on the row's 24 pt.
+    /// The In progress panel's title: white, left-aligned, on the row's 24 pt. Its row is the mirrored one
+    /// (`TileGeometry.isMirrored`).
     static let inProgress = TitleDissolveStyle(
         font: InProgressPanelMetrics.titleFont,
         uiFont: .systemFont(ofSize: 19, weight: .heavy),
@@ -284,7 +289,8 @@ nonisolated struct TitleDissolveStyle {
         color: .white,
         centered: false,
         inset: 0,
-        height: InProgressPanelMetrics.titleRowHeight
+        height: InProgressPanelMetrics.titleRowHeight,
+        mirrored: true
     )
 
     /// The Trending panel's title: centered with 16 pt to spare, on its 28 pt line (`HomeDesign.Text.trendingTitle` and
@@ -366,7 +372,9 @@ struct TitleDissolve: View {
         func offset(_ line: TitleLine) -> Double {
             pad + style.inset + (style.centered ? (available - line.width) / 2 : 0)
         }
-        let ops = TitleSweep.ops(old: old, oldOffset: offset(old), new: new, newOffset: offset(new), s: s)
+        let ops = TitleSweep.ops(
+            old: old, oldOffset: offset(old), new: new, newOffset: offset(new), s: s, mirrored: style.mirrored
+        )
         let midY = pad + style.height / 2
         for op in ops {
             if op.isRun {
