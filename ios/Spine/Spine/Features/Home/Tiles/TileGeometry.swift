@@ -107,14 +107,15 @@ nonisolated enum TileGeometry {
     }
 
     /// The place in tile `tile`'s row, counted from the left, of the title at `position` in its list of `count` (1.5 is
-    /// halfway from the second title to the third). The same function turns a place back into a position.
+    /// halfway from the second title to the third). The same function turns a place back into a position. An empty row
+    /// is at its first place, as the scroll helpers say.
     static func place(tile: Int, position: Double, count: Int) -> Double {
-        isMirrored(tile: tile) ? Double(count - 1) - position : position
+        isMirrored(tile: tile) && count > 0 ? Double(count - 1) - position : position
     }
 
     /// `place` for a whole title.
     static func place(tile: Int, index: Int, count: Int) -> Int {
-        isMirrored(tile: tile) ? count - 1 - index : index
+        isMirrored(tile: tile) && count > 0 ? count - 1 - index : index
     }
 
     /// How many places to the right of the title at list position `from` the one at `to` sits in tile `tile`'s row:

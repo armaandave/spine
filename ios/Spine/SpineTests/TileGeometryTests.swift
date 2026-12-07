@@ -606,6 +606,9 @@ final class TileGeometryTests: XCTestCase {
         XCTAssertEqual(TileGeometry.place(tile: 0, position: 1.25, count: 5), 2.75, accuracy: 0.0001)
         XCTAssertEqual(TileGeometry.place(tile: 0, position: TileGeometry.place(tile: 0, position: 1.25, count: 5), count: 5), 1.25)
         XCTAssertEqual(TileGeometry.place(tile: 1, index: 1, count: 5), 1)
+        // An empty row reads as its first place, as the scroll helpers do, never -1.
+        XCTAssertEqual(TileGeometry.place(tile: 0, index: 0, count: 0), 0)
+        XCTAssertEqual(TileGeometry.place(tile: 0, position: 0, count: 0), 0)
         // The title after the middle one sits a place left of it on In progress, right of it on Trending.
         XCTAssertEqual(TileGeometry.places(tile: 0, from: 2, to: 3), -1)
         XCTAssertEqual(TileGeometry.places(tile: 1, from: 2, to: 3), 1)
