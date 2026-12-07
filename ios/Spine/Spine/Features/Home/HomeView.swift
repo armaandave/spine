@@ -1056,11 +1056,11 @@ struct HomeView: View {
     }
 }
 
-/// The bell at the top right: it opens your notifications, the page your profile's Notifications row opens. It sits where
-/// an open tile's Close does, the same glass circle, and goes while a tile is open. Home's own button, not a toolbar item:
-/// an item gives the empty navigation bar its height, which moved the picture down off the status bar and made the
-/// Notifications page's bar show before the page slid in. A view of its own, so a tile opening redraws the bell and not
-/// the page.
+/// The bell at the top right: it opens your notifications, the page your profile's Notifications row opens. The same
+/// glass circle as the profile's Settings, in the same place (6 below the status bar, 16 from the side), and it goes
+/// while a tile is open. Home's own button, not a toolbar item: an item gives the empty navigation bar its height, which
+/// moved the picture down off the status bar and made the Notifications page's bar show before the page slid in. A view
+/// of its own, so a tile opening redraws the bell and not the page.
 private struct HomeNotificationsBell: View {
     let glow: HomeGlowModel
     let socialRepository: SocialRepository
@@ -1073,27 +1073,21 @@ private struct HomeNotificationsBell: View {
                     NotificationsView(repository: socialRepository, onUnauthorized: onUnauthorized)
                 } label: {
                     Image(systemName: "bell")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(
-                            width: TileGeometry.closeSize + 2 * TileGeometry.closeTapOutset,
-                            height: TileGeometry.closeSize + 2 * TileGeometry.closeTapOutset
-                        )
-                        .contentShape(Circle())
+                        .font(.system(size: 16, weight: .bold))
+                        .frame(width: 38, height: 38)
                 }
                 .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: Circle().inset(by: TileGeometry.closeTapOutset))
-                .padding(-TileGeometry.closeTapOutset)
+                .contentShape(.circle)
+                .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel("Notifications")
                 .accessibilityIdentifier("home.notifications")
                 .transition(.opacity)
             }
         }
         .animation(.easeOut(duration: 0.15), value: glow.isOpen)
-        .padding(.top, OpenPose.chromeTopScreen)
-        .padding(.trailing, HomeDesign.Metric.pageMargin)
+        .padding(.top, 6)
+        .padding(.trailing, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-        .ignoresSafeArea(edges: .top)
     }
 }
 
