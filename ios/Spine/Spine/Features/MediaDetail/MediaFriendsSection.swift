@@ -295,7 +295,7 @@ struct MediaFriendsListView: View {
 }
 
 /// One glass card per friend: photo and name, their marks, then what they wrote, when they logged, or how far they are.
-/// In the rail every card is 110 tall. A review card is only as wide as it needs, up to 244; a card with just the photo,
+/// In the rail every card is 92 tall. A review card is only as wide as it needs, up to 244; a card with just the photo,
 /// name and marks is half again as wide as those need, up to 176. On the full list it is the page's width with all of it.
 private struct MediaFriendCard: View {
     let friend: MediaFriend
@@ -304,7 +304,7 @@ private struct MediaFriendCard: View {
     let onSelect: () -> Void
 
     private static let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-    private static let railHeight: CGFloat = 110
+    private static let railHeight: CGFloat = 92
 
     var body: some View {
         Button(action: onSelect) {
