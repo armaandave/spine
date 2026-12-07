@@ -16,6 +16,11 @@ final class SpoilerReveals {
     func reveal(_ id: Int?) {
         if let id { ids.insert(id) }
     }
+
+    /// Signing out forgets them, so the next account starts with every spoiler blurred.
+    func clear() {
+        ids = []
+    }
 }
 
 /// Words marked as spoilers: blurred, with "Contains spoilers. Tap to view." in italics over them, until a tap clears
