@@ -709,6 +709,7 @@ struct HomeView: View {
     @StableInput private var activityRepository: ActivityRepository
     @StableInput private var listRepository: ListRepository
     @StableInput private var peopleRepository: PeopleRepository
+    @StableInput private var socialRepository: SocialRepository
     private let currentUserId: Int?
     private let selectedTab: AppTab
     @StableInput private var onSelectTab: (AppTab) -> Void
@@ -737,6 +738,7 @@ struct HomeView: View {
         self.activityRepository = activityRepository
         self.listRepository = listRepository
         self.peopleRepository = peopleRepository
+        self.socialRepository = socialRepository
         self.currentUserId = currentUserId
         self.selectedTab = selectedTab
         self.onSelectTab = onSelectTab
@@ -825,6 +827,7 @@ struct HomeView: View {
 
                 HomeStatusBarFade(model: glow)
                 HomeCornerTitle(art: viewModel.topArt, glow: glow)
+                HomeNotificationsBell(glow: glow, socialRepository: socialRepository, onUnauthorized: onUnauthorized)
                 HomeRefreshIndicator(model: refresh)
             }
             // A sheet's keyboard (a progress sheet's page field) must not lay Home out again underneath: that moved an
@@ -1050,6 +1053,41 @@ struct HomeView: View {
         case .none:
             break
         }
+    }
+}
+
+/// The bell at the top right: it opens your notifications, the page your profile's Notifications row opens. The same
+/// glass circle as the profile's Settings, in the same place (6 below the status bar, 16 from the side), and it goes
+/// while a tile is open. Home's own button, not a toolbar item: an item gives the empty navigation bar its height, which
+/// moved the picture down off the status bar and made the Notifications page's bar show before the page slid in. A view
+/// of its own, so a tile opening redraws the bell and not the page.
+private struct HomeNotificationsBell: View {
+    let glow: HomeGlowModel
+    let socialRepository: SocialRepository
+    let onUnauthorized: () -> Void
+
+    var body: some View {
+        ZStack {
+            if !glow.isOpen {
+                NavigationLink {
+                    NotificationsView(repository: socialRepository, onUnauthorized: onUnauthorized)
+                } label: {
+                    Image(systemName: "bell")
+                        .font(.system(size: 16, weight: .bold))
+                        .frame(width: 38, height: 38)
+                }
+                .buttonStyle(.plain)
+                .contentShape(.circle)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("Notifications")
+                .accessibilityIdentifier("home.notifications")
+                .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: glow.isOpen)
+        .padding(.top, 6)
+        .padding(.trailing, 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }
 }
 

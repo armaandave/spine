@@ -92,6 +92,7 @@ struct NotificationsView: View {
     @State private var viewModel: NotificationsViewModel
     @State private var opened: PushRoute?
     @Environment(\.pushRouteBuilder) private var routeBuilder
+    @Environment(\.dismiss) private var dismiss
 
     init(repository: SocialRepository, onUnauthorized: @escaping () -> Void) {
         _viewModel = State(initialValue: NotificationsViewModel(repository: repository, onUnauthorized: onUnauthorized))
@@ -111,11 +112,13 @@ struct NotificationsView: View {
                 await viewModel.load()
             }
         }
+        // Its own header, not the navigation bar: Home and Profile hide theirs, and a bar that comes with a page shows at
+        // once, over the page before, while the page is still sliding in. Drawn in the page, it slides in with it.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            header
+        }
         .navigationTitle("Notifications")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarColorScheme(.dark, for: .navigationBar)
-        .toolbarBackground(SpinePalette.pageBackground, for: .navigationBar)
-        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbar(.hidden, for: .navigationBar)
         .task {
             await viewModel.load()
         }
@@ -125,6 +128,23 @@ struct NotificationsView: View {
             }
         }
         .navigationPage(.page)
+    }
+
+    /// Back and the title, where the navigation bar would be, on the page's black, which also covers the status bar.
+    private var header: some View {
+        ZStack {
+            Text("Notifications")
+                .font(.headline)
+                .foregroundStyle(.white)
+                .accessibilityAddTraits(.isHeader)
+            HStack {
+                PageHeaderBackButton { dismiss() }
+                Spacer()
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 44)
+        .background(SpinePalette.pageBackground.ignoresSafeArea(edges: .top))
     }
 
     @ViewBuilder
