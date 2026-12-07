@@ -52,13 +52,12 @@ final class PostEngagementModel {
         await loadComments()
     }
 
-    /// The comments to show. A spoiler log hides them until it's revealed, except ones just sent from this page.
-    func visibleComments(hidingOthers: Bool) -> [PostComment] {
-        hidingOthers ? comments.filter { sentCommentIds.contains($0.id) } : comments
-    }
-
-    func visibleThreads(hidingOthers: Bool) -> [PostCommentThread] {
-        PostCommentThread.threads(from: visibleComments(hidingOthers: hidingOthers))
+    /// A spoiler log's comments, split into the ones blurred until it's revealed and the ones just sent from this page,
+    /// which never are.
+    func spoilerThreads() -> (blurred: [PostCommentThread], sent: [PostCommentThread]) {
+        let sent = comments.filter { sentCommentIds.contains($0.id) }
+        let others = comments.filter { !sentCommentIds.contains($0.id) }
+        return (PostCommentThread.threads(from: others), PostCommentThread.threads(from: sent))
     }
 
     /// Replies go under the comment's thread; replying to a reply names its author, so it's clear who it answers.
@@ -305,8 +304,8 @@ struct PostEngagementSummary: View {
 /// The comments under a post, as its page shows them: how many, with a line from there to the edge, then the threads.
 struct PostCommentsSection: View {
     let model: PostEngagementModel
-    /// Spoiler logs keep their comments hidden until the page's reveal.
-    var hidesComments = false
+    /// A log marked as spoilers: its comments are blurred until its reveal.
+    var spoilerLogId: Int?
     /// A list's comments open on a page of their own, under its title.
     var showsCount = true
     /// Opens someone's profile; nil pushes it from here.
@@ -349,13 +348,13 @@ struct PostCommentsSection: View {
 
     @ViewBuilder
     private var comments: some View {
-        if !hidesComments, model.isLoadingComments, model.comments.isEmpty, model.engagement.commentCount > 0 {
+        if model.isLoadingComments, model.comments.isEmpty, model.engagement.commentCount > 0 {
             ProgressView()
                 .tint(.white)
                 .frame(maxWidth: .infinity)
         } else {
             VStack(alignment: .leading, spacing: 14) {
-                if !hidesComments, let error = model.commentsErrorMessage {
+                if let error = model.commentsErrorMessage {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(error)
                             .font(.caption)
@@ -368,9 +367,28 @@ struct PostCommentsSection: View {
                     }
                 }
 
-                ForEach(model.visibleThreads(hidingOthers: hidesComments)) { thread in
-                    PostCommentThreadView(thread: thread, model: model, onOpenProfile: onOpenProfile)
+                if let spoilerLogId, !SpoilerReveals.shared.isRevealed(spoilerLogId) {
+                    let threads = model.spoilerThreads()
+                    if !threads.blurred.isEmpty {
+                        SpoilerCover(entryId: spoilerLogId, isMarked: true, blur: 8, fontSize: 15) {
+                            threadList(threads.blurred)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    if !threads.sent.isEmpty {
+                        threadList(threads.sent)
+                    }
+                } else {
+                    threadList(PostCommentThread.threads(from: model.comments))
                 }
+            }
+        }
+    }
+
+    private func threadList(_ threads: [PostCommentThread]) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(threads) { thread in
+                PostCommentThreadView(thread: thread, model: model, onOpenProfile: onOpenProfile)
             }
         }
     }

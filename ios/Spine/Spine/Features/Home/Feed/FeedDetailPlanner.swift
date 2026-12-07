@@ -10,17 +10,16 @@ nonisolated struct FeedFavorite: Equatable, Sendable {
 /// One line under a card's headline. Each kind has a fixed height and the gap above it, so a card's text column is
 /// laid out from numbers and never measured.
 nonisolated enum FeedDetailRow: Equatable, Sendable {
-    /// The "Contains spoilers" chip, which hides the review's text.
-    case spoilers
+    /// A review marked as spoilers: its lines, blurred until a tap shows them.
+    case spoilers(text: String, lines: Int)
     case review(text: String, lines: Int)
     case favorite(glyph: String, text: String)
     case quiet(text: String, lines: Int)
 
-    /// The row's own height: the chip 22 (a pill's height), a review line 19, a favorite or quiet line 18.
+    /// The row's own height: a review line 19 (blurred or not), a favorite or quiet line 18.
     var height: CGFloat {
         switch self {
-        case .spoilers: 22
-        case .review(_, let lines): CGFloat(lines) * 19
+        case .spoilers(_, let lines), .review(_, let lines): CGFloat(lines) * 19
         case .favorite: 18
         case .quiet(_, let lines): CGFloat(lines) * 18
         }
@@ -29,28 +28,29 @@ nonisolated enum FeedDetailRow: Equatable, Sendable {
     /// The gap above the row.
     var topMargin: CGFloat {
         switch self {
-        case .spoilers, .favorite, .quiet: 3
-        case .review: 4
+        case .favorite, .quiet: 3
+        case .spoilers, .review: 4
         }
     }
 
     var lines: Int {
         switch self {
-        case .review(_, let lines), .quiet(_, let lines): lines
-        case .spoilers, .favorite: 1
+        case .spoilers(_, let lines), .review(_, let lines), .quiet(_, let lines): lines
+        case .favorite: 1
         }
     }
 
     /// The same row cut to `lines` (a row of one line stays as it is).
     fileprivate func limited(to lines: Int) -> FeedDetailRow {
         switch self {
+        case .spoilers(let text, _): .spoilers(text: text, lines: lines)
         case .review(let text, _): .review(text: text, lines: lines)
         case .quiet(let text, _): .quiet(text: text, lines: lines)
-        case .spoilers, .favorite: self
+        case .favorite: self
         }
     }
 
-    /// For VoiceOver. The chip says there are spoilers and never the review.
+    /// For VoiceOver. A spoiler row says there are spoilers and never the review.
     var accessibilityText: String {
         switch self {
         case .spoilers: "Contains spoilers"
@@ -63,7 +63,7 @@ nonisolated enum FeedDetailRow: Equatable, Sendable {
 
 /// Which lines go under a card's headline, always inside the card's 115 pt: at most one under a headline and two
 /// without one, and none under a headline when a meter takes the bottom. The same order as the mock's card():
-/// spoilers chip, then review, then favorite, then the quiet line.
+/// the review (blurred when it has spoilers), then favorite, then the quiet line.
 nonisolated enum FeedDetailPlanner {
     /// Where the rows start (the end of the headline row, or of the title line without a headline), measured from
     /// the card's top: 9 top + 22 line one + 3 + 21 title (+ 2 + 20 headline).
@@ -80,11 +80,12 @@ nonisolated enum FeedDetailPlanner {
     }
 
     /// - Parameters:
-    ///   - spoilers: the log's contains_spoilers flag. The chip shows only when there is review text to hide.
+    ///   - spoilers: the log's contains_spoilers flag: the review's lines are blurred, and nothing shows beside them.
     ///   - review: the review's text, else the review title's.
     ///   - quietLines: how many lines the quiet text may take (2 for a Planning day's names).
-    /// A row that does not fit is cut to one line and then dropped, lowest priority first, never overlapped. A chip
-    /// that cannot fit beside a meter gives no rows: showing the review in its place would give the spoiler away.
+    /// A row that does not fit is cut to one line and then dropped, lowest priority first, never overlapped. Blurred
+    /// lines that cannot fit beside a meter give no rows: showing anything else in their place would give the spoiler
+    /// away.
     static func rows(
         hasMeter: Bool,
         hasHeadline: Bool,
@@ -99,8 +100,8 @@ nonisolated enum FeedDetailPlanner {
         let lines = max(1, quietLines)
 
         var candidates: [FeedDetailRow]
-        if spoilers, review != nil {
-            candidates = [.spoilers]
+        if spoilers, let review {
+            candidates = [.spoilers(text: review, lines: hasMeter ? 1 : 2)]
         } else if hasMeter {
             if let review {
                 candidates = [.review(text: review, lines: 1)]

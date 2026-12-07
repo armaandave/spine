@@ -67,12 +67,10 @@ final class LogFavoriteTests: XCTestCase {
         XCTAssertTrue(draft.isExpanded)
     }
 
-    func testAFavoriteEpisodeWaitsBehindASpoilerLogsRevealAndASongDoesnt() {
+    func testAFavoriteEpisodeCanSpoilALogAndASongCant() {
         let episode = LogFavorite(kind: .episode, title: "Ozymandias", seasonNumber: 5, episodeNumber: 14)
-        XCTAssertTrue(episode.isHidden(containsSpoilers: true, revealed: false))
-        XCTAssertFalse(episode.isHidden(containsSpoilers: true, revealed: true))
-        XCTAssertFalse(episode.isHidden(containsSpoilers: false, revealed: false))
-        XCTAssertFalse(Self.song.isHidden(containsSpoilers: true, revealed: false))
+        XCTAssertTrue(episode.canSpoil)
+        XCTAssertFalse(Self.song.canSpoil)
     }
 
     func testOnlyAiredEpisodesAreOfferedAndUnnamedOnesGetAName() {

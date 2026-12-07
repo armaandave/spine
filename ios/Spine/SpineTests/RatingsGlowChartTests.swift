@@ -193,13 +193,11 @@ final class RatingsGlowChartTests: XCTestCase {
         XCTAssertTrue(friend(rating: nil).cardMarks.isEmpty)
     }
 
-    func testHeartRewatchAndSpoilerEyeJoinTheMarks() {
+    func testHeartAndRewatchJoinTheMarks() {
         let marks = friend(rating: "5", liked: true, isRewatch: true, review: "He dies.", containsSpoilers: true).cardMarks
         XCTAssertEqual(marks.stars.count, 5)
         XCTAssertTrue(marks.liked)
         XCTAssertTrue(marks.rewatch)
-        XCTAssertTrue(marks.spoiler)
-        XCTAssertFalse(friend(rating: "5", review: "Fine.").cardMarks.spoiler)
     }
 
     func testTheSecondLinePrefersTheReviewThenTheLogThenStanding() {
@@ -222,12 +220,9 @@ final class RatingsGlowChartTests: XCTestCase {
         XCTAssertNil(friend(rating: "4").cardLine(for: movie))
     }
 
-    func testASpoilerReviewFallsBackToTheLogDate() {
+    func testASpoilerReviewIsStillTheCardsLine() {
         let spoiler = friend(diaryEntryId: 1, consumedAt: "2024-03-02", review: "He dies.", containsSpoilers: true)
-        guard case let .plain(logged) = spoiler.cardLine(for: ref("movie")) else {
-            return XCTFail("a spoiler review's words wait behind its log")
-        }
-        XCTAssertTrue(logged.hasPrefix("Logged"))
+        XCTAssertEqual(spoiler.cardLine(for: ref("movie")), .review(title: nil, text: "He dies."), "The card blurs it")
     }
 
     func testOnlyAReviewGetsAWideRailCard() {

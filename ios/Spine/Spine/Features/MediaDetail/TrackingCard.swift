@@ -12,8 +12,7 @@ struct TrackingCardModel: Equatable {
     /// completed title's one log already took the word's place.
     var date: String?
     var marks: FriendCardMarks
-    /// Your latest log's review, as a friend's card shows theirs: nil when it has none, or when it is marked as a
-    /// spoiler (the eye says so instead).
+    /// Your latest log's review, as a friend's card shows theirs: nil when it has none. Your own is never blurred.
     var review: Review?
     /// "3.5", for VoiceOver.
     var starsText: String?
@@ -83,8 +82,6 @@ struct TrackingCardModel: Equatable {
         let done = state?.status == "Completed" || status == "Watched"
         let reviewText = state?.diaryReview.flatMap(TrackingCardModel.words)
         let reviewTitle = state?.diaryReviewTitle.flatMap(TrackingCardModel.words)
-        // As on a friend's card, a spoiler review shows the eye, not its words.
-        let spoiler = state?.diaryContainsSpoilers == true && (reviewText != nil || reviewTitle != nil)
 
         return TrackingCardModel(
             word: word,
@@ -94,11 +91,10 @@ struct TrackingCardModel: Equatable {
                 stars: (state?.rating.map { PostPageStyle.starSymbols(rating: $0) } ?? [])
                     .compactMap(FeedMark.init(starSymbol:)),
                 liked: state?.hasLiked == true,
-                rewatch: state?.diaryIsRewatch == true,
-                spoiler: spoiler
+                rewatch: state?.diaryIsRewatch == true
             ),
             // A review with only a title shows the title as its words.
-            review: spoiler ? nil : (reviewText ?? reviewTitle).map { Review(title: reviewText == nil ? nil : reviewTitle, text: $0) },
+            review: (reviewText ?? reviewTitle).map { Review(title: reviewText == nil ? nil : reviewTitle, text: $0) },
             starsText: TrackingSummarySection.stars(detail: detail, state: state),
             meter: meter,
             finished: done && (meter?.endFraction ?? 0) >= 1,
@@ -268,7 +264,6 @@ struct TrackingCard: View {
             }
             if model.marks.liked { FeedMarkView(mark: .heart, ink: .dark, size: 12) }
             if model.marks.rewatch { FeedMarkView(mark: .rewatch, ink: .dark, size: 12) }
-            if model.marks.spoiler { FeedMarkView(mark: .spoiler, ink: .dark, size: 14) }
         }
         .frame(height: 16, alignment: .leading)
         .accessibilityElement(children: .ignore)
@@ -277,7 +272,6 @@ struct TrackingCard: View {
                 model.starsText.map { "Rated \($0) out of 5 stars" },
                 model.marks.liked ? "Liked" : nil,
                 model.marks.rewatch ? "Rewatch" : nil,
-                model.marks.spoiler ? "Review contains spoilers" : nil,
             ]
             .compactMap { $0 }
             .joined(separator: ", ")
