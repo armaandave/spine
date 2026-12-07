@@ -295,8 +295,8 @@ struct MediaFriendsListView: View {
 }
 
 /// One glass card per friend: photo and name, their marks, then what they wrote, when they logged, or how far they are.
-/// In the rail every card is 73 tall and only as wide as it needs: up to 244 with a line of their review, up to 117 with
-/// just the photo, name and marks. On the full list it is the page's width with all of it.
+/// In the rail every card is 92 tall. A review card is only as wide as it needs, up to 244; a card with just the photo,
+/// name and marks is half again as wide as those need, up to 176. On the full list it is the page's width with all of it.
 private struct MediaFriendCard: View {
     let friend: MediaFriend
     let ref: MediaRef
@@ -304,7 +304,7 @@ private struct MediaFriendCard: View {
     let onSelect: () -> Void
 
     private static let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-    private static let railHeight: CGFloat = 73
+    private static let railHeight: CGFloat = 92
 
     var body: some View {
         Button(action: onSelect) {
@@ -362,7 +362,7 @@ private struct MediaFriendCard: View {
     /// Photo, name, then their marks, where they stand, or the eye when they finished it with no marks.
     private func slimCard(note: String?) -> some View {
         let marks = railMarks
-        return CappedWidth(maxWidth: 117 - 24) {
+        let card = CappedWidth(maxWidth: 117 - 24) {
             VStack(spacing: 3) {
                 UserAvatar(urlString: friend.user.avatarUrl, size: 28)
                 Text(friend.user.displayName)
@@ -392,7 +392,9 @@ private struct MediaFriendCard: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: Self.railHeight)
+        // Half again as wide as its photo, name and marks need, up to 176.
+        return ScaledWidth(scale: 1.5) { card }
+            .frame(height: Self.railHeight)
     }
 
     /// Their review on one line, its title first; the whole of it is on the full list and their log.
@@ -526,5 +528,25 @@ struct CappedWidth: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+/// Its content `scale` times as wide as the content's own width, the content centered in it.
+private struct ScaledWidth: Layout {
+    let scale: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let size = subviews.first?.sizeThatFits(.unspecified) else { return .zero }
+        return CGSize(width: size.width * scale, height: proposal.height ?? size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let subview = subviews.first else { return }
+        let size = subview.sizeThatFits(.unspecified)
+        subview.place(
+            at: CGPoint(x: bounds.midX, y: bounds.midY),
+            anchor: .center,
+            proposal: ProposedViewSize(width: size.width, height: bounds.height)
+        )
     }
 }

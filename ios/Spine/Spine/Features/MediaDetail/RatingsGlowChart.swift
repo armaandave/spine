@@ -27,12 +27,6 @@ enum RatingsChartGeometry {
         inset + CGFloat(index) * stepWidth(chartWidth: chartWidth)
     }
 
-    /// Where the average sits: stars 0.5...5 map onto steps 0...9.
-    static func averageX(stars: Double, chartWidth: CGFloat) -> CGFloat {
-        let position = min(max(stars * 2 - 1, 0), Double(stepCount - 1))
-        return inset + CGFloat(position) * stepWidth(chartWidth: chartWidth)
-    }
-
     /// How many ratings each of the ten steps holds. Ratings between half stars count at the nearest step.
     static func counts(from buckets: [RatingDistributionBucket]) -> [Int] {
         var counts = [Int](repeating: 0, count: stepCount)
@@ -254,7 +248,7 @@ enum MediaPageTint {
 }
 
 /// The header (the average, big, in the title's color, with white stars beside it) and the glowing curve under it,
-/// with the average as a white hairline and the people who rated as a row of faces below. It has no box: it sits straight
+/// with the people who rated as a row of faces below. It has no box: it sits straight
 /// on the page.
 struct RatingsGlowChart: View {
     typealias G = RatingsChartGeometry
@@ -365,46 +359,14 @@ struct RatingsGlowChart: View {
     private func chart(width: CGFloat) -> some View {
         let ys = G.ys(counts: counts)
         let slopes = G.slopes(ys)
-        let averageX = G.averageX(stars: average, chartWidth: width)
-        let hairY = G.curveY(at: averageX, ys: ys, slopes: slopes, chartWidth: width)
-        let animate = !reduceMotion
-        return ZStack(alignment: .topLeading) {
-            RatingsCurveLayer(ys: ys, slopes: slopes, width: width, tint: color, appeared: appeared, animate: animate)
-                .equatable()
-            hairline(x: averageX, crossing: hairY, animate: animate)
-        }
-        .frame(width: width, height: G.height, alignment: .topLeading)
+        return RatingsCurveLayer(ys: ys, slopes: slopes, width: width, tint: color, appeared: appeared, animate: !reduceMotion)
+            .equatable()
+            .frame(width: width, height: G.height, alignment: .topLeading)
         .accessibilityElement(children: .ignore)
         .accessibilitySortPriority(1)
         .accessibilityLabel(
             "Ratings, average \(String(format: "%.1f", average)) out of 5, \(totalCount.formatted()) \(totalCount == 1 ? "rating" : "ratings")"
         )
-    }
-
-    /// The average: a 1 pt white line from the top to the floor, brightest where it crosses the curve and clear at both
-    /// ends.
-    private func hairline(x: CGFloat, crossing: CGFloat, animate: Bool) -> some View {
-        let length = G.floorY - G.hairlineTop
-        let location = min(max((crossing - G.hairlineTop) / length, 0.1), 0.9)
-        return Rectangle()
-            .fill(
-                LinearGradient(
-                    stops: [
-                        .init(color: .white.opacity(0), location: 0),
-                        .init(color: .white.opacity(0.95), location: location),
-                        .init(color: .white.opacity(0), location: 1),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-            .frame(width: 1, height: length)
-            .shadow(color: .white.opacity(0.6), radius: 3)
-            .shadow(color: .white.opacity(0.35), radius: 10)
-            .opacity(appeared ? 1 : 0)
-            .animation(animate ? .easeInOut(duration: 0.6).delay(1.4) : nil, value: appeared)
-            .position(x: x, y: G.hairlineTop + length / 2)
-            .allowsHitTesting(false)
     }
 
     /// One row of faces just under the chart, each centered at its rating's x, overlapping where ratings match.
