@@ -282,7 +282,7 @@ struct GuideSuggestView: View {
     private func endSwipe(_ velocity: CGFloat) {
         guard state.swipingTile == .trending else { return }
         state.endSwipe()
-        swipeDrive.release(speed: TileGeometry.swipeSpeed(velocity: velocity))
+        swipeDrive.release(speed: TileGeometry.swipeSpeed(tile: HomeTileID.trending.index, velocity: velocity))
     }
 
     // MARK: The carousel on its line
