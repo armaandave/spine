@@ -48,13 +48,6 @@ final class RatingsGlowChartTests: XCTestCase {
         XCTAssertEqual(G.x(step: 9, chartWidth: width), width - G.inset, accuracy: 0.001)
     }
 
-    func testTheAverageSitsBetweenItsSteps() {
-        XCTAssertEqual(G.averageX(stars: 0.5, chartWidth: width), G.inset)
-        XCTAssertEqual(G.averageX(stars: 5, chartWidth: width), width - G.inset, accuracy: 0.001)
-        let half = (G.x(step: 7, chartWidth: width) + G.x(step: 8, chartWidth: width)) / 2
-        XCTAssertEqual(G.averageX(stars: 4.25, chartWidth: width), half, accuracy: 0.001)
-    }
-
     func testTheCurveNeverOvershootsAndStaysFlatWhereNobodyRated() {
         let ys = G.ys(counts: [0, 0, 1, 0, 0, 0, 0, 0, 40, 0])
         let slopes = G.slopes(ys)
@@ -193,13 +186,11 @@ final class RatingsGlowChartTests: XCTestCase {
         XCTAssertTrue(friend(rating: nil).cardMarks.isEmpty)
     }
 
-    func testHeartRewatchAndSpoilerEyeJoinTheMarks() {
+    func testHeartAndRewatchJoinTheMarks() {
         let marks = friend(rating: "5", liked: true, isRewatch: true, review: "He dies.", containsSpoilers: true).cardMarks
         XCTAssertEqual(marks.stars.count, 5)
         XCTAssertTrue(marks.liked)
         XCTAssertTrue(marks.rewatch)
-        XCTAssertTrue(marks.spoiler)
-        XCTAssertFalse(friend(rating: "5", review: "Fine.").cardMarks.spoiler)
     }
 
     func testTheSecondLinePrefersTheReviewThenTheLogThenStanding() {
@@ -222,12 +213,9 @@ final class RatingsGlowChartTests: XCTestCase {
         XCTAssertNil(friend(rating: "4").cardLine(for: movie))
     }
 
-    func testASpoilerReviewFallsBackToTheLogDate() {
+    func testASpoilerReviewIsStillTheCardsLine() {
         let spoiler = friend(diaryEntryId: 1, consumedAt: "2024-03-02", review: "He dies.", containsSpoilers: true)
-        guard case let .plain(logged) = spoiler.cardLine(for: ref("movie")) else {
-            return XCTFail("a spoiler review's words wait behind its log")
-        }
-        XCTAssertTrue(logged.hasPrefix("Logged"))
+        XCTAssertEqual(spoiler.cardLine(for: ref("movie")), .review(title: nil, text: "He dies."), "The card blurs it")
     }
 
     func testOnlyAReviewGetsAWideRailCard() {

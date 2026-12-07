@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
+from rest_framework.test import APIRequestFactory
 
 from app.providers import nytbooks
 from lists.featured import order, overrides, registry, sources
@@ -50,6 +51,21 @@ class RegistryContractTests(SimpleTestCase):
                 "'OSCARS' and 'Oscars' share the page key 'oscars'",
             ],
         )
+
+    def test_an_icon_url_changes_when_its_file_does(self):
+        request = APIRequestFactory().get("/")
+        with TemporaryDirectory() as folder:
+            icon = Path(folder) / sources.ICON_FOLDER / "zine.png"
+            icon.parent.mkdir(parents=True)
+            urls = []
+            for content in (b"old", b"new"):
+                icon.write_bytes(content)
+                sources._icon_version.cache_clear()
+                with patch.object(sources.finders, "find", return_value=str(icon)):
+                    urls.append(sources.icon_url("zine", request))
+        sources._icon_version.cache_clear()
+        self.assertTrue(urls[0].startswith("http://testserver/static/img/sources/zine.png?v="))
+        self.assertNotEqual(urls[0], urls[1])
 
     def test_a_name_beside_its_sources_icon_leaves_the_source_out(self):
         shown = {

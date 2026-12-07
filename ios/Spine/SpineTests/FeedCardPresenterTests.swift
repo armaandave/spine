@@ -314,9 +314,9 @@ final class FeedCardPresenterTests: XCTestCase {
         XCTAssertEqual(card.headline, .marks(starSymbols: [], liked: false, rewatch: true, repeatLabel: "Reread", check: true))
     }
 
-    func testASpoilerLogShowsOnlyTheChip() throws {
+    func testASpoilerLogBlursItsReview() throws {
         let card = model(try FeedTestItems.log(rating: "3.5", liked: true, review: "he was dead the whole time", spoilers: true))
-        XCTAssertEqual(card.details, [.spoilers])
+        XCTAssertEqual(card.details, [.spoilers(text: "he was dead the whole time", lines: 1)])
         XCTAssertFalse(card.accessibilityLabel.contains("he was dead"), "The label must not give the spoiler away")
         XCTAssertTrue(card.accessibilityLabel.contains("Contains spoilers"))
     }
@@ -325,7 +325,7 @@ final class FeedCardPresenterTests: XCTestCase {
         let card = model(try FeedTestItems.log(reviewTitle: "Underrated", spoilers: false))
         XCTAssertEqual(card.details, [.review(text: "Underrated", lines: 2)])
         let hidden = model(try FeedTestItems.log(reviewTitle: "Underrated", spoilers: true))
-        XCTAssertEqual(hidden.details, [.spoilers])
+        XCTAssertEqual(hidden.details, [.spoilers(text: "Underrated", lines: 2)])
     }
 
     func testASpoilerFlagWithNoTextShowsNoChip() throws {

@@ -97,6 +97,33 @@ nonisolated enum TileGeometry {
         )
     }
 
+    // MARK: Mirror
+
+    /// In progress's row runs right to left: its closed row's later titles run off the left edge, away from the seam, so
+    /// its open row holds its list backwards (the first title at the right end) and a finger moving right brings the next
+    /// title in. Trending's run left to right, off the right edge, as any carousel's do.
+    static func isMirrored(tile: Int) -> Bool {
+        tile == 0
+    }
+
+    /// The place in tile `tile`'s row, counted from the left, of the title at `position` in its list of `count` (1.5 is
+    /// halfway from the second title to the third). The same function turns a place back into a position. An empty row
+    /// is at its first place, as the scroll helpers say.
+    static func place(tile: Int, position: Double, count: Int) -> Double {
+        isMirrored(tile: tile) && count > 0 ? Double(count - 1) - position : position
+    }
+
+    /// `place` for a whole title.
+    static func place(tile: Int, index: Int, count: Int) -> Int {
+        isMirrored(tile: tile) && count > 0 ? count - 1 - index : index
+    }
+
+    /// How many places to the right of the title at list position `from` the one at `to` sits in tile `tile`'s row:
+    /// negative to the left.
+    static func places(tile: Int, from: Double, to: Double) -> CGFloat {
+        CGFloat(isMirrored(tile: tile) ? from - to : to - from)
+    }
+
     // MARK: Fan
 
     /// Which place of the closed row a poster has, counted from the middle outward.
@@ -241,17 +268,26 @@ nonisolated enum TileGeometry {
 
     // MARK: Swipe
 
-    /// Where a swipe that began on the closed row has taken its tile's row, in titles from the first (1.5 is halfway from
-    /// the second to the third): the title the tile rests on, moved by the finger's sideways travel on screen and kept
-    /// inside the list. As any carousel scrolls, a finger moving left brings the later titles in.
-    static func swipePosition(rest: Int, travel: CGFloat, count: Int) -> Double {
+    /// Where a swipe that began on tile `tile`'s closed row has taken its row, in titles from the first (1.5 is halfway
+    /// from the second to the third): the title the tile rests on, moved by the finger's sideways travel on screen and
+    /// kept inside the list. The row moves with the finger, so a finger moving left brings Trending's later titles in and
+    /// a finger moving right In progress's (`isMirrored`).
+    static func swipePosition(tile: Int, rest: Int, travel: CGFloat, count: Int) -> Double {
         guard count > 0 else { return 0 }
-        return min(max(Double(rest) - Double(travel / step), 0), Double(count - 1))
+        return min(max(Double(rest) + titlesForward(tile: tile, travel), 0), Double(count - 1))
     }
 
-    /// The finger's sideways speed on screen as the row's, in titles a second (positive toward the later titles).
-    static func swipeSpeed(velocity: CGFloat) -> Double {
-        -Double(velocity / step)
+    /// The finger's sideways speed on screen as tile `tile`'s row's, in titles a second (positive toward the later
+    /// titles).
+    static func swipeSpeed(tile: Int, velocity: CGFloat) -> Double {
+        titlesForward(tile: tile, velocity)
+    }
+
+    /// A sideways distance (or speed) of the finger on screen, in titles toward tile `tile`'s later ones: the row moves
+    /// with the finger, and its later titles are to the right (to the left on a mirrored row).
+    private static func titlesForward(tile: Int, _ points: CGFloat) -> Double {
+        let titles = Double(points / step)
+        return isMirrored(tile: tile) ? titles : -titles
     }
 
     /// The title the row settles on when the finger lifts at `position` with the row moving at `speed`: the nearest to

@@ -709,13 +709,7 @@ enum LogSharePicture {
 
     /// Opens the iOS share sheet over whatever is on screen, the share sheet included.
     static func present(_ items: [Any]) {
-        let scene = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }
-        var top = scene?.keyWindow?.rootViewController
-        while let presented = top?.presentedViewController {
-            top = presented
-        }
-        top?.present(UIActivityViewController(activityItems: items, applicationActivities: nil), animated: true)
+        UIApplication.shared.topViewController?
+            .present(UIActivityViewController(activityItems: items, applicationActivities: nil), animated: true)
     }
 }

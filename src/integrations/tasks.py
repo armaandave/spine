@@ -185,11 +185,17 @@ def import_imdb(file, user_id, mode):
 
 
 @shared_task(name="Import from GoodReads")
-def import_goodreads(file_path, user_id, mode):
+def import_goodreads(file_path, user_id, mode, shelf_statuses=None):
     """Celery task for importing media data from GoodReads."""
     try:
         with open(file_path, "rb") as export_file:
-            return import_media(goodreads.importer, export_file, user_id, mode)
+            return import_media(
+                goodreads.importer,
+                export_file,
+                user_id,
+                mode,
+                shelf_statuses=shelf_statuses,
+            )
     finally:
         try:
             os.unlink(file_path)

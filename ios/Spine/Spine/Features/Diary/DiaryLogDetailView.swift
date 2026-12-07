@@ -26,7 +26,6 @@ final class DiaryLogDetailViewModel {
     var isDeleting = false
     var deleteErrorMessage: String?
     var errorMessage: String?
-    var isReviewRevealed = false
     /// The log's likes and comments.
     let engagement: PostEngagementModel
     /// Counts the times the show changed after the delete confirmation: the page reloaded and asks again with the
@@ -236,7 +235,7 @@ struct DiaryLogDetailView: View {
             engagement: viewModel.engagement,
             date: viewModel.entry?.consumedAt,
             dateNote: viewModel.entry.flatMap(gameNote),
-            hidesComments: viewModel.entry.map(hidesComments) ?? false,
+            spoilerLogId: viewModel.entry.flatMap { isSpoilerMarked($0) ? $0.id : nil },
             showsEdit: canManageEntry,
             showsDelete: canManageEntry,
             isBusy: viewModel.isDeleting,
@@ -385,22 +384,41 @@ struct DiaryLogDetailView: View {
             logBar(card, meter: meter)
         }
 
-        if entry.containsSpoilers, clean(entry.review) != nil {
-            PostSpoilerChip()
-        }
-
-        if let favorite = entry.favorite, !hidesFavorite(entry) {
+        let episode = entry.favorite.flatMap { $0.canSpoil ? $0 : nil }
+        if let favorite = entry.favorite, episode == nil {
             favoriteLine(favorite)
         }
 
-        if let title = clean(entry.reviewTitle) {
-            Text(title)
-                .font(.system(size: 21, weight: .heavy))
-                .foregroundStyle(.white)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        let title = clean(entry.reviewTitle)
+        let review = clean(entry.review)
+        SpoilerCover(
+            entryId: entry.id,
+            isMarked: isSpoilerMarked(entry) && (episode != nil || title != nil || review != nil),
+            blur: 8,
+            fontSize: 15
+        ) {
+            VStack(alignment: .leading, spacing: 16) {
+                if let episode {
+                    favoriteLine(episode)
+                }
 
-        reviewBody(entry)
+                if let title {
+                    Text(title)
+                        .font(.system(size: 21, weight: .heavy))
+                        .foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let review {
+                    PostReviewBody(text: review)
+                } else {
+                    Text("No review text.")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.5))
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
 
         if !entry.tags.isEmpty {
             DiaryLogTagsView(
@@ -504,40 +522,10 @@ struct DiaryLogDetailView: View {
         }
     }
 
-    private func hidesFavorite(_ entry: DiaryEntry) -> Bool {
-        entry.favorite?.isHidden(containsSpoilers: entry.containsSpoilers, revealed: viewModel.isReviewRevealed) == true
-    }
-
-    /// Comments on a spoiler log can spoil it too, so they wait for the same reveal.
-    private func hidesComments(_ entry: DiaryEntry) -> Bool {
-        entry.containsSpoilers && !viewModel.isReviewRevealed
-    }
-
-    @ViewBuilder
-    private func reviewBody(_ entry: DiaryEntry) -> some View {
-        let review = clean(entry.review)
-        let hidesReview = review != nil && entry.containsSpoilers && !viewModel.isReviewRevealed
-        let hidesAnyComment = hidesComments(entry)
-            && viewModel.engagement.engagement.commentCount > viewModel.engagement.visibleComments(hidingOthers: true).count
-        if hidesFavorite(entry) || hidesReview || hidesAnyComment {
-            Button {
-                viewModel.isReviewRevealed = true
-            } label: {
-                Label(hidesFavorite(entry) || hidesAnyComment ? "Reveal spoilers" : "Reveal spoiler review", systemImage: "eye.slash")
-                    .font(.system(size: 14, weight: .heavy))
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 18)
-                    .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            }
-            .buttonStyle(.plain)
-        } else if let review {
-            PostReviewBody(text: review)
-        } else {
-            Text("No review text.")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.5))
-        }
+    /// Someone else's log marked as spoilers: its review, episode and comments are blurred until a tap. Your own never
+    /// are.
+    private func isSpoilerMarked(_ entry: DiaryEntry) -> Bool {
+        entry.containsSpoilers && entry.user.id != currentUserId
     }
 
     private func mediaDestination(_ ref: MediaRef) -> some View {
@@ -772,23 +760,6 @@ struct PostRatingLine: View {
                     .accessibilityLabel(repeatLabel)
             }
         }
-    }
-}
-
-/// "Contains spoilers" with the eye, as the card's chip says it, above a log's review.
-struct PostSpoilerChip: View {
-    var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: "eye.slash")
-                .font(.system(size: 12, weight: .semibold))
-            Text("Contains spoilers")
-                .font(.system(size: 12, weight: .semibold))
-        }
-        .foregroundStyle(.white.opacity(0.9))
-        .padding(.horizontal, 10)
-        .frame(height: 26)
-        .background(.white.opacity(0.12), in: Capsule())
-        .overlay { Capsule().strokeBorder(.white.opacity(0.2), lineWidth: 0.5) }
     }
 }
 

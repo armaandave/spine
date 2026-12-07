@@ -2879,6 +2879,7 @@ private struct MediaDetailPageView: View {
                 MediaReviewsView(
                     detail: detail,
                     mediaRepository: mediaRepository,
+                    currentUserId: currentUserId,
                     onUnauthorized: onUnauthorized
                 )
             }
@@ -8063,13 +8064,16 @@ private struct MediaReviewsView: View {
     @State private var viewModel: MediaReviewsViewModel
 
     private let detail: MediaDetail
+    private let currentUserId: Int?
 
     init(
         detail: MediaDetail,
         mediaRepository: MediaRepository,
+        currentUserId: Int?,
         onUnauthorized: @escaping () -> Void
     ) {
         self.detail = detail
+        self.currentUserId = currentUserId
         _viewModel = State(
             initialValue: MediaReviewsViewModel(
                 ref: detail.ref,
@@ -8171,7 +8175,7 @@ private struct MediaReviewsView: View {
                 .frame(maxWidth: .infinity, minHeight: 220)
         } else {
             ForEach(viewModel.reviews) { review in
-                MediaReviewRow(review: review)
+                MediaReviewRow(review: review, isOwn: review.user.id == currentUserId)
                     .padding(.horizontal, 16)
                     .task {
                         guard viewModel.shouldLoadNext(after: review.id) else { return }
@@ -8225,9 +8229,9 @@ private struct MediaReviewsView: View {
 }
 
 private struct MediaReviewRow: View {
-    @State private var revealsSpoiler = false
-
     let review: MediaReview
+    /// Your own review is never blurred.
+    let isOwn: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -8262,30 +8266,20 @@ private struct MediaReviewRow: View {
                 }
             }
 
-            if review.containsSpoilers, !revealsSpoiler {
-                Button {
-                    revealsSpoiler = true
-                } label: {
-                    Label("This review contains spoilers. Tap to reveal.", systemImage: "eye.slash.fill")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(.yellow.opacity(0.84))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .background(.yellow.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Reveals the review title and text")
-            } else {
-                if let title = review.reviewTitle?.nilIfEmpty {
-                    Text(title)
-                        .font(.system(size: 16, weight: .heavy))
-                        .foregroundStyle(.white)
-                }
+            SpoilerCover(entryId: review.id, isMarked: review.containsSpoilers && !isOwn, blur: 7, fontSize: 14) {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let title = review.reviewTitle?.nilIfEmpty {
+                        Text(title)
+                            .font(.system(size: 16, weight: .heavy))
+                            .foregroundStyle(.white)
+                    }
 
-                Text(review.review)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.72))
-                    .fixedSize(horizontal: false, vertical: true)
+                    Text(review.review)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             if review.likeCount > 0 {

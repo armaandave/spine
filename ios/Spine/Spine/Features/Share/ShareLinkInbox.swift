@@ -41,8 +41,9 @@ final class ShareLinkInbox {
 /// What a share link opens when you can't see the log in the app (someone's private log, sent to you): the card it
 /// was sent with, who shared it, and their profile.
 struct SharedLogPictureView: View {
+    @Environment(\.dismiss) private var dismiss
+
     let resolution: ShareLinkResolution
-    let onClose: () -> Void
 
     var body: some View {
         ZStack {
@@ -91,7 +92,9 @@ struct SharedLogPictureView: View {
         .foregroundStyle(.white)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button(role: .close, action: onClose)
+                Button(role: .close) {
+                    dismiss()
+                }
             }
         }
         .preferredColorScheme(.dark)

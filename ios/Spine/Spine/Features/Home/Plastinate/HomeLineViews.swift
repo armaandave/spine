@@ -144,7 +144,8 @@ private struct OpenLines: View, Animatable {
         // A swipe that opened the tile carries its closed row with the finger (`PosterOpenPose`), and the strands' ends. Only
         // once it is open: until then the row hasn't moved, and the scroll position may be the last open's.
         let follow: CGFloat = if let open = state.open, state.swipeOpenedTile == open {
-            (CGFloat(state.restIndex(open)) - position) * TileGeometry.step
+            TileGeometry.places(tile: open.index, from: Double(position), to: Double(state.restIndex(open)))
+                * TileGeometry.step
         } else {
             0
         }
@@ -229,7 +230,8 @@ private struct OpenLines: View, Animatable {
                 if isActive, posters.indices.contains(slot) {
                     let carried = closed.movingEnd(by: follow)
                     let full = ride.full.movingEnd(by: follow)
-                    let d = CGFloat(slot) - position
+                    // How many places right of the middle it sits: In progress's row runs right to left.
+                    let d = TileGeometry.places(tile: tile.index, from: Double(position), to: Double(slot))
                     let along = OpenPose.posterProgress(p, delay: OpenPose.delay(distance: d))
                     // A square cover sits in the middle of its 120 x 180 frame: the strand ties to the cover's top.
                     let artHeight = TilePosterArt.size(for: posters[slot].media).height

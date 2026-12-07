@@ -273,7 +273,7 @@ final class ActivityPostTests: XCTestCase {
     }
 
     @MainActor
-    func testASpoilerLogHidesOthersCommentsButNotYourOwn() async {
+    func testASpoilerLogBlursOthersCommentsButNotYourOwn() async {
         let repository = FakePostRepository()
         repository.comments = [comment(1)]
         repository.nextComment = comment(5)
@@ -282,8 +282,9 @@ final class ActivityPostTests: XCTestCase {
         model.draft = "No spoilers, watching tonight"
         await model.send()
 
-        XCTAssertEqual(model.visibleComments(hidingOthers: true).map(\.id), [5])
-        XCTAssertEqual(model.visibleComments(hidingOthers: false).map(\.id), [1, 5])
+        let threads = model.spoilerThreads()
+        XCTAssertEqual(threads.blurred.map(\.comment.id), [1])
+        XCTAssertEqual(threads.sent.map(\.comment.id), [5])
     }
 
     @MainActor

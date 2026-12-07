@@ -44,7 +44,6 @@ nonisolated enum HomeFeedSpec {
     static let detailsTop: CGFloat = 5
     static let detailsGap: CGFloat = 3
     static let textLine: CGFloat = 17
-    static let chipHeight: CGFloat = 22
     static let meterTop: CGFloat = 12
     /// The like and comment counts sit on the author line, this far after the day.
     static let countsGap: CGFloat = 10
@@ -67,10 +66,7 @@ nonisolated struct FeedPostLayout: Equatable {
         let lines: Int
 
         var height: CGFloat {
-            switch row {
-            case .spoilers: HomeFeedSpec.chipHeight
-            case .review, .favorite, .quiet: CGFloat(lines) * HomeFeedSpec.textLine
-            }
+            CGFloat(lines) * HomeFeedSpec.textLine
         }
     }
 
@@ -170,9 +166,9 @@ nonisolated struct FeedPostLayout: Equatable {
 
         let details = card.details.map { row -> Detail in
             switch row {
-            case .spoilers, .favorite:
+            case .favorite:
                 return Detail(row: row, lines: 1)
-            case let .review(text, _):
+            case let .review(text, _), let .spoilers(text, _):
                 return Detail(
                     row: row,
                     lines: lineCount(

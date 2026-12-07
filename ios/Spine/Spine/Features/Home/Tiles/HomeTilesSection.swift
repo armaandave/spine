@@ -385,7 +385,7 @@ private struct HomeTile: View {
     private func endSwipe(_ velocity: CGFloat) {
         guard state.swipingTile == tile else { return }
         state.endSwipe()
-        swipeDrive.release(speed: TileGeometry.swipeSpeed(velocity: velocity))
+        swipeDrive.release(speed: TileGeometry.swipeSpeed(tile: tile.index, velocity: velocity))
     }
 }
 

@@ -22,7 +22,8 @@ struct PostPage<Item, Hero: View, Middle: View>: View {
     private let engagement: PostEngagementModel
     private let date: String?
     private let dateNote: String?
-    private let hidesComments: Bool
+    /// A log marked as spoilers whose comments are blurred until its reveal; nil when none are.
+    private let spoilerLogId: Int?
     private let showsEdit: Bool
     private let showsDelete: Bool
     private let isBusy: Bool
@@ -44,7 +45,7 @@ struct PostPage<Item, Hero: View, Middle: View>: View {
         engagement: PostEngagementModel,
         date: String?,
         dateNote: String? = nil,
-        hidesComments: Bool = false,
+        spoilerLogId: Int? = nil,
         showsEdit: Bool,
         showsDelete: Bool,
         isBusy: Bool,
@@ -64,7 +65,7 @@ struct PostPage<Item, Hero: View, Middle: View>: View {
         self.engagement = engagement
         self.date = date
         self.dateNote = dateNote
-        self.hidesComments = hidesComments
+        self.spoilerLogId = spoilerLogId
         self.showsEdit = showsEdit
         self.showsDelete = showsDelete
         self.isBusy = isBusy
@@ -133,7 +134,7 @@ struct PostPage<Item, Hero: View, Middle: View>: View {
 
                 PostDateLines(date: date, note: dateNote)
 
-                PostCommentsSection(model: engagement, hidesComments: hidesComments)
+                PostCommentsSection(model: engagement, spoilerLogId: spoilerLogId)
                     .padding(.top, 8)
 
                 Color.clear

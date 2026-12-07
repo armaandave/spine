@@ -29,6 +29,7 @@ from api.views.health import HealthView, MetaView
 from api.views.home_picture import HomePictureView
 from api.views.imports import (
     ExportCSVView,
+    GoodreadsShelvesView,
     ImportScheduleView,
     ImportSourceView,
     ImportsView,
@@ -355,6 +356,7 @@ urlpatterns = [
     path("follow-requests/<int:request_id>/<str:action>/", FollowRequestActionView.as_view(), name="api-follow-request-action"),
     path("social/likes/", GenericLikeView.as_view(), name="api-social-likes"),
     path("imports/", ImportsView.as_view(), name="api-imports"),
+    path("imports/goodreads/shelves/", GoodreadsShelvesView.as_view(), name="api-import-goodreads-shelves"),
     path("imports/<str:source>/", ImportSourceView.as_view(), name="api-import-source"),
     path("imports/tasks/<str:task_id>/", ImportTaskView.as_view(), name="api-import-task"),
     path("imports/schedules/<int:schedule_id>/", ImportScheduleView.as_view(), name="api-import-schedule"),

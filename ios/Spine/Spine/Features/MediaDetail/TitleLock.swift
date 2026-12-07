@@ -209,8 +209,9 @@ private struct TitleLockMark: View {
     }
 }
 
-/// The frosted glass behind the locked title, from the top of the screen to just under the buttons.
-private struct TitleLockGlass: View {
+/// The frosted glass behind the locked title, from the top of the screen to just under the buttons. The profile's held
+/// picture uses it too (`ProfileLockLayer`).
+struct TitleLockGlass: View {
     let height: CGFloat
 
     var body: some View {

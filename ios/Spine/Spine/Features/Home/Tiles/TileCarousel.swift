@@ -338,13 +338,14 @@ private struct TilePosterCell: View {
             p: anyOpen ? 1 : 0,
             spec: PosterOpenPose.Spec(
                 tile: tile,
-                fallback: CGFloat(index - focus),
+                fallback: TileGeometry.places(tile: tile.index, from: Double(focus), to: Double(index)),
                 active: isOpen || (!anyOpen && state.isFullyMounted(tile)),
                 contentWidth: contentWidth,
                 layout: layout,
                 closed: closed,
                 lift: (TileGeometry.posterSize.height - art.height) / 2,
-                followFrom: state.swipeOpenedTile == tile ? CGFloat(index - rest) : nil
+                followFrom: state.swipeOpenedTile == tile
+                    ? TileGeometry.places(tile: tile.index, from: Double(rest), to: Double(index)) : nil
             ),
             artSize: art,
             pull: PosterPull(
@@ -369,7 +370,8 @@ private final class RestingIndex {
 
 /// A tile's posters in one horizontal scroll view, so they follow the finger exactly. Closed, the same posters sit in
 /// the fan and the view cannot be scrolled or touched; open, they spring into a row that snaps one poster at a time.
-/// A swipe on the closed row opens the tile and moves this row with the finger (`TileSwipeDrive`).
+/// A swipe on the closed row opens the tile and moves this row with the finger (`TileSwipeDrive`). In progress's row runs
+/// right to left (`TileGeometry.isMirrored`): it holds its posters backwards, the first title last.
 ///
 /// The tile reports only a whole poster number: `onScrollGeometryChange` turns the offset into the nearest poster's
 /// index and acts when that number changes. No offset is stored anywhere.
@@ -404,10 +406,14 @@ struct TileCarousel: View {
         let isOpen = state.open == tile
         let count = posters.count
         let rest = state.restIndex(tile)
+        let tileIndex = tile.index
+        let mirrored = TileGeometry.isMirrored(tile: tileIndex)
+        // Left to right in the row: a mirrored row holds its list backwards.
+        let row = mirrored ? Array(posters.enumerated().reversed()) : Array(posters.enumerated())
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 HStack(spacing: TileGeometry.spacing) {
-                    ForEach(Array(posters.enumerated()), id: \.element.id) { index, poster in
+                    ForEach(row, id: \.element.id) { index, poster in
                         if TileGeometry.isMounted(
                             index: index, rest: rest, count: count, allMounted: state.isFullyMounted(tile)
                         ) {
@@ -439,6 +445,8 @@ struct TileCarousel: View {
                 .padding(.top, TileGeometry.top)
             }
             .contentMargins(.horizontal, TileGeometry.carouselPadding(contentWidth: contentWidth), for: .scrollContent)
+            // It starts on the first title, which a mirrored row holds at its right end.
+            .defaultScrollAnchor(mirrored ? .trailing : .leading, for: .initialOffset)
             .scrollTargetBehavior(.viewAligned)
             .scrollIndicators(.hidden)
             .scrollClipDisabled()
@@ -450,20 +458,22 @@ struct TileCarousel: View {
                 if phase == .interacting, isSwiped { state.finishSwipe() }
             }
             .onScrollGeometryChange(for: Int.self) { geometry in
-                TileGeometry.focusIndex(
+                let place = TileGeometry.focusIndex(
                     scrollX: geometry.contentOffset.x + geometry.contentInsets.leading,
                     count: count
                 )
+                return TileGeometry.place(tile: tileIndex, index: place, count: count)
             } action: { _, index in
                 focusChanged(to: index)
             }
             // The fractional offset, for the In progress panel to follow the finger. Written here and read nowhere
             // in this view, so a scroll frame redraws the panel and nothing else.
             .onScrollGeometryChange(for: Double.self) { geometry in
-                let raw = TileGeometry.scrollPosition(
+                let place = TileGeometry.scrollPosition(
                     scrollX: geometry.contentOffset.x + geometry.contentInsets.leading,
                     count: count
                 )
+                let raw = TileGeometry.place(tile: tileIndex, position: place, count: count)
                 // 1/512 of a poster: 0.26 pt, below one pixel.
                 return (raw * 512).rounded() / 512
             } action: { _, position in

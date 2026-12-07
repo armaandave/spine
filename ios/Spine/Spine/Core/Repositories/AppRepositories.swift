@@ -819,10 +819,13 @@ protocol ImportRepository {
         mode: ImportMode,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse
+    /// The export's shelves that need their owner to say what they are.
+    func goodreadsShelves(fileData: Data, fileName: String) async throws -> [GoodreadsShelf]
     func queueGoodreadsImport(
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        shelfStatuses: [String: String],
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse
     func queueMarginsImport(
@@ -2461,15 +2464,34 @@ struct APIImportRepository: ImportRepository {
         )
     }
 
+    func goodreadsShelves(fileData: Data, fileName: String) async throws -> [GoodreadsShelf] {
+        let response: GoodreadsShelvesResponse = try await client.uploadMultipart(
+            "/imports/goodreads/shelves/",
+            formFields: [:],
+            fileFieldName: "file",
+            fileName: fileName,
+            fileData: fileData,
+            mimeType: "text/csv",
+            authenticated: true,
+            progressHandler: nil
+        )
+        return response.shelves
+    }
+
     func queueGoodreadsImport(
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        shelfStatuses: [String: String],
         progressHandler: (@MainActor @Sendable (Double) -> Void)? = nil
     ) async throws -> ImportQueueResponse {
-        try await client.uploadMultipart(
+        var formFields = ["mode": mode.rawValue]
+        if !shelfStatuses.isEmpty {
+            formFields["shelf_statuses"] = String(decoding: try JSONEncoder().encode(shelfStatuses), as: UTF8.self)
+        }
+        return try await client.uploadMultipart(
             "/imports/goodreads/",
-            formFields: ["mode": mode.rawValue],
+            formFields: formFields,
             fileFieldName: "file",
             fileName: fileName,
             fileData: fileData,

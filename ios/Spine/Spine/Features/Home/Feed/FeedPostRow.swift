@@ -5,7 +5,7 @@ import SwiftUI
 ///
 /// Everything it draws is decided by `FeedCardModel` and the row's layout, so a row is cheap to re-evaluate and skips
 /// drawing when they are equal (`.equatable()` at the call site). Positions are paddings from the design's numbers, never
-/// measured. No row uses a live shadow, blur or material.
+/// measured. No row uses a live shadow or material, and only a spoiler's lines are blurred.
 struct FeedPostRow: View, Equatable {
     let model: FeedCardModel
     let layout: FeedPostLayout
@@ -62,7 +62,8 @@ struct FeedPostRow: View, Equatable {
 /// A post's glass rail, in the Plastinate look: no card and no blurred art. A poster at the content's left, exactly as
 /// tall as the text column beside it: the friend's picture, name and day in the author line with the like and comment
 /// counts after them, the title (and its tag), the marks line (stars, heart, rewatch, a day's amount, status pills), the
-/// review or the spoiler chip or a quiet line, and the meter. The whole rail is one button that opens the post.
+/// review (blurred when it has spoilers) or a quiet line, and the meter. The whole rail is one button that opens the
+/// post.
 ///
 /// Home draws it inside `FeedPostRow`, with the cord's branch running to it. A rail that stands alone (the AI tab's)
 /// takes its own insets: its layout is made with `FeedPostLayout.make(for:width:railLeft:railRight:)` for the width it
@@ -368,26 +369,13 @@ struct FeedPostRail: View {
     private func detailRow(_ detail: FeedPostLayout.Detail) -> some View {
         let spacing = HomeFeedSpec.textLine - HomeFeedSpec.reviewFont.lineHeight
         switch detail.row {
-        case .spoilers:
-            HStack(spacing: 5) {
-                Image(systemName: "eye.slash")
-                    .font(.system(size: 12, weight: .semibold))
-                Text("Contains spoilers")
-                    .font(.system(size: 11.5, weight: .bold))
-                    .lineLimit(1)
+        case let .spoilers(text, _):
+            // Tapping the blurred lines shows them here; the rest of the post still opens it.
+            SpoilerCover(entryId: model.diaryEntryId, isMarked: true, fontSize: 12.5) {
+                reviewText(text, detail: detail)
             }
-            .foregroundStyle(HomePlastinate.Ink.bone)
-            .padding(.horizontal, 9)
-            .frame(height: HomeFeedSpec.chipHeight)
-            .overlay { Capsule().strokeBorder(HomePlastinate.Ink.ink3, lineWidth: 0.75) }
-            .frame(width: layout.textWidth, height: detail.height, alignment: .leading)
         case let .review(text, _):
-            Text(text)
-                .font(.system(size: 13))
-                .lineLimit(detail.lines)
-                .lineSpacing(spacing)
-                .foregroundStyle(HomePlastinate.Ink.text)
-                .frame(width: layout.textWidth, height: detail.height, alignment: .topLeading)
+            reviewText(text, detail: detail)
         case let .favorite(glyph, text):
             HStack(spacing: 6) {
                 Text(glyph)
@@ -405,6 +393,15 @@ struct FeedPostRail: View {
                 .foregroundStyle(HomePlastinate.Ink.text)
                 .frame(width: layout.textWidth, height: detail.height, alignment: .topLeading)
         }
+    }
+
+    private func reviewText(_ text: String, detail: FeedPostLayout.Detail) -> some View {
+        Text(text)
+            .font(.system(size: 13))
+            .lineLimit(detail.lines)
+            .lineSpacing(HomeFeedSpec.textLine - HomeFeedSpec.reviewFont.lineHeight)
+            .foregroundStyle(HomePlastinate.Ink.text)
+            .frame(width: layout.textWidth, height: detail.height, alignment: .topLeading)
     }
 
     // MARK: Meter

@@ -721,8 +721,11 @@ struct ProfileView: View {
     @State private var isHallOfFameEditorPresented = false
     /// Only the hero reads it, so scrolling redraws the header, not the whole page.
     @State private var heroScroll = ProfileHeroScroll()
+    @State private var profileLock = TitleLock()
+    @State private var handleLock = TitleLock()
     @State private var topSafeAreaInset: CGFloat = 0
     @State private var statusBarHeight: CGFloat = 0
+    @State private var screenWidth: CGFloat = 0
     @State private var isProfileBackdropSearchPresented = false
     @State private var pendingSocialAction: ProfileSocialAction?
 
@@ -1003,8 +1006,12 @@ struct ProfileView: View {
                             .padding(.top, 120)
                     } else if let profile = viewModel.profile {
                         VStack(alignment: .leading, spacing: 0) {
-                            ProfileHeroScrollReader(scroll: heroScroll, reduceMotion: reduceMotion) { collapse, layout in
-                                hero(profile, collapseProgress: collapse, layoutProgress: layout)
+                            ProfileHeroScrollReader(
+                                scroll: heroScroll,
+                                foldDistance: heroFoldDistance(profile),
+                                reduceMotion: reduceMotion
+                            ) { collapse in
+                                hero(profile, collapseProgress: collapse)
                             }
                             if profile.isRestricted {
                                 restrictedCard(profile)
@@ -1047,6 +1054,33 @@ struct ProfileView: View {
                 heroScroll.offset = offset
             }
 
+            if let profile = viewModel.profile {
+                ScreenCornerTitle(
+                    title: ProfileFavorites.backdropTitle(for: profile),
+                    screenWidth: screenWidth,
+                    topInset: statusBarHeight > 0 ? statusBarHeight : nil
+                )
+                .modifier(ProfileCornerScrollFade(scroll: heroScroll))
+
+                ProfileLockLayer(
+                    avatarLock: profileLock,
+                    handleLock: handleLock,
+                    username: profile.username,
+                    avatarURL: profile.avatarUrl,
+                    topInset: topSafeAreaInset,
+                    leftButtonsWidth: isPushedProfile ? 16 + 42 : 0,
+                    rightButtonsWidth: 16 + 38 + (canShare ? 8 + 38 : 0)
+                ) { shown in
+                    // Gray in the page, white in the bar.
+                    handleLine(
+                        profile,
+                        backdropURL: profileBackdropURL(from: profile),
+                        linksToStats: false,
+                        textOpacity: 0.62 + 0.38 * shown
+                    )
+                }
+            }
+
             if isPushedProfile {
                 Button {
                     dismiss()
@@ -1086,9 +1120,11 @@ struct ProfileView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
         }
+        .coordinateSpace(.named(TitleLock.space))
         // The status bar's real height, for where the backdrop's picture starts. (`topSafeAreaInset` reads 0 here,
         // since a background sits outside the safe area; the buttons and the hero are laid out around that.)
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { statusBarHeight = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { screenWidth = $0 }
         .background {
             GeometryReader { proxy in
                 Color.clear.preference(key: ProfileTopSafeAreaInsetKey.self, value: proxy.safeAreaInsets.top)
@@ -1231,18 +1267,32 @@ struct ProfileView: View {
         )
     }
 
-    private func hero(_ profile: UserProfile, collapseProgress: CGFloat, layoutProgress: CGFloat) -> some View {
+    /// The hero's top padding, above the room kept over the avatar.
+    private func heroTopPadding(_ profile: UserProfile) -> CGFloat {
+        profileBackdropURL(from: profile) == nil
+            ? topSafeAreaInset + 28
+            : topSafeAreaInset + 74 + ProfileHeroBackdropLayout.contentTopOffset
+    }
+
+    /// The crown has folded into the avatar by the time the avatar locks at the top.
+    private func heroFoldDistance(_ profile: UserProfile) -> CGFloat {
+        let avatarTop = heroTopPadding(profile) + HallOfFameCrownLayout.avatarTopClearance(collapseProgress: 0)
+        return max(1, avatarTop - ProfileLockLayout.line(topInset: topSafeAreaInset))
+    }
+
+    private func hero(_ profile: UserProfile, collapseProgress: CGFloat) -> some View {
         let allSlots = favoriteSlots(from: profile)
         let backdropURL = profileBackdropURL(from: profile)
-        let topClearance = HallOfFameCrownLayout.avatarTopClearance(collapseProgress: layoutProgress)
-        let crownHeight = ProfileHeroBackdropLayout.crownHeight(for: layoutProgress) + topClearance
-        let backdropContentOffset = backdropURL == nil ? 0 : ProfileHeroBackdropLayout.contentTopOffset
+        let topClearance = HallOfFameCrownLayout.avatarTopClearance(collapseProgress: 0)
+        let crownHeight = ProfileHeroBackdropLayout.crownHeight + topClearance
 
         return VStack(spacing: profileElementSpacing) {
             VStack(spacing: 8) {
                 // With no favorites to fan out, only the avatar shows, in the same place as on every profile.
                 if allSlots.isEmpty {
                     avatar(profile)
+                        .profileLockSlot(profileLock, topInset: topSafeAreaInset)
+                        .profileLockHidden(profileLock)
                         .padding(.top, topClearance)
                         .padding(.bottom, 8)
 
@@ -1276,11 +1326,14 @@ struct ProfileView: View {
                         .zIndex(0)
 
                         avatar(profile)
+                            .profileLockSlot(profileLock, topInset: topSafeAreaInset)
                             .zIndex(1)
                     }
+                    // The folded crown sits behind the avatar, so it goes with it.
+                    .profileLockHidden(profileLock)
                     .padding(.top, topClearance)
                     .frame(height: crownHeight)
-                    .padding(.bottom, HallOfFameCrownLayout.nameOffset(for: allSlots, collapseProgress: layoutProgress))
+                    .padding(.bottom, HallOfFameCrownLayout.nameOffset(for: allSlots, collapseProgress: 0))
                 }
             }
 
@@ -1293,31 +1346,8 @@ struct ProfileView: View {
                     .minimumScaleFactor(0.72)
                     .shadow(color: .black.opacity(backdropURL == nil ? 0 : 0.32), radius: 12, y: 6)
 
-                HStack(spacing: 8) {
-                    // The signature sits right after the @handle, where a badge would go (STAT-313).
-                    HStack(spacing: ProfileSignatureGeometry.gap) {
-                        Text("@\(profile.username)")
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                        if let ratings = viewModel.ratings?.ratings, ProfileSignatureGeometry.shows(ratings) {
-                            NavigationLink {
-                                statsView(profile)
-                            } label: {
-                                ProfileRatingsSignature(ratings: ratings, pictureURL: backdropURL)
-                            }
-                            .buttonStyle(.plain)
-                            // Its 44 pt tap area, taken back out so the line keeps the @handle's own height.
-                            .padding(.vertical, -ProfileSignatureGeometry.tapInset)
-                        }
-                    }
-                    if profile.isPrivate {
-                        Image(systemName: "lock.fill")
-                            .accessibilityLabel("Private")
-                    }
-                }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.62))
-                .shadow(color: .black.opacity(backdropURL == nil ? 0 : 0.26), radius: 8, y: 4)
+                handleLine(profile, backdropURL: backdropURL, linksToStats: true)
+                    .titleLockSlot(handleLock, isLogo: true, topInset: topSafeAreaInset)
             }
             .padding(.top, 3)
 
@@ -1360,7 +1390,7 @@ struct ProfileView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 20)
-        .padding(.top, backdropURL == nil ? topSafeAreaInset + 28 : topSafeAreaInset + 74 + backdropContentOffset)
+        .padding(.top, heroTopPadding(profile))
         .background(alignment: .top) {
             if let backdropURL {
                 ProfileBackdropArtwork(urlString: backdropURL, pictureTop: statusBarHeight - BackdropLayout.topOffset)
@@ -1375,6 +1405,46 @@ struct ProfileView: View {
         }
     }
 
+    /// The @handle, its ratings signature and the private lock: under the name, and held at the top once scrolled past.
+    private func handleLine(
+        _ profile: UserProfile,
+        backdropURL: String?,
+        linksToStats: Bool,
+        textOpacity: Double = 0.62
+    ) -> some View {
+        HStack(spacing: 8) {
+            // The signature sits right after the @handle, where a badge would go (STAT-313).
+            HStack(spacing: ProfileSignatureGeometry.gap) {
+                Text("@\(profile.username)")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if let ratings = viewModel.ratings?.ratings, ProfileSignatureGeometry.shows(ratings) {
+                    Group {
+                        if linksToStats {
+                            NavigationLink {
+                                statsView(profile)
+                            } label: {
+                                ProfileRatingsSignature(ratings: ratings, pictureURL: backdropURL)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            ProfileRatingsSignature(ratings: ratings, pictureURL: backdropURL)
+                        }
+                    }
+                    // Its 44 pt tap area, taken back out so the line keeps the @handle's own height.
+                    .padding(.vertical, -ProfileSignatureGeometry.tapInset)
+                }
+            }
+            if profile.isPrivate {
+                Image(systemName: "lock.fill")
+                    .accessibilityLabel("Private")
+            }
+        }
+        .font(.system(size: 14, weight: .semibold))
+        .foregroundStyle(.white.opacity(textOpacity))
+        .shadow(color: .black.opacity(backdropURL == nil ? 0 : 0.26), radius: 8, y: 4)
+    }
+
     private func profileBackdropURL(from profile: UserProfile) -> String? {
         ProfileFavorites.backdropURL(for: profile)
     }
@@ -1385,27 +1455,8 @@ struct ProfileView: View {
     }
 
     private func avatar(_ profile: UserProfile) -> some View {
-        SpineAsyncImage(url: URL(string: profile.avatarUrl ?? "")) { phase in
-            if case let .success(image) = phase {
-                image
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                Image(systemName: "person.crop.circle.fill")
-                    .resizable()
-                    .foregroundStyle(.white.opacity(0.36))
-                    .padding(10)
-            }
-        }
-        .frame(width: 128, height: 128)
-        .background(.white.opacity(0.08), in: Circle())
-        .clipShape(Circle())
-        .overlay {
-            Circle()
-                .stroke(.white.opacity(0.18), lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.44), radius: 22, y: 12)
-        .accessibilityLabel(profile.displayName)
+        ProfileAvatarCircle(url: profile.avatarUrl, diameter: HallOfFameCrownLayout.avatarDiameter)
+            .accessibilityLabel(profile.displayName)
     }
 
     /// The profile's backdrop. With a strip grown from its own top (`TopStripLoader`), the picture starts `pictureTop`
@@ -1471,10 +1522,7 @@ struct ProfileView: View {
     private enum ProfileHeroBackdropLayout {
         static let backdropHeight: CGFloat = 352.34375
         static let contentTopOffset: CGFloat = 44
-
-        static func crownHeight(for collapseProgress: CGFloat) -> CGFloat {
-            286 - 178 * collapseProgress
-        }
+        static let crownHeight: CGFloat = 286
     }
 
     /// Logs, Followers, Following and Lists. A restricted profile shows its counts but opens none of them.
@@ -1934,6 +1982,16 @@ enum ProfileFavorites {
         return movie.displayBackdropURL
     }
 
+    /// The name of the title the profile's picture is from, for the screen's corner: nil when there's no picture, or a
+    /// chosen one saved before the app kept which title it was from.
+    static func backdropTitle(for profile: UserProfile) -> String? {
+        guard backdropURL(for: profile) != nil else { return nil }
+        if profile.profileBackdropUrl?.trimmedNonEmpty != nil {
+            return profile.profileBackdropItem?.displayTitle
+        }
+        return profile.hallOfFamePicks.first(where: { $0.ref.mediaType == "movie" })?.displayTitle
+    }
+
     /// The types a Hall of Fame pick can be, in the order pickers list them.
     static let mediaTypes = ["movie", "tv", "anime", "manga", "game", "book", "comic", "music"]
 
@@ -1974,40 +2032,34 @@ final class ProfileHeroScroll {
     var offset: CGFloat = 0
 }
 
+/// The corner title goes by the time the page has moved 40 points, as on Home. Its own modifier, so a scroll redraws only
+/// this.
+private struct ProfileCornerScrollFade: ViewModifier {
+    let scroll: ProfileHeroScroll
+
+    func body(content: Content) -> some View {
+        content.opacity(1 - min(1, scroll.offset / 40))
+    }
+}
+
 /// The hero, redrawn as the page scrolls; the rest of the page isn't, so the This Year wall below doesn't redraw on
 /// every frame.
 private struct ProfileHeroScrollReader<Content: View>: View {
     let scroll: ProfileHeroScroll
+    let foldDistance: CGFloat
     let reduceMotion: Bool
-    @ViewBuilder let content: (_ collapseProgress: CGFloat, _ layoutProgress: CGFloat) -> Content
+    @ViewBuilder let content: (_ collapseProgress: CGFloat) -> Content
 
     var body: some View {
-        content(
-            reduceMotion ? 0 : ProfileHeroCollapse.progress(for: scroll.offset),
-            reduceMotion ? 0 : ProfileHeroCollapse.layoutProgress(for: scroll.offset)
-        )
+        content(reduceMotion ? 0 : ProfileHeroCollapse.progress(for: scroll.offset, over: foldDistance))
     }
 }
 
 enum ProfileHeroCollapse {
-    static let scrollDistance: CGFloat = 260
-    static let layoutScrollDistance: CGFloat = 340
-
-    static func progress(for scrollOffset: CGFloat) -> CGFloat {
-        easedProgress(for: scrollOffset, over: scrollDistance)
-    }
-
-    static func layoutProgress(for scrollOffset: CGFloat) -> CGFloat {
-        clampedProgress(for: scrollOffset, over: layoutScrollDistance)
-    }
-
-    private static func easedProgress(for scrollOffset: CGFloat, over distance: CGFloat) -> CGFloat {
-        let progress = clampedProgress(for: scrollOffset, over: distance)
+    /// Eased at both ends, over the scroll it takes the avatar to reach the top.
+    static func progress(for scrollOffset: CGFloat, over distance: CGFloat) -> CGFloat {
+        let progress = min(1, max(0, scrollOffset / distance))
         return progress * progress * (3 - 2 * progress)
-    }
-
-    private static func clampedProgress(for scrollOffset: CGFloat, over distance: CGFloat) -> CGFloat {
-        min(1, max(0, scrollOffset / distance))
     }
 }
 
@@ -3269,7 +3321,8 @@ private struct ProfileSettingsSheet: View {
     @ViewBuilder
     private var goodreadsImportStatus: some View {
         switch goodreadsImportCoordinator.phase {
-        case .idle:
+        // Sorting shelves never outlives its screen, whose ✕ cancels the import.
+        case .idle, .sortingShelves:
             EmptyView()
         case let .uploading(_, progress):
             Button {
@@ -3303,6 +3356,11 @@ private struct ProfileSettingsSheet: View {
             goodreadsCheckStatusButton
         case let .succeeded(message):
             importResultRow(systemName: "checkmark.circle.fill", message: message)
+            if !goodreadsImportCoordinator.problems.isEmpty {
+                Button("\(goodreadsImportCoordinator.problems.count) to check") {
+                    importStatusSource = .goodreads
+                }
+            }
             Button("Dismiss") {
                 goodreadsImportCoordinator.clearFinishedJob()
             }

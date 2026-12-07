@@ -74,15 +74,9 @@ final class MediaFriendsTests: XCTestCase {
         XCTAssertNil(friend(consumedAt: nil).logLine)
     }
 
-    func testSpoilerReviewKeepsItsWordsOffTheCard() {
-        let spoiler = friend(diaryEntryId: 3, consumedAt: "2024-03-02", review: "He dies.", containsSpoilers: true)
-        XCTAssertFalse(spoiler.showsReview)
-        XCTAssertTrue(spoiler.hidesReview)
-        XCTAssertEqual(spoiler.logLine, "Logged Mar 2, 2024")
-    }
-
     func testSpoilerFlagWithoutAReviewHasNothingToHide() {
-        XCTAssertFalse(friend(diaryEntryId: 3, containsSpoilers: true).hidesReview)
+        let movie = MediaRef(itemId: nil, source: "tmdb", mediaType: "movie", mediaId: "1", seasonNumber: nil, episodeNumber: nil)
+        XCTAssertEqual(friend(diaryEntryId: 3, containsSpoilers: true).railCard(for: movie), .slim(note: nil))
     }
 
     func testRatingStatsChartOnlyTheFriendsWhoRated() throws {
