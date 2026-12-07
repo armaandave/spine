@@ -1062,8 +1062,14 @@ struct ProfileView: View {
                     topInset: topSafeAreaInset,
                     leftButtonsWidth: isPushedProfile ? 16 + 42 : 0,
                     rightButtonsWidth: 16 + 38 + (canShare ? 8 + 38 : 0)
-                ) {
-                    handleLine(profile, backdropURL: profileBackdropURL(from: profile), linksToStats: false)
+                ) { shown in
+                    // Gray in the page, white in the bar.
+                    handleLine(
+                        profile,
+                        backdropURL: profileBackdropURL(from: profile),
+                        linksToStats: false,
+                        textOpacity: 0.62 + 0.38 * shown
+                    )
                 }
             }
 
@@ -1391,7 +1397,12 @@ struct ProfileView: View {
     }
 
     /// The @handle, its ratings signature and the private lock: under the name, and held at the top once scrolled past.
-    private func handleLine(_ profile: UserProfile, backdropURL: String?, linksToStats: Bool) -> some View {
+    private func handleLine(
+        _ profile: UserProfile,
+        backdropURL: String?,
+        linksToStats: Bool,
+        textOpacity: Double = 0.62
+    ) -> some View {
         HStack(spacing: 8) {
             // The signature sits right after the @handle, where a badge would go (STAT-313).
             HStack(spacing: ProfileSignatureGeometry.gap) {
@@ -1421,7 +1432,7 @@ struct ProfileView: View {
             }
         }
         .font(.system(size: 14, weight: .semibold))
-        .foregroundStyle(.white.opacity(0.62))
+        .foregroundStyle(.white.opacity(textOpacity))
         .shadow(color: .black.opacity(backdropURL == nil ? 0 : 0.26), radius: 8, y: 4)
     }
 

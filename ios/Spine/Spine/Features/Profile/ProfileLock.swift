@@ -85,7 +85,8 @@ struct ProfileLockLayer<Handle: View>: View {
     let topInset: CGFloat
     let leftButtonsWidth: CGFloat
     let rightButtonsWidth: CGFloat
-    @ViewBuilder let handle: () -> Handle
+    /// The @handle line, given how far it is from its place (0) to the bar (1), where its words turn white.
+    @ViewBuilder let handle: (_ shown: CGFloat) -> Handle
 
     var body: some View {
         GeometryReader { proxy in
@@ -105,7 +106,7 @@ struct ProfileLockLayer<Handle: View>: View {
                     rightButtonsWidth: rightButtonsWidth
                 ),
                 avatarURL: avatarURL,
-                handle: handle()
+                handle: handle
             )
         }
         .ignoresSafeArea(edges: .top)
@@ -128,7 +129,7 @@ private struct ProfileLockFlight<Handle: View>: View, Animatable {
     let handleSlot: CGRect
     let dock: CGRect
     let avatarURL: String?
-    let handle: Handle
+    let handle: (_ shown: CGFloat) -> Handle
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { AnimatablePair(avatarProgress, handleProgress) }
@@ -158,7 +159,7 @@ private struct ProfileLockFlight<Handle: View>: View, Animatable {
             TitleLockGlass(height: dock.maxY + 10)
                 .opacity(avatarShown)
 
-            handle
+            handle(handleShown)
                 .frame(width: handleSlot.width, height: handleSlot.height)
                 .scaleEffect(between(1, handleScale, handleShown))
                 .opacity(Self.isInPlace(handleShown) ? 0 : 1)
