@@ -133,7 +133,8 @@ struct GuideRow: View {
                         .guideZoomSource(item.action == nil ? nil : GuideDestination.title(item.media.ref))
                 }
                 .buttonStyle(GuideHeldButtonStyle())
-                .guideGrip("\(context.turnID)-\(item.id)", shape: .poster(slot: slot))
+                // One poster alone hangs like Ask Spine's: from three strands to its top edge.
+                .guideGrip("\(context.turnID)-\(item.id)", shape: items.count == 1 ? .card : .poster(slot: slot))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(item.spoken)
                 .accessibilityAddTraits(.isButton)

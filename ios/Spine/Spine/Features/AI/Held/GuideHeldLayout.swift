@@ -131,8 +131,6 @@ nonisolated struct GuideSuggestPlan: Equatable {
     static let posterWidthCap: CGFloat = 108
     /// What lies between two posters of the row.
     static let gap: CGFloat = HomeDesign.Metric.stripStep - HomeDesign.Metric.stripPoster.width
-    /// How much of the poster after the row shows past the room's edge, as a share of its width, when there is one.
-    static let peekShare: CGFloat = 0.3
 
     /// The room he gives it.
     let area: CGSize
@@ -149,15 +147,10 @@ nonisolated struct GuideSuggestPlan: Equatable {
     /// How many posters the closed row stands.
     var shown: Int { min(max(count, 0), Self.rowCount) }
 
-    /// More suggestions than the row stands: the next one peeks in from the edge, as Home's rows run off the screen.
-    var peeks: Bool { count > Self.rowCount }
-
-    /// A poster of the closed row, in the tile's coordinates: as wide as the room lets three be (with the next one peeking,
-    /// a little less), never wider than the cap.
+    /// A poster of the closed row, in the tile's coordinates: as wide as the room lets three be, never wider than the cap. Only
+    /// the three show, centred: a swipe opens nothing, so a poster peeking in from the edge would promise what is not there.
     var poster: CGSize {
-        let room = peeks
-            ? (width - Self.gap) / (CGFloat(Self.rowCount) + Self.peekShare)
-            : (width - Self.gap * CGFloat(Self.rowCount - 1)) / CGFloat(Self.rowCount)
+        let room = (width - Self.gap * CGFloat(Self.rowCount - 1)) / CGFloat(Self.rowCount)
         let wide = max(min(Self.posterWidthCap, room), 0)
         return CGSize(width: wide, height: wide * 1.5)
     }
@@ -165,7 +158,7 @@ nonisolated struct GuideSuggestPlan: Equatable {
     /// From one poster of the row to the next.
     var step: CGFloat { poster.width + Self.gap }
 
-    /// The closed row's width: the posters it stands, 8 pt apart (the one that peeks is not in it).
+    /// The closed row's width: the posters it stands, 8 pt apart .
     var rowWidth: CGFloat {
         poster.width * CGFloat(shown) + Self.gap * CGFloat(max(shown - 1, 0))
     }
@@ -230,14 +223,14 @@ nonisolated struct GuideSuggestPlan: Equatable {
 
     /// The closed row's posters as they stand in the room, where the buttons over them are.
     var row: TileClosedRow {
-        .centered(top: Self.closedTop, poster: poster, step: step, peeks: peeks)
+        .centered(top: Self.closedTop, poster: poster, step: step, peeks: false)
     }
 
     /// The same row as the carousel is given it. Home's posters rise with a header that shrinks as a tile opens, each after its
     /// own wait. This tile has no header, so the row is given that rise beforehand and `headerTerm` takes it out again: what
     /// is left of every poster's way is the straight line from the row to its place.
     func carouselRow(layout: HomeHeaderLayout) -> TileClosedRow {
-        .centered(top: Self.closedTop - Self.headerTerm(p: 0, layout: layout), poster: poster, step: step, peeks: peeks)
+        .centered(top: Self.closedTop - Self.headerTerm(p: 0, layout: layout), poster: poster, step: step, peeks: false)
     }
 
     /// How far the carousel has to move at open progress `p`: what is left of Home's header shrinking (see `carouselRow`).

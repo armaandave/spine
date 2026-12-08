@@ -354,20 +354,14 @@ final class GuideHeldTests: XCTestCase {
         XCTAssertEqual(fan.y, 97)
     }
 
-    func testWithMoreThanThreeSuggestionsTheNextPosterShowsPastTheRoomsEdge() {
-        for width in [370.0, 343.0] {
-            let plan = GuideSuggestPlan.make(area: CGSize(width: width, height: 330), count: 5)
-            let margin = HomeDesign.Metric.pageMargin
-            let left = (plan.width - plan.rowWidth) / 2
-            let next = left + CGFloat(GuideSuggestPlan.rowCount) * plan.step
-            XCTAssertTrue(plan.peeks)
+    func testTheSuggestionsRowIsExactlyThreePostersCentredWhateverTheCount() {
+        for count in [3, 5] {
+            let plan = GuideSuggestPlan.make(area: CGSize(width: 370, height: 330), count: count)
+            XCTAssertEqual(plan.shown, 3)
             XCTAssertLessThanOrEqual(plan.poster.width, 108)
-            // The row of three is whole inside the room, and the next poster starts inside the screen and ends past it.
-            XCTAssertGreaterThanOrEqual(left, 0)
-            XCTAssertLessThan(next, plan.width + margin)
-            XCTAssertGreaterThan(next + plan.poster.width, plan.width + margin)
-            // About a fifth or more of it shows.
-            XCTAssertGreaterThan((plan.width + margin - next) / plan.poster.width, 0.15)
+            // Three whole posters inside the room, with the same room on both sides.
+            XCTAssertLessThanOrEqual(plan.rowWidth, plan.width)
+            XCTAssertEqual((plan.width - plan.rowWidth) / 2, plan.width - (plan.width - plan.rowWidth) / 2 - plan.rowWidth, accuracy: 0.01)
         }
     }
 

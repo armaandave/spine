@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The suggestions he holds out: three posters side by side, as wide as the room lets them be, and the next one peeking in
-/// when there are more. A tap on one zooms into the carousel Home's Trending opens into (the same views, poses and haptics),
+/// The suggestions he holds out: three posters side by side, as wide as the room lets them be, and no more than those
+/// three. A tap on one zooms into the carousel Home's Trending opens into (the same views, poses and haptics),
 /// under which stands Home's own line for a title nobody you follow has logged: its kind and year. His reason for each is said
 /// by him, in his line. The poster in the middle opens its title. Close, or VoiceOver's escape, goes back to the row, which
 /// stands on the poster the carousel ended on. Every poster he can see hangs from its own strand, in the row and in the
@@ -182,7 +182,7 @@ struct GuideSuggestView: View {
     private func closedButtons(plan: GuideSuggestPlan, posters: [TilePoster]) -> some View {
         let rest = state.restIndex(.trending)
         let row = plan.row
-        ForEach(standingIndexes(rest: rest, count: posters.count, peeks: plan.peeks), id: \.self) { index in
+        ForEach(standingIndexes(rest: rest, count: posters.count, peeks: false), id: \.self) { index in
             let fan = row.fan(index: index, rest: rest, count: posters.count, side: 1, contentWidth: plan.width)
             let poster = posters[index]
             Button { openTile(at: index) } label: {
