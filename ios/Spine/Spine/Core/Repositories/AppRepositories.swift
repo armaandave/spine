@@ -841,6 +841,28 @@ protocol ImportRepository {
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse
     func importTaskStatus(taskId: String) async throws -> ImportTaskStatus
+    /// Each source's newest import, for the Imports rows in Settings.
+    func importSources() async throws -> [ImportSourceSummary]
+    /// A source's imports, newest first: its History.
+    func importRuns(source: String) async throws -> [ImportRun]
+    /// One import with what it couldn't find: the Done screen.
+    func importRun(id: Int) async throws -> ImportRun
+    /// Puts what the file had on a title the import couldn't find onto the one its owner picked.
+    func resolveUnmatched(id: Int, title: MediaSummary) async throws -> ImportResolveResponse
+    func replacePreview(source: String) async throws -> ImportReplacePreview
+    func registerLiveActivity(taskId: String, registration: LiveActivityRegistration) async throws
+}
+
+/// Fakes that only queue and poll imports don't need the rest.
+extension ImportRepository {
+    func importSources() async throws -> [ImportSourceSummary] { [] }
+    func importRuns(source: String) async throws -> [ImportRun] { [] }
+    func importRun(id: Int) async throws -> ImportRun { throw APIError.httpStatus(404, nil) }
+    func resolveUnmatched(id: Int, title: MediaSummary) async throws -> ImportResolveResponse {
+        throw APIError.httpStatus(404, nil)
+    }
+    func replacePreview(source: String) async throws -> ImportReplacePreview { ImportReplacePreview(scope: "file") }
+    func registerLiveActivity(taskId: String, registration: LiveActivityRegistration) async throws {}
 }
 
 struct AppRepositories {
@@ -2545,5 +2567,47 @@ struct APIImportRepository: ImportRepository {
 
     func importTaskStatus(taskId: String) async throws -> ImportTaskStatus {
         try await client.get("/imports/tasks/\(taskId)/", authenticated: true)
+    }
+
+    func importSources() async throws -> [ImportSourceSummary] {
+        let response: ImportSourcesResponse = try await client.get("/imports/sources/", authenticated: true)
+        return response.sources
+    }
+
+    func importRuns(source: String) async throws -> [ImportRun] {
+        let response: ImportRunsResponse = try await client.get(
+            "/imports/runs/",
+            query: [URLQueryItem(name: "source", value: source)],
+            authenticated: true
+        )
+        return response.results
+    }
+
+    func importRun(id: Int) async throws -> ImportRun {
+        try await client.get("/imports/runs/\(id)/", authenticated: true)
+    }
+
+    func resolveUnmatched(id: Int, title: MediaSummary) async throws -> ImportResolveResponse {
+        try await client.post(
+            "/imports/unmatched/\(id)/resolve/",
+            body: ImportResolveRequest(
+                mediaType: title.ref.mediaType,
+                source: title.ref.source,
+                mediaId: title.ref.mediaId
+            ),
+            authenticated: true
+        )
+    }
+
+    func replacePreview(source: String) async throws -> ImportReplacePreview {
+        try await client.get("/imports/\(source)/replace-preview/", authenticated: true)
+    }
+
+    func registerLiveActivity(taskId: String, registration: LiveActivityRegistration) async throws {
+        let _: EmptyResponse = try await client.post(
+            "/imports/tasks/\(taskId)/live-activity/",
+            body: registration,
+            authenticated: true
+        )
     }
 }

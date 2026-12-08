@@ -738,6 +738,7 @@ struct ProfileView: View {
     private let peopleRepository: PeopleRepository
     private let streamingRepository: StreamingRepository
     private let socialRepository: SocialRepository
+    private let importRepository: ImportRepository
     private let importCoordinator: LetterboxdImportCoordinator?
     private let storygraphImportCoordinator: StoryGraphImportCoordinator?
     private let goodreadsImportCoordinator: GoodreadsImportCoordinator?
@@ -769,6 +770,7 @@ struct ProfileView: View {
         peopleRepository: PeopleRepository,
         streamingRepository: StreamingRepository = AppRepositories.current().streaming,
         socialRepository: SocialRepository = AppRepositories.current().social,
+        importRepository: ImportRepository = AppRepositories.current().imports,
         importCoordinator: LetterboxdImportCoordinator? = nil,
         storygraphImportCoordinator: StoryGraphImportCoordinator? = nil,
         goodreadsImportCoordinator: GoodreadsImportCoordinator? = nil,
@@ -803,6 +805,7 @@ struct ProfileView: View {
         self.peopleRepository = peopleRepository
         self.streamingRepository = streamingRepository
         self.socialRepository = socialRepository
+        self.importRepository = importRepository
         self.importCoordinator = importCoordinator
         self.storygraphImportCoordinator = storygraphImportCoordinator
         self.goodreadsImportCoordinator = goodreadsImportCoordinator
@@ -913,6 +916,7 @@ struct ProfileView: View {
                         mediaRepository: mediaRepository,
                         streamingRepository: streamingRepository,
                         socialRepository: socialRepository,
+                        importRepository: importRepository,
                         onProfileUpdated: { updated in
                             viewModel.profile = updated
                             Swift.Task<Void, Never> { await viewModel.reload() }
@@ -2703,23 +2707,14 @@ private struct EmptyProfileCard: View {
     }
 }
 
-private enum ImportStatusSource: Hashable, Identifiable {
-    case letterboxd
-    case storygraph
-    case goodreads
-    case margins
-    case myAnimeList
-
-    var id: Self { self }
-}
-
 private struct ProfileSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var viewModel: ProfileSettingsViewModel
-    @State private var importStatusSource: ImportStatusSource?
     @State private var isLogoutConfirmationPresented = false
     /// The Hall of Fame page's last save, handed to the profile once you leave the page.
     @State private var savedHallOfFame: [MediaSummary]?
+    /// Each source's newest import, by the server's key: the Imports rows' dates.
+    @State private var importSummaries: [String: ImportSourceSummary] = [:]
 
     let profile: UserProfile?
     let onProfileUpdated: (UserProfile) -> Void
@@ -2733,6 +2728,7 @@ private struct ProfileSettingsSheet: View {
     private let mediaRepository: MediaRepository
     private let streamingRepository: StreamingRepository
     private let socialRepository: SocialRepository
+    private let importRepository: ImportRepository
     private let onUnauthorized: () -> Void
 
     init(
@@ -2741,6 +2737,7 @@ private struct ProfileSettingsSheet: View {
         mediaRepository: MediaRepository,
         streamingRepository: StreamingRepository,
         socialRepository: SocialRepository,
+        importRepository: ImportRepository,
         onProfileUpdated: @escaping (UserProfile) -> Void,
         onUnauthorized: @escaping () -> Void,
         importCoordinator: LetterboxdImportCoordinator,
@@ -2762,6 +2759,7 @@ private struct ProfileSettingsSheet: View {
         self.mediaRepository = mediaRepository
         self.streamingRepository = streamingRepository
         self.socialRepository = socialRepository
+        self.importRepository = importRepository
         self.onUnauthorized = onUnauthorized
         _viewModel = State(initialValue: ProfileSettingsViewModel(
             profileRepository: profileRepository,
@@ -2772,61 +2770,56 @@ private struct ProfileSettingsSheet: View {
 
     var body: some View {
         NavigationStack {
-            ZStack {
+            ZStack(alignment: .top) {
                 SpinePageBackground()
+                SettingsBackdropWash(url: currentProfile.flatMap { URL(string: ProfileFavorites.backdropURL(for: $0) ?? "") })
+                    .ignoresSafeArea()
 
                 ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 28) {
+                    VStack(spacing: 0) {
                         if let currentProfile {
-                            settingsHero(currentProfile)
-                            accountLinks(currentProfile)
+                            SettingsShareCard(profile: currentProfile)
+                                .padding(.top, 8)
+
+                            accountRows(currentProfile)
+                                .padding(.top, 30)
                         }
 
-                        SettingsGroup(title: "Imports") {
-                            SettingsCard {
-                                importSectionContent
+                        SettingsMenuHeading(title: "Imports")
+                            .padding(.top, 28)
+                        importRows
+
+                        SettingsMenuGroup {
+                            NavigationLink {
+                                SettingsPasswordView(viewModel: viewModel)
+                            } label: {
+                                SettingsMenuRow(title: "Password")
+                            }
+                            NavigationLink {
+                                SettingsAboutView()
+                            } label: {
+                                SettingsMenuRow(title: "About Spine", value: Self.appVersion, showsDivider: false)
                             }
                         }
+                        .buttonStyle(ProfileMenuRowButtonStyle())
+                        .padding(.top, 28)
 
-                        SettingsGroup(title: "Spine") {
-                            SettingsCard {
-                                NavigationLink {
-                                    SettingsAboutView()
-                                } label: {
-                                    SettingsNavigationRow(
-                                        title: "About Spine",
-                                        detail: "Version, service, and data credits",
-                                        systemName: "info.circle.fill"
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-
-                        Button(role: .destructive) {
-                            isLogoutConfirmationPresented = true
-                        } label: {
-                            Label {
+                        SettingsMenuGroup {
+                            Button {
+                                isLogoutConfirmationPresented = true
+                            } label: {
                                 Text("Sign Out")
-                            } icon: {
-                                Image(systemName: "rectangle.portrait.and.arrow.right")
-                                    .foregroundStyle(.white.opacity(0.85))
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .foregroundStyle(Color(red: 1, green: 69 / 255, blue: 58 / 255))
+                                    .frame(maxWidth: .infinity, minHeight: 50)
+                                    .contentShape(Rectangle())
                             }
-                                .font(.headline)
-                                .foregroundStyle(.red.opacity(0.9))
-                                .frame(maxWidth: .infinity, minHeight: 24)
+                            .buttonStyle(ProfileMenuRowButtonStyle())
                         }
-                        .tint(.red.opacity(0.09))
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
-
-                        Text("Your library stays on your Spine account.")
-                            .font(.footnote)
-                            .foregroundStyle(.white.opacity(0.38))
-                            .frame(maxWidth: .infinity)
+                        .padding(.top, 28)
                     }
                     .padding(.horizontal, 18)
-                    .padding(.bottom, 36)
+                    .padding(.bottom, 56)
                 }
             }
             .navigationTitle("Settings")
@@ -2836,40 +2829,15 @@ private struct ProfileSettingsSheet: View {
                 viewModel.loadIfNeeded(profile: profile)
                 await viewModel.loadOptions()
             }
+            .task { await loadImportSources() }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") {
+                    Button {
                         dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
                     }
-                }
-            }
-            .fullScreenCover(item: $importStatusSource) { source in
-                switch source {
-                case .letterboxd:
-                    LetterboxdImportUploadView(
-                        coordinator: importCoordinator,
-                        onDone: { importStatusSource = nil }
-                    )
-                case .storygraph:
-                    StoryGraphImportUploadView(
-                        coordinator: storygraphImportCoordinator,
-                        onDone: { importStatusSource = nil }
-                    )
-                case .goodreads:
-                    GoodreadsImportUploadView(
-                        coordinator: goodreadsImportCoordinator,
-                        onDone: { importStatusSource = nil }
-                    )
-                case .margins:
-                    MarginsImportUploadView(
-                        coordinator: marginsImportCoordinator,
-                        onDone: { importStatusSource = nil }
-                    )
-                case .myAnimeList:
-                    MyAnimeListImportUploadView(
-                        coordinator: myAnimeListImportCoordinator,
-                        onDone: { importStatusSource = nil }
-                    )
+                    .accessibilityLabel("Close")
                 }
             }
             .confirmationDialog(
@@ -2894,66 +2862,48 @@ private struct ProfileSettingsSheet: View {
         viewModel.profile ?? profile
     }
 
-    private func settingsHero(_ profile: UserProfile) -> some View {
-        let backdropURL = profile.profileBackdropUrl?.trimmedNonEmpty ?? profile.profileBackdropItem?.displayBackdropURL
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
-
-        return GeometryReader { proxy in
-            ZStack(alignment: .bottomLeading) {
-                if let backdropURL {
-                    SpineAsyncImage(url: URL(string: backdropURL)) { phase in
-                        if case let .success(image) = phase {
-                            image.resizable().scaledToFill()
-                        } else {
-                            SettingsHeroFallback()
-                        }
-                    }
-                    .frame(width: proxy.size.width, height: proxy.size.height)
-                    .clipped()
-                } else {
-                    SettingsHeroFallback()
-                }
-
-                LinearGradient(
-                    colors: [.clear, .black.opacity(0.84)],
-                    startPoint: .top,
-                    endPoint: .bottom
+    private func accountRows(_ profile: UserProfile) -> some View {
+        SettingsMenuGroup {
+            NavigationLink {
+                SettingsProfileView(
+                    viewModel: viewModel,
+                    fallbackProfile: profile,
+                    profileRepository: profileRepository,
+                    mediaRepository: mediaRepository,
+                    onProfileUpdated: onProfileUpdated,
+                    onUnauthorized: onUnauthorized
                 )
-
-                HStack(alignment: .bottom, spacing: 14) {
-                    SettingsAvatar(profile: profile, size: 74)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(profile.displayName)
-                            .font(.title2.bold())
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-
-                        Text("@\(profile.username)")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.58))
-
-                        Label(profile.isPrivate ? "Private" : "Public", systemImage: profile.isPrivate ? "lock.fill" : "globe")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.78))
-                    }
-
-                    Spacer(minLength: 0)
-                }
-                .padding(18)
+            } label: {
+                SettingsMenuRow(title: "Profile")
             }
-            .frame(width: proxy.size.width, height: proxy.size.height)
+
+            hallOfFameLink(profile)
+
+            NavigationLink {
+                SettingsPreferencesView(viewModel: viewModel, onProfileUpdated: onProfileUpdated)
+            } label: {
+                SettingsMenuRow(title: "Media & preferences", value: mediaTypesValue(profile))
+            }
+
+            StreamingServicesSettingsLink(repository: streamingRepository, onUnauthorized: onUnauthorized)
+
+            NotificationSettingsLink(repository: socialRepository, onUnauthorized: onUnauthorized)
+
+            NavigationLink {
+                AISettingsView(viewModel: viewModel, onProfileUpdated: onProfileUpdated)
+            } label: {
+                SettingsMenuRow(title: "AI", value: aiEnabled(profile) ? "On" : "Off", showsDivider: false)
+            }
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 210)
-        .clipShape(shape)
-        .overlay { shape.strokeBorder(.white.opacity(0.14), lineWidth: 1) }
-        .accessibilityElement(children: .combine)
+        .buttonStyle(ProfileMenuRowButtonStyle())
     }
 
     private func hallOfFameLink(_ profile: UserProfile) -> some View {
         let current = savedHallOfFame.map(profile.replacingHallOfFame) ?? profile
-        let count = current.hallOfFamePicks.count
+        let count = ProfileFavorites.slots(
+            from: current.hallOfFamePicks,
+            enabledMediaTypes: current.preferences.enabledMediaTypes
+        ).count
 
         return NavigationLink {
             HallOfFameEditorView(
@@ -2970,541 +2920,82 @@ private struct ProfileSettingsSheet: View {
                 }
             }
         } label: {
-            SettingsNavigationRow(
-                title: "Hall of Fame",
-                detail: count == 0 ? "Pick the favorites on your profile" : "\(count) of \(HallOfFameOrder.limit) favorites",
-                systemName: "crown.fill"
-            )
+            SettingsMenuRow(title: "Hall of Fame", value: "\(count) of \(HallOfFameOrder.limit)")
         }
-        .buttonStyle(.plain)
     }
 
-    private func accountLinks(_ profile: UserProfile) -> some View {
-        SettingsGroup(title: "Your space") {
-            SettingsCard {
-                VStack(spacing: 0) {
-                    NavigationLink {
-                        SettingsProfileView(
-                            viewModel: viewModel,
-                            fallbackProfile: profile,
-                            profileRepository: profileRepository,
-                            mediaRepository: mediaRepository,
-                            onProfileUpdated: onProfileUpdated,
-                            onUnauthorized: onUnauthorized
-                        )
-                    } label: {
-                        SettingsNavigationRow(
-                            title: "Profile",
-                            detail: "Photo, name, bio, and privacy",
-                            systemName: "person.crop.circle.fill"
-                        )
-                    }
-                    .buttonStyle(.plain)
+    private func mediaTypesValue(_ profile: UserProfile) -> String {
+        let count = profile.preferences.enabledMediaTypes.count
+        return count == 1 ? "1 type" : "\(count) types"
+    }
 
-                    SettingsDivider()
+    private func aiEnabled(_ profile: UserProfile) -> Bool {
+        viewModel.profile == nil ? profile.preferences.aiEnabled ?? false : viewModel.aiEnabled
+    }
 
-                    hallOfFameLink(profile)
+    private var importJobs: ImportJobs {
+        ImportJobs(
+            letterboxd: importCoordinator,
+            myAnimeList: myAnimeListImportCoordinator,
+            storygraph: storygraphImportCoordinator,
+            goodreads: goodreadsImportCoordinator,
+            margins: marginsImportCoordinator
+        )
+    }
 
-                    SettingsDivider()
-
-                    NavigationLink {
-                        SettingsPreferencesView(viewModel: viewModel, onProfileUpdated: onProfileUpdated)
-                    } label: {
-                        SettingsNavigationRow(
-                            title: "Media & preferences",
-                            detail: "Media types and logging",
-                            systemName: "slider.horizontal.3"
-                        )
-                    }
-                    .buttonStyle(.plain)
-
-                    SettingsDivider()
-
-                    StreamingServicesSettingsLink(repository: streamingRepository, onUnauthorized: onUnauthorized)
-
-                    SettingsDivider()
-
-                    NotificationSettingsLink(repository: socialRepository, onUnauthorized: onUnauthorized)
-
-                    SettingsDivider()
-
-                    NavigationLink {
-                        AISettingsView(viewModel: viewModel, onProfileUpdated: onProfileUpdated)
-                    } label: {
-                        SettingsNavigationRow(
-                            title: "AI",
-                            detail: "A chat that logs and finds things for you",
-                            systemName: "sparkles"
-                        )
-                    }
-                    .buttonStyle(.plain)
-
-                    SettingsDivider()
-
-                    NavigationLink {
-                        SettingsPasswordView(viewModel: viewModel)
-                    } label: {
-                        SettingsNavigationRow(
-                            title: "Password",
-                            detail: "Update your sign-in password",
-                            systemName: "key.fill"
-                        )
-                    }
-                    .buttonStyle(.plain)
+    private var importRows: some View {
+        let sources = ImportSourceKind.allCases
+        return SettingsMenuGroup {
+            ForEach(Array(sources.enumerated()), id: \.element) { index, source in
+                NavigationLink {
+                    ImportSourcePage(
+                        source: source,
+                        jobs: importJobs,
+                        summary: importSummaries[source.key],
+                        repository: importRepository,
+                        mediaRepository: mediaRepository,
+                        onUnauthorized: onUnauthorized,
+                        onChange: { Task { await loadImportSources() } }
+                    )
+                } label: {
+                    SettingsMenuRow(
+                        title: source.name,
+                        value: importValue(source),
+                        showsDivider: index < sources.count - 1
+                    )
                 }
             }
         }
+        .buttonStyle(ProfileMenuRowButtonStyle())
     }
 
-    @ViewBuilder
-    private var importSectionContent: some View {
-        if importCoordinator.phase == .idle &&
-            storygraphImportCoordinator.phase == .idle &&
-            goodreadsImportCoordinator.phase == .idle &&
-            marginsImportCoordinator.phase == .idle &&
-            myAnimeListImportCoordinator.phase == .idle {
-            NavigationLink {
-                LetterboxdImportView(coordinator: importCoordinator)
-            } label: {
-                SettingsNavigationRow(
-                    title: "Letterboxd",
-                    detail: "Movies, diary, lists, and likes",
-                    importSource: "Letterboxd"
-                )
-            }
-            .buttonStyle(.plain)
+    /// The row's value: "Importing" while one runs, else the day of the newest import that finished.
+    private func importValue(_ source: ImportSourceKind) -> String {
+        if importJobs.job(for: source).jobState.isBusy { return "Importing" }
+        guard let summary = importSummaries[source.key] else { return "" }
+        if let run = summary.lastRun, run.hasSucceeded, let date = run.finishedDate ?? run.createdDate {
+            return ImportDates.dayLabel(date)
+        }
+        if let date = summary.earlier?.date.flatMap(ImportDates.date(from:)) {
+            return ImportDates.dayLabel(date)
+        }
+        return ""
+    }
 
-            NavigationLink {
-                MyAnimeListImportView(coordinator: myAnimeListImportCoordinator)
-            } label: {
-                SettingsNavigationRow(
-                    title: "MyAnimeList",
-                    detail: "Anime, manga, and watch history",
-                    importSource: "MyAnimeList"
-                )
-            }
-            .buttonStyle(.plain)
-
-            NavigationLink {
-                StoryGraphImportView(coordinator: storygraphImportCoordinator)
-            } label: {
-                SettingsNavigationRow(
-                    title: "StoryGraph",
-                    detail: "Books and reading history",
-                    importSource: "StoryGraph"
-                )
-            }
-            .buttonStyle(.plain)
-
-            NavigationLink {
-                GoodreadsImportView(coordinator: goodreadsImportCoordinator)
-            } label: {
-                SettingsNavigationRow(
-                    title: "Goodreads",
-                    detail: "Books and reading history",
-                    importSource: "Goodreads"
-                )
-            }
-            .buttonStyle(.plain)
-
-            NavigationLink {
-                MarginsImportView(coordinator: marginsImportCoordinator)
-            } label: {
-                SettingsNavigationRow(
-                    title: "Margins",
-                    detail: "Books and reading history",
-                    importSource: "Margins"
-                )
-            }
-            .buttonStyle(.plain)
-        } else if importCoordinator.phase != .idle {
-            VStack(alignment: .leading, spacing: 12) {
-                letterboxdImportStatus
-            }
-            .padding(16)
-        } else if myAnimeListImportCoordinator.phase != .idle {
-            VStack(alignment: .leading, spacing: 12) {
-                myAnimeListImportStatus
-            }
-            .padding(16)
-        } else if storygraphImportCoordinator.phase != .idle {
-            VStack(alignment: .leading, spacing: 12) {
-                storygraphImportStatus
-            }
-            .padding(16)
-        } else if marginsImportCoordinator.phase != .idle {
-            VStack(alignment: .leading, spacing: 12) {
-                marginsImportStatus
-            }
-            .padding(16)
-        } else {
-            VStack(alignment: .leading, spacing: 12) {
-                goodreadsImportStatus
-            }
-            .padding(16)
+    private func loadImportSources() async {
+        do {
+            let sources = try await importRepository.importSources()
+            importSummaries = Dictionary(sources.map { ($0.source, $0) }, uniquingKeysWith: { first, _ in first })
+        } catch is CancellationError {
+            return
+        } catch {
+            // Only the rows' dates: without them the rows still open their pages.
+            if case APIError.unauthorized = error { onUnauthorized() }
         }
     }
 
-    @ViewBuilder
-    private var letterboxdImportStatus: some View {
-        switch importCoordinator.phase {
-        case .idle:
-            EmptyView()
-        case let .uploading(_, progress):
-            Button {
-                importStatusSource = .letterboxd
-            } label: {
-                HStack(spacing: 12) {
-                    ProgressView(value: progress)
-                        .frame(width: 44)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Uploading...")
-                        Text("Tap for details")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        case let .processing(_, statusLabel, _):
-            Button {
-                importStatusSource = .letterboxd
-            } label: {
-                HStack(spacing: 12) {
-                    ProgressView()
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(statusLabel)
-                        Text("Tap for details")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            letterboxdCheckStatusButton
-        case let .succeeded(message):
-            importResultRow(systemName: "checkmark.circle.fill", message: message)
-            Button("Dismiss") {
-                importCoordinator.clearFinishedJob()
-            }
-        case let .failed(message):
-            importResultRow(systemName: "exclamationmark.triangle.fill", message: message)
-            if importCoordinator.canCheckStatus {
-                letterboxdCheckStatusButton
-            }
-            NavigationLink {
-                LetterboxdImportView(coordinator: importCoordinator)
-            } label: {
-                Label("Try Again", systemImage: "arrow.clockwise")
-            }
-            Button("Dismiss") {
-                importCoordinator.clearFinishedJob()
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var myAnimeListImportStatus: some View {
-        switch myAnimeListImportCoordinator.phase {
-        case .idle:
-            EmptyView()
-        case let .uploading(_, progress):
-            Button {
-                importStatusSource = .myAnimeList
-            } label: {
-                HStack(spacing: 12) {
-                    ProgressView(value: progress)
-                        .frame(width: 44)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Uploading...")
-                        Text("Tap for details")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        case let .processing(_, statusLabel, _):
-            Button {
-                importStatusSource = .myAnimeList
-            } label: {
-                HStack(spacing: 12) {
-                    ProgressView()
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(statusLabel)
-                        Text("Tap for details")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            myAnimeListCheckStatusButton
-        case let .succeeded(message):
-            importResultRow(systemName: "checkmark.circle.fill", message: message)
-            Button("Dismiss") {
-                myAnimeListImportCoordinator.clearFinishedJob()
-            }
-        case let .failed(message):
-            importResultRow(systemName: "exclamationmark.triangle.fill", message: message)
-            if myAnimeListImportCoordinator.canCheckStatus {
-                myAnimeListCheckStatusButton
-            }
-            NavigationLink {
-                MyAnimeListImportView(coordinator: myAnimeListImportCoordinator)
-            } label: {
-                Label("Try Again", systemImage: "arrow.clockwise")
-            }
-            Button("Dismiss") {
-                myAnimeListImportCoordinator.clearFinishedJob()
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var storygraphImportStatus: some View {
-        switch storygraphImportCoordinator.phase {
-        case .idle:
-            EmptyView()
-        case let .uploading(_, progress):
-            Button {
-                importStatusSource = .storygraph
-            } label: {
-                HStack(spacing: 12) {
-                    ProgressView(value: progress)
-                        .frame(width: 44)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Uploading...")
-                        Text("Tap for details")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        case let .processing(_, statusLabel, _):
-            Button {
-                importStatusSource = .storygraph
-            } label: {
-                HStack(spacing: 12) {
-                    ProgressView()
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(statusLabel)
-                        Text("Tap for details")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            storygraphCheckStatusButton
-        case let .succeeded(message):
-            importResultRow(systemName: "checkmark.circle.fill", message: message)
-            Button("Dismiss") {
-                storygraphImportCoordinator.clearFinishedJob()
-            }
-        case let .failed(message):
-            importResultRow(systemName: "exclamationmark.triangle.fill", message: message)
-            if storygraphImportCoordinator.canCheckStatus {
-                storygraphCheckStatusButton
-            }
-            NavigationLink {
-                StoryGraphImportView(coordinator: storygraphImportCoordinator)
-            } label: {
-                Label("Try Again", systemImage: "arrow.clockwise")
-            }
-            Button("Dismiss") {
-                storygraphImportCoordinator.clearFinishedJob()
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var goodreadsImportStatus: some View {
-        switch goodreadsImportCoordinator.phase {
-        // Sorting shelves never outlives its screen, whose ✕ cancels the import.
-        case .idle, .sortingShelves:
-            EmptyView()
-        case let .uploading(_, progress):
-            Button {
-                importStatusSource = .goodreads
-            } label: {
-                HStack(spacing: 12) {
-                    ProgressView(value: progress)
-                        .frame(width: 44)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Uploading...")
-                        Text("Tap for details")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        case let .processing(_, statusLabel, _):
-            Button {
-                importStatusSource = .goodreads
-            } label: {
-                HStack(spacing: 12) {
-                    ProgressView()
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(statusLabel)
-                        Text("Tap for details")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            goodreadsCheckStatusButton
-        case let .succeeded(message):
-            importResultRow(systemName: "checkmark.circle.fill", message: message)
-            if !goodreadsImportCoordinator.problems.isEmpty {
-                Button("\(goodreadsImportCoordinator.problems.count) to check") {
-                    importStatusSource = .goodreads
-                }
-            }
-            Button("Dismiss") {
-                goodreadsImportCoordinator.clearFinishedJob()
-            }
-        case let .failed(message):
-            importResultRow(systemName: "exclamationmark.triangle.fill", message: message)
-            if goodreadsImportCoordinator.canCheckStatus {
-                goodreadsCheckStatusButton
-            }
-            NavigationLink {
-                GoodreadsImportView(coordinator: goodreadsImportCoordinator)
-            } label: {
-                Label("Try Again", systemImage: "arrow.clockwise")
-            }
-            Button("Dismiss") {
-                goodreadsImportCoordinator.clearFinishedJob()
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var marginsImportStatus: some View {
-        switch marginsImportCoordinator.phase {
-        case .idle:
-            EmptyView()
-        case let .uploading(_, progress):
-            Button {
-                importStatusSource = .margins
-            } label: {
-                HStack(spacing: 12) {
-                    ProgressView(value: progress)
-                        .frame(width: 44)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Uploading...")
-                        Text("Tap for details")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        case let .processing(_, statusLabel, _):
-            Button {
-                importStatusSource = .margins
-            } label: {
-                HStack(spacing: 12) {
-                    ProgressView()
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(statusLabel)
-                        Text("Tap for details")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            marginsCheckStatusButton
-        case let .succeeded(message):
-            // The summary lists every book the import couldn't match, one per line; show all of it.
-            importResultRow(systemName: "checkmark.circle.fill", message: message, lineLimit: nil)
-            Button("Dismiss") {
-                marginsImportCoordinator.clearFinishedJob()
-            }
-        case let .failed(message):
-            importResultRow(systemName: "exclamationmark.triangle.fill", message: message)
-            if marginsImportCoordinator.canCheckStatus {
-                marginsCheckStatusButton
-            }
-            NavigationLink {
-                MarginsImportView(coordinator: marginsImportCoordinator)
-            } label: {
-                Label("Try Again", systemImage: "arrow.clockwise")
-            }
-            Button("Dismiss") {
-                marginsImportCoordinator.clearFinishedJob()
-            }
-        }
-    }
-
-    private var letterboxdCheckStatusButton: some View {
-        Button {
-            importCoordinator.checkStatusOnce()
-        } label: {
-            if importCoordinator.isCheckingStatus {
-                Label("Checking Status", systemImage: "clock.arrow.circlepath")
-            } else {
-                Label("Check Status", systemImage: "arrow.clockwise")
-            }
-        }
-        .disabled(importCoordinator.isCheckingStatus)
-    }
-
-    private var myAnimeListCheckStatusButton: some View {
-        Button {
-            myAnimeListImportCoordinator.checkStatusOnce()
-        } label: {
-            if myAnimeListImportCoordinator.isCheckingStatus {
-                Label("Checking Status", systemImage: "clock.arrow.circlepath")
-            } else {
-                Label("Check Status", systemImage: "arrow.clockwise")
-            }
-        }
-        .disabled(myAnimeListImportCoordinator.isCheckingStatus)
-    }
-
-    private var storygraphCheckStatusButton: some View {
-        Button {
-            storygraphImportCoordinator.checkStatusOnce()
-        } label: {
-            if storygraphImportCoordinator.isCheckingStatus {
-                Label("Checking Status", systemImage: "clock.arrow.circlepath")
-            } else {
-                Label("Check Status", systemImage: "arrow.clockwise")
-            }
-        }
-        .disabled(storygraphImportCoordinator.isCheckingStatus)
-    }
-
-    private var goodreadsCheckStatusButton: some View {
-        Button {
-            goodreadsImportCoordinator.checkStatusOnce()
-        } label: {
-            if goodreadsImportCoordinator.isCheckingStatus {
-                Label("Checking Status", systemImage: "clock.arrow.circlepath")
-            } else {
-                Label("Check Status", systemImage: "arrow.clockwise")
-            }
-        }
-        .disabled(goodreadsImportCoordinator.isCheckingStatus)
-    }
-
-    private var marginsCheckStatusButton: some View {
-        Button {
-            marginsImportCoordinator.checkStatusOnce()
-        } label: {
-            if marginsImportCoordinator.isCheckingStatus {
-                Label("Checking Status", systemImage: "clock.arrow.circlepath")
-            } else {
-                Label("Check Status", systemImage: "arrow.clockwise")
-            }
-        }
-        .disabled(marginsImportCoordinator.isCheckingStatus)
-    }
-
-    private func importResultRow(systemName: String, message: String, lineLimit: Int? = 2) -> some View {
-        Label {
-            Text(message)
-                .lineLimit(lineLimit)
-        } icon: {
-            Image(systemName: systemName)
-                .foregroundStyle(.white)
-        }
+    private static var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
     }
 }
 
@@ -4109,27 +3600,6 @@ struct SettingsAvatar: View {
         .clipShape(Circle())
         .overlay { Circle().strokeBorder(.white.opacity(0.24), lineWidth: 1) }
         .accessibilityLabel(profile.displayName)
-    }
-}
-
-private struct SettingsHeroFallback: View {
-    var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.33, green: 0.22, blue: 0.52),
-                    Color(red: 0.08, green: 0.23, blue: 0.27),
-                    SpinePalette.pageBackground,
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-
-            Image(systemName: "square.stack.3d.up.fill")
-                .font(.system(size: 76, weight: .bold))
-                .foregroundStyle(.white.opacity(0.09))
-                .offset(x: 100, y: -22)
-        }
     }
 }
 

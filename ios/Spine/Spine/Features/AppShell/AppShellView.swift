@@ -227,6 +227,7 @@ struct AppShellView: View {
                     peopleRepository: session.repositories.people,
                     streamingRepository: session.repositories.streaming,
                     socialRepository: session.repositories.social,
+                    importRepository: session.repositories.imports,
                     importCoordinator: session.letterboxdImportCoordinator,
                     storygraphImportCoordinator: session.storygraphImportCoordinator,
                     goodreadsImportCoordinator: session.goodreadsImportCoordinator,
@@ -471,7 +472,7 @@ struct AppShellView: View {
     @ViewBuilder
     private func pushRouteDestination(_ route: PushRoute) -> some View {
         NavigationStack {
-            if route == .followRequests {
+            if hasNoBackOfItsOwn(route) {
                 routePage(route)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
@@ -481,6 +482,14 @@ struct AppShellView: View {
             } else {
                 routePage(route)
             }
+        }
+    }
+
+    /// Follow requests and an import's screen open with a close button.
+    private func hasNoBackOfItsOwn(_ route: PushRoute) -> Bool {
+        switch route {
+        case .followRequests, .importRun: true
+        default: false
         }
     }
 
@@ -564,6 +573,13 @@ struct AppShellView: View {
                 currentUserId: currentUserId,
                 selectedTab: selectedTab,
                 onSelectTab: selectTabClosingRoute,
+                onUnauthorized: unauthorized
+            )
+        case let .importRun(id):
+            ImportRunRoutePage(
+                runId: id,
+                repository: repositories.imports,
+                mediaRepository: repositories.media,
                 onUnauthorized: unauthorized
             )
         }

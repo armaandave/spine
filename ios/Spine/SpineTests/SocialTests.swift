@@ -40,6 +40,11 @@ final class SocialTests: XCTestCase {
         XCTAssertEqual(page.results.first?.actorCount, 3)
     }
 
+    func testAFinishedImportsPushOpensThatImport() {
+        XCTAssertEqual(PushRoute(userInfo: ["route": ["kind": "import", "id": 41]]), .importRun(id: 41))
+        XCTAssertNil(PushRoute(userInfo: ["route": ["kind": "import"]]))
+    }
+
     /// iOS closes the app when a tapped push is answered from any other thread.
     @MainActor
     func testATappedPushIsAnsweredOnTheMainThread() async throws {

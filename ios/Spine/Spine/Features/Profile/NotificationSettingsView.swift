@@ -176,21 +176,33 @@ struct NotificationSettingsView: View {
     }
 }
 
-/// The Settings row that opens Notifications.
+/// The Settings row that opens Notifications, naming the kinds that are on ("Follows, Comments, Likes").
 struct NotificationSettingsLink: View {
     let repository: SocialRepository
     let onUnauthorized: () -> Void
+    @State private var settings: NotificationSettings?
 
     var body: some View {
         NavigationLink {
             NotificationSettingsView(repository: repository, onUnauthorized: onUnauthorized)
         } label: {
-            SettingsNavigationRow(
-                title: "Notifications",
-                detail: "Follows, comments and likes",
-                systemName: "bell.fill"
-            )
+            SettingsMenuRow(title: "Notifications", value: settings.map(Self.summary) ?? "")
         }
-        .buttonStyle(.plain)
+        // Again on every return, so a switch changed on the page shows here.
+        .onAppear {
+            Task {
+                // Only a hint on the row: if this fails, the row has no value.
+                if let loaded = try? await repository.notificationSettings() {
+                    settings = loaded
+                }
+            }
+        }
+    }
+
+    nonisolated static func summary(_ settings: NotificationSettings) -> String {
+        let on = [(settings.follows, "Follows"), (settings.comments, "Comments"), (settings.likes, "Likes")]
+            .filter(\.0)
+            .map(\.1)
+        return on.isEmpty ? "Off" : on.joined(separator: ", ")
     }
 }

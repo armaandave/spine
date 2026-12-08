@@ -270,13 +270,8 @@ struct StreamingServicesSettingsLink: View {
         NavigationLink {
             StreamingServicesView(repository: repository, onUnauthorized: onUnauthorized)
         } label: {
-            SettingsNavigationRow(
-                title: "Streaming Services",
-                detail: summary ?? "Your country and services",
-                systemName: "play.tv.fill"
-            )
+            SettingsMenuRow(title: "Streaming Services", value: summary ?? "")
         }
-        .buttonStyle(.plain)
         .task {
             guard summary == nil else { return }
             // Only a hint on the row: if this fails, the row keeps its generic detail.

@@ -45,30 +45,3 @@ struct GoodreadsShelvesView: View {
         .tint(.white)
     }
 }
-
-/// What to check after an import, such as a book it couldn't find, a line each.
-struct GoodreadsProblemList: View {
-    @Environment(\.dismiss) private var dismiss
-
-    let problems: [String]
-
-    var body: some View {
-        NavigationStack {
-            List(Array(problems.enumerated()), id: \.offset) { _, problem in
-                Text(problem)
-                    .font(.subheadline)
-                    .logRowBackground()
-            }
-            .scrollContentBackground(.hidden)
-            .background(SpinePageBackground())
-            .navigationTitle("To Check")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .close) { dismiss() }
-                }
-            }
-        }
-        .preferredColorScheme(.dark)
-    }
-}

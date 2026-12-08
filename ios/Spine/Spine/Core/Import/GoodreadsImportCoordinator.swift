@@ -21,6 +21,8 @@ final class GoodreadsImportCoordinator {
     var uploadFileSize: Int64?
     var lastFileName: String?
     var isCheckingStatus = false
+    /// The server's record of the import on screen: how far it has got, then what came in.
+    var run: ImportRun?
     /// The file's own shelves, each with our guess until they change it.
     var shelves: [GoodreadsShelf] = []
     /// What to check after the finished import, such as a book it couldn't find, a line each.
@@ -69,6 +71,7 @@ final class GoodreadsImportCoordinator {
     }
 
     func startImport(fileURL: URL, mode: ImportMode) {
+        run = nil
         uploadTask?.cancel()
         pollingTask?.cancel()
         clearPersistedJob() // this import replaces any earlier one
@@ -106,6 +109,7 @@ final class GoodreadsImportCoordinator {
     }
 
     func cancelUploadFailure() {
+        run = nil
         uploadTask?.cancel()
         pollingTask?.cancel()
         pollingTask = nil
@@ -164,6 +168,7 @@ final class GoodreadsImportCoordinator {
     }
 
     func clearFinishedJob() {
+        run = nil
         pollingTask?.cancel()
         uploadTask?.cancel()
         clearPersistedJob()
@@ -216,6 +221,7 @@ final class GoodreadsImportCoordinator {
         let startedAt = Date()
         persist(taskId: response.taskId, mode: mode, startedAt: startedAt)
         phase = .processing(taskId: response.taskId, statusLabel: Self.statusLabel(for: response.status), startedAt: startedAt)
+        ImportLiveActivity.started(source: .goodreads, taskId: response.taskId, repository: importRepository)
         startPolling(taskId: response.taskId, startedAt: startedAt)
     }
 
@@ -282,8 +288,10 @@ final class GoodreadsImportCoordinator {
 
     @discardableResult
     private func handle(task: ImportTaskStatus, taskId: String, startedAt: Date) -> Bool {
+        if let latest = task.run { run = latest }
         switch task.status.uppercased() {
         case "SUCCESS":
+            ImportLiveActivity.finish(taskId: taskId, run: run, failed: false)
             clearPersistedJob()
             clearShelves()
             problems = task.problems ?? []
@@ -295,10 +303,12 @@ final class GoodreadsImportCoordinator {
             )
             return true
         case "FAILURE":
+            ImportLiveActivity.finish(taskId: taskId, run: run, failed: true)
             clearPersistedJob()
             phase = .failed(message: task.result?.trimmedNonEmpty ?? "Goodreads import failed.")
             return true
         default:
+            ImportLiveActivity.update(taskId: taskId, run: run)
             if Date().timeIntervalSince(startedAt) >= timeout {
                 phase = .failed(message: Self.timeoutMessage)
             } else {

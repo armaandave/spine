@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		E1A70C0B2FF0A10100C0FFEE /* SpineWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = E1A70C0E2FF0A10100C0FFEE /* SpineWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		671D1B2DD23684D6FDA0ED9D /* Nuke in Frameworks */ = {isa = PBXBuildFile; productRef = BE887A840EA52401991D8990 /* Nuke */; };
 		8EA4C184822016A0C1594FF4 /* NukeUI in Frameworks */ = {isa = PBXBuildFile; productRef = 332D0DED8DDDA44C01A04B51 /* NukeUI */; };
 		9A5C1E3F4D6B8C0213C4D5E6 /* PictureStrip in Frameworks */ = {isa = PBXBuildFile; productRef = 8F4B0D2E3C5F7A9102B3C4D5 /* PictureStrip */; };
@@ -14,6 +15,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		E1A70C0C2FF0A10100C0FFEE /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 5D5591672FE6972A004415DF /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E1A70C142FF0A10100C0FFEE;
+			remoteInfo = SpineWidgets;
+		};
 		5D55917D2FE6972C004415DF /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 5D5591672FE6972A004415DF /* Project object */;
@@ -30,15 +38,49 @@
 		};
 /* End PBXContainerItemProxy section */
 
+/* Begin PBXCopyFilesBuildPhase section */
+		E1A70C0D2FF0A10100C0FFEE /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				E1A70C0B2FF0A10100C0FFEE /* SpineWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		E1A70C0E2FF0A10100C0FFEE /* SpineWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SpineWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		5D55916F2FE6972A004415DF /* Spine.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Spine.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5D55917C2FE6972C004415DF /* SpineTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SpineTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		5D5591862FE6972C004415DF /* SpineUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SpineUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		E1A70C0F2FF0A10100C0FFEE /* Exceptions for "Spine" folder in "SpineWidgets" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Features/Imports/ImportActivityAttributes.swift,
+				Resources/Fonts/InterTight-Variable.ttf,
+			);
+			target = E1A70C142FF0A10100C0FFEE /* SpineWidgets */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		E1A70C102FF0A10100C0FFEE /* SpineWidgets */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = SpineWidgets;
+			sourceTree = "<group>";
+		};
 		5D5591712FE6972A004415DF /* Spine */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				E1A70C0F2FF0A10100C0FFEE /* Exceptions for "Spine" folder in "SpineWidgets" target */,
+			);
 			path = Spine;
 			sourceTree = "<group>";
 		};
@@ -55,6 +97,13 @@
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		E1A70C112FF0A10100C0FFEE /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		5D55916C2FE6972A004415DF /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -89,6 +138,7 @@
 				5D5591712FE6972A004415DF /* Spine */,
 				5D55917F2FE6972C004415DF /* SpineTests */,
 				5D5591892FE6972C004415DF /* SpineUITests */,
+				E1A70C102FF0A10100C0FFEE /* SpineWidgets */,
 				5D5591702FE6972A004415DF /* Products */,
 			);
 			sourceTree = "<group>";
@@ -99,6 +149,7 @@
 				5D55916F2FE6972A004415DF /* Spine.app */,
 				5D55917C2FE6972C004415DF /* SpineTests.xctest */,
 				5D5591862FE6972C004415DF /* SpineUITests.xctest */,
+				E1A70C0E2FF0A10100C0FFEE /* SpineWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -113,10 +164,12 @@
 				5D55916B2FE6972A004415DF /* Sources */,
 				5D55916C2FE6972A004415DF /* Frameworks */,
 				5D55916D2FE6972A004415DF /* Resources */,
+				E1A70C0D2FF0A10100C0FFEE /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				E1A70C152FF0A10100C0FFEE /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				5D5591712FE6972A004415DF /* Spine */,
@@ -178,6 +231,28 @@
 			productReference = 5D5591862FE6972C004415DF /* SpineUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		E1A70C142FF0A10100C0FFEE /* SpineWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E1A70C182FF0A10100C0FFEE /* Build configuration list for PBXNativeTarget "SpineWidgets" */;
+			buildPhases = (
+				E1A70C132FF0A10100C0FFEE /* Sources */,
+				E1A70C112FF0A10100C0FFEE /* Frameworks */,
+				E1A70C122FF0A10100C0FFEE /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				E1A70C102FF0A10100C0FFEE /* SpineWidgets */,
+			);
+			name = SpineWidgets;
+			packageProductDependencies = (
+			);
+			productName = SpineWidgets;
+			productReference = E1A70C0E2FF0A10100C0FFEE /* SpineWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -198,6 +273,9 @@
 					5D5591852FE6972C004415DF = {
 						CreatedOnToolsVersion = 26.5;
 						TestTargetID = 5D55916E2FE6972A004415DF;
+					};
+					E1A70C142FF0A10100C0FFEE = {
+						CreatedOnToolsVersion = 26.5;
 					};
 				};
 			};
@@ -223,11 +301,19 @@
 				5D55916E2FE6972A004415DF /* Spine */,
 				5D55917B2FE6972C004415DF /* SpineTests */,
 				5D5591852FE6972C004415DF /* SpineUITests */,
+				E1A70C142FF0A10100C0FFEE /* SpineWidgets */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		E1A70C122FF0A10100C0FFEE /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		5D55916D2FE6972A004415DF /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -252,6 +338,13 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		E1A70C132FF0A10100C0FFEE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		5D55916B2FE6972A004415DF /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -276,6 +369,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		E1A70C152FF0A10100C0FFEE /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E1A70C142FF0A10100C0FFEE /* SpineWidgets */;
+			targetProxy = E1A70C0C2FF0A10100C0FFEE /* PBXContainerItemProxy */;
+		};
 		5D55917E2FE6972C004415DF /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 5D55916E2FE6972A004415DF /* Spine */;
@@ -425,6 +523,7 @@
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsLocalNetworking = YES;
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Spine connects to your local development server while debugging.";
+				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
@@ -463,6 +562,7 @@
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsLocalNetworking = YES;
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Spine connects to your local development server while debugging.";
+				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
@@ -570,6 +670,62 @@
 			};
 			name = Release;
 		};
+		E1A70C162FF0A10100C0FFEE /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 9996G8V95S;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Configs/SpineWidgets-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Spine;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.armaan.Spine.dev.SpineWidgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		E1A70C172FF0A10100C0FFEE /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 9996G8V95S;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Configs/SpineWidgets-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Spine;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.armaan.Spine.SpineWidgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -605,6 +761,15 @@
 			buildConfigurations = (
 				5D5591972FE6972C004415DF /* Debug */,
 				5D5591982FE6972C004415DF /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		E1A70C182FF0A10100C0FFEE /* Build configuration list for PBXNativeTarget "SpineWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E1A70C162FF0A10100C0FFEE /* Debug */,
+				E1A70C172FF0A10100C0FFEE /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

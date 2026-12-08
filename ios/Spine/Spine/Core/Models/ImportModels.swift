@@ -22,6 +22,8 @@ struct ImportTaskStatus: Decodable, Equatable {
     /// The result's first sentence, and a line for each thing to check, such as a book that wasn't found.
     var summary: String? = nil
     var problems: [String]? = nil
+    /// The server's record of this import: how far it has got, and what it found.
+    var run: ImportRun? = nil
 }
 
 struct GoodreadsShelvesResponse: Decodable {

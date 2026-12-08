@@ -125,6 +125,7 @@ extension PushRoute: Identifiable {
         case let .progress(id): "progress:\(id)"
         case let .list(id, showsComments): "list:\(id):\(showsComments)"
         case let .media(ref): "media:\(ref.id)"
+        case let .importRun(id): "import:\(id)"
         }
     }
 }
