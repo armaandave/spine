@@ -13,7 +13,8 @@ from django.db import connection
 from django.test import override_settings
 from rest_framework.test import APIClient
 
-from api.services import activity_rows, stats_cache
+from api.exceptions import ProgressRowConflict
+from api.services import activity_rows, progress_rows, stats_cache
 from api.tests.test_activity_status_rows import NEW_YORK, StatusRowBase
 from app import book_tracking, game_tracking, series_tracking
 from app.models import Book, Comic, GameSession, Manga, MediaTypes, Status
@@ -341,6 +342,57 @@ class DeleteTests(RowEditBase):
         row = self.rows(item)["2025-12-20"]
         self.assertEqual(self.page(row, method="delete").status_code, 204)
         self.assertEqual(_place_book(item), 100)
+
+
+class TakeBackTests(RowEditBase):
+    """One change's own saves go, and the rest of its day stays (the AI's undo)."""
+
+    def steps(self, item):
+        """Return the ids of a title's steps, in order."""
+        return list(ProgressChange.objects.filter(item=item).order_by("pk").values_list("pk", flat=True))
+
+    def test_only_its_saves_go_and_the_day_keeps_its_others_and_its_likes(self):
+        for name, family in FAMILIES.items():
+            with self.subTest(name):
+                item = self.sheet(family, ((100, DEC_20), (120, DEC_20)))
+                self.like(self.rows(item)["2025-12-20"])
+
+                progress_rows.take_back(self.user, item, self.steps(item)[-1:])
+
+                self.assertEqual((self.told(item), family.place(item)), ({"2025-12-20": 100}, 100))
+                self.assertEqual(self.rows(item)["2025-12-20"]["like_count"], 1)
+
+    def test_a_save_made_since_keeps_it(self):
+        for name, family in FAMILIES.items():
+            with self.subTest(name):
+                item = self.sheet(family, ((100, DEC_20), (120, DEC_20)))
+                first = self.steps(item)[-2:-1]
+
+                with self.assertRaises(ProgressRowConflict):
+                    progress_rows.take_back(self.user, item, first)
+
+                self.assertEqual((self.told(item), family.place(item)), ({"2025-12-20": 120}, 120))
+
+    def test_the_read_it_began_goes_too_unless_more_was_saved_on_it(self):
+        for name, family in FAMILIES.items():
+            with self.subTest(name):
+                item = self.title(family)
+                tracking = f"/api/v1/tracking/{item.source}/{item.media_type}/{item.media_id}/"
+                self.api(self.user).patch(tracking, {"status": Status.PLANNING.value}, format="json")
+                planned = self.steps(item)
+                self.begin(item)
+                self.save(family, item, 100, DEC_20)
+                own, read = self.steps(item)[len(planned) :], progress_rows.open_read(self.user, item)
+
+                self.save(family, item, 120, DEC_20)
+                with self.assertRaises(ProgressRowConflict):
+                    progress_rows.take_back(self.user, item, own, read=read)
+                self.assertEqual(self.told(item), {"2025-12-20": 120})
+
+                progress_rows.take_back(self.user, item, self.steps(item)[-1:])
+                progress_rows.take_back(self.user, item, own, read=read)
+                self.assertEqual((self.told(item), self.steps(item)), ({}, planned))
+                self.assertEqual(self.api(self.user).get(tracking).json()["status"], Status.PLANNING.value)
 
 
 class FixTests(RowEditBase):

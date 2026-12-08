@@ -80,6 +80,8 @@ struct TrendingPanel: View {
             })
         }
         .task(id: title.key) {
+            // The colors only tint the rail's Open icon, which a panel without a store doesn't draw.
+            guard store != nil else { return }
             await countPoster()
         }
         .onChange(of: title.key) { old, _ in
@@ -217,7 +219,7 @@ private struct TrendingFacesRow: View {
     private static let infoInk = Color.white.opacity(0.6)
 
     var body: some View {
-        let info = detail.avatars.isEmpty
+        let info = detail.avatars.isEmpty && detail.note == nil
             ? TrendingTileModel.info(
                 for: media,
                 detail: entry?.viewModel.detail,
@@ -225,7 +227,14 @@ private struct TrendingFacesRow: View {
             )
             : nil
         ZStack {
-            if !detail.avatars.isEmpty {
+            if let note = detail.note {
+                Text(note)
+                    .font(HomeDesign.Text.quiet)
+                    .foregroundStyle(Self.infoInk)
+                    .lineLimit(1)
+                    .id(note)
+                    .transition(.opacity)
+            } else if !detail.avatars.isEmpty {
                 faces
                     .id(detail.facesKey)
                     .transition(.opacity)
@@ -241,6 +250,7 @@ private struct TrendingFacesRow: View {
         .frame(maxWidth: .infinity)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: detail.facesKey)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: info)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: detail.note)
         .dynamicTypeSize(...HomeDesign.Text.maxCategory)
     }
 

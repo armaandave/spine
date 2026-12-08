@@ -429,6 +429,14 @@ PER_PAGE = 24
 AI_BASE_URL = config("AI_BASE_URL", default="https://openrouter.ai/api/v1")
 AI_MODEL = config("AI_MODEL", default="anthropic/claude-haiku-5.5")
 AI_API_KEY = config("AI_API_KEY", default=config("OPENROUTER_API_KEY", default=""))
+# The guide's words are written by this model; AI_MODEL does its tool work.
+AI_VOICE_MODEL = config("AI_VOICE_MODEL", default="anthropic/claude-sonnet-5.5")
+# A small fast model that writes the replies that steer a suggestion while he thinks;
+# empty means preset replies only.
+AI_FAST_MODEL = config("AI_FAST_MODEL", default="openai/gpt-oss-120b")
+# Keep how each turn of the guide went (what his line was told, timings, costs) for its
+# evals. Never in production: it quotes people's diaries.
+AI_GUIDE_TRACE = DEBUG
 
 TMDB_API = config(
     "TMDB_API",

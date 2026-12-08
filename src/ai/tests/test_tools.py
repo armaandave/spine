@@ -282,6 +282,16 @@ class TVProgressTests(TestCase):
         )
 
 
+class ParseTitleTests(TestCase):
+    """A title id is a source, a type and an id: nothing after the id."""
+
+    def test_a_season_or_episode_in_the_id_is_sent_back_to_the_model_not_looked_up(self):
+        self.assertEqual(tools.parse_title("tmdb/tv/1396"), ["tmdb", "tv", "1396"])
+        for value in ("tmdb/tv/1396/season/1/episode/5", "tmdb/tv/1396/"):
+            with self.subTest(value), self.assertRaisesMessage(tools.ToolError, "Give the id alone"):
+                tools.parse_title(value)
+
+
 class BriefTests(TestCase):
     """A season or episode goes by its show's id, with its numbers beside it."""
 

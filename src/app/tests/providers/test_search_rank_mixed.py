@@ -1,9 +1,10 @@
 from unittest.mock import patch
 
+from django.core.cache import cache
 from django.test import SimpleTestCase
 
 from app.models import MediaTypes, Sources
-from app.providers import apple_music
+from app.providers import apple_music, tmdb
 from app.providers.search_rank import rank_mixed_results, rank_results
 from app.tests.providers.test_apple_music import AppleMusicTestCase
 from app.tests.providers.test_apple_music_search import search_answers
@@ -323,6 +324,35 @@ class MixedSearchRankTests(SimpleTestCase):
         ranked = rank_results("the wall", results, MediaTypes.MUSIC.value)
 
         self.assertEqual([item["media_id"] for item in ranked], ["floyd", "kills"])
+
+
+class OriginalNameTests(SimpleTestCase):
+    """A film searched for by the name it was made under is found by it."""
+
+    def setUp(self):
+        self.addCleanup(cache.clear)
+
+    def search(self, query, *films, **kwargs):
+        """Return what TMDB's (id, title, original title, votes) are ranked as."""
+        keys = ("id", "title", "original_title", "vote_count")
+        results = [{**dict(zip(keys, found, strict=True)), "poster_path": None, "release_date": "1976-09-17"} for found in films]
+        with patch("app.providers.tmdb.services.api_request", return_value={"results": results, "total_results": len(results)}):
+            return tmdb.search(MediaTypes.MOVIE.value, query, 1, **kwargs)["results"]
+
+    def test_that_exact_name_puts_it_first(self):
+        films = [(1, "Death Weekend Massacre", "Death Weekend Massacre", 900), (40343, "The House by the Lake", "Death Weekend", 48)]
+
+        shown = self.search("death weekend", *films)
+        ranked = self.search("death weekend", *films, preserve_ranking_fields=True)
+
+        self.assertEqual([found["media_id"] for found in shown], [40343, 1])
+        self.assertNotIn("original_title", shown[0], "it is for ranking, not the app")
+        self.assertEqual(ranked[0]["original_title"], "Death Weekend")
+
+    def test_a_name_that_only_begins_like_it_changes_nothing(self):
+        found = self.search("la casa", (71446, "Money Heist", "La casa de papel", 18_000), (2, "La Casa Lobo", "La casa lobo", 300))
+
+        self.assertEqual([title["media_id"] for title in found], [2, 71446])
 
 
 def film(media_id, title, votes):

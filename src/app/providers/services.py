@@ -113,6 +113,23 @@ def replaceable_search(superseded):
         search_superseded.reset(token)
 
 
+# Set while someone waits on the answer: the most seconds any one request may take.
+_patience = contextvars.ContextVar("provider_patience", default=None)
+
+
+@contextmanager
+def patience(seconds):
+    """Let no provider request in the block take longer, nor wait out a rate limit.
+
+    A request with a timeout of its own keeps it. Worker threads don't inherit it.
+    """
+    token = _patience.set(seconds)
+    try:
+        yield
+    finally:
+        _patience.reset(token)
+
+
 class MusicBrainzSession(LimiterSession):
     """MusicBrainz's one-request-a-second session, where a waiting search can drop out.
 
@@ -325,7 +342,7 @@ def api_request(
     request_kwargs = {
         "url": url,
         "headers": headers,
-        "timeout": timeout or settings.REQUEST_TIMEOUT,
+        "timeout": timeout or _patience.get() or settings.REQUEST_TIMEOUT,
     }
 
     active_session = request_session or session
@@ -338,7 +355,8 @@ def api_request(
         request_kwargs["json"] = params
         request_func = active_session.post
 
-    rate_limit_retries = RATE_LIMIT_MAX_RETRIES if retry_rate_limits else 0
+    wait_out = retry_rate_limits and _patience.get() is None
+    rate_limit_retries = RATE_LIMIT_MAX_RETRIES if wait_out else 0
     for retry_number in range(rate_limit_retries + 1):
         # Featured-list syncs: spend the provider's daily budget, or raise Deferred.
         quota.before_request(provider, url)

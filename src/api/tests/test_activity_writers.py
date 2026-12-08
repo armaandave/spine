@@ -33,6 +33,13 @@ RELATED = "progress_changes"
 # reads adds a line, and one that writes also needs its day, a behavior test here and a
 # line in WRITERS.
 NAMING = {
+    # Reads only: the guide lists what they're in the middle of, newest change first.
+    "ai/guide/opening.py",
+    # Reads only: a card tells the steps its change left.
+    "ai/guide/steps.py",
+    # The guide's undo takes back the steps its own change left: it deletes rows, and
+    # creates none.
+    "ai/saves.py",
     # Reads only: the AI's undo takes back a save while it's alone on its day.
     "ai/tools.py",
     "api/serializers/common.py",

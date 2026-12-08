@@ -111,6 +111,7 @@ def search(media_type, query, page, *, preserve_ranking_fields=False, timeout=No
                 "source": Sources.TMDB.value,
                 "media_type": media_type,
                 "title": get_title(media),
+                "original_title": media.get("original_title") or media.get("original_name"),
                 "image": get_image_url(media["poster_path"]),
                 "popularity": media.get("popularity"),
                 "vote_count": media.get("vote_count"),

@@ -1,10 +1,7 @@
 import SwiftUI
 
-/// One post of Home's feed, in the Plastinate look: no card and no blurred art. A poster at the content's left, exactly as
-/// tall as the text column beside it: the friend's picture, name and day in small caps with the like and comment counts
-/// after them, the title (and its tag), the marks line (stars, heart, rewatch, a day's amount, status pills), the review
-/// (blurred when it has spoilers) or a quiet line, and the meter. Two or three hairlines run from the cord on the left
-/// edge to the poster (`FeedBranch`).
+/// One post of Home's feed: the post's rail (`FeedPostRail`) with the spine's branch running to it from the cord. Two or
+/// three hairlines run from the cord on the left edge to the poster (`FeedBranch`).
 ///
 /// Everything it draws is decided by `FeedCardModel` and the row's layout, so a row is cheap to re-evaluate and skips
 /// drawing when they are equal (`.equatable()` at the call site). Positions are paddings from the design's numbers, never
@@ -20,6 +17,92 @@ struct FeedPostRow: View, Equatable {
     let cordEnds: Bool
     /// Takes the item's id, so the tap resolves the current row at tap time and never opens stale data.
     let onOpen: (Int) -> Void
+
+    init(
+        model: FeedCardModel, layout: FeedPostLayout, rowHeight: CGFloat, cordTop: CGFloat = 0, cordEnds: Bool = false,
+        onOpen: @escaping (Int) -> Void
+    ) {
+        self.model = model
+        self.layout = layout
+        self.rowHeight = rowHeight
+        self.cordTop = cordTop
+        self.cordEnds = cordEnds
+        self.onOpen = onOpen
+    }
+
+    static func == (lhs: FeedPostRow, rhs: FeedPostRow) -> Bool {
+        lhs.model == rhs.model && lhs.layout == rhs.layout && lhs.rowHeight == rhs.rowHeight && lhs.cordTop == rhs.cordTop
+            && lhs.cordEnds == rhs.cordEnds
+    }
+
+    var body: some View {
+        let _ = PerfCounters.bump(.feedCardBody)
+        let padY = HomeFeedSpec.railPaddingY
+        // The branch runs from the cord to the rail's left edge at the poster's vertical middle. With only about 14 pt to
+        // travel, the lines' landing spread is based on 30 pt, not the poster's height, so they don't read as an "x".
+        let startX = FeedBranch.startX
+        let endX = HomeFeedSpec.railLeft
+        let branch = FeedBranch.lines(
+            id: model.id, title: model.title, centerY: padY + layout.posterSize.height / 2,
+            posterHeight: endX - startX < 20 ? 30 : layout.posterSize.height, startX: startX, endX: endX
+        )
+        ZStack(alignment: .topLeading) {
+            // The spine through this row, and the post's branch to its rail.
+            FeedRowLines(top: cordTop, height: rowHeight, ends: cordEnds, branch: branch)
+            FeedPostRail(model: model, layout: layout, onOpen: onOpen)
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .frame(height: rowHeight, alignment: .top)
+        .onAppear { PerfCounters.bump(.feedCardAppear) }
+    }
+}
+
+// MARK: - Rail
+
+/// A post's glass rail, in the Plastinate look: no card and no blurred art. A poster at the content's left, exactly as
+/// tall as the text column beside it: the friend's picture, name and day in the author line with the like and comment
+/// counts after them, the title (and its tag), the marks line (stars, heart, rewatch, a day's amount, status pills), the
+/// review (blurred when it has spoilers) or a quiet line, and the meter. The whole rail is one button that opens the
+/// post.
+///
+/// Home draws it inside `FeedPostRow`, with the cord's branch running to it. A rail that stands alone (the AI tab's)
+/// takes its own insets: its layout is made with `FeedPostLayout.make(for:width:railLeft:railRight:)` for the width it
+/// has, and may be taller than its words, which then stand in the middle beside the poster (`minimumArtHeight`).
+struct FeedPostRail: View {
+    /// What the line above the title says.
+    enum Header: Equatable {
+        /// The author's picture, name and day with the counts after them. Tapping the picture, name or day opens the
+        /// person's profile.
+        case author
+        /// Plain words in the author line's place and look, part of the rail's own button: the day, or a title's kind
+        /// and year.
+        case caption(String)
+    }
+
+    let model: FeedCardModel
+    let layout: FeedPostLayout
+    var header: Header = .author
+    /// How many times the person has finished the title: Stats' own pill, set to the marks line's size, stands in the
+    /// line where the rewatch mark would. Nil leaves the line as the model says it.
+    var rewatchTimes: Int?
+    /// A change that gets saved while the rail is showing: the part of the bar it lights fades in, and the check that
+    /// ends the line pops in. Home's rails never change like this, so they leave it off.
+    var animatesSaving = false
+    /// Set only on the rails the AI tab holds; nil on Home's, which draw as they always did.
+    var held: HeldLook?
+    /// Takes the item's id, so the tap resolves the current row at tap time and never opens stale data.
+    let onOpen: (Int) -> Void
+
+    /// How a rail the AI tab holds differs from a feed's.
+    struct HeldLook: Equatable {
+        /// A change that waits for the green check is drawn nearly colourless. When it is saved the colour comes in from the
+        /// poster down, over about a third of a second, and the stars land one after the other.
+        var isPale = false
+        /// A poster he picked is on its way to this rail's poster place: the rail's own stays clear until it has landed.
+        var hidesPoster = false
+        /// A day's progress says up to where it has taken them ("7/13") after its amount.
+        var showsWhere = true
+    }
 
     /// The poster colors counted on this phone, with the poster they belong to. It starts as what the shared store
     /// already knows, so a row scrolled back in has its bar's colors on its first frame; a count that finishes later
@@ -37,50 +120,33 @@ struct FeedPostRow: View, Equatable {
     private let ink = ArtInk.dark
 
     init(
-        model: FeedCardModel, layout: FeedPostLayout, rowHeight: CGFloat, cordTop: CGFloat = 0, cordEnds: Bool = false,
-        onOpen: @escaping (Int) -> Void
+        model: FeedCardModel, layout: FeedPostLayout, header: Header = .author, rewatchTimes: Int? = nil,
+        animatesSaving: Bool = false, held: HeldLook? = nil, onOpen: @escaping (Int) -> Void
     ) {
         self.model = model
         self.layout = layout
-        self.rowHeight = rowHeight
-        self.cordTop = cordTop
-        self.cordEnds = cordEnds
+        self.header = header
+        self.rewatchTimes = rewatchTimes
+        self.animatesSaving = animatesSaving
+        self.held = held
         self.onOpen = onOpen
         _counted = State(initialValue: Self.knownColors(for: model))
     }
 
-    static func == (lhs: FeedPostRow, rhs: FeedPostRow) -> Bool {
-        lhs.model == rhs.model && lhs.layout == rhs.layout && lhs.rowHeight == rhs.rowHeight && lhs.cordTop == rhs.cordTop
-            && lhs.cordEnds == rhs.cordEnds
-    }
-
     var body: some View {
-        let _ = PerfCounters.bump(.feedCardBody)
-        let pad = HomeFeedSpec.railPadding
-        let padY = HomeFeedSpec.railPaddingY
-        // The branch runs from the cord to the rail's left edge at the poster's vertical middle. With only about 14 pt to
-        // travel, the lines' landing spread is based on 30 pt, not the poster's height, so they don't read as an "x".
-        let startX = FeedBranch.startX
-        let endX = HomeFeedSpec.railLeft
-        let branch = FeedBranch.lines(
-            id: model.id, title: model.title, centerY: padY + layout.posterSize.height / 2,
-            posterHeight: endX - startX < 20 ? 30 : layout.posterSize.height, startX: startX, endX: endX
-        )
         ZStack(alignment: .topLeading) {
-            // The spine through this row, and the post's branch to its rail.
-            FeedRowLines(top: cordTop, height: rowHeight, ends: cordEnds, branch: branch)
             rail
-            FeedPostAuthor(
-                username: model.username, avatarURL: model.avatarURL, dayLabel: model.dayLabel, engagement: model.engagement
-            )
-            .padding(.top, padY)
-            .padding(.leading, layout.textLeft)
-            .padding(.trailing, HomeFeedSpec.railRightInset + pad)
+            if case .author = header {
+                FeedPostAuthor(
+                    username: model.username, avatarURL: model.avatarURL, dayLabel: model.dayLabel,
+                    engagement: model.engagement
+                )
+                .padding(.top, HomeFeedSpec.railPaddingY + layout.textInset)
+                .padding(.leading, layout.textLeft)
+                .padding(.trailing, layout.railRight + HomeFeedSpec.railPadding)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: rowHeight, alignment: .top)
         .dynamicTypeSize(...HomeDesign.Text.maxCategory)
-        .onAppear { PerfCounters.bump(.feedCardAppear) }
         // Counts the poster's colors for the bar once, off the main thread, at low priority, and only for a row that
         // has a bar. The shared store counts a poster once however many rows ask, and the prefetcher usually has.
         .task(id: FeedMeterColors.countURL(for: model), priority: .utility) { await countColors() }
@@ -95,11 +161,13 @@ struct FeedPostRow: View, Equatable {
         return Button { onOpen(model.id) } label: {
             ZStack(alignment: .topLeading) {
                 FeedPostPoster(art: model.art, title: model.title, holdMedia: model.holdMedia, size: layout.posterSize)
+                    .modifier(PaleLook(look: held, delay: 0))
+                    .modifier(PosterLanding(look: held))
                     .padding(.leading, pad)
                     .padding(.top, padY)
                 textColumn
-                    .padding(.leading, layout.textLeft - HomeFeedSpec.railLeft)
-                    .padding(.top, padY)
+                    .padding(.leading, layout.textLeft - layout.railLeft)
+                    .padding(.top, padY + layout.textInset)
             }
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .frame(height: layout.height, alignment: .top)
@@ -108,17 +176,24 @@ struct FeedPostRow: View, Equatable {
                 ZStack {
                     GlassRailSurface()
                     GlassRailWhisper(art: model.art)
+                        .modifier(PaleLook(look: held, delay: 0))
                 }
             }
             .contentShape(RoundedRectangle(cornerRadius: HomeFeedSpec.railRadius, style: .continuous))
         }
         .buttonStyle(GlassRailPressStyle())
-        .padding(.leading, HomeFeedSpec.railLeft)
-        .padding(.trailing, HomeFeedSpec.railRightInset)
+        .padding(.leading, layout.railLeft)
+        .padding(.trailing, layout.railRight)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Self.accessibilityText(for: model))
         .accessibilityHint(model.accessibilityHint)
         .accessibilityAddTraits(.isButton)
+    }
+
+    /// How a check arrives: a saved change's pops in, unless motion is reduced; anywhere else it fades, as a view always
+    /// does.
+    private var checkArrival: AnyTransition {
+        animatesSaving && !reduceMotion ? .scale(scale: 0.3).combined(with: .opacity) : .opacity
     }
 
     /// The presenter's words, then where the meter stands.
@@ -131,8 +206,7 @@ struct FeedPostRow: View, Equatable {
 
     private var textColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // The author line is drawn above, as its own link; this keeps its place.
-            Color.clear.frame(height: HomeFeedSpec.authorHeight)
+            headerLine
             titleText
                 .padding(.top, HomeFeedSpec.titleTop)
             if layout.hasMarks, let headline = model.headline {
@@ -145,10 +219,27 @@ struct FeedPostRow: View, Equatable {
             }
             if let meter = model.meter {
                 meterView(meter)
+                    .modifier(PaleLook(look: held, delay: PaleLook.step * 2))
                     .padding(.top, HomeFeedSpec.meterTop)
             }
         }
         .frame(width: layout.textWidth, alignment: .topLeading)
+    }
+
+    /// The line above the title: the author's own is drawn over the rail as its link, so this keeps its place; a caption is
+    /// drawn here, in the author line's look.
+    @ViewBuilder
+    private var headerLine: some View {
+        switch header {
+        case .author:
+            Color.clear.frame(height: HomeFeedSpec.authorHeight)
+        case let .caption(text):
+            Text(text)
+                .font(HomePlastinate.Text.label)
+                .lineLimit(1)
+                .foregroundStyle(HomePlastinate.Ink.ink2)
+                .frame(width: layout.textWidth, height: HomeFeedSpec.authorHeight, alignment: .leading)
+        }
     }
 
     // MARK: Title
@@ -177,9 +268,10 @@ struct FeedPostRow: View, Equatable {
             case let .marks(starSymbols, liked, rewatch, _, amount, check):
                 if !starSymbols.isEmpty {
                     HStack(spacing: HomeDesign.FeedDepth.markStarSpacing) {
-                        ForEach(Array(starSymbols.enumerated()), id: \.offset) { _, symbol in
+                        ForEach(Array(starSymbols.enumerated()), id: \.offset) { index, symbol in
                             if let mark = FeedMark(starSymbol: symbol) {
                                 FeedMarkView(mark: mark, ink: ink, size: 14)
+                                    .modifier(MarkLanding(index: index, look: held))
                             } else {
                                 Image(systemName: symbol)
                                     .font(.system(size: 14))
@@ -188,8 +280,15 @@ struct FeedPostRow: View, Equatable {
                         }
                     }
                 }
-                if liked { FeedMarkView(mark: .heart, ink: ink, size: 14) }
-                if rewatch { FeedMarkView(mark: .rewatch, ink: ink, size: 14) }
+                if liked {
+                    FeedMarkView(mark: .heart, ink: ink, size: 14)
+                        .modifier(MarkLanding(index: starSymbols.count, look: held))
+                }
+                if let rewatchTimes {
+                    StatsTimesPill(times: rewatchTimes, scale: 14 / StatsTimesPill.numberSize)
+                } else if rewatch {
+                    FeedMarkView(mark: .rewatch, ink: ink, size: 14)
+                }
                 if let amount {
                     Text(amount)
                         .fontWeight(.medium)
@@ -197,14 +296,23 @@ struct FeedPostRow: View, Equatable {
                         .foregroundStyle(HomePlastinate.Ink.ink2)
                     if let pages = model.amountPages { pagesText(pages) }
                 }
-                if check { LogCheckMark(color: accent()) }
-            case let .progress(amount, _, pills):
+                if check {
+                    LogCheckMark(color: accent())
+                        .transition(checkArrival)
+                }
+            case let .progress(amount, tail, pills):
                 Text(amount)
                     .fontWeight(.heavy)
                     .lineLimit(1)
                     .foregroundStyle(accent())
                     .layoutPriority(2)
                 if let pages = model.amountPages { pagesText(pages) }
+                if held?.showsWhere == true, let tail {
+                    Text(tail)
+                        .fontWeight(.medium)
+                        .lineLimit(1)
+                        .foregroundStyle(HomePlastinate.Ink.ink2)
+                }
                 ForEach(pills, id: \.self) { statusPill($0) }
             case let .moves(pills, _):
                 ForEach(pills, id: \.self) { statusPill($0) }
@@ -230,6 +338,8 @@ struct FeedPostRow: View, Equatable {
         .font(.system(size: 14))
         .monospacedDigit()
         .frame(width: layout.textWidth, height: HomeFeedSpec.marksHeight, alignment: .leading)
+        .modifier(SavingMoment(isOn: animatesSaving, meter: model.meter, check: headline, reduceMotion: reduceMotion))
+        .modifier(PaleLook(look: held, delay: PaleLook.step))
     }
 
     /// "(37 p.)" after a book's percent, in the muted words' look. When the line is full it gives way first.
@@ -340,14 +450,129 @@ struct FeedPostRow: View, Equatable {
                         .transition(.opacity)
                 }
             }
+            // A bar that changes (the part a saved change lights) fades into the new one.
+            .id(animatesSaving ? AnyHashable(meter) : AnyHashable(0))
+            .transition(.opacity)
             if model.meterCheck {
                 // Centered on the 8 pt ticks or bar, whatever the meter's kind.
                 LogCheckMark(color: palette.todayColor)
                     .offset(y: (ProgressMeterMetrics.tickHeight - HomeDesign.Metric.checkSize) / 2)
+                    .transition(checkArrival)
             }
         }
         .frame(width: layout.textWidth, alignment: .leading)
         .animation(SpineMotion.animation(reduceMotion: reduceMotion), value: tint != nil)
+        .modifier(SavingMoment(isOn: animatesSaving, meter: meter, check: model.meterCheck, reduceMotion: reduceMotion))
+    }
+}
+
+/// What a change that gets saved while its rail shows does: the bar's new part fades in and the check pops in. Switched
+/// off, it adds nothing.
+private struct SavingMoment<Check: Equatable>: ViewModifier {
+    let isOn: Bool
+    let meter: ProgressMeterModel?
+    let check: Check
+    let reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        if isOn {
+            content
+                .animation(HomeDesign.Motion.glowCrossfade(reduceMotion: reduceMotion), value: meter)
+                .animation(HomeDesign.Motion.pop(reduceMotion: reduceMotion), value: check)
+        } else {
+            content
+        }
+    }
+}
+
+/// How pale a change that waits for the green check is drawn: the colour drains to a quarter and a little of the light goes
+/// with it, so the words stay clear.
+enum HeldPallor {
+    static let saturation = 0.25
+    static let darkening = -0.06
+}
+
+/// A change that waits for the green check, nearly colourless: the poster, the stars, the heart and the bar are pale. When it
+/// is saved the colour comes back in a third of a second, the poster first and the bar last, each part `delay` after the one
+/// before. With Reduce Motion it is one plain fade. A rail with no look (Home's) is left alone. The AI tab's lists and grids
+/// of changes wear it too.
+struct PaleLook: ViewModifier {
+    static let duration = 0.25
+    /// Between one part taking its colour and the next: the poster, then the marks line, then the bar.
+    static let step = 0.05
+
+    /// Nil leaves what it modifies alone.
+    private let isPale: Bool?
+    private let delay: Double
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(look: FeedPostRail.HeldLook?, delay: Double) {
+        isPale = look?.isPale
+        self.delay = delay
+    }
+
+    init(isPale: Bool, delay: Double) {
+        self.isPale = isPale
+        self.delay = delay
+    }
+
+    func body(content: Content) -> some View {
+        if let isPale {
+            content
+                .saturation(isPale ? HeldPallor.saturation : 1)
+                .brightness(isPale ? HeldPallor.darkening : 0)
+                .animation(
+                    reduceMotion ? .easeOut(duration: 0.2) : .easeOut(duration: Self.duration).delay(delay),
+                    value: isPale
+                )
+        } else {
+            content
+        }
+    }
+}
+
+/// A rail a picked poster is flying to keeps its own poster clear until the picked one has landed, then shows it over that
+/// one. A rail with no look is left alone.
+private struct PosterLanding: ViewModifier {
+    let look: FeedPostRail.HeldLook?
+
+    func body(content: Content) -> some View {
+        if let look {
+            content
+                .opacity(look.hidesPoster ? 0 : 1)
+                .animation(.easeOut(duration: 0.12), value: look.hidesPoster)
+        } else {
+            content
+        }
+    }
+}
+
+/// A star, or the heart after them, landing when the card turns from waiting to saved: it swells and settles, each 40 ms
+/// after the one before it, once the colour has reached the marks line. Not with Reduce Motion, and not on a rail with no
+/// look.
+private struct MarkLanding: ViewModifier {
+    static let gap = 0.04
+
+    let index: Int
+    let look: FeedPostRail.HeldLook?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        if let look, !reduceMotion {
+            content.keyframeAnimator(initialValue: 1.0, trigger: look.isPale) { view, scale in
+                view.scaleEffect(scale)
+            } keyframes: { _ in
+                KeyframeTrack {
+                    LinearKeyframe(1.0, duration: PaleLook.step + Self.gap * Double(index))
+                    CubicKeyframe(1.35, duration: 0.1)
+                    SpringKeyframe(1.0, duration: 0.25, spring: .bouncy)
+                }
+            }
+        } else {
+            content
+        }
     }
 }
 

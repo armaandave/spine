@@ -8,8 +8,8 @@ enum StatsTopGridMetrics {
     static let slot: PosterSlot = .statsTopGrid
     static var capacity: Int { columns * 2 }
     /// Space between two posters in a row, and between the two rows.
-    static let columnGap: CGFloat = 6
-    static let rowGap: CGFloat = 8
+    nonisolated static let columnGap: CGFloat = 6
+    nonisolated static let rowGap: CGFloat = 8
 
     /// A poster's width: the row less its four gaps, shared by five (about 75 pt on a 430 pt phone).
     static func cellWidth(width: CGFloat) -> CGFloat {
@@ -39,9 +39,9 @@ enum StatsTopGridMetrics {
     }
 
     /// Whether every title's art is square, as in an albums list.
-    static func isSquare(_ items: [StatsTopItem]) -> Bool {
-        !items.isEmpty && items.allSatisfy {
-            PosterSlot.usesSquareArtwork(mediaType: $0.media.ref.mediaType, orientation: $0.media.posterOrientation)
+    static func isSquare(_ media: [MediaSummary]) -> Bool {
+        !media.isEmpty && media.allSatisfy {
+            PosterSlot.usesSquareArtwork(mediaType: $0.ref.mediaType, orientation: $0.posterOrientation)
         }
     }
 }
@@ -74,7 +74,7 @@ struct StatsTopGridView: View {
     let onOpenTitle: (MediaSummary) -> Void
 
     var body: some View {
-        StatsTopGridLayout(square: StatsTopGridMetrics.isSquare(items)) {
+        StatsTopGridLayout(square: StatsTopGridMetrics.isSquare(items.map(\.media))) {
             ForEach(items.prefix(StatsTopGridMetrics.capacity)) { item in
                 StatsTopGridCell(item: item) { onOpenTitle(item.media) }
             }
@@ -83,58 +83,77 @@ struct StatsTopGridView: View {
     }
 }
 
-/// A grid poster with its rank in the corner, the owner's stars and heart at its foot (and "S2"
-/// for a season, which can share its show's artwork). It fills the cell it is given; square art
-/// sits on the cell's bottom.
+/// The list's own poster in the grid: its stars and heart at its foot, as Highest rated's posters show them.
 struct StatsTopGridCell: View {
     let item: StatsTopItem
     let action: () -> Void
 
     var body: some View {
+        StatsTopGridPoster(
+            media: item.media, rank: item.rank, accessibilityText: StatsTopSection.accessibilityLabel(for: item),
+            action: action
+        ) { scale in
+            if let marks = Self.marks(for: item) { PosterMarksPill(marks: marks, scale: scale) }
+        }
+    }
+
+    /// The owner's stars and heart on the title, as Highest rated's posters show them.
+    static func marks(for item: StatsTopItem) -> LibraryPosterMarks? {
+        LibraryPosterMarks.marks(rating: item.stars?.text, liked: item.liked ?? false)
+    }
+}
+
+/// A grid poster with its rank in the corner when it has one, "S2" for a season (which can share its show's artwork) and a
+/// pill at its foot. It fills the cell it is given; square art sits on the cell's bottom. A plate of titles that isn't a
+/// ranking, like the guide's, draws its posters with it too.
+struct StatsTopGridPoster<Foot: View>: View {
+    let media: MediaSummary
+    /// Nil leaves the corner bare.
+    let rank: Int?
+    let accessibilityText: String
+    let action: () -> Void
+    /// What stands at the poster's foot, told how much smaller than Library's pill the poster's width calls for.
+    @ViewBuilder let foot: (CGFloat) -> Foot
+
+    var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
-            let isSquare = PosterSlot.usesSquareArtwork(
-                mediaType: item.media.ref.mediaType,
-                orientation: item.media.posterOrientation
-            )
+            let isSquare = PosterSlot.usesSquareArtwork(mediaType: media.ref.mediaType, orientation: media.posterOrientation)
             Button(action: action) {
                 MediaArtwork(
-                    url: item.media.displayPosterURL,
-                    title: item.media.displayTitle,
+                    url: media.displayPosterURL,
+                    title: media.displayTitle,
                     slot: StatsTopGridMetrics.slot,
-                    mediaType: item.media.ref.mediaType,
-                    orientation: item.media.posterOrientation,
+                    mediaType: media.ref.mediaType,
+                    orientation: media.posterOrientation,
                     sizeOverride: CGSize(width: width, height: isSquare ? width : width * 1.5)
                 )
-                .posterHoldMenu(item.media)
+                .posterHoldMenu(media)
                 .overlay(alignment: .topLeading) {
-                    StatsTopRankBadge(rank: item.rank)
+                    if let rank { StatsTopRankBadge(rank: rank) }
                 }
                 // Top-trailing: the pill owns the bottom.
                 .overlay(alignment: .topTrailing) {
-                    if let season = StatsRatedPosterCell.seasonTag(for: item.media.ref) {
+                    if let season = StatsRatedPosterCell.seasonTag(for: media.ref) {
                         StatsPosterSeasonTag(text: season)
                     }
                 }
                 .shadow(color: .black.opacity(0.28), radius: 6, y: 3)
                 // Library's pill, smaller by as much as the poster is narrower than Library's.
-                .posterMarksPill(
-                    Self.marks(for: item),
-                    scale: min(1, width / PosterSlot.tagGrid.size.width)
-                )
+                .overlay(alignment: .bottom) {
+                    foot(min(1, width / PosterSlot.tagGrid.size.width))
+                        .padding(5)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(StatsTopSection.accessibilityLabel(for: item))
+        .accessibilityLabel(accessibilityText)
         .accessibilityAddTraits(.isButton)
-    }
-
-    /// The owner's stars and heart on the title, as Highest rated's posters show them.
-    static func marks(for item: StatsTopItem) -> LibraryPosterMarks? {
-        LibraryPosterMarks.marks(rating: item.stars?.text, liked: item.liked ?? false)
     }
 }
 

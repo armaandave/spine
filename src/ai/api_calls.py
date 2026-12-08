@@ -40,6 +40,11 @@ class ApiError(Exception):
             return describe(self.data) or "You can't change that."
         return describe(self.data) or f"The request failed ({self.status_code})."
 
+    @property
+    def may_pass(self):
+        """Whether a provider couldn't be reached: the same request may work soon."""
+        return self.status_code == 503
+
 
 def describe(data):
     """Turn an API error body into one line."""

@@ -1,4 +1,4 @@
-"""Thread pools for work that may use Django's thread-local database connections."""
+"""Threads and Django's database connections, which production has few of."""
 
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
@@ -21,3 +21,13 @@ class DatabaseThreadPoolExecutor(ThreadPoolExecutor):
 
     def submit(self, fn, /, *args, **kwargs):
         return super().submit(partial(_run_and_close_connections, fn, *args, **kwargs))
+
+
+def give_back_connections():
+    """Give this thread's connections back while it waits on something else.
+
+    The next query borrows one again. One in a transaction is kept.
+    """
+    for connection in connections.all(initialized_only=True):
+        if not connection.in_atomic_block:
+            connection.close()

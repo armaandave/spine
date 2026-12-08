@@ -276,7 +276,7 @@ public enum HomeSpine {
 
     /// The bone's outline as a closed control polygon, before its tilt (`bonePolyK`): a block, a little waisted, with a
     /// short thick wing high on each side, every point a little off.
-    private static func outline(_ b: Bone, _ random: inout Stream) -> [CGPoint] {
+    static func outline(_ b: Bone, _ random: inout Stream) -> [CGPoint] {
         let W = b.W
         let a = b.h
         func side(_ sd: CGFloat, _ reach: CGFloat, _ ut: CGFloat, _ th: CGFloat) -> [CGPoint] {
@@ -305,14 +305,14 @@ public enum HomeSpine {
     }
 
     /// A point of the bone turned by its tilt and moved off the line by its `dx` (`tiltK`).
-    private static func tilted(_ q: CGPoint, _ b: Bone) -> CGPoint {
+    static func tilted(_ q: CGPoint, _ b: Bone) -> CGPoint {
         let c = cos(b.tilt)
         let s = sin(b.tilt)
         return CGPoint(x: q.x * c - q.y * s + b.dx * b.W, y: q.x * s + q.y * c)
     }
 
     /// A closed Catmull-Rom loop through `points`, `k` samples per segment (`loopPts`).
-    private static func loop(_ points: [CGPoint], _ k: Int) -> [CGPoint] {
+    static func loop(_ points: [CGPoint], _ k: Int) -> [CGPoint] {
         let n = points.count
         var out: [CGPoint] = []
         out.reserveCapacity(n * k)
@@ -322,13 +322,7 @@ public enum HomeSpine {
             let p2 = points[(i + 1) % n]
             let p3 = points[(i + 2) % n]
             for j in 0 ..< k {
-                let t = CGFloat(j) / CGFloat(k)
-                let t2 = t * t
-                let t3 = t2 * t
-                func f(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat) -> CGFloat {
-                    0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3)
-                }
-                out.append(CGPoint(x: f(p0.x, p1.x, p2.x, p3.x), y: f(p0.y, p1.y, p2.y, p3.y)))
+                out.append(catmullRom(V2(p0), V2(p1), V2(p2), V2(p3), Double(j) / Double(k)).cg)
             }
         }
         return out
@@ -340,7 +334,7 @@ public enum HomeSpine {
     }
 
     /// A closed outline split into a few strokes that overlap, wander off the line and overshoot their ends (`strokesK`).
-    private static func pencil(_ dense: [CGPoint], _ random: inout Stream, _ o: Strokes, _ k: CGFloat) -> [[CGPoint]] {
+    static func pencil(_ dense: [CGPoint], _ random: inout Stream, _ o: Strokes, _ k: CGFloat) -> [[CGPoint]] {
         let n = dense.count
         let r0 = random.next()
         var cuts: [CGFloat] = []
@@ -414,7 +408,7 @@ public enum HomeSpine {
     }
 
     /// The drop in two strokes, one down each side, crossing past the tip (`dropStrokesK`).
-    private static func drop(_ b: Bone, _ random: inout Stream, _ k: CGFloat) -> [[CGPoint]] {
+    static func drop(_ b: Bone, _ random: inout Stream, _ k: CGFloat) -> [[CGPoint]] {
         let span = dropSpan(b)
         let length = span.end - span.start
         let c = cos(b.dLean)
@@ -456,7 +450,9 @@ public enum HomeSpine {
 
     /// The spread at `s`, among `bones` (in order down the line), by each bone's own numbers: gathered at each disc by
     /// that disc's own amount, wide inside each bone. `cursor` is where the last look ended, so walking down is quick.
-    public static func spread(at s: CGFloat, bones: [Bone], cursor: inout Int) -> Spread {
+    /// `rounding` (a share of the bone's length; 0 is Home's own) rounds off the point where the opening is widest: for
+    /// a bone with a long rise it is a corner, a pixel across at Home's size.
+    public static func spread(at s: CGFloat, bones: [Bone], cursor: inout Int, rounding: CGFloat = 0) -> Spread {
         var k = min(max(cursor, 0), bones.count - 1)
         while k < bones.count - 1, bones[k + 1].a <= s { k += 1 }
         while k > 0, bones[k].a > s { k -= 1 }
@@ -467,7 +463,8 @@ public enum HomeSpine {
         let nb = s < b.c ? (k > 0 ? bones[k - 1] : b) : (k + 1 < bones.count ? bones[k + 1] : b)
         let meanW = 0.5 * (b.W + nb.W)
         let t = (s - top) / b.h
-        let inside = min(s - top, bottom - s)
+        var inside = min(s - top, bottom - s)
+        if rounding > 0, inside > 0 { inside = smoothMin(s - top, bottom - s, rounding * b.h) }
         let gap = 0.5 * (b.pinch + nb.pinch) * meanW
         let wide = b.W * (0.6 + 0.1 * (2 * t - 1) * (2 * t - 1)) * b.wk
         let rise = 0.55 * (s < b.c ? 1 + b.peak : 1 - b.peak)
@@ -549,26 +546,26 @@ public enum HomeSpine {
 
     /// The two faint construction lines (`guideK`): one down the middle, one 6.5 pt to its right, each wandering on two
     /// slow sines.
-    struct Guide {
+    struct ConstructionLine {
         var offset: CGFloat
         var phase: CGFloat
         var phase2: CGFloat
         var opacity: CGFloat
     }
 
-    static let guides: [Guide] = [guide(offset: 0, seed: 901, opacity: 0.16), guide(offset: 6.5, seed: 907, opacity: 0.11)]
+    static let guides: [ConstructionLine] = [guide(offset: 0, seed: 901, opacity: 0.16), guide(offset: 6.5, seed: 907, opacity: 0.11)]
     static let guideWidth: CGFloat = 0.4
     /// The construction lines' samples are this far apart.
     static let guideStep: CGFloat = 3
 
-    private static func guide(offset: CGFloat, seed: UInt32, opacity: CGFloat) -> Guide {
+    private static func guide(offset: CGFloat, seed: UInt32, opacity: CGFloat) -> ConstructionLine {
         var random = Stream(seed: seed)
         let phase = random.next() * tau
         let phase2 = random.next() * tau
-        return Guide(offset: offset, phase: phase, phase2: phase2, opacity: opacity)
+        return ConstructionLine(offset: offset, phase: phase, phase2: phase2, opacity: opacity)
     }
 
-    static func offset(guide: Guide, phase: CGFloat) -> CGFloat {
+    static func offset(guide: ConstructionLine, phase: CGFloat) -> CGFloat {
         guide.offset + 0.5 * sin(phase / 230 * tau + guide.phase) + 0.3 * sin(phase / 71 * tau + guide.phase2)
     }
 
@@ -759,11 +756,7 @@ public enum HomeSpine {
     }
 
     private static func cubic(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint, _ d: CGPoint, _ t: CGFloat) -> CGPoint {
-        let u = 1 - t
-        return CGPoint(
-            x: u * u * u * a.x + 3 * u * u * t * b.x + 3 * u * t * t * c.x + t * t * t * d.x,
-            y: u * u * u * a.y + 3 * u * u * t * b.y + 3 * u * t * t * c.y + t * t * t * d.y
-        )
+        bezier(V2(a), V2(b), V2(c), V2(d), Double(t)).cg
     }
 
     // MARK: The page top's bones
@@ -999,6 +992,12 @@ public enum HomeSpine {
             return a.value + (b.value - a.value) * (0.5 - 0.5 * cos(.pi * t))
         }
         return last.value
+    }
+
+    /// The smaller of `a` and `b`, with the place where they trade over rounded off across `k` (a polynomial smooth minimum).
+    static func smoothMin(_ a: CGFloat, _ b: CGFloat, _ k: CGFloat) -> CGFloat {
+        let h = max(k - abs(a - b), 0) / k
+        return min(a, b) - h * h * k / 4
     }
 
     static func smoothstep(_ t: CGFloat) -> CGFloat {

@@ -153,7 +153,12 @@ struct AppShellView: View {
 
             if isAIEnabled {
                 LazyTab(isSelected: selectedTab == .ai) {
-                    AIChatView(repository: session.repositories.ai, onUnauthorized: unauthorized)
+                    AIChatView(
+                        repository: session.repositories.ai,
+                        enabledMediaTypes: currentUserMediaTypes,
+                        selectedTab: selectedTab,
+                        onUnauthorized: unauthorized
+                    )
                 }
                 // The chat's box sits on the tab bar, so this tab keeps the bottom safe area.
                 .background { TabBarImageConfigurator(showsAI: isAIEnabled) }

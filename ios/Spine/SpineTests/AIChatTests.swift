@@ -277,4 +277,10 @@ private final class ScriptedAIRepository: AIRepository {
             continuation.finish(throwing: failure)
         }
     }
+
+    // The AI tab's calls, which this chat never makes.
+    func guideThread(before _: Int?, mediaType _: String?) async throws -> GuideThread { fatalError("Not the chat's") }
+    func guide(_: GuideRequest) -> AsyncThrowingStream<GuideEvent, Error> { fatalError("Not the chat's") }
+    func checkGuideTurn(id _: Int, yes _: Bool) async throws -> GuideTurn { fatalError("Not the chat's") }
+    func guideTitles(turn _: Int, page _: Int) async throws -> GuideTitlesPage { fatalError("Not the chat's") }
 }

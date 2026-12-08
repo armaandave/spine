@@ -294,31 +294,15 @@ struct StatsTitlesGridScreen<Item: StatsPosterTitle, Cell: View>: View {
     }
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                headline
-                    .padding(.bottom, 20)
-
-                contentRows
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 40)
-        }
-        .refreshable {
-            await viewModel.load()
-        }
-        .background {
-            LogBackdrop(url: URL(string: viewModel.items.first?.media.displayPosterURL ?? ""))
-        }
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarColorScheme(.dark, for: .navigationBar)
-        .environment(\.colorScheme, .dark)
-        .task {
-            if viewModel.items.isEmpty, viewModel.errorMessage == nil {
-                await viewModel.load()
-            }
+        StatsTitlesGridContent(
+            viewModel: viewModel,
+            title: title,
+            caption: caption,
+            emptyTitle: emptyTitle,
+            emptyMessage: emptyMessage,
+            gridID: gridID
+        ) { item in
+            cell(item) { open(item) }
         }
         .pushDestination(item: $selectedRef) { ref in
             MediaDetailView(
@@ -364,6 +348,68 @@ struct StatsTitlesGridScreen<Item: StatsPosterTitle, Cell: View>: View {
             selectedRef = item.media.ref
         }
     }
+}
+
+/// What a Stats show-all page shows, without the pages its posters open: the count, then the posters in rows of four
+/// (each row its own lazy item), loading the next page as the end comes near. Whoever draws it decides what a poster
+/// opens, so the AI tab's page and Stats' share one grid.
+struct StatsTitlesGridContent<Item: StatsPosterTitle, Cell: View>: View {
+    let viewModel: StatsTitlesPageModel<Item>
+    let title: String
+    /// The line under the count; nil leaves it out.
+    let caption: String?
+    let emptyTitle: String
+    let emptyMessage: String
+    let gridID: String
+    /// The cell for an item, which carries its own tap.
+    let cell: (_ item: Item) -> Cell
+
+    init(
+        viewModel: StatsTitlesPageModel<Item>,
+        title: String,
+        caption: String?,
+        emptyTitle: String,
+        emptyMessage: String,
+        gridID: String,
+        @ViewBuilder cell: @escaping (_ item: Item) -> Cell
+    ) {
+        self.viewModel = viewModel
+        self.title = title
+        self.caption = caption
+        self.emptyTitle = emptyTitle
+        self.emptyMessage = emptyMessage
+        self.gridID = gridID
+        self.cell = cell
+    }
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                headline
+                    .padding(.bottom, 20)
+
+                contentRows
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 40)
+        }
+        .refreshable {
+            await viewModel.load()
+        }
+        .background {
+            LogBackdrop(url: URL(string: viewModel.items.first?.media.displayPosterURL ?? ""))
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .environment(\.colorScheme, .dark)
+        .task {
+            if viewModel.items.isEmpty, viewModel.errorMessage == nil {
+                await viewModel.load()
+            }
+        }
+    }
 
     private var headline: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -372,9 +418,11 @@ struct StatsTitlesGridScreen<Item: StatsPosterTitle, Cell: View>: View {
                 .monospacedDigit()
                 .foregroundStyle(.white)
                 .contentTransition(.numericText())
-            Text(caption)
-                .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.55))
+            if let caption {
+                Text(caption)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.55))
+            }
         }
         .padding(.leading, 4)
         .accessibilityElement(children: .combine)
@@ -401,7 +449,7 @@ struct StatsTitlesGridScreen<Item: StatsPosterTitle, Cell: View>: View {
             let items = viewModel.items
             ForEach(StatsPosterGridLayout.rows(items, idPrefix: gridID)) { row in
                 StatsPosterGridRowView(row: row, alignment: .bottom) { item in
-                    cell(item) { open(item) }
+                    cell(item)
                 }
                 .padding(.bottom, StatsPosterGridLayout.markRowSpacing)
                 .onAppear {

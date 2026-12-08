@@ -204,6 +204,13 @@ what is offered (the post page's `viewer`, below); the app holds no rule of its 
 - **Edit on the newest row** has no route of its own: the app opens the normal sheet with
   `edit.value` and `edit.date` and saves the number again with that date. A drop comes
   off the newest amounts first, which is that row. `PATCH` on it is 400.
+- **"Undo that" to the AI** has no route either. It takes back what one change the AI
+  saved did, and only that (`progress_rows.take_back`, `ai/saves.py`): the day's other
+  saves stay, and so do the day's post, likes and comments while it has a row (AC-7). A
+  read the change began goes whole and the title has the status it had before it
+  (BK-309). A status move it takes back leaves no row in Activity. Episodes are unticked,
+  up to 50 of one change. It is refused once something newer was saved on the read, or
+  the read has ended.
 - **What the page says**, in `viewer` of `GET /api/v1/progress/<id>/` and nowhere else
   (the feed and the lists never carry it), to the owner, and to an admin for
   `can_delete`: `can_edit`, `can_delete` and `edit`, null when there is no Edit:

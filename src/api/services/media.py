@@ -703,7 +703,54 @@ def search_all_media(*, media_types, query, request=None, user=None):
     return payload
 
 
-def search_all_media_steps(*, media_types, query, first_wait, request=None, user=None):
+# The counts of ratings a provider reports for a title, whichever it calls its own.
+VOTE_KEYS = (
+    "vote_count",
+    "total_rating_count",
+    "ratings_count",
+    "num_scoring_users",
+    "total_listen_count",
+    "total_user_count",
+)
+
+
+def _cached_candidates(media_types, query):
+    """Yield what a search's providers sent of each title: ((source, kind, id), item).
+
+    The providers' candidates keep fields the summaries leave out. The cached ones are
+    what a search just ranked, so this makes no request. A kind that has not answered is
+    missing.
+    """
+    for media_type in media_types:
+        source = default_source_for(media_type)
+        key = _search_cache_key(media_type=media_type, source=source, query=query, page=1, preserve_ranking_fields=True)
+        data = cache.get(key) or {}
+        for item in data.get("results") or data.get("items") or []:
+            media_id = str(item.get("media_id") or item.get("id") or "")
+            yield (item.get("source") or source, item.get("media_type") or media_type, media_id), item
+
+
+def candidate_votes(*, media_types, query):
+    """Return how many people rated each title a search found: {(source, kind, id): n}.
+
+    A title its provider doesn't count is None.
+    """
+    votes = {}
+    for key, item in _cached_candidates(media_types, query):
+        counts = [item[name] for name in VOTE_KEYS if isinstance(item.get(name), int | float)]
+        votes[key] = int(max(counts)) if counts else None
+    return votes
+
+
+def candidate_originals(*, media_types, query):
+    """Return the original name of each title a search found by another: {key: name}."""
+    found = ((key, item.get("original_title"), item.get("title")) for key, item in _cached_candidates(media_types, query))
+    return {key: original for key, original, title in found if original and original != title}
+
+
+def search_all_media_steps(
+    *, media_types, query, first_wait, request=None, user=None, first_wait_for=None, then_wait_for=(), then_wait=0
+):
     """Search enabled providers concurrently and yield one ranked list as it fills.
 
     The first list comes after ``first_wait`` seconds with the types that have answered
@@ -711,6 +758,11 @@ def search_all_media_steps(*, media_types, query, first_wait, request=None, user
     more do. The types still being searched are its ``pending_media_types``. The last
     list has none: whatever hasn't answered within ``ALL_MEDIA_SEARCH_TIMEOUT`` is
     unavailable.
+
+    With ``first_wait_for`` (types), the first wait ends as soon as those types have
+    answered, however many others are still out, instead of waiting for every type.
+    The ``then_wait_for`` types that haven't answered by then get up to ``then_wait``
+    seconds more: for a list that is wrong without them.
     """
     started_at = time.monotonic()
     query_hash = hashlib.sha256(query.strip().lower().encode()).hexdigest()[:24]
@@ -754,7 +806,11 @@ def search_all_media_steps(*, media_types, query, first_wait, request=None, user
         return max(0, started_at + ALL_MEDIA_SEARCH_TIMEOUT - time.monotonic())
 
     try:
-        wait(pending.values(), timeout=first_wait)
+        deciding = [pending[kind] for kind in first_wait_for or () if kind in pending]
+        wait(deciding or pending.values(), timeout=first_wait)
+        late = [pending[kind] for kind in then_wait_for if kind in pending and not pending[kind].done()]
+        if late:
+            wait(late, timeout=then_wait)
         while pending:
             out_of_time = not time_left()
             for media_type in [name for name, future in pending.items() if out_of_time or future.done()]:

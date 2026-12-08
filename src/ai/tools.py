@@ -9,24 +9,28 @@ own calendar days.
 import logging
 import uuid
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from itertools import zip_longest
 from time import monotonic
 
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
+from requests import RequestException
 
-from ai import api_calls
+from ai import api_calls, saves
 from ai.models import Change
+from api.exceptions import ProgressRowConflict
 from api.serializers.common import find_item
 from api.services import activity_rows, progress_rows
 from app import single_weight, user_calendar
-from app.models import MediaLike
+from app.mixins import in_dry_run
+from app.models import DiaryEntry, MediaLike
 from app.providers.services import ProviderAPIError
-from lists.models import CustomListItem
+from lists.models import CustomList, CustomListItem
 from social.models import ProgressChange
 
 logger = logging.getLogger(__name__)
@@ -53,6 +57,8 @@ SINGLE_TYPES = {"movie", "music"}
 OPEN_STATUSES = {STATUSES[key] for key in ("planning", "in_progress", "paused", "dropped")}
 DEFAULT_LIMIT = 25
 MAX_LIMIT = 100
+# The most titles a read ranked by stars (best, worst, favorites) is held as.
+MOST_RANKED = 40
 SEARCH_LIMIT = 10
 # Most options a question shows: enough for every list most people have.
 ASK_LIMIT = 10
@@ -88,6 +94,26 @@ class ToolError(Exception):
     """The tool can't do what was asked; the message goes back to the model as is."""
 
 
+# The one kind of title the person chose for this turn, or None for every kind. A title
+# id of another kind is refused and every search and query is held to this one.
+_type_lock = ContextVar("type_lock", default=None)
+
+
+@contextmanager
+def type_locked(media_type):
+    """Hold every tool to one kind of title while the code inside runs."""
+    token = _type_lock.set(media_type or None)
+    try:
+        yield
+    finally:
+        _type_lock.reset(token)
+
+
+def locked_type():
+    """Return the kind of title the tools are held to, or None for every kind."""
+    return _type_lock.get()
+
+
 @dataclass
 class Context:
     """Who a tool acts for, the request that carried the call, and its chat if any.
@@ -99,9 +125,15 @@ class Context:
     user: object
     request: object
     chat: object = None
+    # The guide's exchange a change belongs to, when the green check is saving it.
+    turn: object = None
+    # What the guide's turn remembers from its reads: the titles they found, to hold.
+    memory: object = None
     summary: str = ""
     undo: list = field(default_factory=list)
     cant_undo: str = ""
+    # A failure that was a provider's or the network's: the same call may work soon.
+    may_pass: bool = False
 
     def undo_with(self, summary, *calls):
         """Keep what this write did, and the API calls that put it back, in order."""
@@ -190,15 +222,19 @@ def mcp_tools():
     return {name: selected for name, selected in TOOLS.items() if not selected.chat_only}
 
 
-def run(name, arguments, *, user, request, chat=None):
+def run(name, arguments, *, user, request, chat=None, turn=None, context=None, registry=None):
     """Run one tool as ``user``; return its result and whether it failed.
 
     A failure's result is one line for the model. Writes run in one transaction, so a
     tool that fails halfway changes nothing. A write that can be put back saves its
-    undo as a Change, and its result gives the change's id.
+    undo as a Change, and its result gives the change's id. A dry run saves no Change:
+    its writes are rolled back, and so would be the Change.
+
+    ``context`` lets the caller read what the write kept (its summary and undo) after,
+    and ``registry`` runs a set of tools other than TOOLS (the guide's).
     """
-    selected = TOOLS[name]
-    context = Context(user=user, request=request, chat=chat)
+    selected = (registry or TOOLS)[name]
+    context = context or Context(user=user, request=request, chat=chat, turn=turn)
     args = arguments if isinstance(arguments, dict) else {}
     started = monotonic()
     ok = False
@@ -209,10 +245,11 @@ def run(name, arguments, *, user, request, chat=None):
             else:
                 with transaction.atomic():
                     result = selected.function(context, args)
-                    if context.summary:
+                    if context.summary and not in_dry_run():
                         change = Change.objects.create(
                             user=user,
                             chat=chat,
+                            turn=turn,
                             tool=name,
                             summary=context.summary[:200],
                             undo=context.undo,
@@ -224,11 +261,14 @@ def run(name, arguments, *, user, request, chat=None):
         result = str(error)
     except api_calls.ApiError as error:
         result = error.message
+        context.may_pass = error.may_pass
     except ProviderAPIError as error:
         result = f"{error.provider} didn't answer. Try again in a moment."
-    except Exception:  # A broken tool must not break the conversation.
+        context.may_pass = True
+    except Exception as error:  # A broken tool must not break the conversation.
         logger.exception("AI tool %s failed", name)
         result = "Something went wrong in Spine. Try again, or try another way."
+        context.may_pass = isinstance(error, (RequestException, OperationalError))
     finally:
         logger.info(
             "AI tool %s user=%s ok=%s ms=%d",
@@ -390,6 +430,11 @@ def read_choice(args, key, choices, *, required=False):
     return value
 
 
+def read_type(args):
+    """Return the kind of title asked for: the one they chose for this turn wins."""
+    return locked_type() or read_choice(args, "type", TYPES)
+
+
 def read_tags(args, key="tags"):
     """Return a list of tags, or None when it's left out."""
     value = args.get(key)
@@ -412,6 +457,10 @@ def parse_title(value):
     parts = [part.strip() for part in str(value or "").strip().split("/", 2)]
     if len(parts) != 3 or not all(parts) or parts[1] not in TYPES:
         raise ToolError(f'"{value}" isn\'t a title id. Use an id from search, like "tmdb/movie/603".')
+    if "/" in parts[2]:
+        raise ToolError(f'"{value}" has more after the id. Give the id alone, like "tmdb/tv/1396": a season or episode goes in season and episode.')
+    if locked_type() and parts[1] != locked_type():
+        raise ToolError(f"They chose {locked_type()}, so only {locked_type()} titles work here. Search again within {locked_type()}.")
     return parts
 
 
@@ -791,7 +840,7 @@ def reorder(list_id, order):
 def search(context, args):
     """Search one kind of title, or every kind the person has on."""
     query = read_text(args, "query", required=True)
-    media_type = read_choice(args, "type", TYPES)
+    media_type = read_type(args)
     if media_type:
         body = context.get("media/search/", media_type=media_type, q=query)
     else:
@@ -815,6 +864,8 @@ def get_title(context, args):
     ref = title_ref(args)
     numbers = {"season_number": ref.get("season_number"), "episode_number": ref.get("episode_number")}
     detail = context.get(f"media/{ref['source']}/{ref['media_type']}/{ref['media_id']}/", **numbers)
+    if context.memory:
+        context.memory.found = {"hold": "title", "title": args["title"]}
     facts = title_facts(detail)
     item_id = (detail.get("ref") or {}).get("item_id")
     if not item_id:
@@ -852,13 +903,13 @@ def get_title(context, args):
 )
 def my_library(context, args):
     """Read library rows, one kind at a time, as the Library page does."""
-    media_type = read_choice(args, "type", TYPES)
+    media_type = read_type(args)
     status = read_choice(args, "status", STATUSES)
     sort = read_choice(args, "sort", LIBRARY_SORTS)
     limit = read_limit(args)
     enabled = set(context.user.get_enabled_media_types())
     kinds = [media_type] if media_type else [kind for kind in TYPES if kind in enabled]
-    counts, rows = {}, []
+    counts, rows, found = {}, [], []
     for kind in kinds:
         body = context.get(
             "tracking/",
@@ -866,12 +917,30 @@ def my_library(context, args):
             status=STATUSES[status] if status else None,
             ordering=LIBRARY_SORTS[sort] if sort else None,
             page_size=limit,
+            every=every_title(context),
         )
         counts[kind] = body.get("count") or 0
-        rows.append([{**brief(row["media"]), **tracking_facts(row.get("tracking"))} for row in body.get("results", [])])
+        results = body.get("results", [])
+        rows.append([{**brief(row["media"]), **tracking_facts(row.get("tracking"))} for row in results])
+        found.append(body.get("every", []))
     # A row of each kind in turn, so one big kind doesn't crowd out the rest.
     titles = [title for turn in zip_longest(*rows) for title in turn if title is not None]
-    return {"counts": counts, "titles": titles[:limit]}
+    answer = {"counts": counts, "titles": titles[:limit]}
+    if context.memory:
+        ids = [item_id for turn in zip_longest(*found) for item_id in turn if item_id is not None]
+        answer["result"] = context.memory.remember(ids)
+        # The kinds added up, which the model gets wrong.
+        answer["how_many"] = context.memory.sources[answer["result"]].total
+    return answer
+
+
+def every_title(context):
+    """Ask a read for every title behind its page, when the guide may hold them."""
+    return "true" if context.memory else None
+
+
+# The days the guide falls back on when this week or the last has nothing in it.
+LAST_DAYS = 7
 
 
 @tool(
@@ -884,34 +953,115 @@ def my_library(context, args):
         "from": string('Only logs on or after this day, like "2026-01-01".'),
         "to": string("Only logs on or before this day."),
         "min_stars": number("Only logs with at least these stars.", minimum=0.5, maximum=5),
+        "max_stars": number("Only logs with at most these stars.", minimum=0.5, maximum=5),
         "hearted": boolean("true for only logs with a heart."),
         "has_review": boolean("true for only logs with a review."),
         "tag": string("Only logs with this tag."),
         "query": string("Only titles matching these words."),
+        "sort": choice(
+            ("newest", "stars", "lowest"),
+            "The order: newest first (default), most stars first, or fewest stars first.",
+        ),
         "limit": LIMIT,
     },
 )
 def my_diary(context, args):
     """Read the person's logs through the diary's own filters."""
-    media_type = read_choice(args, "type", TYPES)
-    start = read_date(args, "from", context.user)
-    end = read_date(args, "to", context.user)
-    min_stars = read_stars(args, "min_stars")
-    body = context.get(
-        "diary/",
+    start, end = read_date(args, "from", context.user), read_date(args, "to", context.user)
+    asked = read_whole(args, "limit", low=1)
+    filters, ranked = diary_filters(context, args, asked)
+    body = context.get("diary/", watched_from=start.isoformat() if start else None, watched_to=end.isoformat() if end else None, **filters)
+    # People say "last week" loosely: one with nothing in it gives the last seven days.
+    loose = (start, end or context.today()) in getattr(context.memory, "weeks", ())
+    fallback = last_days(context, filters) if loose and not body.get("results") else None
+    body = fallback.body if fallback else body
+    results = body.get("results", [])
+    answer = {"count": body.get("count"), "logs": [log_row(entry) for entry in results[: read_limit(args)]]}
+    if fallback:
+        answer["note"] = (
+            f"nothing from {start} to {end}, so these are the last {LAST_DAYS} days instead, {fallback.first} to "
+            f"{fallback.last}. Head them 'Last {LAST_DAYS} days' and say in your facts that the week was empty."
+        )
+    if context.memory:
+        hold_diary(context, answer, body["every"], asked, ranked, fallback)
+    return answer
+
+
+def diary_filters(context, args, asked):
+    """Return the diary's filters for a read, and how it is ranked ("" for none)."""
+    min_stars, max_stars = read_stars(args, "min_stars"), read_stars(args, "max_stars")
+    hearted = read_flag(args, "hearted")
+    sort = read_choice(args, "sort", ("newest", "stars", "lowest"))
+    # Unless they asked for a few ("top 10"), the guide holds a read ranked by stars as
+    # best, worst or favorites: it reads them all and keeps what that means.
+    ranked = ""
+    if context.memory and (not asked or asked >= MOST_RANKED):
+        ranked = "worst" if sort == "lowest" else "favorites" if hearted else "best" if sort == "stars" else ""
+    by_stars = sort in ("stars", "lowest") or bool(ranked)
+    media_type = read_type(args)
+    filters = {
         # A show's logs include its seasons' and episodes'.
-        media_type=["tv", "season", "episode"] if media_type == "tv" else media_type,
-        watched_from=start.isoformat() if start else None,
-        watched_to=end.isoformat() if end else None,
+        "media_type": ["tv", "season", "episode"] if media_type == "tv" else media_type,
         # Stored ratings are doubled stars.
-        rating_min=min_stars * 2 if min_stars else None,
-        liked="true" if read_flag(args, "hearted") else None,
-        has_review="true" if read_flag(args, "has_review") else None,
-        tag=read_text(args, "tag"),
-        q=read_text(args, "query"),
-        page_size=read_limit(args),
-    )
-    return {"count": body.get("count"), "logs": [log_row(entry) for entry in body.get("results", [])]}
+        "rating_min": min_stars * 2 if min_stars else None,
+        "rating_max": max_stars * 2 if max_stars else None,
+        "liked": "true" if hearted else None,
+        "has_review": "true" if read_flag(args, "has_review") else None,
+        "tag": read_text(args, "tag"),
+        "q": read_text(args, "query"),
+        "sort": "your_rating" if by_stars else None,
+        "direction": ("asc" if sort == "lowest" else "desc") if by_stars else None,
+        "page_size": read_limit(args),
+        "every": every_title(context),
+    }
+    return filters, ranked
+
+
+@dataclass
+class LastDays:
+    """The last seven days, read when the week they said had nothing in it."""
+
+    body: dict
+    first: date
+    last: date
+    # The newest title of them and its weekday, for his line: "Past Lives, on Tuesday".
+    newest: str
+
+
+def last_days(context, filters):
+    """Return the LastDays with the same filters, or None when they hold nothing too."""
+    today = context.today()
+    first = today - timedelta(days=LAST_DAYS - 1)
+    body = context.get("diary/", watched_from=first.isoformat(), watched_to=today.isoformat(), **filters)
+    if not body.get("results"):
+        return None
+    newest = log_row(body["results"][0])
+    when = f", on {date.fromisoformat(newest['date']):%A}" if newest.get("date") else ""
+    return LastDays(body, first, today, f"{newest.get('title', 'one title')}{when}")
+
+
+def hold_diary(context, answer, every, asked, ranked, fallback):
+    """Keep a diary read's titles for the guide to hold, and say what was kept.
+
+    ``every`` is each log's title and rating. A few they asked for ("top 10") are all
+    there are to hold; a higher limit only says how many the model reads.
+    """
+    # A title logged twice is held once, with the stars of the log that came first.
+    stars = {}
+    for item_id, rating in every[:asked] if asked and asked < MOST_RANKED else every:
+        stars.setdefault(item_id, rating / 2 if rating else None)
+    answer["result"] = context.memory.remember(list(stars), stars=stars, ranked=ranked)
+    source = context.memory.sources[answer["result"]]
+    answer["titles"] = source.total
+    if fallback:
+        source.newest = fallback.newest
+    if not source.cut:
+        context.memory.how_many["log"].add(answer["count"])
+    else:
+        # Say what was kept, so the line doesn't count the whole diary.
+        answer["count"] = source.total
+        answer["kept"] = f"held {source.total} {'title' if source.total == 1 else 'titles'}: {source.cut}"
+        answer["logs"] = answer["logs"][: source.total]
 
 
 @tool(
@@ -939,16 +1089,23 @@ def my_stats(context, args):
         schema="2",
         start_date=start_text,
         end_date=end_text,
-        media_type=read_choice(args, "type", TYPES),
+        media_type=read_type(args),
     )
     return compact(body)
 
 
 @tool("my_lists", "Your lists", "Your lists, and lists you help edit, with their ids and sizes.")
 def my_lists(context, args):
-    """Read the person's media lists."""
+    """Read the person's media lists, and for the guide how many lists they have."""
     body = context.get("lists/")
-    return {"lists": [list_row(custom_list, context.user) for custom_list in body.get("results", [])]}
+    answer = {"lists": [list_row(custom_list, context.user) for custom_list in body.get("results", [])]}
+    if context.memory:
+        people = context.get("lists/", list_type="people")["results"]
+        answer["how_many"] = CustomList.objects.filter(owner=context.user).count()
+        answer["people_lists"] = [{"name": custom_list["name"], "people": custom_list["people_count"]} for custom_list in people]
+        answer["note"] = "how_many is every list they made, as their profile counts them. A list of people can't be shown or changed here."
+        context.memory.how_many["part"].update(row["titles"] for row in answer["lists"])
+    return answer
 
 
 @tool(
@@ -965,6 +1122,10 @@ def get_list(context, args):
     ranked = bool(info.get("is_ranked"))
     rows = list_rows(context, list_id, ranked=ranked)
     titles = [{"position": row.get("position"), **brief(row)} if ranked else brief(row) for row in rows]
+    if locked_type():
+        titles = [title for title in titles if title.get("type") == locked_type()]
+    if context.memory:
+        context.memory.tally([title.get("type") for title in titles])
     return {**list_row(info, context.user), "items": titles[:LIST_SHOW_LIMIT]}
 
 
@@ -986,6 +1147,8 @@ def upcoming_episodes(context, args):
             "airs": day_text(airing.get("air_date")),
         }
         episodes.append({key: value for key, value in episode.items() if value is not None})
+    if locked_type():
+        episodes = [episode for episode in episodes if episode.get("type") == locked_type()]
     return {"episodes": episodes}
 
 
@@ -1157,6 +1320,10 @@ def logged_name(row):
 def edit_log(context, args):
     """Change only the log fields passed."""
     log_id = read_whole(args, "log_id", required=True, low=1)
+    if locked_type():
+        kind = DiaryEntry.objects.filter(pk=log_id, user=context.user).values_list("item__media_type", flat=True).first()
+        if ("tv" if kind in ("season", "episode") else kind) != locked_type():
+            raise ToolError(f"That isn't one of their {locked_type()} logs.")
     changes = {}
     if read_text(args, "date") is not None:
         changes["consumed_at"] = read_day(args, "date", context.user).isoformat()
@@ -1259,6 +1426,7 @@ def set_status(context, args):
     ref = show_ref(args)
     status = read_choice(args, "status", STATUSES, required=True)
     before = tracking_state(context, ref)
+    marked = own_saves_from(context, ref)
     if status == "completed":
         # A book's undated read is its complete endpoint with no date.
         rest = "complete/" if ref["media_type"] == "book" else "actions/consume/"
@@ -1266,7 +1434,14 @@ def set_status(context, args):
     else:
         body = context.send("PATCH", tracking_path(ref), {"status": STATUSES[status]})
     state = written(body)
-    status_undo(context, ref, before, state.get("status") or STATUSES[status])
+    now = state.get("status") or STATUSES[status]
+    begun = saves.begun(context.user, find_item(ref), marked) if marked else None
+    if begun:
+        context.undo_with(f"Moved {title_name(ref)} to {now}", begun)
+    else:
+        status_undo(context, ref, before, now)
+        if marked:
+            context.undo.append(saves.moves(context.user, find_item(ref), marked))
     return {"done": "Saved.", **state}
 
 
@@ -1323,6 +1498,10 @@ def update_progress(context, args):
     if progress is None:
         raise ToolError("Movies and albums have no progress. Use log, or set_status.")
     day = read_day(args, "date", context.user)
+    if marked := own_saves_from(context, ref):
+        body = progress(context, ref, args, day)
+        keep_own_saves(context, ref, marked)
+        return {"done": "Saved.", **written(body)}
     before = tracking_state(context, ref)
     item = find_item(ref)
     rows = item is not None and progress_rows.supports(item)
@@ -1334,6 +1513,20 @@ def update_progress(context, args):
     ticked = bool(body.get("changed"))
     progress_undo(context, ref, args, (before, state_of(body)), saved, first_save=first_save, ticked=ticked)
     return {"done": "Saved.", **written(body)}
+
+
+def own_saves_from(context, ref):
+    """Return where a title's saves stand, when the green check is to add its own."""
+    return saves.mark(context.user, find_item(ref)) if context.turn is not None else None
+
+
+def keep_own_saves(context, ref, marked):
+    """Keep how to take back just what the green check saved on a title."""
+    summary = f"Saved progress on {title_name(ref)}"
+    try:
+        context.undo_with(summary, *saves.made(context.user, find_item(ref), marked))
+    except saves.NoWayBackError as why:
+        context.no_undo(summary, str(why))
 
 
 def saves_of(user, item):
@@ -1577,10 +1770,17 @@ def undo(context, args):
     why = change.cant_undo
     if not why and any(call.get("lone_save") and not stands_alone(context.user, call["lone_save"]) for call in change.undo):
         why = "There's a newer save that day."
+    step = saves.newest_step()
+    try:
+        for call in () if why else change.undo:
+            if "path" in call:
+                context.send(call["method"], call["path"], call.get("data"))
+            else:
+                saves.take_back(context, call, step)
+    except ProgressRowConflict:
+        why = "There's something newer on it."
     if why:
         raise ToolError(f"{change.summary} can't be undone here: {why} It can be changed in the app.")
-    for call in change.undo:
-        context.send(call["method"], call["path"], call.get("data"))
     change.undone_at = timezone.now()
     change.save(update_fields=["undone_at"])
     return {"done": f"Undone: {change.summary}."}

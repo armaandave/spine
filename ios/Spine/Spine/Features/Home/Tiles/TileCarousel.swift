@@ -293,6 +293,8 @@ private struct TilePosterCell: View {
     let glow: HomeGlowModel
     /// Your state for the title, for its hold menu; nil while it isn't known yet. Read only for the focused poster.
     let holdState: () -> UserMediaState??
+    /// Where its closed row stands.
+    let closedRow: TileClosedRow
     let onTap: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -307,8 +309,8 @@ private struct TilePosterCell: View {
         let media = poster.media
         let layout = HomeHeaderLayout(width: glow.screenWidth, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
         // Where it is in the closed row, in the page's coordinates: the fan's place for its role.
-        let fan = HomeDesign.Metric.fan(
-            index: role.slot, side: TileGeometry.side(tile: tile.index), contentWidth: contentWidth
+        let fan = closedRow.fan(
+            index: index, rest: rest, count: count, side: TileGeometry.side(tile: tile.index), contentWidth: contentWidth
         )
         let closed = OpenPose.Closed(
             top: CGPoint(x: HomeDesign.Metric.pageMargin + fan.x + fan.width / 2, y: layout.rowTop + fan.y),
@@ -385,6 +387,16 @@ struct TileCarousel: View {
     let onOpenTitle: (TilePoster) -> Void
     /// Your state for a poster's title, for its hold menu; nil while it isn't known yet (a Trending title loading).
     var holdState: (TilePoster) -> UserMediaState?? = { $0.media.userState }
+    /// Where the closed row's posters stand: Home's rows are beside the seam.
+    var closedRow: TileClosedRow = .seam
+    /// What VoiceOver calls the carousel, when it isn't the tile's own name.
+    var label: String?
+    /// The carousel's height: the open tile's, unless there is less room under the posters than Home's tile has.
+    var height = HomeDesign.Metric.tileOpenHeight
+    /// False where the closed row reaches into the safe area. SwiftUI makes a scroll view there taller, and when its height
+    /// changes puts the row back on the title it last settled on itself. A swipe from the closed row moves the row without
+    /// telling it (`TileSwipeDrive`), so the row would jump as the tile closes.
+    var settlesClosed = true
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var focusTicks = 0
@@ -414,6 +426,7 @@ struct TileCarousel: View {
                                 state: state,
                                 glow: glow,
                                 holdState: { holdState(poster) },
+                                closedRow: closedRow,
                                 onTap: { tapped(poster, proxy: proxy) }
                             )
                         } else {
@@ -428,7 +441,7 @@ struct TileCarousel: View {
                         .frame(width: 1, height: 1)
                 }
                 // Off while a swipe from the closed row moves the row: the swipe settles it on a poster itself.
-                .scrollTargetLayout(isEnabled: state.swipeDrivenTile != tile)
+                .scrollTargetLayout(isEnabled: state.swipeDrivenTile != tile && (isOpen || settlesClosed))
                 .padding(.top, TileGeometry.top)
             }
             .contentMargins(.horizontal, TileGeometry.carouselPadding(contentWidth: contentWidth), for: .scrollContent)
@@ -496,13 +509,13 @@ struct TileCarousel: View {
             }
             .frame(
                 width: contentWidth,
-                height: HomeDesign.Metric.tileOpenHeight,
+                height: height,
                 alignment: .topLeading
             )
             .allowsHitTesting(isOpen)
             .sensoryFeedback(.selection, trigger: focusTicks)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(tile.title)
+            .accessibilityLabel(label ?? tile.title)
             .accessibilityValue(accessibilityValue)
             .accessibilityAdjustableAction { direction in
                 switch direction {

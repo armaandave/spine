@@ -289,9 +289,43 @@ enum ProfileYearWall {
         return nil
     }
 
+    /// How the wall's edges dissolve.
+    enum Dissolve: Hashable {
+        /// The profile's: in from under the menu at the top, out over a long fade at the bottom, and off the page's
+        /// sides.
+        case page
+        /// A wall that stands alone: every edge dissolves, `edge` points in.
+        case alone(edge: CGFloat)
+
+        /// The profile's wall dims its posters so the big numbers on it read. A wall that stands alone has nothing on
+        /// it, and its posters show at full strength.
+        var dimsPosters: Bool {
+            switch self {
+            case .page: true
+            case .alone: false
+            }
+        }
+
+        /// Whether the picture of another size shows, stretched, until the wall's own is drawn. The profile's wall lies
+        /// behind its numbers and a stretched one passes; a wall that stands alone would show its posters squashed.
+        var stretchesWhileRedrawn: Bool {
+            switch self {
+            case .page: true
+            case .alone: false
+            }
+        }
+    }
+
     static func cellSize(across: Int, width: CGFloat) -> CGSize {
         let cellWidth = (width - CGFloat(across - 1) * gap) / CGFloat(across)
         return CGSize(width: cellWidth, height: cellWidth * posterHeightPerWidth)
+    }
+
+    /// A standing wall's opacity along a side `length` long: nothing at either end, full strength `edge` points in.
+    static func edgeFadeStops(length: CGFloat, edge: CGFloat) -> [(location: CGFloat, alpha: CGFloat)] {
+        guard length > 0 else { return [(0, 1), (1, 1)] }
+        let inset = min(max(edge, 0), length / 2) / length
+        return [(0, 0), (inset, 1), (1 - inset, 1), (1, 0)]
     }
 
     /// The wall's opacity down its drawn height, as (location 0...1, alpha): nothing at the top, under the menu; a
@@ -314,18 +348,30 @@ enum ProfileYearWall {
 /// The wall as one picture: the posters drawn once, dimmed, with the fades baked in, so scrolling moves a single
 /// image instead of dozens of filtered, masked layers. It fades in once drawn, and a wall already drawn this session
 /// shows at once.
-private struct ProfileYearWallImage: View {
+struct ProfileYearWallImage: View {
     let posters: [MediaSummary]
     let width: CGFloat
     let height: CGFloat
+    let dissolve: ProfileYearWall.Dissolve
 
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
+    /// The wall `image` was drawn for.
+    @State private var imageKey: ProfileYearWallRenderer.Key?
+
+    init(posters: [MediaSummary], width: CGFloat, height: CGFloat, dissolve: ProfileYearWall.Dissolve = .page) {
+        self.posters = posters
+        self.width = width
+        self.height = height
+        self.dissolve = dissolve
+    }
 
     var body: some View {
-        let key = ProfileYearWallRenderer.Key(posters: posters, width: width, height: height, displayScale: displayScale)
+        let key = ProfileYearWallRenderer.Key(
+            posters: posters, width: width, height: height, displayScale: displayScale, dissolve: dissolve
+        )
         ZStack(alignment: .top) {
-            if let shown = image ?? key.flatMap(ProfileYearWallRenderer.cached) {
+            if let shown = shownImage(for: key) {
                 Image(uiImage: shown)
                     .resizable()
                     .frame(width: width, height: height)
@@ -338,17 +384,32 @@ private struct ProfileYearWallImage: View {
                 image = nil
                 return
             }
+            func show(_ drawn: UIImage) {
+                image = drawn
+                imageKey = key
+            }
             if let cached = ProfileYearWallRenderer.cached(key) {
-                image = cached
+                show(cached)
                 return
             }
-            guard let drawn = await ProfileYearWallRenderer.render(key) else { return }
-            withAnimation(.easeOut(duration: 0.3)) { image = drawn }
+            let drawn = await ProfileYearWallRenderer.render(key) { unfinished in
+                withAnimation(.easeOut(duration: 0.3)) { show(unfinished) }
+            }
+            guard let drawn else { return }
+            withAnimation(.easeOut(duration: 0.3)) { show(drawn) }
         }
+    }
+
+    /// The picture to show while `key`'s is drawn: the last one, unless it was made for another size and this wall can't
+    /// show that, else the one kept for `key`.
+    private func shownImage(for key: ProfileYearWallRenderer.Key?) -> UIImage? {
+        let last = dissolve.stretchesWhileRedrawn || imageKey?.size == key?.size ? image : nil
+        return last ?? key.flatMap(ProfileYearWallRenderer.cached)
     }
 }
 
-/// Draws the wall into one image, off the main thread, and keeps the last few for the session.
+/// Draws the wall into one image, off the main thread, and keeps the last few of each kind for the session: the walls that
+/// stand alone are drawn at every size their room takes, and never push the profile's out.
 enum ProfileYearWallRenderer {
     struct Key: Hashable {
         let urls: [URL?]
@@ -356,13 +417,18 @@ enum ProfileYearWallRenderer {
         let width: CGFloat
         let height: CGFloat
         let scale: CGFloat
+        let dissolve: ProfileYearWall.Dissolve
 
         var size: CGSize { CGSize(width: width, height: height) }
 
         /// Nil when there's no wall to draw: too few posters, or no size yet.
-        init?(posters: [MediaSummary], width: CGFloat, height: CGFloat, displayScale: CGFloat) {
+        init?(
+            posters: [MediaSummary], width: CGFloat, height: CGFloat, displayScale: CGFloat,
+            dissolve: ProfileYearWall.Dissolve = .page
+        ) {
             guard let grid = ProfileYearWall.grid(posters: posters.count, width: width, height: height) else { return nil }
             self.grid = grid
+            self.dissolve = dissolve
             urls = posters.prefix(grid.count).map { URL(string: $0.displayPosterURL ?? "") }
             self.width = width
             self.height = height
@@ -371,32 +437,48 @@ enum ProfileYearWallRenderer {
         }
     }
 
-    private static var drawn: [Key: UIImage] = [:]
-    private static var order: [Key] = []
+    private struct Kept {
+        var images: [Key: UIImage] = [:]
+        var order: [Key] = []
+
+        mutating func keep(_ image: UIImage, for key: Key) {
+            images[key] = image
+            order.removeAll { $0 == key }
+            order.append(key)
+            if order.count > ProfileYearWallRenderer.keep {
+                images[order.removeFirst()] = nil
+            }
+        }
+    }
+
+    private static var profile = Kept()
+    private static var alone = Kept()
     private static let keep = 2
 
     static func cached(_ key: Key) -> UIImage? {
-        drawn[key]
+        switch key.dissolve {
+        case .page: profile.images[key]
+        case .alone: alone.images[key]
+        }
     }
 
-    static func render(_ key: Key) async -> UIImage? {
+    /// How long a wall that stands alone waits for all its posters before it shows the ones it has.
+    private static let patience = Duration.seconds(1)
+
+    /// A wall that stands alone is handed to `showUnfinished` once if a poster keeps it waiting.
+    static func render(_ key: Key, showUnfinished: @escaping (UIImage) -> Void) async -> UIImage? {
         let cell = ProfileYearWall.cellSize(across: key.grid.across, width: key.width)
         let requests = key.urls.map { SpineImagePipeline.request(url: $0, thumbnailSize: cell) }
-        // Every poster at its cell's size, all at once, through the app's image caches.
-        let posters = await withTaskGroup(of: (Int, UIImage?).self) { group in
-            for (index, request) in requests.enumerated() {
-                group.addTask {
-                    guard let request else { return (index, nil) }
-                    return (index, try? await ImagePipeline.shared.image(for: request))
-                }
-            }
-            var loaded = [UIImage?](repeating: nil, count: requests.count)
-            for await (index, image) in group {
-                loaded[index] = image
-            }
-            return loaded
+        let fade: [(location: CGFloat, alpha: CGFloat)]
+        let sideFade: [(location: CGFloat, alpha: CGFloat)]?
+        switch key.dissolve {
+        case .page:
+            fade = ProfileYearWall.fadeStops(height: key.size.height)
+            sideFade = nil
+        case let .alone(edge):
+            fade = ProfileYearWall.edgeFadeStops(length: key.size.height, edge: edge)
+            sideFade = ProfileYearWall.edgeFadeStops(length: key.size.width, edge: edge)
         }
-        guard !Task.isCancelled else { return nil }
         let plan = WallPlan(
             size: key.size,
             scale: key.scale,
@@ -408,17 +490,47 @@ enum ProfileYearWallRenderer {
                     height: cell.height
                 )
             },
-            fade: ProfileYearWall.fadeStops(height: key.size.height)
+            fade: fade,
+            sideFade: sideFade,
+            dimmed: key.dissolve.dimsPosters
         )
+        // Every poster at its cell's size, all at once, through the app's image caches.
+        let posters = await withTaskGroup(of: (Int, UIImage?)?.self) { group in
+            for (index, request) in requests.enumerated() {
+                group.addTask {
+                    guard let request else { return (index, nil) }
+                    return (index, try? await ImagePipeline.shared.image(for: request))
+                }
+            }
+            if key.dissolve != .page {
+                group.addTask {
+                    try? await Task.sleep(for: patience)
+                    return nil
+                }
+            }
+            var loaded = [UIImage?](repeating: nil, count: requests.count)
+            var waiting = requests.count
+            for await arrived in group {
+                if let (index, image) = arrived {
+                    loaded[index] = image
+                    waiting -= 1
+                    if waiting == 0 { break }
+                } else if !Task.isCancelled {
+                    let soFar = loaded
+                    showUnfinished(await Task.detached(priority: .userInitiated) { plan.draw(soFar) }.value)
+                }
+            }
+            group.cancelAll()
+            return loaded
+        }
+        guard !Task.isCancelled else { return nil }
         let image = await Task.detached(priority: .userInitiated) { plan.draw(posters) }.value
         guard !Task.isCancelled else { return nil }
         // A wall with a poster that didn't load shows, but isn't kept: the next showing draws it again.
         guard posters.allSatisfy({ $0 != nil }) else { return image }
-        drawn[key] = image
-        order.removeAll { $0 == key }
-        order.append(key)
-        if order.count > keep {
-            drawn[order.removeFirst()] = nil
+        switch key.dissolve {
+        case .page: profile.keep(image, for: key)
+        case .alone: alone.keep(image, for: key)
         }
         return image
     }
@@ -430,9 +542,13 @@ private nonisolated struct WallPlan: Sendable {
     let scale: CGFloat
     let cells: [CGRect]
     let fade: [(location: CGFloat, alpha: CGFloat)]
+    /// The same along the width, for a wall whose sides dissolve too; nil leaves them whole.
+    let sideFade: [(location: CGFloat, alpha: CGFloat)]?
+    /// Whether the posters are dimmed (see `Dissolve.dimsPosters`) or drawn whole.
+    let dimmed: Bool
 
-    /// Each poster filling its poster-shaped cell over the tile color, 10% less saturated, darkened 22%, at 62%. Then
-    /// the fades applied as the picture's own transparency.
+    /// Each poster filling its poster-shaped cell over the tile color, 10% less saturated, darkened 22%, at 62% (or
+    /// whole, on a wall that isn't dimmed). Then the fades applied as the picture's own transparency.
     func draw(_ posters: [UIImage?]) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
@@ -446,8 +562,10 @@ private nonisolated struct WallPlan: Sendable {
                 guard let poster, poster.size.width > 0, poster.size.height > 0 else { continue }
                 cg.saveGState()
                 cg.clip(to: cell)
-                cg.setAlpha(0.62)
-                cg.beginTransparencyLayer(auxiliaryInfo: nil)
+                if dimmed {
+                    cg.setAlpha(0.62)
+                    cg.beginTransparencyLayer(auxiliaryInfo: nil)
+                }
                 let fill = max(cell.width / poster.size.width, cell.height / poster.size.height)
                 let drawn = CGSize(width: poster.size.width * fill, height: poster.size.height * fill)
                 poster.draw(in: CGRect(
@@ -456,13 +574,15 @@ private nonisolated struct WallPlan: Sendable {
                     width: drawn.width,
                     height: drawn.height
                 ))
-                cg.setBlendMode(.saturation)
-                UIColor(white: 0.5, alpha: 0.1).setFill()
-                cg.fill(cell)
-                cg.setBlendMode(.normal)
-                UIColor(white: 0, alpha: 0.22).setFill()
-                cg.fill(cell)
-                cg.endTransparencyLayer()
+                if dimmed {
+                    cg.setBlendMode(.saturation)
+                    UIColor(white: 0.5, alpha: 0.1).setFill()
+                    cg.fill(cell)
+                    cg.setBlendMode(.normal)
+                    UIColor(white: 0, alpha: 0.22).setFill()
+                    cg.fill(cell)
+                    cg.endTransparencyLayer()
+                }
                 cg.restoreGState()
             }
             // The fades: the picture keeps only as much of itself as the fade allows at each height.
@@ -470,7 +590,22 @@ private nonisolated struct WallPlan: Sendable {
             let locations = fade.map(\.location)
             if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: locations) {
                 cg.setBlendMode(.destinationIn)
-                cg.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
+                // Past its end too: a size that isn't whole pixels leaves one more row, which would show at full strength.
+                cg.drawLinearGradient(
+                    gradient, start: .zero, end: CGPoint(x: 0, y: size.height), options: .drawsAfterEndLocation
+                )
+            }
+            if let sideFade {
+                let sideColors = sideFade.map { UIColor(red: 0, green: 0, blue: 0, alpha: $0.alpha).cgColor } as CFArray
+                let sideLocations = sideFade.map(\.location)
+                if let gradient = CGGradient(
+                    colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: sideColors, locations: sideLocations
+                ) {
+                    cg.setBlendMode(.destinationIn)
+                    cg.drawLinearGradient(
+                        gradient, start: .zero, end: CGPoint(x: size.width, y: 0), options: .drawsAfterEndLocation
+                    )
+                }
             }
         }
     }
