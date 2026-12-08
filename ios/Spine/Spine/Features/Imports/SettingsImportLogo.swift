@@ -26,8 +26,13 @@ struct SettingsImportLogo: View {
                     .resizable()
                     .scaledToFit()
                     .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+            } else if source == "StoryGraph" {
+                // StoryGraph's own App Store icon.
+                Image("StoryGraphIcon")
+                    .resizable()
+                    .scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
             } else {
-                // Replace this initial with a supplied StoryGraph logo asset.
                 Text(String(source.prefix(1)))
                     .font(.system(size: size * 0.65, weight: .medium))
                     .foregroundStyle(.white)

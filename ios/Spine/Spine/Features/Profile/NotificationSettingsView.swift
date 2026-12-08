@@ -57,7 +57,8 @@ final class NotificationSettingsViewModel {
     }
 }
 
-/// Settings › Notifications: which pushes come to this phone. The notifications page lists everything either way.
+/// Settings › Notifications: which pushes come to this phone, each switch saving as it moves. The notifications page lists
+/// everything either way. When iOS has Spine's notifications off, a card at the top says so and opens iOS Settings.
 struct NotificationSettingsView: View {
     @State private var viewModel: NotificationSettingsViewModel
 
@@ -69,26 +70,16 @@ struct NotificationSettingsView: View {
     }
 
     var body: some View {
-        ZStack {
-            SpinePageBackground()
-
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 28) {
-                    content
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 18)
-                .padding(.bottom, 36)
-            }
+        SettingsPage(title: "Notifications") {
+            content
         }
-        .navigationTitle("Notifications")
-        .navigationBarTitleDisplayMode(.inline)
         .task {
             await viewModel.load()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             Task { await viewModel.load() }
         }
+        .sensoryFeedback(.selection, trigger: viewModel.settings.map(NotificationSettingsLink.summary))
         .alert("Couldn't save", isPresented: saveErrorBinding) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -99,39 +90,18 @@ struct NotificationSettingsView: View {
     @ViewBuilder
     private var content: some View {
         if viewModel.isOffInSettings {
-            SettingsGroup(title: "Off in iOS Settings") {
-                SettingsCard {
-                    Button {
-                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
-                            UIApplication.shared.open(url)
-                        }
-                    } label: {
-                        SettingsNavigationRow(
-                            title: "Turn On Notifications",
-                            detail: "Spine can't send any until they're on in Settings.",
-                            systemName: "bell.slash.fill"
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+            offInSettingsCard
+            SettingsGroupGap()
         }
 
         if let settings = viewModel.settings {
-            SettingsGroup(title: "Push notifications") {
-                SettingsCard {
-                    toggle(\.follows, settings: settings, title: "Follows", detail: "New followers and follow requests", systemName: "person.badge.plus")
-                    SettingsDivider()
-                    toggle(\.comments, settings: settings, title: "Comments", detail: "Comments on your posts and replies to yours", systemName: "bubble.left.fill")
-                    SettingsDivider()
-                    toggle(\.likes, settings: settings, title: "Likes", detail: "Likes on your logs, progress and lists", systemName: "heart.fill")
-                }
+            SettingsMenuHeading(title: "Push notifications")
+            SettingsMenuGroup {
+                toggle(\.follows, settings: settings, title: "Follows", detail: "New followers and follow requests", systemName: "person.badge.plus")
+                toggle(\.comments, settings: settings, title: "Comments", detail: "On your posts, and replies to yours", systemName: "bubble.left")
+                toggle(\.likes, settings: settings, title: "Likes", detail: "On your logs, progress and lists", systemName: "heart", showsDivider: false)
             }
-            Text("Notifications on your profile lists everything, whichever of these are on.")
-                .font(.footnote)
-                .foregroundStyle(.white.opacity(0.46))
-                .padding(.horizontal, 3)
-                .padding(.top, -16)
+            SettingsFootnote(text: "Your notifications page lists everything, whichever of these are on.")
         } else if let error = viewModel.errorMessage {
             ContentUnavailableView {
                 Label("Could not load", systemImage: "exclamationmark.triangle")
@@ -151,21 +121,74 @@ struct NotificationSettingsView: View {
         }
     }
 
+    /// iOS has the app's notifications off: none of the switches can send anything until they're on there.
+    private var offInSettingsCard: some View {
+        SettingsMenuGroup {
+            HStack(alignment: .top, spacing: 14) {
+                Image(systemName: "bell.slash.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .frame(width: 26, height: 24)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Notifications are off for Spine")
+                        .font(SettingsRowText.title)
+                        .foregroundStyle(SettingsRowText.titleColor)
+                    Text("Turn them on in iOS Settings to get these.")
+                        .font(SettingsRowText.detail)
+                        .foregroundStyle(SettingsRowText.detailColor)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .settingsRowDivider(true)
+
+            Button {
+                if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            } label: {
+                HStack {
+                    Text("Open Settings")
+                        .font(SettingsRowText.title)
+                        .foregroundStyle(SettingsRowText.titleColor)
+                    Spacer(minLength: 12)
+                    Image(systemName: "arrow.up.right")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.3))
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 50)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(ProfileMenuRowButtonStyle())
+        }
+    }
+
     private func toggle(
         _ keyPath: WritableKeyPath<NotificationSettings, Bool>,
         settings: NotificationSettings,
         title: String,
         detail: String,
-        systemName: String
+        systemName: String,
+        showsDivider: Bool = true
     ) -> some View {
-        Toggle(isOn: Binding(
-            get: { settings[keyPath: keyPath] },
-            set: { value in Task { await viewModel.set(keyPath, to: value) } }
-        )) {
-            SettingsControlLabel(title: title, detail: detail, systemName: systemName)
+        SettingsToggleRow(
+            title: title,
+            detail: detail,
+            isOn: Binding(
+                get: { settings[keyPath: keyPath] },
+                set: { value in Task { await viewModel.set(keyPath, to: value) } }
+            ),
+            showsDivider: showsDivider
+        ) {
+            Image(systemName: systemName)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white.opacity(settings[keyPath: keyPath] ? 0.92 : 0.38))
+                .frame(width: 26, height: 26)
+                .accessibilityHidden(true)
         }
-        .tint(.green)
-        .padding(16)
     }
 
     private var saveErrorBinding: Binding<Bool> {

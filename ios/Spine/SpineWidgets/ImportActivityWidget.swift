@@ -153,6 +153,8 @@ struct ImportSourceMark: View {
                 rounded(Image("RatingGoodreads").resizable().scaledToFit())
             case "margins":
                 rounded(Image("MarginsIcon").resizable().scaledToFit())
+            case "storygraph":
+                rounded(Image("StoryGraphIcon").resizable().scaledToFit())
             default:
                 rounded(
                     Text(String(source.prefix(1)).uppercased())

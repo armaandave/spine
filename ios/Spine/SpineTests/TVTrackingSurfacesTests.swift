@@ -937,17 +937,24 @@ final class TVTrackingSurfacesTests: XCTestCase {
 
     // MARK: Settings (TV-901)
 
-    func testTV901QuickLogDateIsHiddenAndItsStoredValueKept() async throws {
-        XCTAssertEqual(LoggingSettingsRow.allCases.map(\.title), ["Week starts"])
-        XCTAssertFalse(LoggingSettingsRow.allCases.contains { $0.title.localizedCaseInsensitiveContains("quick") })
-
+    func testTV901AMediaSwitchSavesOnlyTheMediaTypes() async throws {
+        // Settings shows neither quick log date nor week start any more: a media switch sends nothing else, so the
+        // stored values stay as they were.
         let profiles = SurfacesProfileRepository(profile: Self.profile(enabled: ["tv"], quickWatchDate: "release_date"))
         let viewModel = ProfileSettingsViewModel(profileRepository: profiles, mediaRepository: media, onUnauthorized: {})
         viewModel.load(profile: profiles.profile)
-        viewModel.weekStartDay = "sunday"
-        await viewModel.savePreferences()
+        await viewModel.setMediaType("movie", enabled: true)
         let sent = try XCTUnwrap(profiles.preferenceRequests.first)
-        XCTAssertEqual(sent.quickWatchDate, "release_date", "The stored preference stays as it was")
+        XCTAssertEqual(sent, PreferencesUpdateRequest(enabledMediaTypes: ["movie", "tv"]))
+    }
+
+    func testTheLastMediaTypeOnStaysOn() async {
+        let profiles = SurfacesProfileRepository(profile: Self.profile(enabled: ["tv"]))
+        let viewModel = ProfileSettingsViewModel(profileRepository: profiles, mediaRepository: media, onUnauthorized: {})
+        viewModel.load(profile: profiles.profile)
+        await viewModel.setMediaType("tv", enabled: false)
+        XCTAssertTrue(profiles.preferenceRequests.isEmpty)
+        XCTAssertEqual(viewModel.enabledMediaTypes, ["tv"])
     }
 
     // MARK: Diary (TV-702, TV-407, TV-406, TV-404)
