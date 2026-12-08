@@ -7,6 +7,13 @@ struct GuideFigurePose: Equatable {
     /// What the strands hold, empty when his hands are free.
     var grips: [GuideGrip]
     var mood: GuideMood
+    /// Whether he has come in yet. False until the first time the tab is up in a session: he is lowered in from above the top
+    /// edge and his light comes up. True from the start when there is nothing to wait for.
+    var hasArrived: Bool = true
+    /// How many times he has been tapped: each new number is a startled hop and a blink.
+    var pokes: Int = 0
+    /// How many times the stage has asked him to do his mood's beat again (a second answer while he is still presenting).
+    var beats: Int = 0
 }
 
 /// One thing held: a poster (one strand, from the slot the row index gives) or a card (three strands).
@@ -26,77 +33,180 @@ struct GuideGrip: Equatable {
 
 enum GuideMood: Equatable { case resting, listening, thinking, working, presenting, pleased, puzzled }
 
-/// The whole character, drawn in one place from scalars: the plain upright mark, the strands to what he holds, and the soft
-/// light of his eye. The stage gives it a pose and never asks it about layout.
+/// The whole character, drawn in one place from scalars: the plain upright mark, the strands to what he holds (or hanging loose
+/// when his hands are empty), and the light of his eye. The stage gives it a pose and never asks it about layout.
+///
+/// One canvas, only as big as the strands can reach. His body language runs on a rig (`GuideRig`) whose clock is only running
+/// while something moves: at rest the only thing animating is the float.
 struct GuideFigure: View {
     let pose: GuideFigurePose
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The strands that are drawn: the ones in the pose, and the ones that were, until they have been drawn back in.
-    @State private var strands: [Strand] = []
+    @State private var rig = GuideRig()
+    /// The rig's clock is running: something is moving, or about to.
+    @State private var isRunning = false
     @State private var isFloating = false
+    @State private var isHere: Bool
+    @State private var isSetUp = false
 
     /// How far he rises and falls, and how long one way takes: Ask Spine's float.
     private static let floatDistance: CGFloat = 4
     private static let floatPeriod = 2.4
-    /// How long a strand takes to be drawn out of the mark, and back into it.
-    private static let growDuration = 0.4
-    private static let trimDuration = 0.25
+
+    init(pose: GuideFigurePose) {
+        self.pose = pose
+        _isHere = State(initialValue: pose.hasArrived)
+    }
 
     var body: some View {
-        GuideFloat(lift: isFloating ? -Self.floatDistance : 0) { lift in
-            ZStack(alignment: .topLeading) {
-                ForEach(strands) { strand in
-                    // The place the pose gives now, which moves on every frame of a keyboard or a page: the strand's own copy is
-                    // the one it was last given and only says which thing it holds.
-                    GuideStrandView(strand: placed(strand), mark: pose.mark, lift: lift)
-                }
-                GuideMarkView(mood: pose.mood, mark: pose.mark)
-                    .offset(y: lift)
+        GeometryReader { proxy in
+            GuideFloat(lift: isFloating ? -Self.floatDistance : 0) { lift in
+                figure(lift: lift, bounds: proxy.size)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .animation(
+                reduceMotion ? nil : .easeInOut(duration: Self.floatPeriod).repeatForever(autoreverses: true),
+                value: isFloating
+            )
         }
-        .animation(
-            reduceMotion ? nil : .easeInOut(duration: Self.floatPeriod).repeatForever(autoreverses: true),
-            value: isFloating
-        )
+        .offset(y: isHere ? 0 : -(pose.mark.maxY + 40))
+        .opacity(isHere ? 1 : 0)
+        .animation(reduceMotion ? nil : .spring(duration: 0.6, bounce: 0.1), value: isHere)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .onAppear {
-            guard !reduceMotion else { return }
-            isFloating = true
+        .onAppear { setUp() }
+        .onChange(of: reduceMotion) { _, reduce in
+            rig.reduce = reduce
+            isFloating = !reduce
+            wake()
         }
-        .onChange(of: pose.grips, initial: true) { _, grips in regrip(grips) }
+        .onChange(of: pose.grips.map(\.id)) { _, _ in regrip() }
+        .onChange(of: pose.mood) { _, _ in setMood() }
+        .onChange(of: pose.pokes) { _, _ in
+            rig.poke()
+            wake()
+        }
+        .onChange(of: pose.beats) { _, _ in
+            rig.replay()
+            wake()
+        }
+        .onChange(of: pose.hasArrived) { _, arrived in
+            if arrived { arrive() }
+        }
+        .task(id: isRunning) { await settle() }
+        .task(id: pose.mood == .resting) { await idle() }
     }
 
-    /// The strand with the place the pose gives its thing now, which moves on every frame of a keyboard or a page.
-    private func placed(_ strand: Strand) -> Strand {
-        guard !strand.isLeaving, let place = pose.grips.first(where: { $0.id == strand.grip.id }) else { return strand }
-        var current = strand
-        current.grip = place
-        return current
+    // MARK: Drawing
+
+    /// The canvas: everything the strands can reach, and nothing else.
+    private func figure(lift: CGFloat, bounds: CGSize) -> some View {
+        let box = region(bounds: bounds)
+        return TimelineView(.animation(paused: !isRunning)) { timeline in
+            Canvas { context, _ in
+                // Read so the canvas is drawn again on every tick of the clock.
+                _ = timeline.date
+                if isRunning {
+                    rig.place(pose.grips, mark: pose.mark)
+                    rig.advance()
+                } else {
+                    rig.place(pose.grips, mark: pose.mark)
+                    rig.pause()
+                }
+                GuideFigureDrawing.draw(rig: rig, mark: pose.mark, lift: lift, origin: box.origin, in: &context)
+            }
+            .frame(width: box.width, height: box.height)
+            .position(x: box.midX, y: box.midY)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    /// New things get strands that grow out of the mark; things let go of keep theirs for as long as it takes to trim them back.
-    private func regrip(_ grips: [GuideGrip]) {
-        let ids = Set(grips.map(\.id))
-        var next: [Strand] = []
-        for grip in grips {
-            if let old = strands.first(where: { $0.grip.id == grip.id && !$0.isLeaving }) {
-                next.append(Strand(id: old.id, grip: grip, isLeaving: false))
-            } else {
-                next.append(Strand(id: UUID(), grip: grip, isLeaving: false))
+    /// The mark, what he holds, where empty hands hang, and (while he reaches) the way down to the foot of the stage; with room
+    /// for a hop, a tilt and a strand's bow.
+    private func region(bounds: CGSize) -> CGRect {
+        let mark = pose.mark
+        var box = mark.union(CGRect(x: mark.midX - 40, y: mark.minY, width: 80, height: mark.height + 130))
+        for grip in pose.grips { box = box.union(grip.rect) }
+        for strand in rig.strands where strand.isLeaving { box = box.union(strand.grip.rect) }
+        box = box.insetBy(dx: -70, dy: -34)
+        if pose.mood == .working || rig.isReaching { box.size.height = max(box.height, bounds.height - box.minY) }
+        return box
+    }
+
+    // MARK: What happens
+
+    private func setUp() {
+        guard !isSetUp else { return }
+        isSetUp = true
+        rig.reduce = reduceMotion
+        isFloating = !reduceMotion
+        if !pose.hasArrived {
+            isHere = reduceMotion
+            rig.setAwake(false, delay: 0)
+        }
+        rig.regrip(pose.grips)
+        if pose.grips.isEmpty { rig.startLoose() }
+        rig.setMood(pose.mood, hold: hold)
+        wake()
+    }
+
+    private var hold: GuideHold {
+        switch pose.grips.first?.shape {
+        case .card?: .card
+        case .poster?: .row
+        case nil: .empty
+        }
+    }
+
+    private func regrip() {
+        rig.regrip(pose.grips)
+        wake()
+    }
+
+    private func setMood() {
+        rig.setMood(pose.mood, hold: hold)
+        wake()
+    }
+
+    /// He comes in from above the top edge, and his light comes up as he lands.
+    private func arrive() {
+        isHere = true
+        rig.setAwake(true, delay: reduceMotion ? 0 : 0.25)
+        wake()
+    }
+
+    private func wake() {
+        isRunning = true
+    }
+
+    /// Stops the clock once nothing moves, so at rest only the float is running.
+    private func settle() async {
+        guard isRunning else { return }
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(250))
+            if rig.isSettled {
+                isRunning = false
+                return
             }
         }
-        for old in strands where old.isLeaving || !ids.contains(old.grip.id) {
-            next.append(Strand(id: old.id, grip: old.grip, isLeaving: true))
-        }
-        strands = next
-        let leaving = next.filter(\.isLeaving).map(\.id)
-        guard !leaving.isEmpty else { return }
-        Task {
-            try? await Task.sleep(for: .seconds(Self.trimDuration + 0.1))
-            strands.removeAll { leaving.contains($0.id) && $0.isLeaving }
+    }
+
+    /// His resting life: a blink, a glance to the right, a double blink, once every 4.8 s. The clock only runs for each.
+    private func idle() async {
+        guard pose.mood == .resting, !reduceMotion else { return }
+        let steps: [(Double, () -> Void)] = [
+            (1.7, { rig.blink() }),
+            (0.7, { rig.glance(0.7, 0, hold: 0.9) }),
+            (1.2, { rig.blink() }),
+            (0.25, { rig.blink() }),
+            (0.95, {}),
+        ]
+        while !Task.isCancelled {
+            for (wait, action) in steps {
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled else { return }
+                action()
+                wake()
+            }
         }
     }
 }
@@ -113,139 +223,5 @@ private struct GuideFloat<Content: View>: View, Animatable {
 
     var body: some View {
         content(lift)
-    }
-}
-
-/// One thing's strands while they are drawn: its own, so a thing let go of can go on drawing in while its replacement draws
-/// out.
-struct Strand: Identifiable, Equatable {
-    let id: UUID
-    var grip: GuideGrip
-    var isLeaving: Bool
-}
-
-/// The strands of one thing, from the mark's own outline to the top of what is held: Home's, as Ask Spine draws them. The
-/// reach is what moves: they are trimmed out of the mark and back into it, never faded.
-private struct GuideStrandView: View {
-    let strand: Strand
-    let mark: CGRect
-    /// How far the mark is lifted by its float, which the strands start from.
-    let lift: CGFloat
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isOut = false
-
-    var body: some View {
-        let reached: CGFloat = isOut && !strand.isLeaving ? 1 : 0
-        GuideReach(reach: reached, grip: strand.grip, mark: mark, lift: lift)
-            .animation(
-                reduceMotion ? .easeOut(duration: 0.1)
-                    : reached == 1 ? .easeInOut(duration: 0.4).delay(0.12) : .easeIn(duration: 0.25),
-                value: reached
-            )
-            .onAppear { isOut = true }
-    }
-}
-
-/// Draws a thing's strands trimmed to `reach`, on a canvas only as big as they can reach: it is drawn again on every frame of
-/// the float and of a growing strand.
-private struct GuideReach: View, Animatable {
-    var reach: CGFloat
-    let grip: GuideGrip
-    let mark: CGRect
-    let lift: CGFloat
-
-    var animatableData: CGFloat {
-        get { reach }
-        set { reach = newValue }
-    }
-
-    var body: some View {
-        let reachable = mark.union(grip.rect).insetBy(dx: -60, dy: -30)
-        let from = mark.offsetBy(dx: 0, dy: lift)
-        Canvas { context, _ in
-            guard reach > 0.001 else { return }
-            context.translateBy(x: -reachable.minX, y: -reachable.minY)
-            GuideStrands.draw(grip: grip, from: from, reach: reach, in: &context)
-        }
-        .frame(width: reachable.width, height: reachable.height)
-        .position(x: reachable.midX, y: reachable.midY)
-        .transaction { $0.animation = nil }
-    }
-}
-
-enum GuideStrands {
-    private static let lean = 1.15
-
-    static func draw(grip: GuideGrip, from mark: CGRect, reach: CGFloat, in context: inout GraphicsContext) {
-        let header = OpenPose.Header(markRect: mark, scale: mark.height / HomeHeaderLayout.markHeight, height: 0)
-        let inside = HomeLineGeometry.insideMark * header.scale
-        switch grip.shape {
-        case let .poster(slot):
-            let origin = OpenPose.origin(d: slot * OpenPose.originReach, header: header)
-            let arm = OpenPose.cubic(
-                from: origin.point, angle: origin.angle, to: CGPoint(x: grip.rect.midX, y: grip.rect.minY), inside: inside
-            )
-            stroke(arm, width: 0.8, opacity: 0.7, reach: reach, in: &context)
-        case .card:
-            // The wings', then the tail's on top.
-            for side: CGFloat in [-1, 1, 0] {
-                let arm = OpenPose.cubic(
-                    from: OpenPose.origin(d: side, header: header).point,
-                    angle: .pi / 2 - Double(side) * lean,
-                    to: CGPoint(x: grip.rect.midX + side * grip.rect.width * 0.43, y: grip.rect.minY),
-                    inside: inside
-                )
-                stroke(arm, width: side == 0 ? 1.05 : 0.9, opacity: side == 0 ? 0.85 : 0.75, reach: reach, in: &context)
-            }
-        }
-    }
-
-    private static func stroke(
-        _ arm: HomeLine, width: CGFloat, opacity: Double, reach: CGFloat, in context: inout GraphicsContext
-    ) {
-        HomeStrand.stroke(
-            arm.path.trimmedPath(from: 0, to: reach),
-            from: arm.start,
-            to: OpenPose.mix(arm.start, arm.end, HomeStrand.wingFadeShare),
-            tint: .white,
-            width: width,
-            opacity: opacity,
-            in: &context
-        )
-    }
-}
-
-/// The mark itself, flat white, and the light in its opening.
-private struct GuideMarkView: View {
-    let mood: GuideMood
-    let mark: CGRect
-
-    /// The opening's middle and half width, in the logo's own units.
-    private static let eyeCenter = CGPoint(x: 0, y: 528)
-    private static let eyeRadius: CGFloat = 112
-    private static let warm = Color(red: 1, green: 0.78, blue: 0.42)
-
-    var body: some View {
-        let k = mark.width / OpenPose.logoBox.width
-        let radius = Self.eyeRadius * k
-        let center = CGPoint(x: mark.midX, y: mark.minY + (Self.eyeCenter.y - OpenPose.logoBox.minY) * k)
-        ZStack(alignment: .topLeading) {
-            // Under the mark, so it shows only through the opening.
-            Circle()
-                .fill(RadialGradient(
-                    colors: [Self.warm, Self.warm.opacity(0.55), Self.warm.opacity(0)],
-                    center: .center, startRadius: 0, endRadius: radius
-                ))
-                .frame(width: radius * 2, height: radius * 2)
-                .opacity(mood == .resting ? 0.8 : 1)
-                .position(center)
-                .animation(.easeInOut(duration: 0.4), value: mood)
-            HomeMarkShape()
-                .fill(.white, style: FillStyle(eoFill: true))
-                .opacity(0.9)
-                .frame(width: mark.width, height: mark.height)
-                .position(x: mark.midX, y: mark.midY)
-        }
     }
 }
