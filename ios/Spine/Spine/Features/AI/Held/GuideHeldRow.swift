@@ -118,6 +118,7 @@ struct GuideRow: View {
                 GuideMoreCell(count: more.count, size: CGSize(width: width, height: plan.posterHeight)) {
                     open(.titles(more.route))
                 }
+                .guideZoomSource(.titles(more.route))
                 .guideGrip("\(context.turnID)-\(item.id)", shape: .poster(slot: slot))
             } else {
                 Button { item.action?(open) } label: {

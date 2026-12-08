@@ -166,6 +166,10 @@ final class GuideStageModel {
     private(set) var hasEarlier = false
     /// The first moments are over: he has come down and his line may begin.
     private(set) var hasArrived = false
+    /// Counted up each time he is tapped and each time a mood's one-shot should play again without the mood changing: the
+    /// figure plays them.
+    private(set) var pokes = 0
+    private(set) var beats = 0
     /// His line is not finished: it is being said. His replies stay back until it is.
     var isSpeaking = false
 
@@ -689,6 +693,7 @@ final class GuideStageModel {
             page.spoken = false
         }
         if draft.isEmpty, !said.isEmpty { draft = said }
+        if mood == .puzzled { beats += 1 }
         refreshMood()
     }
 
@@ -807,6 +812,7 @@ final class GuideStageModel {
         guard before == .waiting else { return }
         switch turn.state {
         case .saved:
+            if mood == .pleased { beats += 1 }
             pleasedUntil = Date().addingTimeInterval(Self.pleasedDuration)
             GuideHaptics.saved()
             for ref in Self.refs(in: turn.view) { MediaStateChange.post(ref: ref) }
@@ -878,12 +884,15 @@ final class GuideStageModel {
     }
 
     private func markPresenting() {
+        // A second answer while he still presents the first plays his nod again.
+        if mood == .presenting { beats += 1 }
         presentingUntil = Date().addingTimeInterval(Self.presentingDuration)
         refreshMood()
     }
 
     /// A tap on him: the soft tap that goes with it.
     func poke() {
+        pokes += 1
         GuideHaptics.poked()
     }
 

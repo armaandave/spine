@@ -90,9 +90,11 @@ struct GuideStageView: View {
                 ZStack(alignment: .topLeading) {
                     pages(geometry: geometry, bigRoom: bigRoom)
                     GuideFigure(
-                        pose: GuideFigurePose(mark: geometry.mark, grips: isDragging ? [] : grips, mood: model.mood)
+                        pose: GuideFigurePose(
+                            mark: geometry.mark, grips: isDragging ? [] : grips, mood: model.mood,
+                            hasArrived: model.hasArrived, pokes: model.pokes, beats: model.beats
+                        )
                     )
-                    .modifier(GuideArrival(hasArrived: model.hasArrived, height: geometry.mark.maxY + 40))
                 }
             }
             .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: isCompact)
@@ -242,27 +244,6 @@ struct GuideStageView: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
         .animation(.easeOut(duration: 0.2), value: isCompact)
-    }
-}
-
-/// The first time the tab is up in a session he is lowered in from above the top edge while his light comes up; afterwards he is
-/// simply there.
-private struct GuideArrival: ViewModifier {
-    let hasArrived: Bool
-    /// How far above its place he starts: out past the top edge.
-    let height: CGFloat
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isDown = false
-
-    func body(content: Content) -> some View {
-        content
-            .offset(y: isDown || reduceMotion ? 0 : -height)
-            .opacity(isDown || reduceMotion ? 1 : 0)
-            .animation(reduceMotion ? nil : .spring(duration: 0.6, bounce: 0.1), value: isDown)
-            .onChange(of: hasArrived, initial: true) { _, arrived in
-                if arrived { isDown = true }
-            }
     }
 }
 
