@@ -4,7 +4,7 @@ import SwiftUI
 /// and gestures. Nothing in here animates itself.
 enum GuideFigureDrawing {
     /// The warm light of the eye (a pale amber ivory) and the green of "saved".
-    private static let warm = (r: 1.0, g: 0.90, b: 0.70)
+    private static let warm = (r: 1.0, g: 0.86, b: 0.52)
     private static let green = (r: 0.35, g: 0.88, b: 0.50)
     /// The eye is the mark's own round opening, this many of the logo's units across from its middle.
     private static let eyeRadius: CGFloat = 125
@@ -138,7 +138,10 @@ enum GuideFigureDrawing {
         let radius = eyeRadius * k
         let center = GuideFrame.markPoint(GuideFrame.eyeLogo, in: local)
         var eye = m
-        eye.clip(to: opening(of: shape))
+        let socket = opening(of: shape)
+        eye.clip(to: socket)
+        // A dark socket, so the light reads as light and not as a tinted hole, whatever art is behind him.
+        eye.fill(socket, with: .color(.black.opacity(0.62)))
         let travel = radius * eyeTravel
         let c = CGPoint(x: center.x + body.ex * travel, y: center.y + body.ey * travel)
         let level = max(0, min(1, body.glow))
@@ -152,17 +155,17 @@ enum GuideFigureDrawing {
         var lit = eye
         lit.translateBy(x: c.x, y: c.y)
         lit.scaleBy(x: 1, y: max(0.06, 1 - 0.94 * body.lid))
-        let halo = radius * (0.78 + 0.3 * level + 0.15 * body.spark)
+        let halo = radius * (0.9 + 0.3 * level + 0.15 * body.spark)
         lit.fill(
             Path(ellipseIn: CGRect(x: -halo, y: -halo, width: 2 * halo, height: 2 * halo)),
             with: .radialGradient(
-                Gradient(colors: [light(Double(level) * 0.75), light(0)]), center: .zero, startRadius: 0, endRadius: halo
+                Gradient(colors: [light(min(1, Double(level) * 1.2)), light(0)]), center: .zero, startRadius: 0, endRadius: halo
             )
         )
-        let core = radius * 0.31
+        let core = radius * 0.36
         lit.fill(
             Path(ellipseIn: CGRect(x: -core, y: -core, width: 2 * core, height: 2 * core)),
-            with: .color(light(min(1, Double(level) * 1.4)))
+            with: .color(light(min(1, Double(level) * 2.0)))
         )
 
         // The green ping: a ring that opens inside the eye, and a thin four-point twinkle.
