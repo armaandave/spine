@@ -580,6 +580,30 @@ final class ProfileSettingsViewModel {
         }
     }
 
+    /// Saves the private switch as soon as it moves, on its own; a failed save puts it back and says why in
+    /// `errorMessage`.
+    @discardableResult
+    func setPrivate(_ value: Bool) async -> UserProfile? {
+        let before = isPrivate
+        isPrivate = value
+        do {
+            let updated = try await profileRepository.updateProfile(ProfileUpdateRequest(isPrivate: value))
+            // Only the switch: the name, username, location and bio being typed wait for the ✓.
+            profile = updated
+            isPrivate = updated.isPrivate
+            NotificationCenter.default.post(name: .profileDidUpdate, object: nil, userInfo: ["profile": updated])
+            return updated
+        } catch {
+            isPrivate = before
+            if case APIError.unauthorized = error {
+                onUnauthorized()
+            } else if !(error is CancellationError) {
+                handle(error)
+            }
+            return nil
+        }
+    }
+
     func changePassword() async -> Bool {
         guard newPassword == newPasswordConfirm else {
             fieldErrors = ["new_password_confirm": "Passwords do not match."]
