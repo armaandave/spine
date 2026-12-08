@@ -117,8 +117,6 @@ struct GuideWords: View {
             // Before the line, not as it appears: with Reduce Motion a line that is there from the start is finished by this
             // first update, and his answers wait to hear that it was said.
             typist.onFinish = { [key = page.key] in onSpoke(key) }
-            // A line is one page: a long one is set smaller and never split.
-            typist.configure(font: font, width: feed.width, maxLines: 1000)
             typist.update(line: feed.line, isComplete: feed.isComplete, silent: feed.silent, canSpeak: feed.canSpeak)
         }
         // Back from a page he stopped for, he goes on from where he was.
@@ -172,13 +170,13 @@ private struct GuideSpokenLine: View {
     }
 
     private var attributed: AttributedString {
-        var text = AttributedString(typist.pageText)
-        let page = typist.pageRange
+        var text = AttributedString(typist.text)
+        let page = 0 ..< typist.text.count
         for match in matches {
             let shown = match.range.clamped(to: page)
             guard !shown.isEmpty else { continue }
-            let start = text.index(text.startIndex, offsetByCharacters: shown.lowerBound - page.lowerBound)
-            let end = text.index(text.startIndex, offsetByCharacters: shown.upperBound - page.lowerBound)
+            let start = text.index(text.startIndex, offsetByCharacters: shown.lowerBound)
+            let end = text.index(text.startIndex, offsetByCharacters: shown.upperBound)
             text[start ..< end].foregroundColor = GuideInk.gold
             text[start ..< end].link = URL(string: "spine-title://\(match.title)")
         }

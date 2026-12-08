@@ -13,6 +13,7 @@ struct GuideSuggestView: View {
 
     @Environment(\.guideOpen) private var open
     @Environment(\.guideGate) private var gate
+    @Environment(\.guideZoom) private var zoom
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var model: HomeTilesModel
     @State private var state: HomeTilesState
@@ -123,7 +124,9 @@ struct GuideSuggestView: View {
                 label: "Suggestions",
                 height: GuideSuggestPlan.tileHeight,
                 // The closed row hangs down behind his box, which is the stage's bottom safe area.
-                settlesClosed: false
+                settlesClosed: false,
+                // The title page opens out of the poster that was tapped.
+                zoomSource: { poster in zoom.map { (GuideDestination.title(poster.media.ref).id, $0) } }
             )
             .modifier(HeaderTerm(p: isOpen ? 1 : 0, layout: layout))
             closedButtons(plan: plan, posters: posters)

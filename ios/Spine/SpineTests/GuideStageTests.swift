@@ -323,7 +323,6 @@ final class GuideSpeechTests: XCTestCase {
 final class GuideTypistTests: XCTestCase {
     private func typist(canSpeak: Bool) -> GuideTypist {
         let typist = GuideTypist()
-        typist.configure(font: .systemFont(ofSize: 20), width: 300, maxLines: 3)
         typist.update(line: "one two three four five six seven eight nine ten", isComplete: true, silent: false, canSpeak: canSpeak)
         return typist
     }
@@ -358,7 +357,6 @@ final class GuideTypistTests: XCTestCase {
         let typist = GuideTypist()
         var finished = 0
         typist.onFinish = { finished += 1 }
-        typist.configure(font: .systemFont(ofSize: 20), width: 300, maxLines: 3)
 
         typist.update(line: "back already?", isComplete: true, silent: true, canSpeak: true)
 
@@ -371,34 +369,14 @@ final class GuideTypistTests: XCTestCase {
 
 final class GuideLinePagerTests: XCTestCase {
     private let font = UIFont.systemFont(ofSize: 20, weight: .medium)
-    private let long = "ok so. heat is two men who are exactly the same person and only one of them knows it. "
-        + "the coffee scene is the whole movie, everything before it is them circling and everything after is the bill."
 
-    func testALongLineBreaksAtWordsIntoPagesThatAddUpToTheWholeLine() {
-        XCTAssertEqual(GuideLinePager.pages(of: "back already?", font: font, width: 300, maxLines: 3), [0 ..< 13])
-
-        let pages = GuideLinePager.pages(of: long, font: font, width: 280, maxLines: 3)
-
-        XCTAssertGreaterThan(pages.count, 1)
-        XCTAssertEqual(pages.first?.lowerBound, 0)
-        XCTAssertEqual(pages.last?.upperBound, long.count)
-        for (page, next) in zip(pages, pages.dropFirst()) {
-            XCTAssertEqual(page.upperBound, next.lowerBound)
-        }
-        // A page never starts in the middle of a word.
-        let characters = Array(long)
-        for page in pages.dropFirst() {
-            XCTAssertTrue(characters[page.lowerBound - 1].isWhitespace)
-        }
-    }
-
-    func testLinesAreCountedTheWayThePagerCutsThem() {
-        let count = GuideLinePager.lineCount(of: long, font: font, width: 280)
+    func testLinesAreCountedTheWayTheTextWraps() {
+        let long = "ok so. heat is two men who are exactly the same person and only one of them knows it. "
+            + "the coffee scene is the whole movie, everything before it is them circling and everything after is the bill."
 
         XCTAssertEqual(GuideLinePager.lineCount(of: "", font: font, width: 280), 0)
         XCTAssertEqual(GuideLinePager.lineCount(of: "back already?", font: font, width: 280), 1)
-        XCTAssertGreaterThan(count, 3)
-        XCTAssertEqual(GuideLinePager.pages(of: long, font: font, width: 280, maxLines: 3).count, (count + 2) / 3)
+        XCTAssertGreaterThan(GuideLinePager.lineCount(of: long, font: font, width: 280), 3)
     }
 }
 
