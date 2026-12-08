@@ -15,8 +15,10 @@ BY_ID = {genre["id"]: genre for genre in GENRES}
 BY_NAME = {}
 for _genre in sorted(GENRES, key=lambda row: (row["parent"] is not None, int(row["id"]))):
     BY_NAME.setdefault(_genre["name"].casefold(), _genre["id"])
-# Names older installed pages send, before album chips used Apple's own spelling.
+# MusicBrainz's names for Apple genres: older installed pages send them as chips, and
+# an Apple genre's page ranks their albums too (``apple_music.ranking_genres``).
 ALIASES = {
+    "heavy metal": "Metal",
     "hip hop": "Hip-Hop/Rap",
     "hip-hop": "Hip-Hop/Rap",
     "r&b": "R&B/Soul",
