@@ -1,4 +1,4 @@
-"""Apple genre chips and charts need no MusicBrainz genre rows or matches."""
+"""Apple genre chips: the all-time ranking where enough albums are linked, else Apple's charts."""
 
 from copy import deepcopy
 from unittest.mock import patch
@@ -9,7 +9,7 @@ from django.test import override_settings
 from rest_framework.test import APIClient
 
 from app import apple_genres
-from app.models import DiaryEntry, ItemFilterFacet, Music, MusicAlbumLink
+from app.models import DiaryEntry, ItemFilterFacet, Music, MusicAlbumLink, MusicGenreAlbum
 from app.providers import apple_music, services
 from app.tests.providers.test_apple_music import AppleMusicTestCase, apple_item, fixture, genre_facets, query
 
@@ -102,6 +102,51 @@ class AppleGenrePageTests(AppleMusicTestCase):
         clear_pause()
         self.apple((200, chart(sos())), (200, {"data": [sos()]}))
         self.assertEqual(len(apple_music.discover(genre="R&B/Soul")["results"]), 1)
+
+    def ranked(self, genre, mbid, reads, apple_id=None, status=MusicAlbumLink.Status.MATCHED):
+        MusicGenreAlbum.objects.create(
+            genre=genre, release_group_mbid=mbid, title=mbid, page_views=reads, listeners=1, listens=1,
+        )
+        if apple_id:
+            MusicAlbumLink.objects.create(release_group_mbid=mbid, apple_album_id=apple_id, status=status, tier=3)
+
+    @patch.object(apple_music, "GENRE_RANKED_MIN", 2)
+    def test_linked_albums_rank_by_all_time_reads_before_the_chart(self):
+        other = sos()
+        other["id"] = "999"
+        other["attributes"].update(name="Different Album", url="https://music.apple.com/us/album/different/999")
+        other["views"] = {}
+        self.ranked("hip hop", "sos", 100, SOS)
+        self.ranked("hip hop", "other", 300, "999")
+        self.ranked("hip hop", "unlinked", 500)
+        self.ranked("hip hop", "unmatched", 400, "777", status=MusicAlbumLink.Status.UNMATCHED)
+        self.ranked("rock", "rock", 900, "888")
+        fake = self.apple((200, {"data": [sos(), other]}), (200, {"data": [sos(), other]}))
+        data = apple_music.discover(genre="Hip-Hop/Rap")
+        self.assertEqual([row["media_id"] for row in data["results"]], ["999", SOS])
+        self.assertEqual(query(fake.requests[0])["ids"], f"999,{SOS}")
+        self.assertEqual(len(fake.requests), 2)
+        # Fewer linked albums than the minimum: Apple's chart.
+        cache.clear()
+        MusicAlbumLink.objects.filter(release_group_mbid="other").delete()
+        fake = self.answers(sos())
+        self.assertEqual([row["media_id"] for row in apple_music.discover(genre="Hip-Hop/Rap")["results"]], [SOS])
+        self.assertEqual(query(fake.requests[1])["genre"], "18")
+
+    def test_a_chip_ranks_the_musicbrainz_genres_named_like_it(self):
+        known = ["hip hop", "jazz rap", "west coast hip hop", "r&b", "soul", "alternative rock", "metal", "heavy metal", "pop rock"]
+        for chip, expected in (
+            ("Hip-Hop/Rap", ["hip hop", "jazz rap"]),
+            ("hip hop", ["hip hop"]),
+            ("West Coast Rap", ["west coast hip hop"]),
+            ("R&B/Soul", ["r&b", "soul"]),
+            ("Alternative", ["alternative rock"]),
+            ("Metal", ["heavy metal", "metal"]),
+            ("Pop/Rock", ["pop rock"]),
+            ("Classical", []),
+        ):
+            with self.subTest(chip=chip):
+                self.assertEqual(apple_music.ranking_genres(chip, known), expected)
 
     def test_unknown_genres_are_empty_without_network_or_musicbrainz_fallback(self):
         self.assertEqual(apple_music.discover(genre="made up genre")["results"], [])

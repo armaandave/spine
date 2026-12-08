@@ -913,8 +913,7 @@ class MusicLinkTaskRegistrationTests(SimpleTestCase):
         link.assert_called_once_with()
 
     @override_settings(MUSIC_CATALOG_SOURCE="apple_music")
-    def test_native_genre_browsing_does_not_run_the_legacy_matcher(self):
-        with patch("app.music_links.link_genre_albums") as matcher:
-            result = link_genre_albums_to_apple.run()
-        self.assertEqual(result, {"skipped": "Genre pages use Apple Music charts directly"})
-        matcher.assert_not_called()
+    def test_genre_albums_are_linked_on_the_apple_catalog(self):
+        with patch("app.music_links.link_genre_albums", return_value={"matched": 1}) as matcher:
+            self.assertEqual(link_genre_albums_to_apple.run(), {"matched": 1})
+        matcher.assert_called_once_with()
