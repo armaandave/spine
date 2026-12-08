@@ -2754,57 +2754,59 @@ private struct ProfileSettingsSheet: View {
 
     var body: some View {
         NavigationStack {
-            ZStack(alignment: .top) {
-                SpinePageBackground()
-                SettingsBackdropWash(url: backdropURL)
-                    .ignoresSafeArea()
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 0) {
+                    if let currentProfile {
+                        SettingsShareCard(profile: currentProfile)
+                            .padding(.top, 8)
 
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 0) {
-                        if let currentProfile {
-                            SettingsShareCard(profile: currentProfile)
-                                .padding(.top, 8)
+                        accountRows(currentProfile)
+                            .padding(.top, 30)
+                    }
 
-                            accountRows(currentProfile)
-                                .padding(.top, 30)
+                    SettingsMenuHeading(title: "Imports")
+                        .padding(.top, 28)
+                    importRows
+
+                    SettingsMenuGroup {
+                        NavigationLink {
+                            SettingsPasswordPage(viewModel: viewModel)
+                        } label: {
+                            SettingsMenuRow(title: "Password")
                         }
+                        NavigationLink {
+                            SettingsAboutPage()
+                        } label: {
+                            SettingsMenuRow(title: "About Spine", value: Self.appVersion, showsDivider: false)
+                        }
+                    }
+                    .buttonStyle(ProfileMenuRowButtonStyle())
+                    .padding(.top, 28)
 
-                        SettingsMenuHeading(title: "Imports")
-                            .padding(.top, 28)
-                        importRows
-
-                        SettingsMenuGroup {
-                            NavigationLink {
-                                SettingsPasswordPage(viewModel: viewModel)
-                            } label: {
-                                SettingsMenuRow(title: "Password")
-                            }
-                            NavigationLink {
-                                SettingsAboutPage()
-                            } label: {
-                                SettingsMenuRow(title: "About Spine", value: Self.appVersion, showsDivider: false)
-                            }
+                    SettingsMenuGroup {
+                        Button {
+                            isLogoutConfirmationPresented = true
+                        } label: {
+                            Text("Sign Out")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(Color(red: 1, green: 69 / 255, blue: 58 / 255))
+                                .frame(maxWidth: .infinity, minHeight: 50)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(ProfileMenuRowButtonStyle())
-                        .padding(.top, 28)
-
-                        SettingsMenuGroup {
-                            Button {
-                                isLogoutConfirmationPresented = true
-                            } label: {
-                                Text("Sign Out")
-                                    .font(.system(size: 17, weight: .semibold))
-                                    .foregroundStyle(Color(red: 1, green: 69 / 255, blue: 58 / 255))
-                                    .frame(maxWidth: .infinity, minHeight: 50)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(ProfileMenuRowButtonStyle())
-                        }
-                        .padding(.top, 28)
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 56)
+                    .padding(.top, 28)
                 }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 56)
+            }
+            // Behind the page, not beside it, so the wash (620 points) never makes the page taller than the screen.
+            .background(alignment: .top) {
+                SettingsBackdropWash(url: backdropURL)
+                    .ignoresSafeArea()
+            }
+            .background {
+                SpinePageBackground()
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

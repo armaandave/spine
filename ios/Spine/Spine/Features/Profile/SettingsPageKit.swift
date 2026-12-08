@@ -17,20 +17,23 @@ struct SettingsPage<Content: View>: View {
     @Environment(\.settingsBackdropURL) private var backdropURL
 
     var body: some View {
-        ZStack(alignment: .top) {
-            SpinePageBackground()
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 0) {
+                content
+            }
+            .padding(.horizontal, 18)
+            .padding(.top, 12)
+            .padding(.bottom, 56)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        // Behind the page, not beside it: the wash is taller than what the keyboard leaves, and as a sibling it made the
+        // page taller than the screen, which then sat centred with its top under the bar.
+        .background(alignment: .top) {
             SettingsBackdropWash(url: backdropURL)
                 .ignoresSafeArea()
-
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 0) {
-                    content
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 12)
-                .padding(.bottom, 56)
-            }
-            .scrollDismissesKeyboard(.interactively)
+        }
+        .background {
+            SpinePageBackground()
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
