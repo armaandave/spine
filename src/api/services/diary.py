@@ -12,6 +12,7 @@ from api.serializers.common import (
     find_item,
     get_or_create_item_from_metadata,
     media_summary_from_item,
+    prime_collection_items,
     user_state_for_item,
     user_summary,
 )
@@ -19,14 +20,24 @@ from api.services import sharing
 from api.services import tracking as tracking_service
 from app import (
     anime_tracking,
+    exposure,
     series_tracking,
     single_weight,
     tv_tracking,
     user_calendar,
 )
-from app.models import Item, MediaLike, MediaTypes, Sources, Tag, TVListing
+from app.models import (
+    DiaryEntryTag,
+    Item,
+    MediaLike,
+    MediaTypes,
+    Sources,
+    Tag,
+    TVListing,
+)
 from app.providers import services as provider_services
 from app.services import create_diary_entry, update_diary_entry
+from lists.models import list_media_type
 from social.models import Activity, Comment, ContentLike
 
 # Where a TV log was saved from; they shape the response, not the log (TV-404, TV-705).
@@ -652,3 +663,34 @@ def tag_results(query, user=None, *, limit=10, entries=None):
         {"name": tag.name, "usage_count": getattr(tag, "user_usage_count", tag.usage_count)}
         for tag in queryset
     ]
+
+
+def add_tag_media(results, entries, *, request=None, viewer=None, per_tag=3):
+    """Give each tag result the titles of its newest logs in ``entries`` as ``media``.
+
+    Up to ``per_tag`` titles, newest log first, each title once: the Tags page's poster
+    stack. ``media_types`` are the types of all its logs, as a list card names them.
+    One light query for every tag's logs, then one for the titles shown.
+    """
+    newest = {result["name"]: [] for result in results}
+    held = {name: set() for name in newest}
+    links = (
+        DiaryEntryTag.objects.filter(diary_entry__in=entries, tag__name__in=list(newest))
+        .order_by("-diary_entry__consumed_at", "-diary_entry_id")
+        .values_list("tag__name", "diary_entry__item_id", "diary_entry__item__media_type")
+    )
+    for name, item_id, media_type in links:
+        held[name].add(list_media_type(media_type))
+        item_ids = newest[name]
+        if len(item_ids) < per_tag and item_id not in item_ids:
+            item_ids.append(item_id)
+    items = Item.objects.in_bulk({item_id for item_ids in newest.values() for item_id in item_ids})
+    prime_collection_items(items.values(), viewer)
+    order = exposure.primary_media_types()
+    for result in results:
+        result["media"] = [
+            media_summary_from_item(items[item_id], request=request, user=viewer, include_user_state=False)
+            for item_id in newest[result["name"]]
+        ]
+        result["media_types"] = [value for value in order if value in held[result["name"]]]
+    return results

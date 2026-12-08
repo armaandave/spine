@@ -604,20 +604,6 @@ struct SearchViewContent: View {
         ZStack {
             NavigationStack {
                 VStack(spacing: 0) {
-                    if showsLargeTitle {
-                        Text(title)
-                            .font(.system(size: 30, weight: .heavy))
-                            .tracking(-0.5)
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 4)
-                            .padding(.bottom, 8)
-                            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                            .accessibilityAddTraits(.isHeader)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
-
                     MediaSearchBar(
                         text: $draftText,
                         selectedMediaType: selectedMediaTypeBinding,
@@ -679,7 +665,6 @@ struct SearchViewContent: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .animation(.smooth(duration: 0.35), value: showsLargeTitle)
                 // Down past the type page's plate, which sits under the field and the type bar.
                 .background(alignment: .top) {
                     LibraryBlurredTop(
@@ -693,7 +678,7 @@ struct SearchViewContent: View {
                 .mediaLensAtmosphere(theme: currentTheme)
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
-                // The Search tab names itself in big type above the box instead (a picker keeps its bar and Cancel).
+                // The Search tab has no title: the box sits at the top (a picker keeps its bar and Cancel).
                 .toolbar(isSearchTab ? .hidden : .automatic, for: .navigationBar)
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .toolbarColorScheme(.dark, for: .navigationBar)
@@ -780,12 +765,6 @@ struct SearchViewContent: View {
     private var showsTypeLists: Bool {
         isSearchTab && !isSearchActive && draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && selectedSearchType != APIConstants.allMedia && selectedSearchType != SearchViewModel.usersScope
-    }
-
-    /// "Search" in big type over the box while the page shows every kind's lists; it tucks away once you search.
-    private var showsLargeTitle: Bool {
-        isSearchTab && !isSearchActive && selectedSearchType == APIConstants.allMedia
-            && draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private var typedText: String {

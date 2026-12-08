@@ -258,7 +258,16 @@ class DiaryTagsView(APIView):
     def get(self, request):
         user = request.user if request.query_params.get("mine") == "true" else None
         limit = None if request.query_params.get("all") == "true" else 10
-        return Response({"results": diary_service.tag_results(request.query_params.get("q", ""), user=user, limit=limit)})
+        results = diary_service.tag_results(request.query_params.get("q", ""), user=user, limit=limit)
+        if user is not None and request.query_params.get("media") == "true":
+            # The Tags page's poster stacks: each tag's newest titles.
+            diary_service.add_tag_media(
+                results,
+                DiaryEntry.objects.filter(user=user),
+                request=request,
+                viewer=request.user,
+            )
+        return Response({"results": results})
 
 
 class DiaryLikeView(APIView):

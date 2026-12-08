@@ -2583,19 +2583,15 @@ private struct MediaDetailPageView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
 
-            if progressUpdateDetail == nil, selectedTab == .search {
+            // With Spine at the left, there's no Search button: Home keeps the right.
+            if progressUpdateDetail == nil, selectedTab == .search, askSpineRepository == nil {
                 ExplorationSearchButton(glass: .clear.interactive())
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
-                    .frame(
-                        maxWidth: .infinity,
-                        maxHeight: .infinity,
-                        alignment: askSpineRepository == nil ? .bottomLeading : .bottomTrailing
-                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
 
-            // With Spine at the left, Search takes Home's place in the Search tab.
-            if progressUpdateDetail == nil, askSpineRepository == nil || selectedTab != .search {
+            if progressUpdateDetail == nil {
                 ExplorationHomeButton(glass: .clear.interactive())
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
@@ -4521,7 +4517,9 @@ private struct MediaDetailPageView: View {
     }
 
     private func heroPosterTopOffset(for detail: MediaDetail) -> CGFloat {
-        MediaDetailLayout.heroPosterTopOffset + (backdropURLString(for: detail) == nil ? 0 : MediaDetailLayout.backdropTopSpacing)
+        MediaDetailLayout.heroPosterTopOffset
+            + (backdropURLString(for: detail) == nil
+                ? 0 : MediaDetailLayout.backdropTopSpacing + MediaDetailLayout.backdropHeroDrop)
     }
 
     @ViewBuilder
@@ -5692,6 +5690,8 @@ private enum MediaDetailLayout {
     static let episodeAccessibilityArtworkHeight: CGFloat = 280
     static let heroPosterTopOffset: CGFloat = 108
     static let backdropTopSpacing: CGFloat = 137.5
+    /// How much further down a backdrop page's poster and title sit, so most of the backdrop shows above them.
+    static let backdropHeroDrop: CGFloat = 22
     static let genrePillHeight: CGFloat = 31
     static let ratingBadgeSize: CGFloat = 24
     static let ratingPillVerticalPadding: CGFloat = 6

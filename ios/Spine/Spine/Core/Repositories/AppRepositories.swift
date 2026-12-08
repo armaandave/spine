@@ -341,6 +341,8 @@ protocol DiaryRepository {
     func tags(query: String, mine: Bool) async throws -> [DiaryTagSuggestion]
     func tags(query: String) async throws -> [DiaryTagSuggestion]
     func allTags(mine: Bool) async throws -> [DiaryTagSuggestion]
+    /// Every tag with the titles of its newest logs, for the Tags page.
+    func allTagsWithMedia(mine: Bool) async throws -> [DiaryTagSuggestion]
     /// The same reads for someone else's diary (`/users/<username>/diary/`), for their profile pages.
     func owned(by username: String) -> DiaryRepository
 }
@@ -489,6 +491,10 @@ extension DiaryRepository {
 
     func allTags(mine: Bool) async throws -> [DiaryTagSuggestion] {
         try await tags(query: "", mine: mine)
+    }
+
+    func allTagsWithMedia(mine: Bool) async throws -> [DiaryTagSuggestion] {
+        try await allTags(mine: mine)
     }
 
     func owned(by _: String) -> DiaryRepository {
@@ -1747,9 +1753,20 @@ struct APIDiaryRepository: DiaryRepository {
     }
 
     func allTags(mine: Bool) async throws -> [DiaryTagSuggestion] {
+        try await allTags(mine: mine, withMedia: false)
+    }
+
+    func allTagsWithMedia(mine: Bool) async throws -> [DiaryTagSuggestion] {
+        try await allTags(mine: mine, withMedia: true)
+    }
+
+    private func allTags(mine: Bool, withMedia: Bool) async throws -> [DiaryTagSuggestion] {
         var queryItems = [URLQueryItem(name: "all", value: "true")]
         if mine {
             queryItems.append(URLQueryItem(name: "mine", value: "true"))
+        }
+        if withMedia {
+            queryItems.append(URLQueryItem(name: "media", value: "true"))
         }
         let response: DiaryTagSuggestionsResponse = try await client.get(
             userScopedPath("diary/tags/", username: username),

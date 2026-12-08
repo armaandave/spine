@@ -12,7 +12,8 @@ The Apple catalog is the default. Search, artist search, artist pages and genre
 browsing use Apple Music. The installed app already supports these responses.
 
 On 2026-10-27 Armaan chose Apple's genre vocabulary and native charts instead of
-reconstructing MusicBrainz genre pages. Album and song genres use Apple's labels,
+reconstructing MusicBrainz genre pages. Since 2026-12-07 genre pages rank by all-time
+popularity again where they can (Genre pages, below). Album and song genres use Apple's labels,
 minus the catch-all "Music". A MusicBrainz bridge may supply an earlier release date
 or an exact Spotify URL, but it never replaces Apple genres.
 
@@ -409,8 +410,28 @@ pages read it for their genres, date and Spotify button (see Album pages).
 
 ## Genre pages
 
-Genre pages use Apple's album charts directly. There is no MusicBrainz-to-Apple
-coverage requirement and no matching queue on the browsing path.
+On 2026-12-07 Armaan asked for genre pages ranked by all-time popularity, which
+Apple's charts (current popularity only) can't give. A genre page now lists the
+genre's albums most read about of all time, and uses Apple's chart only when too few
+of them are linked to Apple yet.
+
+- **All-time ranking.** `apple_music.discover` reads the weekly ranking
+  (`MusicGenreAlbum`: English Wikipedia reads since July 2015), keeps the albums a
+  matched or applied link row ties to an Apple album, and shows up to 200 of them,
+  most read first, as Apple albums (the chart's row shape, folding and hidden
+  listings). Cached for an hour.
+- **Which genres.** The ranking uses MusicBrainz's genre names, so a chip ranks the
+  ones named like it, ignoring case and punctuation (`apple_music.ranking_genres`):
+  the whole name, else each part of a name such as "R&B/Soul"; "X Rap" also reads
+  "X hip hop"; and an Apple genre also ranks the MusicBrainz names
+  `apple_genres.ALIASES` files under it ("alternative rock" for Alternative,
+  "heavy metal" for Metal). Subgenres aren't added.
+- **Fallback.** With fewer than 24 linked albums (`GENRE_RANKED_MIN`), the page is
+  Apple's current chart, as below.
+- **Linking.** The hourly genre link fill (`music_links.link_genre_albums`) runs on
+  the Apple catalog again, most read albums first, so more albums show over time.
+
+Apple's charts:
 
 - `app/apple_genres.py` and `app/data/apple_music_genres.json` hold Apple's music
   taxonomy (IDs/names/parents, recorded from Apple's public genre endpoint). This
@@ -425,8 +446,6 @@ coverage requirement and no matching queue on the browsing path.
 - An empty Apple chart stays empty, rather than switching silently to a different
   catalog. The explicit MusicBrainz discovery path remains available when the catalog
   setting is rolled back.
-- The legacy hourly genre matcher skips while Apple is the catalog. Its rows and
-  MusicBrainz genre data remain for compatibility and rollback.
 - Apple featured charts use the feed's Apple album IDs directly when the catalog is
   Apple. Foreign charts use Apple’s explicit equivalent-ID mapping for the app’s
   storefront. An album with no equivalent is reported as unavailable and omitted

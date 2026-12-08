@@ -1,6 +1,6 @@
 """Apple Music catalog API client, album pages, search and artist pages.
 
-Raw catalog fetches and the album, song, search, artist and genre chart pages built
+Raw catalog fetches and the album, song, search, artist and genre pages built
 in Spine's response shapes (docs/music/apple-music-catalog.md). Apple Music is the
 default catalog; MusicBrainz refs and the explicit rollback path remain supported.
 
@@ -23,6 +23,7 @@ import requests
 from cryptography.exceptions import UnsupportedAlgorithm
 from django.conf import settings
 from django.core.cache import cache
+from django.db.models import Max
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 from redis.exceptions import RedisError
@@ -36,6 +37,7 @@ from app.models import (
     ItemFilterFacet,
     MediaTypes,
     MusicAlbumLink,
+    MusicGenreAlbum,
     Sources,
 )
 from app.providers import musicbrainz, quota, services
@@ -118,6 +120,13 @@ _EDITION_WORDS = re.compile(
 _SPOTIFY_LINK_STATUSES = (MusicAlbumLink.Status.MATCHED, MusicAlbumLink.Status.APPLIED)
 # Link rows whose Apple albums genre pages and featured lists show.
 _SHOWN_LINK_STATUSES = (MusicAlbumLink.Status.MATCHED, MusicAlbumLink.Status.APPLIED)
+# A genre page lists up to 200 albums: the genre's most read about of all time when at
+# least this many have an Apple album, else Apple's current chart. Cached for an hour.
+GENRE_RANKED_MIN = 24
+GENRE_PAGE_LIMIT = 200
+GENRE_CACHE_TTL = 60 * 60
+# Apple's "West Coast Rap" is MusicBrainz's "west coast hip hop".
+_RAP = re.compile(r"\brap$", re.IGNORECASE)
 # An album page whose MusicBrainz bridge is missing or this old adds its identity to a
 # Redis set, which the "Fill Apple album bridges" task empties (app/music_links.py).
 BRIDGE_QUEUE_KEY = "apple_music:bridge_queue"
@@ -598,17 +607,22 @@ def person_page(artist_id):
 
 
 def discover(*, page=1, page_size=None, genre=None):
-    """Browse Apple's genre charts, using Apple album identities throughout.
+    """Return a genre page: its albums most read about of all time, else Apple's chart.
 
-    Cache the complete chart, then paginate after folding clean copies and
-    re-uploads. A short intermediate page must not hide later chart entries.
+    The weekly ranking (``MusicGenreAlbum``) files albums under MusicBrainz's genres,
+    and the hourly link fill ties them to Apple albums. A genre with fewer than
+    ``GENRE_RANKED_MIN`` linked albums shows Apple's current album chart instead.
+    Either list is cached whole, then paginated after folding clean copies and
+    re-uploads, so a short intermediate page can't hide later entries.
     """
     if not str(genre or "").strip():
         raise ValueError("genre is required for music discovery.")
-    genre_id = _chart_genre_id(genre)
     page = max(1, int(page))
     per_page = max(1, min(int(page_size or settings.PER_PAGE), 100))
-    rows = [] if genre_id is None else _genre_chart(genre_id)
+    rows = _ranked_genre(genre)
+    if rows is None:
+        genre_id = _chart_genre_id(genre)
+        rows = [] if genre_id is None else _genre_chart(genre_id)
     start = (page - 1) * per_page
     return {
         "page": page,
@@ -659,7 +673,62 @@ def _genre_chart(genre_id):
         more_chart = more_charts[0] if more_charts else more
         found.extend(more_chart.get("data") or [])
         next_path = more_chart.get("next")
-    found = [album for album in found[:200] if album.get("id")]
+    rows = _genre_rows([album for album in found[:GENRE_PAGE_LIMIT] if album.get("id")])
+    # Failures propagate and are never cached as an empty page.
+    cache.set(key, rows, GENRE_CACHE_TTL)
+    return rows
+
+
+def _ranked_genre(genre):
+    """Return a genre's Apple albums, most read about first, or None if too few are linked."""
+    key = f"apple_music:genre_ranked:v1:{_storefront()}:{_loose(genre)}"
+    rows = cache.get(key)
+    if rows is not None:
+        return rows
+    known = MusicGenreAlbum.objects.order_by().values_list("genre", flat=True).distinct()
+    names = ranking_genres(genre, known)
+    linked = MusicAlbumLink.objects.filter(status__in=_SHOWN_LINK_STATUSES).exclude(apple_album_id="")
+    ranked = [
+        row["release_group_mbid"]
+        for row in MusicGenreAlbum.objects.filter(
+            genre__in=names,
+            release_group_mbid__in=linked.values("release_group_mbid"),
+        )
+        .values("release_group_mbid")
+        .annotate(reads=Max("page_views"), heard=Max("listeners"))
+        .order_by("-reads", "-heard", "release_group_mbid")[:GENRE_PAGE_LIMIT]
+    ]
+    if len(ranked) < GENRE_RANKED_MIN:
+        return None
+    apple_ids = dict(linked.filter(release_group_mbid__in=ranked).values_list("release_group_mbid", "apple_album_id"))
+    ids = list(dict.fromkeys(apple_ids[mbid] for mbid in ranked))
+    by_id = {str(album["id"]): album for album in albums(ids)}
+    rows = _genre_rows([by_id[album_id] for album_id in ids if album_id in by_id])
+    cache.set(key, rows, GENRE_CACHE_TTL)
+    return rows
+
+
+def ranking_genres(genre, known):
+    """Return the genres of ``known`` (MusicBrainz's names) a genre chip's page ranks.
+
+    The one named like the chip, else like each part of a name such as "R&B/Soul", with
+    "X Rap" read as "X hip hop" too. Case, accents and punctuation don't count. An
+    Apple genre's chip also ranks the names ``apple_genres.ALIASES`` files under it, so
+    Alternative ranks "alternative rock".
+    """
+    by_loose = {}
+    for name in known:
+        by_loose.setdefault(_loose(name), name)
+    value = " ".join(str(genre or "").split())
+    parts = [value] if _loose(value) in by_loose else value.split("/")
+    wanted = [form for part in parts for form in (part, _RAP.sub("hip hop", part.strip()))]
+    if value.casefold() in apple_genres.BY_NAME:
+        wanted += [old for old, new in apple_genres.ALIASES.items() if new.casefold() == value.casefold()]
+    return sorted({by_loose[_loose(name)] for name in wanted if _loose(name) in by_loose})
+
+
+def _genre_rows(found):
+    """Return a genre page's rows for Apple album resources, in order, one per listing."""
     today = timezone.localdate()
     listings = _listings_with_families(found, today=today) if found else {}
     rows, seen = [], set()
@@ -669,8 +738,6 @@ def _genre_chart(genre_id):
             continue
         seen.add(identity)
         rows.append(_related_row(identity, members, today=today))
-    # Failures propagate and are never cached as an empty page.
-    cache.set(key, rows, 60 * 60)
     return rows
 
 
