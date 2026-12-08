@@ -850,10 +850,11 @@ public enum HomeSpine {
             }
         }
 
-        mutating func add(_ sketch: Sketch, placing place: ([CGPoint]) -> [CGPoint]) {
+        mutating func add(_ sketch: Sketch, fade: CGFloat = 1, placing place: ([CGPoint]) -> [CGPoint]) {
             for group in sketch.groups {
                 let width = (group.width / 0.04).rounded()
-                let opacity = (group.opacity / 0.04).rounded()
+                let opacity = (group.opacity * fade / 0.04).rounded()
+                guard opacity > 0 else { continue }
                 add(
                     group.lines.map(place), key: 1000 + group.kind.rawValue * 10000 + Int(width) * 100 + Int(opacity),
                     width: width * 0.04, opacity: opacity * 0.04
@@ -865,20 +866,72 @@ public enum HomeSpine {
     /// How much of the spine's free end a whip swings out.
     static let whipLength: CGFloat = 150
 
+    /// How the spine's free end is taken in when the line has grown shorter than the spine: the mark held at the top of the
+    /// screen as Home scrolls, the page coming up to it. Whatever the line would carry up past the tail's tip is drawn into
+    /// it instead: within `zone` of `tip` (an arc of the line) every bone and fibre is smaller, and closer to the next, the
+    /// nearer it is to the tip, so the bones slide up into the tail getting smaller and are gone there.
+    public struct Intake: Equatable, Sendable {
+        /// The arc of the line where the spine is gone, and how far below it the bones start to get smaller.
+        public var tip: CGFloat
+        public var zone: CGFloat
+
+        public init(tip: CGFloat, zone: CGFloat) {
+            self.tip = tip
+            self.zone = zone
+        }
+
+        /// A bone is gone by the time it is this small, and whole from this size up.
+        static let goneScale: CGFloat = 0.05
+        static let wholeScale: CGFloat = 0.18
+        /// And it is gone this close to the tip, whatever its size.
+        static let goneRoom: CGFloat = 2
+
+        /// Where a place the line would carry to arc `x` is drawn, and how big it is there, with the intake `weight` of the
+        /// way in (0: as the line carries it; 1: all of it within the zone). Fully in, the drawn arc is the tip plus `zone`
+        /// times the size, so each place is shrunk by just as much as it is squeezed toward the tip: the bones keep touching.
+        public func place(_ x: CGFloat, weight: CGFloat) -> (at: CGFloat, scale: CGFloat) {
+            let from = tip + zone
+            guard weight > 0, x < from else { return (x, 1) }
+            let e = exp((x - from) / zone)
+            return (x + weight * (tip + zone * e - x), 1 + weight * (e - 1))
+        }
+
+        /// How much of a bone drawn at arc `at`, at `scale` of its size, is still to be seen: it fades out as it gets small,
+        /// and as it reaches the tip.
+        func shown(at: CGFloat, scale: CGFloat) -> CGFloat {
+            smoothstep((scale - Self.goneScale) / (Self.wholeScale - Self.goneScale)) * smoothstep((at - tip) / Self.goneRoom)
+        }
+    }
+
     /// The spine of the page top along `line`, which ends (`line.end`) at the page top's bottom edge. `envelope` is the
     /// spine at rest, and so are its bones: as a tile opens or closes, it is the same spine and is only carried, every bone
     /// and fibre as it was drawn. It hangs from the page top's bottom edge, so a line that has grown longer pulls its free
     /// end down from the mark. `reel` is how much of it is wound up at the end of the bend, once that is off the screen:
     /// all above it has been drawn that much further down the line. `whip` swings its free end out, to the right going down.
-    public static func top(line: Line, envelope: Envelope, reel: CGFloat = 0, whip: CGFloat = 0) -> Drawing {
+    /// `intake`: a line shorter than the spine takes its free end in at the mark's tail (`Intake`), as much more of it the
+    /// shorter the line is, so a line as long as the spine draws it as at rest.
+    public static func top(
+        line: Line, envelope: Envelope, reel: CGFloat = 0, whip: CGFloat = 0, intake: Intake? = nil
+    ) -> Drawing {
         let bones = topBones(envelope: envelope)
         let end = envelope.end
-        // Where the spine's arc `s` (at rest) is now.
-        func frame(at s: CGFloat) -> Frame {
+        let weight = intake.map { smoothstep(max(end - line.end, 0) / $0.zone) } ?? 0
+        // Where the spine's arc `s` (at rest) is drawn now, and how big it is there.
+        func placed(_ s: CGFloat) -> (at: CGFloat, scale: CGFloat) {
             var at = line.end - (end - s)
             if at < line.bendEnd {
                 at = min(at + reel, line.bendEnd)
             }
+            return intake?.place(at, weight: weight) ?? (at, 1)
+        }
+        // Taken in at the tail: past its tip, or too small to draw. The tip comes in from the line's start with the weight, so
+        // a line just shorter than the spine draws it as at rest.
+        func isIn(_ place: (at: CGFloat, scale: CGFloat)) -> Bool {
+            guard let intake else { return false }
+            return place.at < intake.tip * weight || place.scale < 0.02
+        }
+        // The line's frame where `s` is drawn, at `at`.
+        func frame(at: CGFloat, s: CGFloat) -> Frame {
             var f = line.frame(at: at)
             let free = 1 - s / whipLength
             guard whip != 0, free > 0 else { return f }
@@ -900,7 +953,11 @@ public enum HomeSpine {
             var points: [CGPoint] = []
             var s = end - (end / guideStep).rounded(.down) * guideStep
             while s <= end + guideStep + 0.001 {
-                points.append(frame(at: s).place(CGPoint(x: offset(guide: guide, phase: s + shift), y: 0)))
+                let place = placed(s)
+                if !isIn(place) {
+                    let across = offset(guide: guide, phase: s + shift) * place.scale
+                    points.append(frame(at: place.at, s: s).place(CGPoint(x: across, y: 0)))
+                }
                 s += guideStep
             }
             collector.add([points], key: index, width: guideWidth, opacity: guide.opacity)
@@ -909,10 +966,14 @@ public enum HomeSpine {
         var cursor = 0
         var s = end - end.rounded(.down)
         while s <= end + 1.001 {
-            let g = spread(at: s, bones: bones, cursor: &cursor)
-            let f = frame(at: s)
-            for index in fibres.indices {
-                lines[index].append(f.place(CGPoint(x: offset(fibre: index, spread: g, phase: s + shift), y: 0)))
+            let place = placed(s)
+            if !isIn(place) {
+                let g = spread(at: s, bones: bones, cursor: &cursor)
+                let f = frame(at: place.at, s: s)
+                for index in fibres.indices {
+                    let across = offset(fibre: index, spread: g, phase: s + shift) * place.scale
+                    lines[index].append(f.place(CGPoint(x: across, y: 0)))
+                }
             }
             s += 1
         }
@@ -921,10 +982,16 @@ public enum HomeSpine {
         }
         // Every bone that starts above the bottom edge's reach (the last one is only there for the fibres).
         for b in bones.dropLast() {
-            let f = frame(at: b.c)
+            let place = placed(b.c)
+            let shown = weight > 0 ? intake?.shown(at: place.at, scale: place.scale) ?? 1 : 1
+            guard shown > 0.01 else { continue }
+            let f = frame(at: place.at, s: b.c)
             // One that has left the screen is nothing to draw.
             guard f.point.x > -2 * Envelope.full - reach else { continue }
-            collector.add(sketch(b)) { $0.map(f.place) }
+            let k = place.scale
+            collector.add(sketch(b), fade: shown) { points in
+                points.map { f.place(CGPoint(x: $0.x * k, y: $0.y * k)) }
+            }
         }
         return collector.drawing
     }

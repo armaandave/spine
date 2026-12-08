@@ -55,12 +55,15 @@ class UserDiaryTagsView(APIView):
     def get(self, request, username):
         owner = visible_profile_owner(request, username)
         limit = None if request.query_params.get("all") == "true" else 10
+        entries = stats_service.visible_diary_entries(user=owner, viewer=request.user)
         results = diary_service.tag_results(
             request.query_params.get("q", ""),
             user=owner,
             limit=limit,
-            entries=stats_service.visible_diary_entries(user=owner, viewer=request.user),
+            entries=entries,
         )
+        if request.query_params.get("media") == "true":
+            diary_service.add_tag_media(results, entries, request=request, viewer=request.user)
         return Response({"results": results})
 
 

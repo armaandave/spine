@@ -99,13 +99,15 @@ nonisolated enum OpenPose {
         var height: CGFloat
     }
 
-    static func header(p: CGFloat, layout: HomeHeaderLayout) -> Header {
+    /// `lock` is where the mark is held as the page scrolls (`MarkLock`), if it is: the closed header's mark is there.
+    static func header(p: CGFloat, layout: HomeHeaderLayout, lock: MarkLock.Pose? = nil) -> Header {
         let e = headerProgress(p)
-        let rest = layout.markRect
-        let scale = lerp(1, markScale, e)
-        let size = CGSize(width: rest.width * scale, height: rest.height * scale)
+        let rest = lock?.markRect(layout: layout) ?? layout.markRect
+        let restScale = lock?.scale ?? 1
+        let scale = lerp(restScale, markScale, e)
+        let size = CGSize(width: layout.markRect.width * scale, height: layout.markRect.height * scale)
         let top = lerp(rest.minY, markTopScreen - layout.topInset, e)
-        let left = lerp(rest.minX, layout.centerX - rest.width * markScale / 2, e)
+        let left = lerp(rest.minX, layout.centerX - layout.markRect.width * markScale / 2, e)
         return Header(
             markRect: CGRect(origin: CGPoint(x: left, y: top), size: size),
             scale: scale,
@@ -113,7 +115,7 @@ nonisolated enum OpenPose {
         )
     }
 
-    /// A point of the closed header's mark (a prong's tip) where the header has taken it.
+    /// A point of the word's mark (a prong's tip) where the header has taken it.
     static func mapped(_ point: CGPoint, header: Header, layout: HomeHeaderLayout) -> CGPoint {
         CGPoint(
             x: header.markRect.minX + (point.x - layout.markRect.minX) * header.scale,

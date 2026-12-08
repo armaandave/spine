@@ -825,7 +825,6 @@ struct HomeView: View {
                     if width > 0, glow.screenWidth != width { glow.screenWidth = width }
                 }
 
-                HomeStatusBarFade(model: glow)
                 HomeCornerTitle(art: viewModel.topArt, glow: glow)
                 HomeNotificationsBell(glow: glow, socialRepository: socialRepository, onUnauthorized: onUnauthorized)
                 HomeRefreshIndicator(model: refresh)
@@ -1235,16 +1234,6 @@ private struct ActivityPostSelection: Identifiable {
     var card: FeedCardModel? = nil
 
     var id: String { post.id }
-}
-
-/// Blurs posts under the clock once the page has scrolled, leaving the glow alone at the top of the page.
-private struct HomeStatusBarFade: View {
-    let model: HomeGlowModel
-
-    var body: some View {
-        DiaryTopSoftScrim()
-            .opacity(min(1, model.scrollOffset / 40))
-    }
 }
 
 /// Home's pull to refresh. The page is pulled past its top by `pull` points; letting go beyond `threshold` reloads

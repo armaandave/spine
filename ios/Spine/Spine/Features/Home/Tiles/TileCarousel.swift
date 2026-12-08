@@ -222,8 +222,14 @@ struct PosterPull: ViewModifier, Animatable {
 
     func body(content: Content) -> some View {
         let layout = HomeHeaderLayout(width: glow.screenWidth, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
-        let progress = gain == 0 ? 0 : gain * ClosedRowPull.progress(scroll: glow.scrollOffset, layout: layout)
-        let pull = ClosedRowPull.poster(tile: tile, slot: slot, progress: progress, layout: layout, contentWidth: contentWidth)
+        let scroll: CGFloat = gain == 0 ? 0 : glow.scrollOffset
+        // Into the mark where it is: held at the top of the screen once the page has scrolled far enough (`MarkLock`).
+        let lock = MarkLock.pose(scroll: scroll, layout: layout)
+        let progress = gain * MarkLock.rowProgress(scroll: scroll, layout: layout, pose: lock)
+        let pull = ClosedRowPull.poster(
+            tile: tile, slot: slot, progress: progress, layout: layout, contentWidth: contentWidth,
+            wings: lock?.wings(layout: layout), inside: HomeLineGeometry.insideMark * (lock?.scale ?? 1)
+        )
         let rowScale = max(rowScale, 0.01)
         content
             .scaleEffect(pull.scale, anchor: .top)
