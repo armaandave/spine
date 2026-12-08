@@ -1421,3 +1421,66 @@ final class FakeGuide: AIRepository {
         GuideTitlesPage(count: 0, next: nil, results: [])
     }
 }
+
+final class GuideWordsPlanTests: XCTestCase {
+    /// A line of `characters` letters, wrapped at about half its size a letter in a 340 pt column.
+    private func plan(
+        in size: CGSize, safeTop: CGFloat, held: CGFloat?, characters: Int, expanded: Bool = false
+    ) -> (plan: GuideWordsPlan, geometry: GuideStageGeometry) {
+        let geometry = GuideStageGeometry(size: size, safeTop: safeTop, small: 0)
+        let plan = GuideWordsPlan.make(
+            geometry: geometry, minimumHeld: held, saidHeight: 25, expanded: expanded,
+            lineCount: { Int((CGFloat(characters) * $0 * 0.5 / 340).rounded(.up)) },
+            lineHeight: { $0 * 1.2 + GuideWords.lineSpacing }
+        )
+        return (plan, geometry)
+    }
+
+    private let title = GuideWordsPlan.titlePoster + GuideRowFoot.name("").height
+    private let big = CGSize(width: 402, height: 680)
+    private let se = CGSize(width: 375, height: 470)
+
+    func testAShortLineKeepsTheUsualRoomOnABigPhone() {
+        let (plan, geometry) = plan(in: big, safeTop: 62, held: title, characters: 30)
+
+        XCTAssertEqual(plan.size, 20)
+        XCTAssertFalse(plan.isCut)
+        XCTAssertEqual(plan.heldHeight, geometry.heldRoom.height, accuracy: 0.5)
+        XCTAssertEqual(plan.heldCenter, geometry.freeMiddle, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(plan.heldHeight, title)
+    }
+
+    func testALongLineIsSetSmallerBeforeAnythingIsCut() {
+        let (plan, _) = plan(in: big, safeTop: 62, held: title, characters: 200)
+
+        XCTAssertEqual(plan.size, 17)
+        XCTAssertFalse(plan.isCut)
+        XCTAssertGreaterThanOrEqual(plan.heldHeight, title)
+    }
+
+    func testAnEmptyHandLetsALongLineTakeTheWholeStage() {
+        let (plan, _) = plan(in: big, safeTop: 62, held: nil, characters: 400)
+
+        XCTAssertFalse(plan.isCut)
+        XCTAssertFalse(plan.canExpand)
+        XCTAssertEqual(plan.lines, Int((400 * plan.size * 0.5 / 340).rounded(.up)))
+    }
+
+    func testASmallPhoneKeepsASingleTitleItsPoster() {
+        let short = plan(in: se, safeTop: 20, held: title, characters: 30).plan
+        XCTAssertGreaterThanOrEqual(short.heldHeight, title, "the poster was about 10 pt tall here")
+        XCTAssertFalse(short.isCut)
+
+        let cut = plan(in: se, safeTop: 20, held: title, characters: 1200)
+        XCTAssertEqual(cut.plan.size, 15)
+        XCTAssertTrue(cut.plan.isCut)
+        XCTAssertTrue(cut.plan.canExpand)
+        XCTAssertGreaterThanOrEqual(cut.plan.heldHeight, title - 0.5)
+
+        let opened = plan(in: se, safeTop: 20, held: title, characters: 1200, expanded: true).plan
+        XCTAssertFalse(opened.isCut)
+        XCTAssertTrue(opened.canExpand, "a tap closes it again")
+        XCTAssertGreaterThan(opened.lines, cut.plan.lines)
+        XCTAssertLessThan(opened.heldHeight, cut.plan.heldHeight, "what he holds gives up the room")
+    }
+}

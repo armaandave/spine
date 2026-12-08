@@ -33,6 +33,9 @@ struct GuideStageView: View {
     @State private var isCarouselUp = false
     /// The title his line named, opened from its gold word.
     @State private var openedTitle: MediaRef?
+    /// The page whose cut line has been opened to show all of it.
+    @State private var openedLine: Int?
+    @ScaledMetric(relativeTo: .title3) private var unit: CGFloat = 1
 
     /// The bottom inset past which the keyboard is up: the tab bar's is about 83, a keyboard's at least 250.
     private static let keyboardInset: CGFloat = 160
@@ -99,11 +102,11 @@ struct GuideStageView: View {
             GuideSmall(value: isCompact ? 1 : 0) { small in
                 let geometry = GuideStageGeometry(size: proxy.size, safeTop: safeTop, small: small)
                 // What a card is planned for once is the room with the keyboard down, whatever the keyboard has taken now.
-                let bigRoom = GuideStageGeometry(
+                let bigGeometry = GuideStageGeometry(
                     size: CGSize(width: proxy.size.width, height: proxy.size.height + keyboard), safeTop: safeTop, small: 0
-                ).heldRoom
+                )
                 ZStack(alignment: .topLeading) {
-                    pages(geometry: geometry, bigRoom: bigRoom)
+                    pages(geometry: geometry, bigGeometry: bigGeometry)
                     GuideFigure(
                         pose: GuideFigurePose(
                             mark: geometry.mark, grips: willTurn ? [] : grips, mood: model.mood,
@@ -123,10 +126,10 @@ struct GuideStageView: View {
     }
 
     /// The page on screen: what he holds and his words, which a drag moves and a change of exchange slides away.
-    private func pages(geometry: GuideStageGeometry, bigRoom: CGSize) -> some View {
+    private func pages(geometry: GuideStageGeometry, bigGeometry: GuideStageGeometry) -> some View {
         ZStack(alignment: .top) {
             if let page = model.current {
-                pageContent(page, geometry: geometry, bigRoom: bigRoom)
+                pageContent(page, geometry: geometry, bigGeometry: bigGeometry)
                     .id(page.key)
                     .transition(reduceMotion ? .opacity : .guidePage(direction: direction))
             }
@@ -139,6 +142,7 @@ struct GuideStageView: View {
         // A tap on him pokes him; on the empty stage it only puts the keyboard down.
         .onTapGesture { point in
             if geometry.mark.insetBy(dx: -12, dy: -12).contains(point) { model.poke() } else { fieldFocused = false }
+            closeLine()
         }
         .simultaneousGesture(paging)
         // A touch the system takes away never ends the drag, so the stage lets go of it here.
@@ -155,16 +159,66 @@ struct GuideStageView: View {
         }
     }
 
+    /// A line that was opened settles back, giving the room to what he holds again.
+    private func closeLine() {
+        guard openedLine != nil else { return }
+        withAnimation(lineAnimation) { openedLine = nil }
+    }
+
+    /// The Ask Spine spring.
+    private var lineAnimation: Animation {
+        reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.5, bounce: 0.1)
+    }
+
+    /// The split of the free stage between what he holds and his words, from the whole line measured at each size.
+    private func wordsPlan(_ page: GuidePage, geometry: GuideStageGeometry) -> GuideWordsPlan {
+        // The width the words are laid out in: the stage less their side margins and a little more, so a line counted in three
+        // never takes four. A poster he speaks about from the carousel is measured too, so his line changing does not move the room.
+        let width = geometry.size.width - 2 * Self.wordsMargin - 12
+        let lines = [page.line, model.carouselLine ?? ""]
+        let small = geometry.small
+        let minimum = page.held.map { Self.minimumRoom(for: $0, small: small) }
+        return GuideWordsPlan.make(
+            geometry: geometry, minimumHeld: minimum,
+            saidHeight: page.said.isEmpty ? 0 : UIFont.preferredFont(forTextStyle: .subheadline).lineHeight + 8,
+            expanded: openedLine == page.key,
+            lineCount: { base in
+                let font = UIFont.systemFont(ofSize: base * unit, weight: .medium)
+                return lines.map { GuideLinePager.lineCount(of: $0, font: font, width: width) }.max() ?? 0
+            },
+            lineHeight: { UIFont.systemFont(ofSize: $0 * unit, weight: .medium).lineHeight + GuideWords.lineSpacing }
+        )
+    }
+
+    private static let wordsMargin: CGFloat = 28
+
+    /// The least room what he holds is given: a poster of a title or of a row at its least, and the name or label under it. With
+    /// the keyboard up the posters are already small, and the least comes down to that.
+    private static func minimumRoom(for held: GuideOffer, small: CGFloat) -> CGFloat {
+        let big: CGFloat
+        if case .title = held {
+            big = GuideWordsPlan.titlePoster + GuideRowFoot.name("").height
+        } else {
+            big = GuideWordsPlan.rowPoster + GuideRowFoot.label("").height
+        }
+        let clamped = min(max(small, 0), 1)
+        return big + (GuideRowPlan.smallHeight - big) * clamped
+    }
+
     private var pageAnimation: Animation {
         if reduceMotion { return .easeOut(duration: 0.15) }
         return direction == 0 ? .easeOut(duration: 0.2) : .spring(duration: 0.4, bounce: 0)
     }
 
-    private func pageContent(_ page: GuidePage, geometry: GuideStageGeometry, bigRoom: CGSize) -> some View {
+    private func pageContent(_ page: GuidePage, geometry: GuideStageGeometry, bigGeometry: GuideStageGeometry) -> some View {
         let held = page.held
+        let plan = wordsPlan(page, geometry: geometry)
+        let isOpened = openedLine == page.key
         let words = GuideWords(
             page: page, canSpeak: model.hasArrived && isActive, titles: model.heldTitles, aside: model.carouselLine,
-            isFading: model.isLineFading,
+            isFading: model.isLineFading, baseSize: plan.size, visibleLines: plan.isCut ? plan.lines : nil, isCut: plan.isCut,
+            canExpand: plan.canExpand,
+            onToggle: { withAnimation(lineAnimation) { openedLine = isOpened ? nil : page.key } },
             onTalking: { key, talking in if key == model.currentKey { model.isTalking = talking } },
             onOpen: { key, open in if key == model.currentKey { model.isSpeaking = open } },
             onSpoke: { model.spoke($0) },
@@ -173,7 +227,7 @@ struct GuideStageView: View {
                 openedTitle = $0
             }
         )
-        .padding(.horizontal, 28)
+        .padding(.horizontal, Self.wordsMargin)
         return ZStack(alignment: .top) {
             if let held {
                 // What he holds is centred on the middle of the free stage, and his words hang right under it.
@@ -181,21 +235,27 @@ struct GuideStageView: View {
                     offer: held,
                     context: GuideOfferContext(
                         turnID: page.key, state: page.waits ? .waiting : page.state,
-                        isCurrent: page.key == model.pages.last?.key, area: geometry.heldRoom, bigArea: bigRoom,
+                        isCurrent: page.key == model.pages.last?.key, area: CGSize(width: geometry.size.width, height: plan.heldHeight),
+                        bigArea: CGSize(width: geometry.size.width, height: wordsPlan(page, geometry: bigGeometry).heldHeight),
                         small: geometry.small, onPick: { model.pick($0) },
                         // Left up, the keyboard would come back with the stage and lie over it.
                         onOpen: { fieldFocused = false },
                         loadTitles: { try await model.titles(turn: page.turnID ?? 0, page: $0) }
                     )
                 )
+                // A line opened to show all of it takes the room, and what he holds waits dimmed.
+                .opacity(isOpened ? 0.3 : 1)
+                .allowsHitTesting(!isOpened)
+                // Its words hang from the room it is given, not from what it would take: given none, it stands over them.
+                .frame(height: isOpened ? plan.heldHeight : nil, alignment: .bottom)
                 .overlay(alignment: .bottom) {
                     words.alignmentGuide(.bottom) { $0[.top] - (20 - 8 * geometry.small) }
                 }
-                .frame(width: geometry.size.width, height: geometry.heldRoom.height)
-                .padding(.top, geometry.freeMiddle - geometry.heldRoom.height / 2)
+                .frame(width: geometry.size.width, height: plan.heldHeight)
+                .padding(.top, plan.heldCenter - plan.heldHeight / 2)
                 .transition(reduceMotion ? .opacity : .lowered)
             } else {
-                words.padding(.top, geometry.heldTop + geometry.heldRoom.height * 0.12)
+                words.padding(.top, plan.wordsTop)
             }
         }
         .frame(width: geometry.size.width, alignment: .top)
@@ -232,6 +292,7 @@ struct GuideStageView: View {
             .onChanged { value in
                 // Whatever the finger was over is not tapped when it lifts, whichever way it went.
                 gate.begin()
+                closeLine()
                 // An open carousel is the finger's own: it swipes sideways and a vertical drag leaves it be.
                 guard !isCarouselUp, GuidePull.isVertical(value.translation) else { return }
                 let finger = value.translation.height

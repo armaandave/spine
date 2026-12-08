@@ -56,6 +56,94 @@ struct GuideStageGeometry: Equatable {
     }
 }
 
+/// How the free stage is split between what he holds and his words, worked out in one place: the size his line is set in, how
+/// many of its lines show, and the room what he holds is left. The words take what the whole line needs, measured up front, so
+/// nothing moves as it types. What he holds is kept at a least size; when the words would push it below that, the line is set
+/// smaller, and only when even the smallest size can't fit are its last lines faded out, to be opened with a tap.
+struct GuideWordsPlan: Equatable {
+    /// The sizes a line is set in, biggest first, and the most lines each takes before the next size is tried. The smallest has
+    /// no limit but the room.
+    static let steps: [(size: CGFloat, maxLines: Int)] = [(20, 3), (17, 5), (15, .max)]
+    /// What a poster of a single title is at least, and of a row, as tall as the poster itself.
+    static let titlePoster: CGFloat = 150
+    static let rowPoster: CGFloat = 90
+
+    /// The size the line is set in, before Dynamic Type scales it.
+    let size: CGFloat
+    /// How many lines show; fewer than the line has when it is cut.
+    let lines: Int
+    /// The last line fades out: the line is cut to fit.
+    let isCut: Bool
+    /// A tap on the line opens or closes it: it is cut, or it was and has been opened.
+    let canExpand: Bool
+    /// What he holds is given this much height, centred on `heldCenter`.
+    let heldHeight: CGFloat
+    let heldCenter: CGFloat
+    /// With nothing held, where the words start.
+    let wordsTop: CGFloat
+
+    /// - Parameters:
+    ///   - minimumHeld: the least room what he holds is given, or nil when he holds nothing.
+    ///   - saidHeight: what they said, with its gap, or 0 when nothing was said.
+    ///   - lineCount: how many lines the whole line takes at a size.
+    ///   - lineHeight: how tall one line is at a size, with the space between lines.
+    ///   - expanded: the line has been opened to show all of it, and what he holds gives up the room.
+    static func make(
+        geometry: GuideStageGeometry, minimumHeld: CGFloat?, saidHeight: CGFloat, expanded: Bool,
+        lineCount: (CGFloat) -> Int, lineHeight: (CGFloat) -> CGFloat
+    ) -> GuideWordsPlan {
+        let small = min(max(geometry.small, 0), 1)
+        let bottom = geometry.size.height - 8
+        let isHolding = minimumHeld != nil
+        let gap: CGFloat = isHolding ? 20 - 8 * small : 0
+        let top = geometry.heldTop
+        // What the words took before they were measured: the usual look is kept wherever it leaves the least room.
+        let usual = GuideStageGeometry.wordsReserve - 20
+        let least = minimumHeld ?? 0
+
+        /// What he holds is centred on the middle of the free stage while that leaves the least; under it he moves up.
+        func room(words: CGFloat) -> (height: CGFloat, center: CGFloat) {
+            let centred = 2 * min(geometry.freeMiddle - top, bottom - gap - words - geometry.freeMiddle)
+            if centred >= least, isHolding { return (max(centred, 0), geometry.freeMiddle) }
+            let height = bottom - gap - words - top
+            // Words taller than the whole free stage (a line opened to read) end at the bottom and go up over what he holds.
+            return height >= 0 ? (height, top + height / 2) : (0, bottom - gap - words)
+        }
+        func plan(
+            _ step: (size: CGFloat, maxLines: Int), lines: Int, cut: Bool, words: CGFloat, held: (height: CGFloat, center: CGFloat)
+        ) -> GuideWordsPlan {
+            GuideWordsPlan(
+                size: step.size, lines: lines, isCut: cut && !expanded, canExpand: cut, heldHeight: held.height,
+                heldCenter: held.center, wordsTop: min(top + geometry.heldRoom.height * 0.12, bottom - words)
+            )
+        }
+
+        for (index, step) in steps.enumerated() {
+            let total = lineCount(step.size)
+            let height = saidHeight + CGFloat(total) * lineHeight(step.size)
+            if index < steps.count - 1, total > step.maxLines { continue }
+            if isHolding {
+                let usually = room(words: max(height, usual))
+                if usually.height >= least { return plan(step, lines: total, cut: false, words: height, held: usually) }
+                let exactly = room(words: height)
+                if exactly.height >= least { return plan(step, lines: total, cut: false, words: height, held: exactly) }
+            } else if height <= bottom - top {
+                return plan(step, lines: total, cut: false, words: height, held: room(words: height))
+            }
+            guard index == steps.count - 1 else { continue }
+            // Even the smallest does not fit: the lines that do show, the last of them fading out, and the rest when opened.
+            let free = bottom - top - gap - least - saidHeight
+            let fit = min(max(Int(free / lineHeight(step.size)), 1), total)
+            let shown = saidHeight + CGFloat(fit) * lineHeight(step.size)
+            let cut = fit < total
+            let opened = expanded && cut
+            let words = opened ? height : shown
+            return plan(step, lines: opened ? total : fit, cut: cut, words: words, held: room(words: words))
+        }
+        return plan(steps[0], lines: 0, cut: false, words: 0, held: room(words: 0))
+    }
+}
+
 /// One number on its way, for views worked out from it on every frame it moves.
 struct GuideSmall<Content: View>: View, Animatable {
     var value: CGFloat

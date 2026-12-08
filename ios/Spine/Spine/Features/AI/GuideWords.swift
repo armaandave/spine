@@ -26,7 +26,8 @@ enum GuideInk {
 }
 
 /// What is said on one page, as text on the stage with nothing behind it: what they said, small and quiet, and his line under
-/// it, said a letter at a time. His line is short; one that is long wraps to a fourth line in a smaller size.
+/// it, said a letter at a time. How big the line is set and how many of its lines show is the stage's to say (`GuideWordsPlan`);
+/// a line cut to fit fades out at its last line and a tap opens it whole.
 struct GuideWords: View {
     let page: GuidePage
     /// He may begin: he has come down and this is the page on screen.
@@ -37,6 +38,13 @@ struct GuideWords: View {
     var aside: String?
     /// His line is fading out, to be replaced.
     var isFading = false
+    /// The size to set the line in before Dynamic Type, and how many of its lines show, the last fading out when it is cut.
+    var baseSize: CGFloat = 20
+    var visibleLines: Int?
+    var isCut = false
+    /// A tap opens the line or closes it again, once it has been said.
+    var canExpand = false
+    var onToggle: () -> Void = {}
     /// What the page is doing: its letters are coming out, its line is not finished, its line was said.
     var onTalking: (_ key: Int, _ talking: Bool) -> Void
     var onOpen: (_ key: Int, _ open: Bool) -> Void
@@ -44,29 +52,18 @@ struct GuideWords: View {
     var onOpenTitle: (MediaRef) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ScaledMetric(relativeTo: .title3) private var normal: CGFloat = 20
-    @ScaledMetric(relativeTo: .title3) private var long: CGFloat = 17
+    @ScaledMetric(relativeTo: .title3) private var unit: CGFloat = 1
     @State private var typist = GuideTypist()
-    @State private var textWidth: CGFloat = 0
 
-    fileprivate static let lineSpacing: CGFloat = 3
-    /// The most lines at the usual size, past which the line is set smaller to take a fourth.
-    private static let usualLines = 3
+    static let lineSpacing: CGFloat = 3
 
     /// What he says now: the carousel's poster in front, or the page's own line.
     private var shownLine: String {
         aside ?? page.line
     }
 
-    /// The size his line is set in: the usual one, or the smaller when it would take more than three lines.
     private var size: CGFloat {
-        guard textWidth > 0 else { return normal }
-        let font = UIFont.systemFont(ofSize: normal, weight: .medium)
-        return GuideLinePager.lineCount(of: shownLine, font: font, width: textWidth) > Self.usualLines ? long : normal
-    }
-
-    private var font: UIFont {
-        UIFont.systemFont(ofSize: size, weight: .medium)
+        baseSize * unit
     }
 
     /// What decides what the typist is doing.
@@ -75,15 +72,13 @@ struct GuideWords: View {
         let isComplete: Bool
         let silent: Bool
         let canSpeak: Bool
-        let width: CGFloat
-        let size: CGFloat
     }
 
     private var feed: Feed {
         // An aside is said out loud each time, even on a page whose own line was said before.
         Feed(
             line: shownLine, isComplete: !page.isPending, silent: (aside == nil && page.spoken) || reduceMotion,
-            canSpeak: canSpeak, width: textWidth, size: size
+            canSpeak: canSpeak
         )
     }
 
@@ -99,7 +94,7 @@ struct GuideWords: View {
                     .accessibilityLabel("You said, \(page.said)")
             }
             GuideSpokenLine(
-                typist: typist, size: size, titles: titles,
+                typist: typist, size: size, lines: visibleLines, isCut: isCut, titles: titles,
                 matches: GuideTitleNames.matches(in: shownLine, titles: titles), onOpenTitle: onOpenTitle
             )
             .opacity(isFading ? 0 : 1)
@@ -108,10 +103,9 @@ struct GuideWords: View {
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
-        .onTapGesture { typist.tap() }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
-            // A little less than the text has, so a line counted in three never takes four.
-            textWidth = $0 - 4
+        .onTapGesture {
+            // The first tap while it types finishes the line; one after that opens a line that is cut, or closes it again.
+            if typist.isTalking { typist.tap() } else if canExpand { onToggle() }
         }
         .onChange(of: feed, initial: true) { _, feed in
             // Before the line, not as it appears: with Reduce Motion a line that is there from the start is finished by this
@@ -138,6 +132,9 @@ struct GuideWords: View {
 private struct GuideSpokenLine: View {
     let typist: GuideTypist
     let size: CGFloat
+    /// How many lines show, or nil for all of them, and whether the last of those fades out.
+    let lines: Int?
+    let isCut: Bool
     let titles: [GuideNamedTitle]
     /// Where the titles are named in the whole line.
     let matches: [GuideTitleNames.Match]
@@ -154,8 +151,18 @@ private struct GuideSpokenLine: View {
             // One line takes another's place whole: in a fade SwiftUI would fly the old letters to the new ones' places.
             .contentTransition(.identity)
             .frame(maxWidth: .infinity)
-            .lineLimit(4)
             .fixedSize(horizontal: false, vertical: true)
+            .frame(height: shownHeight, alignment: .top)
+            .clipped()
+            // A line cut to fit fades out at its last line; it never ends in dots.
+            .mask {
+                VStack(spacing: 0) {
+                    Color.black
+                    if isCut {
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: lineHeight)
+                    }
+                }
+            }
             .environment(\.openURL, OpenURLAction { url in
                 guard url.scheme == "spine-title", let host = url.host, let index = Int(host), titles.indices.contains(index)
                 else { return .discarded }
@@ -167,6 +174,14 @@ private struct GuideSpokenLine: View {
                     Button("Open \(titles[index].name)") { onOpenTitle(titles[index].ref) }
                 }
             }
+    }
+
+    private var lineHeight: CGFloat {
+        UIFont.systemFont(ofSize: size, weight: .medium).lineHeight + GuideWords.lineSpacing
+    }
+
+    private var shownHeight: CGFloat? {
+        lines.map { CGFloat($0) * lineHeight }
     }
 
     private var attributed: AttributedString {
