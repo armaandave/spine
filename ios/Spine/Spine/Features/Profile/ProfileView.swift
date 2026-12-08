@@ -385,7 +385,6 @@ final class ProfileSettingsViewModel {
     var isSavingAvatar = false
     var isSavingPassword = false
     var errorMessage: String?
-    var successMessage: String?
     var fieldErrors: [String: String] = [:]
 
     private let profileRepository: ProfileRepository
@@ -463,7 +462,7 @@ final class ProfileSettingsViewModel {
                 location: location,
                 isPrivate: isPrivate
             ))
-            apply(updated, message: "Profile updated.")
+            apply(updated)
             return updated
         } catch {
             handle(error)
@@ -495,7 +494,7 @@ final class ProfileSettingsViewModel {
         do {
             let avatarUrl = try await profileRepository.uploadAvatar(imageData: imageData, fileName: fileName, mimeType: mimeType)
             guard let updated = profile?.replacingAvatarUrl(avatarUrl) else { return nil }
-            apply(updated, message: "Photo updated.")
+            apply(updated)
             return updated
         } catch {
             handle(error)
@@ -512,7 +511,7 @@ final class ProfileSettingsViewModel {
         do {
             let avatarUrl = try await profileRepository.deleteAvatar()
             guard let updated = profile?.replacingAvatarUrl(avatarUrl) else { return nil }
-            apply(updated, message: "Photo removed.")
+            apply(updated)
             return updated
         } catch {
             handle(error)
@@ -627,7 +626,6 @@ final class ProfileSettingsViewModel {
             oldPassword = ""
             newPassword = ""
             newPasswordConfirm = ""
-            successMessage = "Password updated."
             return true
         } catch {
             handle(error)
@@ -635,16 +633,14 @@ final class ProfileSettingsViewModel {
         }
     }
 
-    private func apply(_ updated: UserProfile, message: String) {
+    private func apply(_ updated: UserProfile) {
         profile = updated
         load(profile: updated)
-        successMessage = message
         NotificationCenter.default.post(name: .profileDidUpdate, object: nil, userInfo: ["profile": updated])
     }
 
     private func clearMessages() {
         errorMessage = nil
-        successMessage = nil
         fieldErrors = [:]
     }
 
@@ -2993,23 +2989,6 @@ private struct ProfileSettingsSheet: View {
     }
 }
 
-struct SettingsGroup<Content: View>: View {
-    let title: String
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            Text(title)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.white.opacity(0.46))
-                .padding(.leading, 3)
-
-            content()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 struct SettingsCard<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
@@ -3021,64 +3000,6 @@ struct SettingsCard<Content: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: shape)
-    }
-}
-
-struct SettingsNavigationRow: View {
-    let title: String
-    let detail: String
-    var systemName: String = ""
-    var importSource: String?
-
-    var body: some View {
-        HStack(spacing: 12) {
-            if let importSource {
-                SettingsImportLogo(source: importSource)
-            } else {
-                SettingsIcon(systemName: systemName)
-            }
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.white)
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.46))
-                    .lineLimit(2)
-            }
-
-            Spacer(minLength: 8)
-
-            Image(systemName: "chevron.right")
-                .font(.caption.bold())
-                .foregroundStyle(.white.opacity(0.28))
-        }
-        .padding(14)
-        .contentShape(Rectangle())
-    }
-}
-
-struct SettingsActionRow: View {
-    let title: String
-    let systemName: String
-    var tint: Color = .white
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: systemName)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.8))
-                .frame(width: 24)
-            Text(title)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(tint)
-            Spacer()
-            Image(systemName: "chevron.right")
-                .font(.caption.bold())
-                .foregroundStyle(.white.opacity(0.26))
-        }
-        .contentShape(Rectangle())
     }
 }
 
@@ -3115,15 +3036,6 @@ struct SettingsIcon: View {
     }
 }
 
-struct SettingsDivider: View {
-    var body: some View {
-        Rectangle()
-            .fill(.white.opacity(0.075))
-            .frame(height: 1)
-            .padding(.leading, 50)
-    }
-}
-
 struct SettingsAvatar: View {
     let profile: UserProfile
     let size: CGFloat
@@ -3144,255 +3056,6 @@ struct SettingsAvatar: View {
         .clipShape(Circle())
         .overlay { Circle().strokeBorder(.white.opacity(0.24), lineWidth: 1) }
         .accessibilityLabel(profile.displayName)
-    }
-}
-
-struct SettingsTextField: View {
-    let title: String
-    @Binding var text: String
-    var axis: Axis = .horizontal
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title.uppercased())
-                .font(.caption2.bold())
-                .tracking(0.7)
-                .foregroundStyle(.white.opacity(0.42))
-            TextField(title, text: $text, axis: axis)
-                .lineLimit(axis == .vertical ? 3...6 : 1...1)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(.white.opacity(0.09), lineWidth: 1)
-                }
-        }
-    }
-}
-
-struct SettingsSecureField: View {
-    let title: String
-    @Binding var text: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title.uppercased())
-                .font(.caption2.bold())
-                .tracking(0.7)
-                .foregroundStyle(.white.opacity(0.42))
-            SecureField(title, text: $text)
-                .textContentType(.password)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(.white.opacity(0.09), lineWidth: 1)
-                }
-        }
-    }
-}
-
-struct SettingsReadOnlyField: View {
-    let title: String
-    let value: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title.uppercased())
-                .font(.caption2.bold())
-                .tracking(0.7)
-                .foregroundStyle(.white.opacity(0.42))
-            Text(value)
-                .foregroundStyle(.white.opacity(0.55))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(.black.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }
-    }
-}
-
-struct SettingsFieldError: View {
-    let viewModel: ProfileSettingsViewModel
-    let keys: [String]
-
-    var body: some View {
-        if let message = keys.lazy.compactMap({ viewModel.fieldErrors[$0] }).first {
-            Text(message)
-                .font(.footnote)
-                .foregroundStyle(.red)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-}
-
-struct SettingsStatusMessage: View {
-    let viewModel: ProfileSettingsViewModel
-
-    var body: some View {
-        if let error = viewModel.errorMessage?.trimmedNonEmpty {
-            SettingsMessageCard(message: error, systemName: "exclamationmark.triangle.fill", tint: .red)
-        } else if let success = viewModel.successMessage?.trimmedNonEmpty {
-            SettingsMessageCard(message: success, systemName: "checkmark.circle.fill", tint: .green)
-        }
-    }
-}
-
-struct SettingsMessageCard: View {
-    let message: String
-    let systemName: String
-    let tint: Color
-
-    var body: some View {
-        Label {
-            Text(message)
-        } icon: {
-            Image(systemName: systemName)
-                .foregroundStyle(.white)
-        }
-        .font(.footnote.weight(.medium))
-        .foregroundStyle(tint)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-}
-
-struct SettingsSaveButton: View {
-    let title: String
-    let isSaving: Bool
-    let isDisabled: Bool
-    let action: () async -> Void
-
-    var body: some View {
-        Button {
-            Task { await action() }
-        } label: {
-            HStack(spacing: 10) {
-                if isSaving {
-                    ProgressView()
-                        .tint(.black)
-                }
-                Text(isSaving ? "Saving" : title)
-            }
-            .font(.headline)
-            .foregroundStyle(isDisabled ? .white.opacity(0.38) : .black)
-            .frame(maxWidth: .infinity, minHeight: 24)
-        }
-        .tint(isDisabled ? .white.opacity(0.08) : .white)
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .disabled(isDisabled || isSaving)
-    }
-}
-
-struct SettingsChoicePicker: View {
-    let title: String
-    let systemName: String
-    @Binding var selection: String
-    let choices: [PreferenceChoice]
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                label
-                Spacer(minLength: 8)
-                menu
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                label
-                menu
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-        }
-        .padding(14)
-    }
-
-    private var label: some View {
-        HStack(spacing: 12) {
-            SettingsIcon(systemName: systemName)
-            Text(title)
-                .foregroundStyle(.white)
-                .fixedSize()
-        }
-    }
-
-    private var menu: some View {
-        Menu {
-            Picker(title, selection: $selection) {
-                if choices.isEmpty {
-                    Text(selection).tag(selection)
-                } else {
-                    ForEach(choices) { choice in
-                        Text(choice.label).tag(choice.value)
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Text(choices.first(where: { $0.value == selection })?.label ?? selection)
-                    .fixedSize(horizontal: true, vertical: false)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.caption2)
-            }
-            .font(.subheadline)
-            .foregroundStyle(.white.opacity(0.62))
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .fixedSize(horizontal: true, vertical: false)
-        .accessibilityLabel(title)
-    }
-}
-
-struct SettingsValueRow: View {
-    let title: String
-    let value: String
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(title)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.white)
-            Spacer()
-            Text(value)
-                .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.48))
-                .multilineTextAlignment(.trailing)
-        }
-        .padding(16)
-    }
-}
-
-struct SettingsCreditLink: View {
-    let title: String
-    let detail: String
-    let url: URL
-
-    var body: some View {
-        Link(destination: url) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.white)
-                    Text(detail)
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.46))
-                }
-                Spacer()
-                Image(systemName: "arrow.up.right")
-                    .font(.caption.bold())
-                    .foregroundStyle(.white.opacity(0.38))
-            }
-            .padding(16)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 }
 
