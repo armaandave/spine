@@ -133,8 +133,21 @@ struct GuideStageView: View {
 
     private func pageContent(_ page: GuidePage, geometry: GuideStageGeometry, bigRoom: CGSize) -> some View {
         let held = page.held
-        return VStack(spacing: 0) {
+        let words = GuideWords(
+            page: page, canSpeak: model.hasArrived && isActive, titles: model.heldTitles, aside: model.carouselLine,
+            isFading: model.isLineFading,
+            onTalking: { key, talking in if key == model.currentKey { model.isTalking = talking } },
+            onOpen: { key, open in if key == model.currentKey { model.isSpeaking = open } },
+            onSpoke: { model.spoke($0) },
+            onOpenTitle: {
+                fieldFocused = false
+                openedTitle = $0
+            }
+        )
+        .padding(.horizontal, 28)
+        return ZStack(alignment: .top) {
             if let held {
+                // What he holds is centred on the middle of the free stage, and his words hang right under it.
                 GuideOfferView(
                     offer: held,
                     context: GuideOfferContext(
@@ -146,23 +159,16 @@ struct GuideStageView: View {
                         loadTitles: { try await model.titles(turn: page.turnID ?? 0, page: $0) }
                     )
                 )
-                .transition(reduceMotion ? .opacity : .lowered)
-            }
-            GuideWords(
-                page: page, canSpeak: model.hasArrived && isActive, titles: model.heldTitles, aside: model.carouselLine,
-                isFading: model.isLineFading,
-                onTalking: { key, talking in if key == model.currentKey { model.isTalking = talking } },
-                onOpen: { key, open in if key == model.currentKey { model.isSpeaking = open } },
-                onSpoke: { model.spoke($0) },
-                onOpenTitle: {
-                    fieldFocused = false
-                    openedTitle = $0
+                .overlay(alignment: .bottom) {
+                    words.alignmentGuide(.bottom) { $0[.top] - (20 - 8 * geometry.small) }
                 }
-            )
-            .padding(.horizontal, 28)
-            .padding(.top, held == nil ? geometry.heldRoom.height * 0.12 : 20 - 8 * geometry.small)
+                .frame(width: geometry.size.width, height: geometry.heldRoom.height)
+                .padding(.top, geometry.freeMiddle - geometry.heldRoom.height / 2)
+                .transition(reduceMotion ? .opacity : .lowered)
+            } else {
+                words.padding(.top, geometry.heldTop + geometry.heldRoom.height * 0.12)
+            }
         }
-        .padding(.top, geometry.heldTop)
         .frame(width: geometry.size.width, alignment: .top)
         .animation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.1), value: held != nil)
     }

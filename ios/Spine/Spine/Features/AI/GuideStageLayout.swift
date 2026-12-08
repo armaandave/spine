@@ -41,9 +41,16 @@ struct GuideStageGeometry: Equatable {
 
     var heldTop: CGFloat { mark.maxY + strandDrop }
 
-    /// What is left for what he holds, once his words have theirs.
+    /// The middle of the free stage, between the foot of the mark and the bottom of the stage. What he holds is centred on it,
+    /// so the strands grow long through the top half and his words land nearer the thumb.
+    var freeMiddle: CGFloat { mark.maxY + (size.height - mark.maxY) / 2 }
+
+    /// What he holds, centred on `freeMiddle`: the room goes as far as the strands' top above the middle, and as far as his
+    /// words need below it, and the thing takes no more than the smaller side twice over.
     var heldRoom: CGSize {
-        CGSize(width: size.width, height: max(size.height - heldTop - Self.wordsReserve - 8, 0))
+        let above = freeMiddle - heldTop
+        let below = size.height - Self.wordsReserve - 8 - freeMiddle
+        return CGSize(width: size.width, height: max(2 * min(above, below), 0))
     }
 }
 

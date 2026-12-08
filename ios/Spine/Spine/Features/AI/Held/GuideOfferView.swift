@@ -43,7 +43,7 @@ struct GuideOfferView: View {
             case let .posts(posts):
                 GuideRailsView(kind: "posts", rails: GuideHeldCards.rails(for: posts, state: context.state), context: inner)
             case let .title(held):
-                GuideRow(items: [GuideRowItem(title: held, foot: .name(held.media.displayTitle))], context: inner, cap: 150)
+                GuideRow(items: [GuideRowItem(title: held, foot: .name(held.media.displayTitle))], context: inner, cap: 190)
             case let .titles(titles):
                 GuideTitlesRow(titles: titles, context: inner)
             case let .list(held):
