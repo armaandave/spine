@@ -95,6 +95,8 @@ struct SettingsToggleRow<Leading: View>: View {
             }
         }
         .tint(.green)
+        .accessibilityLabel(Text(title))
+        .accessibilityHint(Text(detail ?? ""))
         .padding(.horizontal, 16)
         .padding(.vertical, detail == nil ? 0 : 12)
         .frame(minHeight: 50)

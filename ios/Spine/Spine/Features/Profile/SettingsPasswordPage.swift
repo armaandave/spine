@@ -58,7 +58,6 @@ struct SettingsPasswordPage: View {
         .onAppear {
             viewModel.errorMessage = nil
             viewModel.fieldErrors = [:]
-            focus = .current
         }
     }
 
