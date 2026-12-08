@@ -5695,7 +5695,7 @@ private enum MediaDetailLayout {
     static let heroPosterTopOffset: CGFloat = 108
     static let backdropTopSpacing: CGFloat = 137.5
     /// How much further down a backdrop page's poster and title sit, so most of the backdrop shows above them.
-    static let backdropHeroDrop: CGFloat = 44
+    static let backdropHeroDrop: CGFloat = 22
     static let genrePillHeight: CGFloat = 31
     static let ratingBadgeSize: CGFloat = 24
     static let ratingPillVerticalPadding: CGFloat = 6
