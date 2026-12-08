@@ -17,6 +17,7 @@ from app.models import Book, DiaryEntry, Item, MediaTypes, Sources, Status
 from app.providers import hardcover, openlibrary, services
 from app.providers.search_rank import normalize_search_text
 from app.services import create_diary_entry
+from integrations import import_runs
 from integrations.imports import helpers
 from integrations.imports.helpers import MediaImportError
 
@@ -102,6 +103,18 @@ class GoodreadsRow:
 def importer(file, user, mode, shelf_statuses=None):
     """Import books from a Goodreads library CSV export."""
     return GoodReadsImporter(file, user, mode, shelf_statuses=shelf_statuses).import_data()
+
+
+def replay(user, stored, item):
+    """Import a row whose book the import couldn't find onto ``item``, as Add new only would.
+
+    The row keeps the status its shelf had in the import. Returns the counts it brought in.
+    """
+    row = _normalize_row(stored["index"], stored["raw"], stored.get("answers") or {})
+    goodreads = GoodReadsImporter(None, user, "new", resolver=import_runs.NO_LOOKUPS)
+    with transaction.atomic():
+        goodreads._import_row(row, import_runs.chosen_book(item))
+    return dict(goodreads.counts)
 
 
 def guess_status(shelf):
@@ -201,6 +214,8 @@ class GoodreadsResolver:
     """Resolve Goodreads rows to exact or high-confidence Spine book results."""
 
     SOURCES = (Sources.HARDCOVER.value, Sources.OPENLIBRARY.value)
+    # Called with (row, result) as each book is found, so an import can show its progress.
+    on_resolved = None
 
     def __init__(self):
         self._exact_cache = {}
@@ -212,6 +227,8 @@ class GoodreadsResolver:
             result = self.resolve_one(row)
             if result:
                 resolved[row.index] = result
+                if self.on_resolved is not None:
+                    self.on_resolved(row, result)
         return resolved
 
     def resolve_one(self, row):
@@ -297,7 +314,12 @@ class GoodReadsImporter:
             for row in rows
             if row.status_was_fallback
         )
+        import_runs.progress().start(len(rows))
+        if hasattr(self.resolver, "on_resolved"):
+            # Each book shows as it's found, with its cover.
+            self.resolver.on_resolved = lambda row, result: import_runs.found_book(result)
         resolved = self.resolver.resolve_rows(rows)
+        self._report(rows, resolved)
 
         with transaction.atomic():
             if self.mode == "overwrite":
@@ -307,6 +329,35 @@ class GoodReadsImporter:
 
         warnings = "\n".join(dict.fromkeys(self.warnings))
         return dict(self.counts), warnings or None
+
+    def _report(self, rows, resolved):
+        """Count every book found, then keep each one that wasn't with its row from the file."""
+        progress = import_runs.progress()
+        for row in rows:
+            result = resolved.get(row.index)
+            if result:
+                import_runs.found_book(result)
+            elif row.title:
+                progress.unmatched(
+                    title=row.title,
+                    media_type=MediaTypes.BOOK.value,
+                    year=row.original_publication_year or row.year_published,
+                    author=", ".join(name for name in (row.author, row.additional_authors) if name),
+                    carries={
+                        MediaTypes.BOOK.value: 1,
+                        "diary": int(row.can_create_diary),
+                        "ratings": int(row.rating is not None),
+                        "reviews": int(bool(row.review)),
+                    },
+                    file_data={
+                        "index": row.index,
+                        "raw": row.raw,
+                        # The status the owner gave the row's shelf, or the one it was guessed.
+                        "answers": {row.exclusive_shelf: row.status} if row.exclusive_shelf else {},
+                    },
+                    warnings=(_not_found(row),),
+                )
+        progress.flush()
 
     def _cleanup(self):
         books = Book.objects.filter(user=self.user)
@@ -321,9 +372,7 @@ class GoodReadsImporter:
 
     def _import_row(self, row, result):
         if not result:
-            label = row.title or f"Goodreads row {row.index}"
-            author = f" by {row.author}" if row.author else ""
-            self.warnings.append(f"{label}{author}: Couldn't find this book")
+            self.warnings.append(_not_found(row))
             return
 
         item = self._get_or_create_item(row, result)
@@ -479,6 +528,12 @@ class GoodReadsImporter:
         if undated_reads:
             lines.append(f"Undated reads: {undated_reads}")
         return "\n".join(lines)
+
+
+def _not_found(row):
+    label = row.title or f"Goodreads row {row.index}"
+    author = f" by {row.author}" if row.author else ""
+    return f"{label}{author}: Couldn't find this book"
 
 
 def _best_metadata_match(row, results):

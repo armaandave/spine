@@ -54,6 +54,38 @@ class MarginsRow:
         return self.authors[0] if self.authors else ""
 
 
+def stored_row(row):
+    """Return a parsed row as JSON, for restored_row to read back."""
+    return {
+        "index": row.index,
+        "title": row.title,
+        "authors": list(row.authors),
+        "status": row.status,
+        "state": row.state,
+        "start_date": row.start_date.isoformat() if row.start_date else None,
+        "end_date": row.end_date.isoformat() if row.end_date else None,
+        "rating": str(row.rating) if row.rating is not None else None,
+        "review": row.review,
+        "pages": row.pages,
+    }
+
+
+def restored_row(stored):
+    """Return a row stored by stored_row as the parser gave it."""
+    return MarginsRow(
+        index=stored["index"],
+        title=stored["title"],
+        authors=tuple(stored["authors"]),
+        status=stored["status"],
+        state=stored["state"],
+        start_date=date.fromisoformat(stored["start_date"]) if stored["start_date"] else None,
+        end_date=date.fromisoformat(stored["end_date"]) if stored["end_date"] else None,
+        rating=Decimal(stored["rating"]) if stored["rating"] is not None else None,
+        review=stored["review"],
+        pages=stored["pages"],
+    )
+
+
 def parse_export(file_or_bytes, *, today=None):
     """Parse a Margins reading CSV export; dates after `today`, its owner's, count as unknown."""
     payload = file_or_bytes.read() if hasattr(file_or_bytes, "read") else file_or_bytes

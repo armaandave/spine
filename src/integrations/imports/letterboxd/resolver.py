@@ -27,6 +27,9 @@ USER_FILM_PATH_RE = re.compile(r"letterboxd\.com/([^/]+)/film/([^/?#]+)")
 class LetterboxdResolver:
     """Resolve Letterboxd URLs to TMDB movie IDs."""
 
+    # Called with (uri, result) as each link is found, so an import can show its progress.
+    on_resolved = None
+
     def __init__(self, max_workers=10):
         self.max_workers = max_workers
         self.session = LimiterSession(per_second=5)
@@ -71,6 +74,9 @@ class LetterboxdResolver:
                 executor.submit(self.resolve_one, uri, by_uri.get(uri, {})): uri
                 for uri in missing
             }
+            # Films already known are reported while the rest are looked up.
+            for uri, result in cached.items():
+                self._report(uri, result)
             for future in as_completed(futures):
                 uri = futures[future]
                 try:
@@ -80,6 +86,7 @@ class LetterboxdResolver:
                     result = None
                 if result:
                     resolved[uri] = result
+                    self._report(uri, result)
                     # A title search can be wrong, so a later import gets to try the film's page.
                     if result.get("confidence") == "search":
                         continue
@@ -94,6 +101,10 @@ class LetterboxdResolver:
                         },
                     )
         return resolved
+
+    def _report(self, uri, result):
+        if self.on_resolved is not None:
+            self.on_resolved(uri, result)
 
     def resolve_one(self, uri, row=None):
         """Resolve one URI."""

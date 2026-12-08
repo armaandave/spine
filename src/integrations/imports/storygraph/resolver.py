@@ -10,6 +10,8 @@ class StoryGraphResolver:
     """Resolve StoryGraph rows to Spine book search results."""
 
     SOURCES = (Sources.HARDCOVER.value, Sources.OPENLIBRARY.value)
+    # Called with (row, result) as each book is found, so an import can show its progress.
+    on_resolved = None
 
     def resolve_rows(self, rows):
         resolved = {}
@@ -17,6 +19,8 @@ class StoryGraphResolver:
             result = self.resolve_one(row)
             if result:
                 resolved[row.index] = result
+                if self.on_resolved is not None:
+                    self.on_resolved(row, result)
         return resolved
 
     def resolve_one(self, row):

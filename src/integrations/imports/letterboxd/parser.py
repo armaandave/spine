@@ -28,6 +28,23 @@ ENTRY_LINK_FILES = {"diary.csv", "reviews.csv"}
 SKIP_PREFIXES = ("deleted/", "orphaned/", "__MACOSX/")
 SKIP_FILES = {"profile.csv", "comments.csv", "likes/lists.csv", "likes/reviews.csv"}
 LIST_HEADER = ["Position", "Name", "Year", "URL", "Description"]
+# The parts of an export holding one film per row, in the order they're read.
+SECTIONS = ("diary", "watched", "watchlist", "ratings", "reviews", "likes")
+# What the importer reads from a row, kept for a film the import couldn't find.
+STORED_FIELDS = (
+    "uri",
+    "name",
+    "year",
+    "rating",
+    "date",
+    "rewatch",
+    "tags",
+    "review",
+    "position",
+    "source_id",
+    "source_order",
+    "entry_link",
+)
 
 
 @dataclass
@@ -85,6 +102,46 @@ def parse_export(file_or_bytes):
         elif path.startswith("lists/") and path.endswith(".csv"):
             export.lists.append(_read_list(archive, member, path))
 
+    return export
+
+
+def stored_row(row):
+    """Return a parsed row as JSON, for restored_row to read back."""
+    stored = {key: row[key] for key in STORED_FIELDS if key in row}
+    if stored.get("rating") is not None:
+        stored["rating"] = str(stored["rating"])
+    if stored.get("date") is not None:
+        stored["date"] = stored["date"].isoformat()
+    return stored
+
+
+def restored_row(stored):
+    """Return a row stored by stored_row as the parser gave it."""
+    row = dict(stored)
+    if row.get("rating") is not None:
+        row["rating"] = Decimal(row["rating"])
+    if row.get("date"):
+        row["date"] = datetime.fromisoformat(row["date"])
+    return row
+
+
+def restored_export(stored):
+    """Rebuild an export holding only one film's stored rows.
+
+    ``stored`` holds each part's rows by name, and its lists as {name, description, tags, rows}.
+    """
+    export = LetterboxdExport(
+        **{section: [restored_row(row) for row in stored.get(section, [])] for section in SECTIONS},
+    )
+    export.lists = [
+        LetterboxdList(
+            name=entry["name"],
+            description=entry.get("description", ""),
+            tags=list(entry.get("tags") or []),
+            rows=[restored_row(row) for row in entry.get("rows", [])],
+        )
+        for entry in stored.get("lists", [])
+    ]
     return export
 
 

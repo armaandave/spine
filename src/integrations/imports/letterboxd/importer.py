@@ -9,8 +9,14 @@ from api.services.item_metadata import store_item_metadata
 from app import single_weight
 from app.models import DiaryEntry, Item, MediaLike, MediaTypes, Movie, Sources, Status
 from app.providers import tmdb
+from integrations import import_runs
 from integrations.imports.helpers import MediaImportError
-from integrations.imports.letterboxd.parser import parse_export
+from integrations.imports.letterboxd.parser import (
+    SECTIONS,
+    parse_export,
+    restored_export,
+    stored_row,
+)
 from integrations.imports.letterboxd.resolver import LetterboxdResolver, film_key
 from lists.models import CustomList, CustomListItem
 
@@ -20,6 +26,29 @@ logger = logging.getLogger(__name__)
 def importer(file, user, mode):
     """Import media from a Letterboxd ZIP export."""
     return LetterboxdImporter(file, user, mode).import_data()
+
+
+def replay(user, stored, item):
+    """Import what the file had on a film the import couldn't find onto ``item``.
+
+    It goes in as an Add new only import of just that film would have put it, and the
+    counts it brought in are returned.
+    """
+    export = restored_export(stored)
+    letterboxd = LetterboxdImporter(None, user, "new", resolver=import_runs.NO_LOOKUPS)
+    result = {"tmdb_id": str(item.media_id)}
+    rows = list(export.rows_with_uris())
+    resolved = {row["uri"]: result for row in rows if row.get("uri")}
+    letterboxd.resolved_by_film = {key: result for row in rows if (key := film_key(row))}
+    letterboxd.items_by_tmdb_id[str(item.media_id)] = item
+    letterboxd._write(export, resolved)
+    return dict(letterboxd.counts)
+
+
+def film_links(stored):
+    """Return the Letterboxd links of a film the import couldn't find."""
+    export = restored_export(stored)
+    return sorted({row["uri"] for row in export.rows_with_uris() if row.get("uri")})
 
 
 class LetterboxdImporter:
@@ -34,15 +63,29 @@ class LetterboxdImporter:
         self.counts = defaultdict(int)
         self.items_by_tmdb_id = {}
         self.resolved_by_film = {}
+        self.rows_by_uri = {}
 
     def import_data(self):
         """Import the export."""
         export = parse_export(self.file)
         rows = list(export.rows_with_uris())
+        import_runs.progress().start(len({_film_identity(row) for row in rows} - {None}))
+        for row in rows:
+            if row.get("uri"):
+                self.rows_by_uri.setdefault(row["uri"], row)
+        if hasattr(self.resolver, "on_resolved"):
+            # Each film shows as it's found, with its poster.
+            self.resolver.on_resolved = self._resolved_one
         resolved = self.resolver.resolve_rows(rows)
         self.resolved_by_film = self._film_key_index(rows, resolved)
         self._check_safe_to_replace(rows, resolved)
+        self._report(export, rows, resolved)
+        self._write(export, resolved)
 
+        warnings = "\n".join(dict.fromkeys(self.warnings))
+        return dict(self.counts), warnings if warnings else None
+
+    def _write(self, export, resolved):
         with transaction.atomic():
             if self.mode == "overwrite":
                 self._cleanup()
@@ -57,8 +100,67 @@ class LetterboxdImporter:
             self._import_lists(export.lists, resolved)
             self._import_likes(export.likes, resolved, already_liked)
 
-        warnings = "\n".join(dict.fromkeys(self.warnings))
-        return dict(self.counts), warnings if warnings else None
+    def _resolved_one(self, uri, result):
+        self._found(self.rows_by_uri.get(uri, {}), result)
+
+    def _found(self, row, result):
+        import_runs.progress().found_item(self._item(str(result["tmdb_id"]), row))
+
+    def _report(self, export, rows, resolved):
+        """Count every film found, then keep each one that wasn't with all the file has on it.
+
+        The films found get their Items here, before the writes, so a run's posters show
+        while it looks the rest up and the writes need no lookups of their own.
+        """
+        progress = import_runs.progress()
+        for row in rows:
+            result = self._result_for(row, resolved)
+            if result:
+                self._found(row, result)
+        for film in self._unmatched_films(export, resolved):
+            progress.unmatched(**film)
+        progress.flush()
+
+    def _unmatched_films(self, export, resolved):
+        """Return the films no lookup found, each with its rows from every part of the file."""
+        films = {}
+
+        def film_for(row):
+            identity = None if self._result_for(row, resolved) else _film_identity(row)
+            if identity is None:
+                return None
+            film = films.setdefault(
+                identity,
+                {
+                    "name": row.get("name") or row.get("uri"),
+                    "year": row.get("year"),
+                    "rows": defaultdict(list),
+                    "lists": {},
+                    "warnings": set(),
+                },
+            )
+            film["warnings"].add(_unresolved_warning(row))
+            return film
+
+        for section in SECTIONS:
+            for row in getattr(export, section):
+                film = film_for(row)
+                if film is not None:
+                    film["rows"][section].append(stored_row(row))
+        for index, letterboxd_list in enumerate(export.lists):
+            for row in letterboxd_list.rows:
+                film = film_for(row)
+                if film is not None:
+                    film["lists"].setdefault(
+                        index,
+                        {
+                            "name": letterboxd_list.name,
+                            "description": letterboxd_list.description,
+                            "tags": letterboxd_list.tags,
+                            "rows": [],
+                        },
+                    )["rows"].append(stored_row(row))
+        return [_unmatched(film) for film in films.values()]
 
     def _check_safe_to_replace(self, rows, resolved):
         """Replacing deletes what's there first, so most of the export has to have matched."""
@@ -236,14 +338,17 @@ class LetterboxdImporter:
                 index[key] = result
         return index
 
+    def _result_for(self, row, resolved):
+        return resolved.get(row.get("uri")) or self.resolved_by_film.get(film_key(row))
+
     def _item_for(self, row, resolved):
-        result = resolved.get(row.get("uri"))
-        if not result:
-            result = self.resolved_by_film.get(film_key(row))
+        result = self._result_for(row, resolved)
         if not result:
             self._warn_unresolved(row)
             return None
-        tmdb_id = str(result["tmdb_id"])
+        return self._item(str(result["tmdb_id"]), row)
+
+    def _item(self, tmdb_id, row):
         if tmdb_id not in self.items_by_tmdb_id:
             self.items_by_tmdb_id[tmdb_id] = self._get_or_create_item(tmdb_id, row)
         return self.items_by_tmdb_id[tmdb_id]
@@ -297,5 +402,45 @@ class LetterboxdImporter:
         return movie, bool(fields)
 
     def _warn_unresolved(self, row):
-        label = row.get("name") or row.get("uri") or "Unknown film"
-        self.warnings.append(f"{label}: Couldn't resolve Letterboxd film to TMDB")
+        self.warnings.append(_unresolved_warning(row))
+
+
+def _unresolved_warning(row):
+    label = row.get("name") or row.get("uri") or "Unknown film"
+    return f"{label}: Couldn't resolve Letterboxd film to TMDB"
+
+
+def _film_identity(row):
+    """Identify a row's film: by its name and year, else by its link; None with neither."""
+    return film_key(row) or row.get("uri") or None
+
+
+def _unmatched(film):
+    """Describe a film no lookup found, with what an import of it alone would count."""
+    rows = film["rows"]
+
+    def dated(section):
+        return sum(1 for row in rows[section] if row.get("date"))
+
+    rated = sum(1 for row in rows["ratings"] if row.get("rating") is not None)
+    watched = bool(dated("diary") or dated("reviews") or rows["watched"] or rated)
+    stored = {section: rows[section] for section in SECTIONS if rows[section]}
+    if film["lists"]:
+        stored["lists"] = list(film["lists"].values())
+    return {
+        "title": film["name"],
+        "media_type": MediaTypes.MOVIE.value,
+        "year": film["year"],
+        "carries": {
+            "diary": dated("diary"),
+            "reviews": dated("reviews"),
+            "ratings": rated,
+            "movie": int(bool(rows["watched"])),
+            # Watched films never go on the watchlist.
+            "watchlist": int(bool(rows["watchlist"]) and not watched),
+            "likes": int(bool(rows["likes"])),
+            "list_items": len(film["lists"]),
+        },
+        "file_data": stored,
+        "warnings": film["warnings"],
+    }

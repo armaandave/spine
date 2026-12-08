@@ -1,0 +1,320 @@
+"""Import runs in the app: a queued import's run, history, titles to check, Replace."""
+
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase
+from django.utils import timezone
+from django_celery_beat.models import CrontabSchedule, PeriodicTask
+from django_celery_results.models import TaskResult
+from rest_framework import status
+from rest_framework.test import APIClient
+
+from app.models import DiaryEntry, Item, MediaTypes, Movie, Sources
+from integrations.models import ImportRun, ImportUnmatched, LetterboxdUriCache
+from integrations.tests.imports.test_import_runs import letterboxd_run
+from lists.models import CustomList, CustomListItem
+
+SUMMARY_KEYS = {
+    "id",
+    "source",
+    "mode",
+    "status",
+    "created_at",
+    "finished_at",
+    "minutes",
+    "total",
+    "matched",
+    "to_check",
+    "counts",
+    "posters",
+    "message",
+}
+TOKEN = "ab" * 32
+
+
+def file_names(urls):
+    """Return each URL's last part: the picture's file name."""
+    return [url.rsplit("/", 1)[-1] for url in urls]
+
+
+class ImportRunApiTestCase(TestCase):
+    """Two users, signed in as the first."""
+
+    def setUp(self):
+        User = get_user_model()
+        self.me = User.objects.create_user(username="importer", password="password")
+        self.other = User.objects.create_user(username="other", password="password")
+        self.client = APIClient()
+        self.client.force_authenticate(self.me)
+        for target in ("app.services.update_daily_statistics.delay", "app.signals.update_daily_statistics.delay"):
+            patcher = patch(target)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def film(self, media_id):
+        return Item.objects.create(
+            source=Sources.TMDB.value,
+            media_type=MediaTypes.MOVIE.value,
+            media_id=media_id,
+            title=f"Film {media_id}",
+            image=f"https://image.tmdb.org/t/p/w500/{media_id}.jpg",
+        )
+
+    def log(self, item, import_source="", days_ago=0, user=None):
+        return DiaryEntry.objects.create(
+            user=user or self.me,
+            item=item,
+            consumed_at=timezone.now() - timedelta(days=days_ago),
+            import_source=import_source,
+        )
+
+
+class QueuedImportTests(ImportRunApiTestCase):
+    """The run a file import queued from the app keeps."""
+
+    def test_a_queued_file_import_keeps_a_run_its_poll_shows(self):
+        task = Mock()
+        task.delay.return_value = SimpleNamespace(id="letterboxd-task")
+        upload = SimpleUploadedFile("letterboxd.zip", b"PK", content_type="application/zip")
+
+        with (
+            patch.dict("api.views.imports.TASKS_BY_SOURCE", {"letterboxd": task}),
+            patch.dict("api.services.imports.TASKS_BY_SOURCE", {"letterboxd": task}),
+        ):
+            response = self.client.post("/api/v1/imports/letterboxd/", {"mode": "new", "file": upload}, format="multipart")
+
+        self.assertEqual(response.data, {"task_id": "letterboxd-task", "status": "queued"})
+        run = ImportRun.objects.get(user=self.me)
+        self.assertEqual((run.source, run.mode, run.status, run.task_id), ("letterboxd", "new", "queued", "letterboxd-task"))
+        kwargs = task.delay.call_args.kwargs
+        self.addCleanup(Path(kwargs["file_path"]).unlink, missing_ok=True)
+        # The import history finds a task's owner by "'user_id': N,": run_id goes last.
+        self.assertEqual(list(kwargs), ["file_path", "user_id", "mode", "run_id"])
+        self.assertEqual(kwargs["run_id"], run.pk)
+
+        TaskResult.objects.create(
+            task_id="letterboxd-task",
+            task_name="Import from Letterboxd",
+            task_kwargs=f"{{'file_path': '/tmp/x.zip', 'user_id': {self.me.id}, 'mode': 'new', 'run_id': {run.pk}}}",
+            status="STARTED",
+        )
+        poll = self.client.get("/api/v1/imports/tasks/letterboxd-task/")
+
+        self.assertEqual(poll.status_code, status.HTTP_200_OK)
+        summary = poll.data["run"]
+        self.assertEqual(set(summary), SUMMARY_KEYS)
+        self.assertEqual((summary["id"], summary["status"], summary["source"]), (run.pk, "queued", "letterboxd"))
+        self.assertEqual((summary["total"], summary["matched"], summary["counts"], summary["posters"]), (None, 0, {}, []))
+
+    def test_the_live_activity_token_is_kept_on_the_tasks_run(self):
+        run = ImportRun.objects.create(user=self.me, source="letterboxd", mode="new", task_id="letterboxd-task")
+
+        response = self.client.post(
+            "/api/v1/imports/tasks/letterboxd-task/live-activity/",
+            {"token": TOKEN, "environment": "production", "bundle_id": "com.armaan.Spine"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        run.refresh_from_db()
+        self.assertEqual(
+            (run.live_activity_token, run.live_activity_environment, run.live_activity_bundle_id),
+            (TOKEN, "production", "com.armaan.Spine"),
+        )
+
+
+class UnmatchedTests(ImportRunApiTestCase):
+    """A finished Letterboxd run's title to check, put on the film chosen for it."""
+
+    def setUp(self):
+        super().setUp()
+        self.run = letterboxd_run(self.me)
+        self.lost = self.run.unmatched.get()
+
+    def choose(self, media_id, media_type="movie"):
+        metadata = {
+            "title": f"Film {media_id}",
+            "image": f"https://image.tmdb.org/t/p/w500/{media_id}.jpg",
+            "max_progress": 1,
+            "details": {"release_date": "1971-05-01"},
+        }
+        with patch("app.providers.services.get_media_metadata", return_value=metadata):
+            return self.client.post(
+                f"/api/v1/imports/unmatched/{self.lost.pk}/resolve/",
+                {"media_type": media_type, "source": "tmdb", "media_id": media_id},
+                format="json",
+            )
+
+    def counts_added(self, summary):
+        return {key: summary["counts"].get(key, 0) - self.run.counts.get(key, 0) for key in self.lost.carries}
+
+    def test_a_finished_runs_detail_lists_its_titles_to_check(self):
+        detail = self.client.get(f"/api/v1/imports/runs/{self.run.pk}/").data
+
+        self.assertEqual(set(detail), SUMMARY_KEYS | {"unmatched", "notes"})
+        self.assertEqual((detail["status"], detail["total"], detail["matched"], detail["to_check"]), ("succeeded", 3, 2, 1))
+        self.assertEqual(
+            detail["unmatched"],
+            [
+                {
+                    "id": self.lost.pk,
+                    "title": "Lost Film",
+                    "year": 1971,
+                    "author": "",
+                    "media_type": "movie",
+                    "carries": {"diary": 1, "ratings": 1, "movie": 1, "list_items": 1},
+                    "can_resolve": True,
+                    "resolved": None,
+                },
+            ],
+        )
+        self.assertEqual(detail["notes"], [])
+        self.assertEqual(detail["message"], self.run.message)
+        self.assertEqual(file_names(detail["posters"]), ["101.jpg", "202.jpg"])
+
+    def test_choosing_the_film_puts_what_the_file_had_on_it(self):
+        response = self.choose("909")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        film = Item.objects.get(source="tmdb", media_type="movie", media_id="909")
+        log = DiaryEntry.objects.get(user=self.me, item=film)
+        self.assertEqual((log.import_source, log.rating), ("letterboxd", 7))
+        self.assertEqual(timezone.localtime(log.consumed_at).date().isoformat(), "2024-02-03")
+        self.assertEqual(Movie.objects.get(user=self.me, item=film).score, 7)
+        self.assertTrue(CustomListItem.objects.filter(custom_list__name="Favorites", item=film).exists())
+        # The chosen film as a search result shows it.
+        resolved = response.data["unmatched"]["resolved"]
+        self.assertEqual((resolved["ref"]["item_id"], resolved["title"], resolved["year"]), (film.id, "Film 909", 1971))
+        summary = response.data["run"]
+        self.assertEqual((summary["matched"], summary["to_check"]), (3, 0))
+        self.assertEqual(self.counts_added(summary), self.lost.carries)
+
+    def test_choosing_another_film_takes_the_first_choice_back(self):
+        self.choose("909")
+
+        response = self.choose("910")
+
+        first = Item.objects.get(media_id="909")
+        self.assertFalse(DiaryEntry.objects.filter(user=self.me, item=first).exists())
+        self.assertFalse(Movie.objects.filter(user=self.me, item=first).exists())
+        self.assertFalse(CustomListItem.objects.filter(item=first).exists())
+        second = Item.objects.get(media_id="910")
+        self.assertEqual(DiaryEntry.objects.filter(user=self.me, item=second, import_source="letterboxd").count(), 1)
+        self.assertEqual(response.data["unmatched"]["resolved"]["ref"]["media_id"], "910")
+        summary = response.data["run"]
+        self.assertEqual((summary["matched"], summary["to_check"]), (3, 0))
+        self.assertEqual(self.counts_added(summary), self.lost.carries)
+
+    def test_the_chosen_film_is_remembered_for_the_next_import(self):
+        self.choose("909")
+
+        cached = LetterboxdUriCache.objects.get(uri="https://boxd.it/lost")
+        self.assertEqual((cached.tmdb_id, cached.confidence), ("909", "user"))
+
+    def test_a_title_of_another_kind_is_refused(self):
+        response = self.choose("909", media_type="book")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("media_type", response.data["error"]["fields"])
+        self.assertFalse(Item.objects.filter(media_id="909").exists())
+
+
+class RunHistoryTests(ImportRunApiTestCase):
+    """Runs, sources and Replace's preview, each only the user's own."""
+
+    def test_only_your_own_runs_show(self):
+        mine = ImportRun.objects.create(user=self.me, source="letterboxd", mode="new", task_id="mine")
+        theirs = ImportRun.objects.create(user=self.other, source="storygraph", mode="new", task_id="theirs")
+        their_title = ImportUnmatched.objects.create(run=theirs, position=0, title="Theirs", media_type="book")
+
+        runs = self.client.get("/api/v1/imports/runs/").data["results"]
+        self.assertEqual([run["id"] for run in runs], [mine.pk])
+        self.assertEqual(self.client.get("/api/v1/imports/runs/?source=storygraph").data["results"], [])
+        self.assertEqual(self.client.get(f"/api/v1/imports/runs/{theirs.pk}/").status_code, status.HTTP_404_NOT_FOUND)
+        sources = self.client.get("/api/v1/imports/sources/").data["sources"]
+        self.assertEqual(
+            [(source["source"], source["last_run"] and source["last_run"]["id"]) for source in sources],
+            [("letterboxd", mine.pk), ("mal_export", None), ("storygraph", None), ("goodreads", None), ("margins", None)],
+        )
+        resolve = self.client.post(
+            f"/api/v1/imports/unmatched/{their_title.pk}/resolve/",
+            {"media_type": "book", "source": "hardcover", "media_id": "1"},
+            format="json",
+        )
+        self.assertEqual(resolve.status_code, status.HTTP_404_NOT_FOUND)
+        live = self.client.post(
+            "/api/v1/imports/tasks/theirs/live-activity/",
+            {"token": TOKEN, "environment": "sandbox", "bundle_id": "com.armaan.Spine.dev"},
+            format="json",
+        )
+        self.assertEqual(live.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_what_earlier_imports_brought_in_comes_from_their_logs(self):
+        newer, older, logged_here = self.film("1"), self.film("2"), self.film("3")
+        stamps = {
+            self.log(older, "letterboxd").pk: datetime(2025, 5, 1, 9, 0, tzinfo=UTC),
+            self.log(newer, "letterboxd").pk: datetime(2025, 5, 2, 12, 30, 15, 500, tzinfo=UTC),
+        }
+        for log_id, stamp in stamps.items():
+            DiaryEntry.objects.filter(pk=log_id).update(created_at=stamp)
+        self.log(logged_here)
+        self.log(logged_here, "letterboxd", user=self.other)
+
+        sources = {source["source"]: source for source in self.client.get("/api/v1/imports/sources/").data["sources"]}
+
+        earlier = sources["letterboxd"]["earlier"]
+        self.assertEqual((earlier["titles"], earlier["date"]), (2, "2025-05-02T12:30:15Z"))
+        self.assertEqual(file_names(earlier["posters"]), ["1.jpg", "2.jpg"])
+        self.assertEqual([sources[source]["earlier"] for source in ("mal_export", "storygraph", "goodreads", "margins")], [None] * 4)
+
+    def test_replace_preview_counts_what_came_from_letterboxd(self):
+        imported, mixed, own = self.film("1"), self.film("2"), self.film("3")
+        self.log(imported, "letterboxd", days_ago=3)
+        self.log(mixed, "letterboxd", days_ago=2)
+        self.log(mixed, days_ago=1)
+        self.log(own)
+        CustomList.objects.create(owner=self.me, name="From Letterboxd", import_source="letterboxd")
+        CustomList.objects.create(owner=self.me, name="Mine")
+
+        preview = self.client.get("/api/v1/imports/letterboxd/replace-preview/").data
+
+        self.assertEqual((preview["scope"], preview["titles"], preview["lists"]), ("imported", 2, 1))
+        # Most recently logged first; a film goes if all its logs came from Letterboxd.
+        self.assertEqual(
+            [(file_names([poster["url"]])[0], poster["removed"]) for poster in preview["posters"]],
+            [("3.jpg", False), ("2.jpg", False), ("1.jpg", True)],
+        )
+
+
+class ImportOwnershipTests(TestCase):
+    """A task or schedule is its user's: not one whose user id only starts the same."""
+
+    def test_a_lookalike_users_task_and_schedule_are_not_mine(self):
+        User = get_user_model()
+        me = User.objects.create_user(username="me", password="password")
+        lookalike = User.objects.create_user(id=int(f"{me.id}2"), username="lookalike", password="password")
+        TaskResult.objects.create(
+            task_id="their-task",
+            task_name="Import from MyAnimeList export",
+            task_kwargs=f"{{'file_path': '/tmp/x.xml', 'user_id': {lookalike.id}, 'mode': 'new'}}",
+            status="SUCCESS",
+            result='"Imported 1 anime."',
+        )
+        schedule = PeriodicTask.objects.create(
+            name="Their import",
+            task="Import from Trakt",
+            crontab=CrontabSchedule.objects.create(minute="0", hour="4"),
+            kwargs=json.dumps({"username": "them", "user_id": lookalike.id, "mode": "new"}),
+        )
+        client = APIClient()
+        client.force_authenticate(me)
+
+        self.assertEqual(client.get("/api/v1/imports/tasks/their-task/").status_code, status.HTTP_404_NOT_FOUND)
+        client.delete(f"/api/v1/imports/schedules/{schedule.pk}/")
+        self.assertTrue(PeriodicTask.objects.filter(pk=schedule.pk).exists())
