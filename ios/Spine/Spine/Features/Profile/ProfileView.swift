@@ -1068,8 +1068,8 @@ struct ProfileView: View {
                     username: profile.username,
                     avatarURL: profile.avatarUrl,
                     topInset: topSafeAreaInset,
-                    leftButtonsWidth: isPushedProfile ? 16 + 42 : 0,
-                    rightButtonsWidth: 16 + 38 + (canShare ? 8 + 38 : 0)
+                    leftButtonsWidth: (isPushedProfile ? 16 + 42 : 0) + (canShare ? (isPushedProfile ? 8 : 16) + 38 : 0),
+                    rightButtonsWidth: 16 + 38
                 ) { shown in
                     // Gray in the page, white in the bar.
                     handleLine(
@@ -1081,43 +1081,38 @@ struct ProfileView: View {
                 }
             }
 
-            if isPushedProfile {
-                Button {
-                    dismiss()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 18, weight: .heavy))
-                        .frame(width: 42, height: 42)
+            HStack(spacing: 8) {
+                if isPushedProfile {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 18, weight: .heavy))
+                            .frame(width: 42, height: 42)
+                    }
+                    .buttonStyle(.plain)
+                    .contentShape(.circle)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .accessibilityLabel("Back")
                 }
-                .buttonStyle(.plain)
-                .contentShape(.circle)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel("Back")
-                .padding(.top, topSafeAreaInset + 6)
-                .padding(.leading, 16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                if canShare {
+                    shareButton
+                }
             }
+            .padding(.top, topSafeAreaInset + 6)
+            .padding(.leading, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
             if isOwnProfile {
-                HStack(spacing: 8) {
-                    if canShare {
-                        shareButton
-                    }
-                    settingsButton
-                }
-                .padding(.top, topSafeAreaInset + 6)
-                .padding(.trailing, 16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                settingsButton
+                    .padding(.top, topSafeAreaInset + 6)
+                    .padding(.trailing, 16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             } else if let profile = viewModel.profile {
-                HStack(spacing: 8) {
-                    if canShare {
-                        shareButton
-                    }
-                    moreMenu(profile)
-                }
-                .padding(.top, topSafeAreaInset + 6)
-                .padding(.trailing, 16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                moreMenu(profile)
+                    .padding(.top, topSafeAreaInset + 6)
+                    .padding(.trailing, 16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             }
         }
         .coordinateSpace(.named(TitleLock.space))
