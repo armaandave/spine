@@ -389,6 +389,8 @@ final class ProfileSettingsViewModel {
     var isSavingPassword = false
     var errorMessage: String?
     var fieldErrors: [String: String] = [:]
+    /// A save of what's typed asked for while one was on its way: it goes once that one is back.
+    private var savesTypedAgain = false
 
     private let profileRepository: ProfileRepository
     private let mediaRepository: MediaRepository
@@ -456,6 +458,7 @@ final class ProfileSettingsViewModel {
         clearMessages()
         defer { isSavingProfile = false }
 
+        let sent = (name: displayName, username: username, bio: bio, location: location)
         do {
             let updated = try await profileRepository.updateProfile(ProfileUpdateRequest(
                 username: trimmedUsername,
@@ -465,12 +468,34 @@ final class ProfileSettingsViewModel {
                 location: location,
                 isPrivate: isPrivate
             ))
+            let typed = (name: displayName, username: username, bio: bio, location: location)
             apply(updated)
+            // What was typed while the save was on its way stays; the rest shows what the server kept.
+            if typed.name != sent.name { displayName = typed.name }
+            if typed.username != sent.username { username = typed.username }
+            if typed.bio != sent.bio { bio = typed.bio }
+            if typed.location != sent.location { location = typed.location }
             return updated
         } catch {
             handle(error)
             return nil
         }
+    }
+
+    /// Saves what's typed if it changed, one save at a time: asked for while one is on its way, it saves again once
+    /// that one is back, with what's typed by then.
+    @discardableResult
+    func saveTypedChanges() async -> UserProfile? {
+        guard hasProfileChanges else { return nil }
+        guard !isSavingProfile else {
+            savesTypedAgain = true
+            return nil
+        }
+        let updated = await saveProfile()
+        guard savesTypedAgain else { return updated }
+        savesTypedAgain = false
+        guard updated != nil else { return nil }
+        return await saveTypedChanges() ?? updated
     }
 
     /// Shows the picked photo as soon as it's read, then saves it; a failed save goes back to the photo you had.
@@ -520,7 +545,7 @@ final class ProfileSettingsViewModel {
         do {
             let avatarUrl = try await profileRepository.uploadAvatar(imageData: imageData, fileName: fileName, mimeType: mimeType)
             guard let updated = profile?.replacingAvatarUrl(avatarUrl) else { return nil }
-            apply(updated)
+            applyPicture(updated)
             return updated
         } catch {
             handle(error)
@@ -538,7 +563,7 @@ final class ProfileSettingsViewModel {
             let avatarUrl = try await profileRepository.deleteAvatar()
             guard let updated = profile?.replacingAvatarUrl(avatarUrl) else { return nil }
             pickedAvatar = nil
-            apply(updated)
+            applyPicture(updated)
             return updated
         } catch {
             handle(error)
@@ -614,7 +639,7 @@ final class ProfileSettingsViewModel {
         isPrivate = value
         do {
             let updated = try await profileRepository.updateProfile(ProfileUpdateRequest(isPrivate: value))
-            // Only the switch: the name, username, location and bio being typed wait for the ✓.
+            // Only the switch: the name, username, location and bio being typed save when their field is left.
             profile = updated
             isPrivate = updated.isPrivate
             NotificationCenter.default.post(name: .profileDidUpdate, object: nil, userInfo: ["profile": updated])
@@ -663,6 +688,12 @@ final class ProfileSettingsViewModel {
     private func apply(_ updated: UserProfile) {
         profile = updated
         load(profile: updated)
+        NotificationCenter.default.post(name: .profileDidUpdate, object: nil, userInfo: ["profile": updated])
+    }
+
+    /// A saved photo: the saved profile and everything showing it change, and what's being typed stays as it is.
+    private func applyPicture(_ updated: UserProfile) {
+        profile = updated
         NotificationCenter.default.post(name: .profileDidUpdate, object: nil, userInfo: ["profile": updated])
     }
 

@@ -3,9 +3,9 @@ import SwiftUI
 
 /// Settings › Profile: how you appear, as your profile's top shows it (your backdrop, your picture on its edge, your
 /// name and @username following what you type), then your name, username and location, your bio, and your account.
-/// The picture, the backdrop and the private switch save as they change; typed changes wait for the ✓.
+/// Everything saves on its own: the picture, the backdrop and the private switch as they change, what's typed when you
+/// leave its field or the page.
 struct SettingsProfilePage: View {
-    @Environment(\.dismiss) private var dismiss
     @Bindable var viewModel: ProfileSettingsViewModel
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var isPhotoPickerPresented = false
@@ -56,11 +56,6 @@ struct SettingsProfilePage: View {
             SettingsMenuHeading(title: "Account")
             accountGroup
         }
-        .toolbar {
-            SettingsConfirmToolbar(isSaving: viewModel.isSavingProfile, canSave: viewModel.hasProfileChanges) {
-                await save()
-            }
-        }
         .sensoryFeedback(.success, trigger: savedCount)
         .sensoryFeedback(.selection, trigger: viewModel.isPrivate)
         .sensoryFeedback(trigger: viewModel.errorMessage) { _, message in
@@ -69,8 +64,17 @@ struct SettingsProfilePage: View {
         .animation(.easeOut(duration: 0.18), value: viewModel.fieldErrors)
         .onAppear {
             viewModel.loadIfNeeded(profile: fallbackProfile)
+            // Typing that couldn't save as you left keeps its note, so coming back says why.
+            guard !viewModel.hasProfileChanges else { return }
             viewModel.errorMessage = nil
             viewModel.fieldErrors = [:]
+        }
+        .onChange(of: focus) { left, _ in
+            guard left != nil else { return }
+            Task { await saveTyped() }
+        }
+        .onDisappear {
+            Task { await saveTyped() }
         }
         .onChange(of: viewModel.bio) { _, bio in
             guard bio.unicodeScalars.count > Self.bioLimit else { return }
@@ -80,7 +84,7 @@ struct SettingsProfilePage: View {
         .onChange(of: selectedPhotoItem) { _, item in
             guard let item else { return }
             Task {
-                if let updated = await keepingTypedText({ await viewModel.saveAvatar(from: item) }) {
+                if let updated = await viewModel.saveAvatar(from: item) {
                     savedCount += 1
                     onProfileUpdated(updated)
                 }
@@ -371,13 +375,10 @@ struct SettingsProfilePage: View {
 
     // MARK: Saving
 
-    private func save() async {
-        guard viewModel.hasProfileChanges, !viewModel.isSavingProfile else { return }
-        focus = nil
-        if let updated = await viewModel.saveProfile() {
-            savedCount += 1
+    /// What's typed saves when you leave its field or the page; a field's note says if it couldn't.
+    private func saveTyped() async {
+        if let updated = await viewModel.saveTypedChanges() {
             onProfileUpdated(updated)
-            dismiss()
         }
     }
 
@@ -397,23 +398,8 @@ struct SettingsProfilePage: View {
         )
     }
 
-    /// A photo change saves on its own, and the view model fills the form in again from the saved profile when it
-    /// does: what you'd typed and not saved yet is put back.
-    private func keepingTypedText(_ change: () async -> UserProfile?) async -> UserProfile? {
-        let name = viewModel.displayName
-        let username = viewModel.username
-        let location = viewModel.location
-        let bio = viewModel.bio
-        guard let updated = await change() else { return nil }
-        viewModel.displayName = name
-        viewModel.username = username
-        viewModel.location = location
-        viewModel.bio = bio
-        return updated
-    }
-
     private func removePhoto() async {
-        if let updated = await keepingTypedText({ await viewModel.removeAvatar() }) {
+        if let updated = await viewModel.removeAvatar() {
             savedCount += 1
             onProfileUpdated(updated)
         }

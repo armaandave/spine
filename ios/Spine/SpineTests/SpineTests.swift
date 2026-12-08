@@ -2410,6 +2410,34 @@ final class SpineTests: XCTestCase {
     }
 
     @MainActor
+    func testProfileSettingsKeepsAndSavesWhatsTypedWhileASaveIsOnItsWay() async {
+        let profile = profileFixture(enabledMediaTypes: ["movie"])
+        let repository = RecordingProfileRepository(profile: profile)
+        repository.holdsProfileUpdates = true
+        let viewModel = ProfileSettingsViewModel(
+            profileRepository: repository,
+            mediaRepository: FakeMediaRepository(),
+            onUnauthorized: {}
+        )
+        viewModel.load(profile: profile)
+        viewModel.displayName = "Updated"
+
+        // The name's field is left and saves; while that save is on its way, the location is typed and left too.
+        let firstSave = Task { await viewModel.saveTypedChanges() }
+        while repository.profileRequests.isEmpty { await Task.yield() }
+        viewModel.location = "Lisbon"
+        let askedDuringSave = await viewModel.saveTypedChanges()
+        repository.releaseProfileUpdates()
+        let saved = await firstSave.value
+
+        XCTAssertNil(askedDuringSave)
+        XCTAssertEqual(repository.profileRequests.map(\.location), ["", "Lisbon"])
+        XCTAssertEqual(viewModel.location, "Lisbon")
+        XCTAssertEqual(saved?.location, "Lisbon")
+        XCTAssertFalse(viewModel.hasProfileChanges)
+    }
+
+    @MainActor
     func testProfileSettingsLoadsAndSavesMusicPreferenceFromMeta() async throws {
         let profile = profileFixture(enabledMediaTypes: ["movie"])
         let repository = RecordingProfileRepository(profile: profile)
@@ -8719,9 +8747,18 @@ private final class RecordingProfileRepository: ProfileRepository {
     var passwordRequests: [PasswordChangeRequest] = []
     var avatarUploads: [(data: Data, fileName: String, mimeType: String)] = []
     var didDeleteAvatar = false
+    /// Holds profile saves on their way until `releaseProfileUpdates()`.
+    var holdsProfileUpdates = false
+    private var heldProfileUpdates: [CheckedContinuation<Void, Never>] = []
 
     init(profile: UserProfile) {
         self.profile = profile
+    }
+
+    func releaseProfileUpdates() {
+        holdsProfileUpdates = false
+        heldProfileUpdates.forEach { $0.resume() }
+        heldProfileUpdates = []
     }
 
     func me() async throws -> UserProfile {
@@ -8730,6 +8767,9 @@ private final class RecordingProfileRepository: ProfileRepository {
 
     func updateProfile(_ request: ProfileUpdateRequest) async throws -> UserProfile {
         profileRequests.append(request)
+        if holdsProfileUpdates {
+            await withCheckedContinuation { heldProfileUpdates.append($0) }
+        }
         profile = UserProfile(
             id: profile.id,
             username: request.username ?? profile.username,

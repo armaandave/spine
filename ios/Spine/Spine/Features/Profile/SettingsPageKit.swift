@@ -2,7 +2,7 @@ import SwiftUI
 
 // The pages under Settings share the sheet's look: its dark page with the share card's picture washed over the top, glass
 // groups of 50 point rows, names on the left and values on the right. Switches and picks take effect as they move;
-// typed changes wait for the page's ✓.
+// typed profile details save when their field is left, and a new password waits for the page's ✓.
 
 extension EnvironmentValues {
     /// The picture washed over the top of Settings and every page under it (the share card's). Set on the sheet's stack.
