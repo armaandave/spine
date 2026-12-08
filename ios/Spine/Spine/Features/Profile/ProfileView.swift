@@ -1,3 +1,4 @@
+import ImageIO
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -383,6 +384,8 @@ final class ProfileSettingsViewModel {
     var isLoadingOptions = false
     var isSavingProfile = false
     var isSavingAvatar = false
+    /// The photo just picked, shown at once in place of the saved one and kept after it saves, so nothing reloads.
+    var pickedAvatar: UIImage?
     var isSavingPassword = false
     var errorMessage: String?
     var fieldErrors: [String: String] = [:]
@@ -470,19 +473,42 @@ final class ProfileSettingsViewModel {
         }
     }
 
+    /// Shows the picked photo as soon as it's read, then saves it; a failed save goes back to the photo you had.
     @discardableResult
     func saveAvatar(from item: PhotosPickerItem?) async -> UserProfile? {
         guard let item else { return nil }
+        isSavingAvatar = true
+        defer { isSavingAvatar = false }
         do {
             guard let data = try await item.loadTransferable(type: Data.self) else { return nil }
+            pickedAvatar = await Self.avatarPreview(from: data)
             let type = item.supportedContentTypes.first
             let mimeType = type?.preferredMIMEType ?? "image/jpeg"
             let fileExtension = type?.preferredFilenameExtension ?? "jpg"
-            return await uploadAvatar(imageData: data, fileName: "avatar.\(fileExtension)", mimeType: mimeType)
+            let updated = await uploadAvatar(imageData: data, fileName: "avatar.\(fileExtension)", mimeType: mimeType)
+            if updated == nil {
+                pickedAvatar = nil
+            }
+            return updated
         } catch {
             handle(error)
             return nil
         }
+    }
+
+    /// The photo at the size the page shows it, decoded off the main thread: a camera photo drawn whole would be
+    /// decoded at full size on it.
+    private static func avatarPreview(from data: Data) async -> UIImage? {
+        await Task.detached(priority: .userInitiated) {
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 400,
+            ]
+            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+            return UIImage(cgImage: image)
+        }.value
     }
 
     @discardableResult
@@ -511,6 +537,7 @@ final class ProfileSettingsViewModel {
         do {
             let avatarUrl = try await profileRepository.deleteAvatar()
             guard let updated = profile?.replacingAvatarUrl(avatarUrl) else { return nil }
+            pickedAvatar = nil
             apply(updated)
             return updated
         } catch {
@@ -3041,18 +3068,29 @@ struct SettingsIcon: View {
 struct SettingsAvatar: View {
     let profile: UserProfile
     let size: CGFloat
+    /// A photo just picked, shown in place of the saved one.
+    var picked: UIImage?
 
     var body: some View {
-        SpineAsyncImage(url: URL(string: profile.avatarUrl ?? "")) { phase in
-            if case let .success(image) = phase {
-                image.resizable().scaledToFill()
-            } else {
-                Image(systemName: "person.crop.circle.fill")
+        ZStack {
+            SpineAsyncImage(url: URL(string: profile.avatarUrl ?? "")) { phase in
+                if case let .success(image) = phase {
+                    image.resizable().scaledToFill()
+                } else {
+                    Image(systemName: "person.crop.circle.fill")
+                        .resizable()
+                        .foregroundStyle(.white.opacity(0.34))
+                        .padding(size * 0.1)
+                }
+            }
+            if let picked {
+                Image(uiImage: picked)
                     .resizable()
-                    .foregroundStyle(.white.opacity(0.34))
-                    .padding(size * 0.1)
+                    .scaledToFill()
+                    .transition(.opacity)
             }
         }
+        .animation(.easeOut(duration: 0.2), value: picked)
         .frame(width: size, height: size)
         .background(.white.opacity(0.08), in: Circle())
         .clipShape(Circle())

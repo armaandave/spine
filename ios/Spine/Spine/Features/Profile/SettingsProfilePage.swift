@@ -9,7 +9,9 @@ struct SettingsProfilePage: View {
     @Bindable var viewModel: ProfileSettingsViewModel
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var isPhotoPickerPresented = false
+    @State private var isPhotoOptionsPresented = false
     @State private var isBackdropSearchPresented = false
+    @State private var isBackdropOptionsPresented = false
     @State private var savedCount = 0
     @FocusState private var focus: Field?
 
@@ -65,7 +67,6 @@ struct SettingsProfilePage: View {
             message == nil ? nil : SensoryFeedback.error
         }
         .animation(.easeOut(duration: 0.18), value: viewModel.fieldErrors)
-        .animation(.easeOut(duration: 0.18), value: viewModel.isSavingAvatar)
         .onAppear {
             viewModel.loadIfNeeded(profile: fallbackProfile)
             viewModel.errorMessage = nil
@@ -109,9 +110,9 @@ struct SettingsProfilePage: View {
     /// Your profile's top: the backdrop, your picture on its bottom edge, and your names under it.
     private var appearance: some View {
         ZStack(alignment: .top) {
-            backdropMenu
+            backdropButton
             VStack(spacing: 10) {
-                avatarMenu
+                avatarButton
                 nameLines
             }
             .padding(.top, Self.backdropHeight - Self.ringedAvatarSize / 2)
@@ -126,18 +127,17 @@ struct SettingsProfilePage: View {
         URL(string: profile.profileBackdropUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
     }
 
-    private var backdropMenu: some View {
+    // The pictures are plain buttons, not menus: a menu lifts its picture above everything while it opens and closes,
+    // so the backdrop showed over your photo and then dropped back under it.
+    private var backdropButton: some View {
         let url = backdropURL
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
 
-        return Menu {
-            Button("Choose backdrop", systemImage: "photo") {
+        return Button {
+            if url == nil {
                 isBackdropSearchPresented = true
-            }
-            if url != nil {
-                Button("Remove backdrop", systemImage: "trash", role: .destructive) {
-                    Task { await removeBackdrop() }
-                }
+            } else {
+                isBackdropOptionsPresented = true
             }
         } label: {
             // The picture fills an overlay, so its width never becomes the page's.
@@ -147,14 +147,26 @@ struct SettingsProfilePage: View {
                 .overlay {
                     if let url {
                         backdropPicture(url)
+                            .transition(.opacity)
                     } else {
                         emptyBackdrop(shape)
+                            .transition(.opacity)
                     }
                 }
+                .animation(.easeOut(duration: 0.25), value: url)
                 .clipShape(shape)
                 .overlay { shape.strokeBorder(.white.opacity(0.18), lineWidth: 0.5) }
                 .overlay(alignment: .topTrailing) {
                     GlassBadge(systemName: "photo")
+                        // The choices open from the badge, clear of your photo on the bottom edge.
+                        .confirmationDialog("Backdrop", isPresented: $isBackdropOptionsPresented, titleVisibility: .hidden) {
+                            Button("Choose backdrop") {
+                                isBackdropSearchPresented = true
+                            }
+                            Button("Remove backdrop", role: .destructive) {
+                                Task { await removeBackdrop() }
+                            }
+                        }
                         .padding(12)
                 }
                 .contentShape(shape)
@@ -194,27 +206,25 @@ struct SettingsProfilePage: View {
             }
     }
 
-    private var avatarMenu: some View {
-        Menu {
-            Button("Choose photo", systemImage: "photo.on.rectangle") {
+    private var avatarButton: some View {
+        Button {
+            if viewModel.pickedAvatar == nil, profile.avatarUrl?.isEmpty != false {
                 isPhotoPickerPresented = true
-            }
-            if profile.avatarUrl?.isEmpty == false {
-                Button("Remove photo", systemImage: "trash", role: .destructive) {
-                    Task { await removePhoto() }
-                }
+            } else {
+                isPhotoOptionsPresented = true
             }
         } label: {
-            SettingsAvatar(profile: profile, size: Self.avatarSize)
+            SettingsAvatar(profile: profile, size: Self.avatarSize, picked: viewModel.pickedAvatar)
                 .overlay {
                     if viewModel.isSavingAvatar {
                         ZStack {
-                            Circle().fill(.black.opacity(0.5))
+                            Circle().fill(.black.opacity(0.35))
                             ProgressView().tint(.white)
                         }
                         .transition(.opacity)
                     }
                 }
+                .animation(.easeOut(duration: 0.18), value: viewModel.isSavingAvatar)
                 .padding(Self.avatarRing)
                 .background(SpinePalette.pageBackground, in: Circle())
                 .contentShape(Circle())
@@ -224,6 +234,14 @@ struct SettingsProfilePage: View {
         }
         .buttonStyle(.plain)
         .disabled(viewModel.isSavingAvatar)
+        .confirmationDialog("Profile photo", isPresented: $isPhotoOptionsPresented, titleVisibility: .hidden) {
+            Button("Choose photo") {
+                isPhotoPickerPresented = true
+            }
+            Button("Remove photo", role: .destructive) {
+                Task { await removePhoto() }
+            }
+        }
         .accessibilityLabel("Profile photo")
     }
 
