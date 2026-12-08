@@ -442,9 +442,6 @@ private final class ProfileTagsViewModel {
     var tags: [DiaryTagSuggestion] = []
     var isLoading = true
     var errorMessage: String?
-    var totalTagUses: Int {
-        tags.reduce(0) { $0 + $1.usageCount }
-    }
 
     private let diaryRepository: DiaryRepository
     private let onUnauthorized: () -> Void
@@ -460,7 +457,7 @@ private final class ProfileTagsViewModel {
         defer { isLoading = false }
 
         do {
-            tags = try await diaryRepository.allTags(mine: true).sorted { lhs, rhs in
+            tags = try await diaryRepository.allTagsWithMedia(mine: true).sorted { lhs, rhs in
                 if lhs.usageCount != rhs.usageCount {
                     return lhs.usageCount > rhs.usageCount
                 }
@@ -484,6 +481,8 @@ private final class ProfileTagsViewModel {
 struct ProfileTagsView: View {
     @State private var viewModel: ProfileTagsViewModel
     @State private var searchText = ""
+    @State private var isSearching = false
+    @FocusState private var isSearchFocused: Bool
 
     private let diaryRepository: DiaryRepository
     private let mediaRepository: MediaRepository
@@ -519,10 +518,11 @@ struct ProfileTagsView: View {
 
     var body: some View {
         ZStack {
-            SpinePageBackground()
+            HomeDesign.Palette.pageBackground
+                .ignoresSafeArea()
 
             ScrollView(showsIndicators: false) {
-                LazyVStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     Group {
                         if viewModel.isLoading, viewModel.tags.isEmpty {
                             ProgressView()
@@ -530,28 +530,44 @@ struct ProfileTagsView: View {
                                 .frame(maxWidth: .infinity, minHeight: 320)
                         } else if let error = viewModel.errorMessage, viewModel.tags.isEmpty {
                             DiaryStateCard(title: "Could not load tags", systemImage: "exclamationmark.triangle", message: error)
+                                .padding(.horizontal, 16)
                         } else if viewModel.tags.isEmpty {
                             DiaryStateCard(
                                 title: "No tags yet",
                                 systemImage: "tag",
                                 message: isOwnProfile ? "Tags you add while logging will appear here." : "Tags on their logs will appear here."
                             )
+                            .padding(.horizontal, 16)
                         } else {
                             tagsContent
                         }
                     }
                     .spineContentTransition(value: contentPhase)
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
+                .padding(.top, 4)
                 .padding(.bottom, 28)
             }
+            .scrollDismissesKeyboard(.immediately)
             .refreshable {
                 await viewModel.load()
             }
         }
         .navigationTitle("Tags")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            // The page's own big title stands in for the bar's.
+            ToolbarItem(placement: .principal) {
+                Color.clear.frame(width: 1, height: 1)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    toggleSearch()
+                } label: {
+                    Image(systemName: isSearching ? "xmark" : "magnifyingglass")
+                }
+                .accessibilityLabel(isSearching ? "Close search" : "Search tags")
+            }
+        }
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbarBackground(.hidden, for: .navigationBar)
         .task {
@@ -560,6 +576,18 @@ struct ProfileTagsView: View {
             }
         }
         .navigationPage(.page)
+    }
+
+    private func toggleSearch() {
+        withAnimation(.smooth(duration: 0.35)) {
+            isSearching.toggle()
+        }
+        if isSearching {
+            isSearchFocused = true
+        } else {
+            searchText = ""
+            isSearchFocused = false
+        }
     }
 
     private var contentPhase: SpineContentPhase {
@@ -572,18 +600,40 @@ struct ProfileTagsView: View {
 
     @ViewBuilder
     private var tagsContent: some View {
-        ProfileTagsHeader(tagCount: viewModel.tags.count, totalUses: viewModel.totalTagUses)
-        ProfileTagSearchField(text: $searchText)
-
         let filteredTags = viewModel.filteredTags(matching: searchText)
+
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Tags")
+                .font(HomePlastinate.Display.font(size: 32))
+                .foregroundStyle(.white)
+                .accessibilityAddTraits(.isHeader)
+
+            Text(ProfileTagsSummary.line(for: searchText.isEmpty ? viewModel.tags : filteredTags))
+                .font(.system(size: 13, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.58))
+                .contentTransition(.numericText())
+        }
+        .padding(.horizontal, 16)
+
+        if isSearching {
+            ProfileTagSearchField(text: $searchText, isGlass: true)
+                .focused($isSearchFocused)
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .transition(.move(edge: .top).combined(with: .opacity))
+        }
+
         if filteredTags.isEmpty {
             DiaryStateCard(
                 title: "No matching tags",
                 systemImage: "magnifyingglass",
                 message: "Try another tag name."
             )
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
         } else {
-            LazyVStack(spacing: 8) {
+            LazyVStack(spacing: 0) {
                 ForEach(filteredTags, id: \.name) { tag in
                     NavigationLink {
                         TaggedDiaryView(
@@ -599,29 +649,19 @@ struct ProfileTagsView: View {
                     } label: {
                         ProfileTagRow(tag: tag)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(DiaryRowButtonStyle())
                 }
             }
+            .padding(.top, 12)
         }
     }
 }
 
-private struct ProfileTagsHeader: View {
-    let tagCount: Int
-    let totalUses: Int
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("\(tagCount) \(tagCount == 1 ? "tag" : "tags")")
-                .font(.system(size: 28, weight: .black))
-                .foregroundStyle(.white)
-
-            Text("\(totalUses) total \(totalUses == 1 ? "log" : "logs") tagged")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.58))
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.bottom, 2)
+/// "11 tags · 54 logs": how many tags the page shows and how many logs they're on.
+enum ProfileTagsSummary {
+    static func line(for tags: [DiaryTagSuggestion]) -> String {
+        let logs = tags.reduce(0) { $0 + $1.usageCount }
+        return "\(tags.count) \(tags.count == 1 ? "tag" : "tags") · \(logs) \(logs == 1 ? "log" : "logs")"
     }
 }
 
@@ -678,36 +718,62 @@ private struct ProfileTagSearchField: View {
     }
 }
 
+/// One tag: its newest logs' posters in a small stack, its name in the log page's tag chip, how many logs carry it.
 private struct ProfileTagRow: View {
     let tag: DiaryTagSuggestion
 
     var body: some View {
-        HStack(spacing: 8) {
-            Text(tag.name)
-                .lineLimit(1)
+        HStack(spacing: 14) {
+            ProfileTagPosterStack(media: Array((tag.media ?? []).prefix(3)))
+
+            PostTagChip(text: tag.name)
 
             Spacer(minLength: 8)
 
             Text("\(tag.usageCount)")
-                .font(.system(size: 12, weight: .heavy))
-                .foregroundStyle(.white.opacity(0.72))
-                .padding(.horizontal, 7)
-                .frame(height: 22)
-                .background(.white.opacity(0.12), in: Capsule())
+                .font(.system(size: 15, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(.white.opacity(0.58))
         }
-        .font(.system(size: 16, weight: .bold))
-        .foregroundStyle(.white.opacity(0.88))
-        .padding(.leading, 16)
-        .padding(.trailing, 10)
-        .frame(height: 52)
+        .padding(.horizontal, 16)
+        .frame(height: 76)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.white.opacity(0.11), in: Capsule())
-        .overlay {
-            Capsule()
-                .stroke(.white.opacity(0.08))
-        }
-        .contentShape(Capsule())
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(tag.name), \(tag.usageCount) \(tag.usageCount == 1 ? "log" : "logs")")
+    }
+}
+
+/// Up to three posters overlapping left to right, the newest in front.
+private struct ProfileTagPosterStack: View {
+    let media: [MediaSummary]
+
+    static let posterSize = CGSize(width: 36, height: 54)
+    static let step: CGFloat = 20
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            ForEach(Array(media.enumerated().reversed()), id: \.offset) { index, item in
+                MediaArtwork(
+                    url: item.displayPosterURL,
+                    title: item.title,
+                    slot: .diaryEntry,
+                    mediaType: item.ref.mediaType,
+                    orientation: item.posterOrientation
+                )
+                .frame(width: Self.posterSize.width, height: Self.posterSize.height)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(.white.opacity(0.18), lineWidth: 0.5)
+                }
+                .shadow(color: .black.opacity(0.6), radius: 4, x: 3)
+                .offset(x: CGFloat(index) * Self.step)
+            }
+        }
+        // The same width for every row, however many posters it has, so the chips line up.
+        .frame(width: Self.posterSize.width + Self.step * 2, height: Self.posterSize.height, alignment: .leading)
+        .accessibilityHidden(true)
     }
 }
 

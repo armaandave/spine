@@ -24,7 +24,16 @@ from app import (
     tv_tracking,
     user_calendar,
 )
-from app.models import Item, MediaLike, MediaTypes, Sources, Tag, TVListing
+from app.curation import prime_curated_artwork
+from app.models import (
+    DiaryEntryTag,
+    Item,
+    MediaLike,
+    MediaTypes,
+    Sources,
+    Tag,
+    TVListing,
+)
 from app.providers import services as provider_services
 from app.services import create_diary_entry, update_diary_entry
 from social.models import Activity, Comment, ContentLike
@@ -652,3 +661,29 @@ def tag_results(query, user=None, *, limit=10, entries=None):
         {"name": tag.name, "usage_count": getattr(tag, "user_usage_count", tag.usage_count)}
         for tag in queryset
     ]
+
+
+def add_tag_media(results, entries, *, request=None, viewer=None, per_tag=3):
+    """Give each tag result the titles of its newest logs in ``entries`` as ``media``.
+
+    Up to ``per_tag`` titles, newest log first, each title once: the Tags page's poster
+    stack. One query for every tag's logs.
+    """
+    newest = {result["name"]: [] for result in results}
+    links = (
+        DiaryEntryTag.objects.filter(diary_entry__in=entries, tag__name__in=list(newest))
+        .select_related("diary_entry__item", "tag")
+        .order_by("-diary_entry__consumed_at", "-diary_entry_id")
+    )
+    for link in links:
+        items = newest[link.tag.name]
+        item = link.diary_entry.item
+        if len(items) < per_tag and all(existing.id != item.id for existing in items):
+            items.append(item)
+    prime_curated_artwork(item for items in newest.values() for item in items)
+    for result in results:
+        result["media"] = [
+            media_summary_from_item(item, request=request, user=viewer, include_user_state=False)
+            for item in newest[result["name"]]
+        ]
+    return results
