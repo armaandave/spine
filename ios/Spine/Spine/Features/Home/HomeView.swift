@@ -1060,11 +1060,14 @@ struct HomeView: View {
 /// glass circle as the profile's Settings, in the same place (6 below the status bar, 16 from the side), and it goes
 /// while a tile is open. Home's own button, not a toolbar item: an item gives the empty navigation bar its height, which
 /// moved the picture down off the status bar and made the Notifications page's bar show before the page slid in. A view
-/// of its own, so a tile opening redraws the bell and not the page.
+/// of its own, so a tile opening redraws the bell and not the page. What's unseen shows as a small white number on its
+/// top corner, like a badged toolbar button, read at the same times as the profile's Notifications row.
 private struct HomeNotificationsBell: View {
     let glow: HomeGlowModel
     let socialRepository: SocialRepository
     let onUnauthorized: () -> Void
+
+    @State private var unseen = 0
 
     var body: some View {
         ZStack {
@@ -1079,7 +1082,23 @@ private struct HomeNotificationsBell: View {
                 .buttonStyle(.plain)
                 .contentShape(.circle)
                 .glassEffect(.regular.interactive(), in: .circle)
+                .overlay(alignment: .topTrailing) {
+                    if unseen > 0 {
+                        Text(unseen, format: .number)
+                            .font(.system(size: 11, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 4.5)
+                            .frame(minWidth: 16, minHeight: 16)
+                            .background(.white, in: .capsule)
+                            .offset(x: 4, y: -2)
+                            .allowsHitTesting(false)
+                            .transition(.scale.combined(with: .opacity))
+                    }
+                }
+                .animation(.snappy(duration: 0.2), value: unseen > 0)
                 .accessibilityLabel("Notifications")
+                .accessibilityValue(unseen > 0 ? "\(unseen) new" : "")
                 .accessibilityIdentifier("home.notifications")
                 .transition(.opacity)
             }
@@ -1088,6 +1107,19 @@ private struct HomeNotificationsBell: View {
         .padding(.top, 6)
         .padding(.trailing, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        .task { await loadUnseen() }
+        .onReceive(NotificationCenter.default.publisher(for: .notificationsDidChange)) { _ in
+            Task { await loadUnseen() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            Task { await loadUnseen() }
+        }
+    }
+
+    /// A read that fails leaves the number as it was.
+    private func loadUnseen() async {
+        guard let count = try? await socialRepository.unseenNotificationCount(), !Task.isCancelled else { return }
+        unseen = count
     }
 }
 
