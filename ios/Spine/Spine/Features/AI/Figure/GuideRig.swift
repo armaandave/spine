@@ -4,7 +4,7 @@ import QuartzCore
 
 /// One eased number. `period` is how long it takes to settle, `zeta` its damping: 1 settles with no overshoot, 0.5 overshoots a
 /// little, 0.3 rings. Stepped on a fixed clock so what it does does not depend on the frame rate.
-nonisolated struct GuideSpring {
+struct GuideSpring {
     var x: CGFloat
     var v: CGFloat = 0
     var target: CGFloat
@@ -42,7 +42,7 @@ nonisolated struct GuideSpring {
 
 /// What a mood is: sixteen numbers, each of which eases toward the mood's value, so changing mood is never a cut. The drawing is
 /// a pure function of the clock, these and the gestures.
-nonisolated enum GuideDial: Int, CaseIterable {
+enum GuideDial: Int, CaseIterable {
     /// Points the body sits lower (leaning toward the field below him).
     case lean
     /// A steady head tilt in degrees, clockwise on screen, and the amplitude of the slow side-to-side tilt.
@@ -95,7 +95,7 @@ nonisolated enum GuideDial: Int, CaseIterable {
 
 /// The free-running oscillators' periods in seconds. They are constants: only their amplitudes (the dials) ever change, so the
 /// clock never jumps.
-nonisolated enum GuideOscillator {
+enum GuideOscillator {
     static let tilt: Double = 4.0
     static let scan: Double = 3.2
     static let glow: Double = 2.8
@@ -105,12 +105,12 @@ nonisolated enum GuideOscillator {
 }
 
 /// What a held thing looks like to the strands: the kind of hold, which decides what a working moment does.
-nonisolated enum GuideHold {
+enum GuideHold {
     case empty, card, row
 }
 
 /// The body at one moment, from the clock, the dials and the gestures. With Reduce Motion on only the eye's light is left.
-nonisolated struct GuideBody {
+struct GuideBody {
     var bx: CGFloat = 0
     var by: CGFloat = 0
     /// Radians, clockwise.
@@ -128,7 +128,7 @@ nonisolated struct GuideBody {
 }
 
 /// One strand of a thing held, from a point of the mark's outline to where it ends on the thing.
-nonisolated struct GuideStrandPart {
+struct GuideStrandPart {
     /// -1 the left wing, 0 the tail, 1 the right wing: which way it leaves, and how it sways.
     var share: CGFloat
     /// Where it starts, in the logo's own units.
@@ -143,7 +143,7 @@ nonisolated struct GuideStrandPart {
 }
 
 /// The strands of one thing, drawn out of the mark when it is taken and back into it when it is let go.
-nonisolated struct GuideStrandState {
+struct GuideStrandState {
     let id: String
     var grip: GuideGrip
     var parts: [GuideStrandPart]
@@ -156,7 +156,7 @@ nonisolated struct GuideStrandState {
 /// All the state of the figure at one moment: the eased dials, the one-shot gestures, the springs of what trails him, the
 /// strands, and a small queue of things a gesture schedules for later. It is stepped on its own clock, only while something
 /// moves, and the drawing reads it. A plain class, not observed: the canvas that draws it asks for a redraw on its own.
-nonisolated final class GuideRig {
+final class GuideRig {
     // MARK: The clock
 
     var t: Double = 0
@@ -684,7 +684,7 @@ nonisolated final class GuideRig {
 }
 
 /// How the body has moved the mark: squash about its foot, tilt about the eye, then the slide and the float.
-nonisolated struct GuideFrame {
+struct GuideFrame {
     let transform: CGAffineTransform
     let mark: CGRect
     /// The eye's middle in the mark's rest place, and in the logo's own units.

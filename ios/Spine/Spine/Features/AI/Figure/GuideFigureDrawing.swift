@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Draws the figure at one moment: the strands, the mark and the light in its eye, as a pure function of the rig's clock, dials
 /// and gestures. Nothing in here animates itself.
-nonisolated enum GuideFigureDrawing {
+enum GuideFigureDrawing {
     /// The warm light of the eye (a pale amber ivory) and the green of "saved".
     private static let warm = (r: 1.0, g: 0.90, b: 0.70)
     private static let green = (r: 0.35, g: 0.88, b: 0.50)
