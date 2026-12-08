@@ -115,17 +115,12 @@ private struct SearchListsHeading: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text("FEATURED LISTS")
-                .font(.system(size: 13, weight: .bold))
-                .tracking(0.8)
-                .foregroundStyle(.white.opacity(0.55))
+            SectionLabel(title: "Featured lists")
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             if let summary {
-                Text(summary)
-                    .font(.system(size: 12, weight: .semibold))
+                SectionLabel(title: summary)
                     .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.42))
             }
         }
         .padding(.bottom, 4)
