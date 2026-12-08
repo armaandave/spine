@@ -7,7 +7,7 @@ import SwiftUI
 ///
 /// Each part reads what it needs inside its own body (`HomeTopHeader` the profile, `HomeTilesSection` the tiles,
 /// `HomeFeedStatus` the feed's state), so a change in one redraws that part and not the others. Nothing here reads the
-/// scroll offset.
+/// scroll offset but the mark's own pose (`MarkPose`), which holds it at the top of the screen.
 struct HomeTop: View {
     let viewModel: HomeViewModel
     // Closures the page rebuilds every time it runs: they say nothing new (`StableInput`).
@@ -20,7 +20,9 @@ struct HomeTop: View {
     var body: some View {
         let phase = Phase.resolve(hasProfile: viewModel.profile != nil, error: viewModel.profileErrorMessage)
         VStack(alignment: .leading, spacing: 0) {
+            // In front of the rest, so the mark held at the top of the screen stays in front of the row coming up to it.
             HomeTopHeader(viewModel: viewModel)
+                .zIndex(1)
 
             switch phase {
             case let .failed(message):
@@ -160,7 +162,9 @@ private struct HomeTopHeader: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
                     launch?.headerMoved(logo: frame)
                 }
-                .modifier(HeaderPose(p: p, layout: layout, piece: .mark))
+                .modifier(MarkPose(p: p, layout: layout, glow: glow))
+                // Held at the top of the screen, it is over the page: whatever is under it keeps its taps.
+                .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -235,6 +239,8 @@ private struct HeaderPose: ViewModifier, Animatable {
     var p: CGFloat
     let layout: HomeHeaderLayout
     let piece: Piece
+    /// Where the mark is held as the page scrolls (`MarkLock`), if it is.
+    var lock: MarkLock.Pose?
 
     var animatableData: CGFloat {
         get { p }
@@ -247,10 +253,11 @@ private struct HeaderPose: ViewModifier, Animatable {
         let opacity: Double
         switch piece {
         case .mark:
-            let header = OpenPose.header(p: p, layout: layout)
+            let header = OpenPose.header(p: p, layout: layout, lock: lock)
             scale = header.scale
             origin = header.markRect.origin
-            opacity = 1
+            // Held, it fades out as the spine's bend takes it; an open tile's mark is always there.
+            opacity = Double(OpenPose.lerp(lock?.opacity ?? 1, 1, OpenPose.headerProgress(p)))
         case .word:
             scale = 1
             origin = CGPoint(x: layout.hLeft, y: layout.wordTop)
@@ -260,6 +267,22 @@ private struct HeaderPose: ViewModifier, Animatable {
             .scaleEffect(scale, anchor: .topLeading)
             .offset(x: origin.x, y: origin.y)
             .opacity(opacity)
+    }
+}
+
+/// The mark's pose (`HeaderPose`) with the page scrolled: once its tail nears the top of the screen it stays there, smaller
+/// and in the middle, until the spine's bend takes it (`MarkLock`). Only this reads the scroll offset, so a scroll moves the
+/// mark and redraws nothing else of the header. Under Reduce Motion it scrolls away with the word.
+private struct MarkPose: ViewModifier {
+    let p: CGFloat
+    let layout: HomeHeaderLayout
+    let glow: HomeGlowModel
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let lock = reduceMotion ? nil : MarkLock.pose(scroll: glow.scrollOffset, layout: layout)
+        content.modifier(HeaderPose(p: p, layout: layout, piece: .mark, lock: lock))
     }
 }
 
