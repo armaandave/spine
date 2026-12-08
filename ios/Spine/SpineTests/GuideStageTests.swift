@@ -943,7 +943,7 @@ final class GuideStageModelTests: XCTestCase {
         return try! JSONDecoder.api.decode(GuideTurn.self, from: Data(json.utf8))
     }
 
-    func testComingBackAfterALongTimeShowsNothingOfTheOldPageUntilTheNewOpeningIsIn() async {
+    func testComingBackAfterALongTimeKeepsTheOldPageUntilTheNewOpeningIsIn() async {
         let repository = FakeGuide()
         repository.thread = GuideThread(turns: [], hasMore: false, opening: choiceTurn(0))
         let model = makeModel(repository)
@@ -958,9 +958,7 @@ final class GuideStageModelTests: XCTestCase {
         let coming = Task { await model.returned() }
         await waitUntil { model.isRefreshing }
 
-        XCTAssertNil(model.current, "no flash of the page they left")
-        XCTAssertTrue(model.replies.isEmpty)
-        XCTAssertFalse(model.showsCheck)
+        XCTAssertEqual(model.current?.key, old, "the page they left stays until the new opening takes its place")
 
         repository.releaseThread()
         await coming.value
