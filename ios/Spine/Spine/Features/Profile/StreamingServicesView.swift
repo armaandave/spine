@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Streaming Services settings: the user's streaming country and the services they use (ST-100 to ST-103).
+/// Streaming Services settings: the user's streaming country and the services they use (ST-100 to ST-103). Every choice
+/// saves on its own once the taps stop for a moment, and a failed save puts the choices back to what the server has.
 @MainActor
 @Observable
 final class StreamingServicesViewModel {
@@ -22,7 +23,7 @@ final class StreamingServicesViewModel {
     private(set) var loadErrorMessage: String?
     private(set) var regionsErrorMessage: String?
     private(set) var catalogErrorMessage: String?
-    /// A failed save, or a selection over the limit.
+    /// A failed save, or a choice over the limit.
     var errorMessage: String?
 
     /// The country `catalog` belongs to.
@@ -30,19 +31,25 @@ final class StreamingServicesViewModel {
     /// Every service seen so far, so selections missing from the current catalog can still be shown.
     private var knownProviders: [Int: StreamingProvider] = [:]
     private var catalogGeneration = 0
+    /// The pause before the latest choices save. Each new choice starts it over.
+    private var pendingSave: Task<Void, Never>?
 
     private let repository: StreamingRepository
     private let onUnauthorized: () -> Void
     private let deviceRegion: String?
+    /// How long choices wait before they save, so quick taps go as one save.
+    private let saveDelay: Duration
 
     init(
         repository: StreamingRepository,
         onUnauthorized: @escaping () -> Void,
-        deviceRegion: String? = APIClient.regionHeaderValue()
+        deviceRegion: String? = APIClient.regionHeaderValue(),
+        saveDelay: Duration = .milliseconds(600)
     ) {
         self.repository = repository
         self.onUnauthorized = onUnauthorized
         self.deviceRegion = deviceRegion
+        self.saveDelay = saveDelay
     }
 
     /// Loads what the screen still lacks. Leaving the screen (opening the country list) cancels its loads, so
@@ -125,8 +132,8 @@ final class StreamingServicesViewModel {
         isLoadingCatalog = false
     }
 
-    /// Changing country keeps the saved services (ST-101). Unsaved picks the new country doesn't list are dropped
-    /// when its catalog loads.
+    /// Changing country keeps the saved services (ST-101) and saves the new country. Unsaved picks it doesn't list are
+    /// dropped when its catalog loads, before the save.
     func selectRegion(_ code: String) async {
         guard code != selectedRegion else { return }
         selectedRegion = code
@@ -134,8 +141,10 @@ final class StreamingServicesViewModel {
         catalogRegion = nil
         errorMessage = nil
         await loadCatalog()
+        await save()
     }
 
+    /// Chooses or un-chooses a service. It saves once the taps stop for a moment.
     func toggle(_ provider: StreamingProvider) {
         errorMessage = nil
         remember([provider])
@@ -143,9 +152,11 @@ final class StreamingServicesViewModel {
             selectedProviderIds.remove(at: index)
         } else if selectedProviderIds.count >= Self.maxServices {
             errorMessage = "You can choose up to \(Self.maxServices) services."
+            return
         } else {
             selectedProviderIds.append(provider.id)
         }
+        scheduleSave()
     }
 
     func isSelected(_ provider: StreamingProvider) -> Bool {
@@ -167,31 +178,52 @@ final class StreamingServicesViewModel {
         hasChanges && selectedRegion != nil
     }
 
-    /// Saves the country and services. On success the screens that show availability are told to reload.
+    /// Saves the country and services now, then again if they changed while it was out, until the server has what's
+    /// chosen. Each save tells the screens that show availability to reload. A failed save puts the choices back to
+    /// what the server has and says why.
     @discardableResult
     func save() async -> Bool {
-        guard canSave, !isSaving, let region = selectedRegion else { return false }
+        pendingSave?.cancel()
+        pendingSave = nil
+        // The save that's out sends these choices too once it's back.
+        guard !isSaving else { return false }
         isSaving = true
-        errorMessage = nil
         defer { isSaving = false }
 
-        do {
-            let updated = try await repository.savePreferences(
-                StreamingPreferencesUpdateRequest(region: region, providerIds: selectedProviderIds)
-            )
-            apply(updated)
-            NotificationCenter.default.post(name: .streamingPreferencesDidChange, object: updated)
-            return true
-        } catch is CancellationError {
-            return false
-        } catch {
-            let fieldErrors = APIValidationMessages.fieldErrors(from: error)
-            errorMessage = fieldErrors.isEmpty
-                ? error.localizedDescription
-                : fieldErrors.keys.sorted().compactMap { fieldErrors[$0] }.joined(separator: "\n")
-            handleUnauthorized(error)
-            return false
+        var didSave = false
+        // A choice made while a save is out waits out its own pause, then saves.
+        while pendingSave == nil, canSave, let region = selectedRegion {
+            let request = StreamingPreferencesUpdateRequest(region: region, providerIds: selectedProviderIds)
+            do {
+                let updated = try await repository.savePreferences(request)
+                if request == currentRequest {
+                    apply(updated)
+                } else {
+                    // Choices made while it was out stay, for the next save.
+                    saved = updated
+                    remember(updated.providers)
+                }
+                NotificationCenter.default.post(name: .streamingPreferencesDidChange, object: updated)
+                didSave = true
+            } catch is CancellationError {
+                return didSave
+            } catch {
+                let fieldErrors = APIValidationMessages.fieldErrors(from: error)
+                errorMessage = fieldErrors.isEmpty
+                    ? error.localizedDescription
+                    : fieldErrors.keys.sorted().compactMap { fieldErrors[$0] }.joined(separator: "\n")
+                revertToSaved()
+                handleUnauthorized(error)
+                return false
+            }
         }
+        return didSave
+    }
+
+    /// Saves choices still waiting out their pause right away, as the screen goes. The save finishes without it.
+    func saveNow() {
+        guard pendingSave != nil else { return }
+        Task { await save() }
     }
 
     /// The selected services: those in the country's catalog first, popular first, then any it doesn't list.
@@ -210,12 +242,15 @@ final class StreamingServicesViewModel {
         return selectedProviderIds.filter { !catalogIDs.contains($0) }.map(provider(for:))
     }
 
-    /// The "All services" list: selected services the country doesn't list first, then its catalog.
-    func services(matching query: String) -> [StreamingProvider] {
-        let all = selectedProvidersMissingFromCatalog + catalog
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return all }
-        return all.filter { $0.name.localizedStandardContains(trimmed) }
+    /// "Your services" for a search: the selected services whose names match, in `selectedProviders` order.
+    func chosenServices(matching query: String) -> [StreamingProvider] {
+        selectedProviders.filter { Self.name(of: $0, matches: query) }
+    }
+
+    /// "All services" for a search: the country's services you haven't chosen whose names match, popular first.
+    func unchosenServices(matching query: String) -> [StreamingProvider] {
+        let selected = Set(selectedProviderIds)
+        return catalog.filter { !selected.contains($0.id) && Self.name(of: $0, matches: query) }
     }
 
     func regions(matching query: String) -> [StreamingRegion] {
@@ -233,6 +268,42 @@ final class StreamingServicesViewModel {
     func regionName(for code: String) -> String {
         let savedName = saved?.region == code ? saved?.regionName : nil
         return StreamingRegion.displayName(code: code, serverName: regions.first { $0.code == code }?.name ?? savedName)
+    }
+
+    /// Saves once the choices have been still for `saveDelay`.
+    private func scheduleSave() {
+        pendingSave?.cancel()
+        let delay = saveDelay
+        pendingSave = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            // Past the pause: a new choice now starts a new pause instead of cancelling this save.
+            pendingSave = nil
+            await save()
+        }
+    }
+
+    /// After a failed save: the server's country and services again, and that country's catalog.
+    private func revertToSaved() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        guard let saved else { return }
+        let region = selectedRegion
+        apply(saved)
+        guard selectedRegion != region else { return }
+        catalog = []
+        catalogRegion = nil
+        Task { await loadCatalog() }
+    }
+
+    /// What a save would send now.
+    private var currentRequest: StreamingPreferencesUpdateRequest? {
+        selectedRegion.map { StreamingPreferencesUpdateRequest(region: $0, providerIds: selectedProviderIds) }
+    }
+
+    private static func name(of provider: StreamingProvider, matches query: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty || provider.name.localizedStandardContains(trimmed)
     }
 
     private func apply(_ preferences: StreamingPreferences) {
@@ -287,7 +358,8 @@ struct StreamingServicesSettingsLink: View {
     }
 }
 
-/// Streaming Services on its own, as a sheet from a detail page's Where to Watch.
+/// Streaming Services on its own, as a sheet from a page that filters by your services. Choices save as they're made,
+/// so it only needs a close button.
 struct StreamingServicesSheet: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -299,9 +371,12 @@ struct StreamingServicesSheet: View {
             StreamingServicesView(repository: repository, onUnauthorized: onUnauthorized)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") {
+                        Button {
                             dismiss()
+                        } label: {
+                            Image(systemName: "xmark")
                         }
+                        .accessibilityLabel("Close")
                     }
                 }
         }
@@ -310,10 +385,14 @@ struct StreamingServicesSheet: View {
     }
 }
 
+/// Settings › Streaming Services: the country, then the services you chose, then every other service the country lists.
+/// A tap chooses or un-chooses a service and moves it between the two groups; the choices save a moment after the last
+/// tap, and a failed save puts them back with a "Couldn't save" alert. The search filters both groups.
 struct StreamingServicesView: View {
-    @Environment(\.dismiss) private var dismiss
     @State private var viewModel: StreamingServicesViewModel
-    @State private var serviceQuery = ""
+    @State private var query = ""
+    /// Taps on services, for their tick.
+    @State private var taps = 0
 
     init(repository: StreamingRepository, onUnauthorized: @escaping () -> Void) {
         _viewModel = State(initialValue: StreamingServicesViewModel(
@@ -323,371 +402,279 @@ struct StreamingServicesView: View {
     }
 
     var body: some View {
-        ZStack {
-            SpinePageBackground()
-
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 24) {
-                    content
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 18)
-                .padding(.bottom, 36)
-            }
-            .scrollDismissesKeyboard(.interactively)
+        SettingsPage(title: "Streaming Services") {
+            content
         }
-        .safeAreaInset(edge: .bottom) {
-            if viewModel.saved != nil {
-                saveBar
-            }
-        }
-        .navigationTitle("Streaming Services")
-        .navigationBarTitleDisplayMode(.inline)
+        // Pushed from the filter sheet a toolbar button opens, the page would take the toolbar's large symbols.
+        .imageScale(.medium)
         .task {
             await viewModel.loadIfNeeded()
+        }
+        // Leaving right after a tap still saves it.
+        .onDisappear {
+            viewModel.saveNow()
+        }
+        .sensoryFeedback(.selection, trigger: taps)
+        .sensoryFeedback(.error, trigger: viewModel.errorMessage) { _, message in message != nil }
+        .alert("Couldn't save", isPresented: errorBinding) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(viewModel.errorMessage ?? "")
         }
     }
 
     @ViewBuilder
     private var content: some View {
         if let saved = viewModel.saved {
-            Text("Pick the services you use to see what you can stream on them. Your services are private.")
-                .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.52))
-                .fixedSize(horizontal: false, vertical: true)
-
-            countrySection(saved)
-            yourServicesSection
-            allServicesSection
+            country(isOn: saved.enabled)
+            SettingsGroupGap()
+            yourServices
+            allServices
 
             JustWatchCredit()
                 .frame(maxWidth: .infinity)
+                .padding(.top, 20)
         } else if let message = viewModel.loadErrorMessage, !viewModel.isLoading {
-            StreamingServicesStateCard(
-                systemImage: "exclamationmark.triangle.fill",
-                message: message,
-                retryTitle: "Try Again"
-            ) {
-                Task { await viewModel.load() }
+            ContentUnavailableView {
+                Label("Could not load", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(message)
+            } actions: {
+                Button("Retry") {
+                    Task { await viewModel.load() }
+                }
             }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 320)
         } else {
-            ProgressView("Loading your services")
+            ProgressView()
                 .tint(.white)
-                .foregroundStyle(.white.opacity(0.62))
-                .frame(maxWidth: .infinity, minHeight: 240)
-        }
-    }
-
-    private func countrySection(_ saved: StreamingPreferences) -> some View {
-        SettingsGroup(title: "Country") {
-            SettingsCard {
-                NavigationLink {
-                    StreamingCountryPickerView(viewModel: viewModel)
-                } label: {
-                    SettingsNavigationRow(
-                        title: viewModel.selectedRegionName,
-                        detail: "Where to Watch shows offers in this country",
-                        systemName: "globe"
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Country, \(viewModel.selectedRegionName)")
-            }
-
-            if !saved.enabled {
-                Text("Where to Watch is turned off for your account. Saving turns it on for this country.")
-                    .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.46))
-                    .padding(.horizontal, 3)
-            }
-        }
-    }
-
-    private var yourServicesSection: some View {
-        SettingsGroup(title: "Your services") {
-            SettingsCard {
-                let selected = viewModel.selectedProviders
-                if selected.isEmpty {
-                    Text("Choose the services you use from the list below.")
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.52))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                } else {
-                    LazyVGrid(
-                        columns: [GridItem(.adaptive(minimum: 72), spacing: 10, alignment: .top)],
-                        alignment: .leading,
-                        spacing: 16
-                    ) {
-                        ForEach(selected) { provider in
-                            selectedServiceTile(provider)
-                        }
-                    }
-                    .padding(16)
-                }
-            }
-        }
-    }
-
-    private func selectedServiceTile(_ provider: StreamingProvider) -> some View {
-        Button {
-            viewModel.toggle(provider)
-        } label: {
-            VStack(spacing: 7) {
-                StreamingProviderLogo(url: provider.logoUrl, name: provider.name, size: 52)
-                    .overlay(alignment: .topTrailing) {
-                        Image(systemName: "xmark.circle.fill")
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, Color(white: 0.32))
-                            .font(.system(size: 18))
-                            .offset(x: 7, y: -7)
-                    }
-
-                Text(provider.name)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.78))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Remove \(provider.name)")
-    }
-
-    private var allServicesSection: some View {
-        SettingsGroup(title: "All services") {
-            SettingsCard {
-                serviceSearchField
-                    .padding(12)
-
-                if let message = viewModel.catalogErrorMessage, !viewModel.isCatalogLoaded {
-                    StreamingServicesStateCard(
-                        systemImage: "exclamationmark.triangle.fill",
-                        message: message,
-                        retryTitle: "Try Again"
-                    ) {
-                        Task { await viewModel.loadCatalog() }
-                    }
-                    .padding([.horizontal, .bottom], 12)
-                } else if !viewModel.isCatalogLoaded {
-                    ProgressView("Loading services")
-                        .tint(.white)
-                        .foregroundStyle(.white.opacity(0.62))
-                        .frame(maxWidth: .infinity, minHeight: 120)
-                } else {
-                    serviceRows
-                }
-            }
+                .frame(maxWidth: .infinity, minHeight: 320)
         }
     }
 
     @ViewBuilder
-    private var serviceRows: some View {
-        let services = viewModel.services(matching: serviceQuery)
-        if services.isEmpty {
-            Text(serviceQuery.trimmingCharacters(in: .whitespaces).isEmpty
-                ? "No services are listed for \(viewModel.selectedRegionName)."
-                : "No services match “\(serviceQuery)”.")
-                .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.52))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding([.horizontal, .bottom], 16)
-        } else {
-            let missingIDs = Set(viewModel.selectedProvidersMissingFromCatalog.map(\.id))
-            LazyVStack(spacing: 0) {
-                ForEach(services) { provider in
-                    serviceRow(provider, isMissing: missingIDs.contains(provider.id))
-                    if provider.id != services.last?.id {
-                        SettingsDivider()
-                            .padding(.leading, 12)
+    private func country(isOn: Bool) -> some View {
+        SettingsMenuGroup {
+            NavigationLink {
+                StreamingCountryPickerView(viewModel: viewModel)
+            } label: {
+                SettingsMenuRow(title: "Country", value: viewModel.selectedRegionName, showsDivider: false)
+            }
+            .buttonStyle(ProfileMenuRowButtonStyle())
+        }
+        SettingsFootnote(text: isOn
+            ? "Where to Watch shows what's streaming on your services here. Your services are private."
+            : "Where to Watch is off for your account. Choosing a service turns it on for this country.")
+    }
+
+    /// The services you chose. While searching, only those that match, and the group goes when none do.
+    @ViewBuilder
+    private var yourServices: some View {
+        let chosen = viewModel.chosenServices(matching: query)
+        if !chosen.isEmpty || !isSearching {
+            SettingsMenuHeading(title: "Your services")
+            StreamingListGroup {
+                if chosen.isEmpty {
+                    StreamingCalmLine(text: "None yet. Pick yours below.")
+                } else {
+                    let missing = Set(viewModel.selectedProvidersMissingFromCatalog.map(\.id))
+                    ForEach(chosen) { provider in
+                        serviceRow(
+                            provider,
+                            isChosen: true,
+                            note: missing.contains(provider.id) ? "Not listed in \(viewModel.selectedRegionName)" : nil,
+                            showsDivider: provider.id != chosen.last?.id
+                        )
+                        .transition(.asymmetric(insertion: .push(from: .bottom), removal: .opacity))
                     }
                 }
             }
-            .padding(.bottom, 6)
+            SettingsGroupGap()
         }
     }
 
-    private func serviceRow(_ provider: StreamingProvider, isMissing: Bool) -> some View {
-        let isSelected = viewModel.isSelected(provider)
-        let missingNote = "Not listed in \(viewModel.selectedRegionName)"
+    /// The search, then the country's services you haven't chosen.
+    @ViewBuilder
+    private var allServices: some View {
+        let unchosen = viewModel.isCatalogLoaded ? viewModel.unchosenServices(matching: query) : []
+        let note = allServicesNote(unchosen: unchosen)
 
-        return Button {
-            viewModel.toggle(provider)
+        SettingsMenuHeading(title: "All services")
+        StreamingListGroup {
+            StreamingSearchRow(
+                prompt: "Search services",
+                text: $query,
+                glyphWidth: Self.logoSize,
+                showsDivider: !viewModel.isCatalogLoaded || !unchosen.isEmpty || note != nil
+            )
+
+            if let message = viewModel.catalogErrorMessage, !viewModel.isCatalogLoaded {
+                catalogError(message)
+            } else if !viewModel.isCatalogLoaded {
+                ProgressView()
+                    .tint(.white)
+                    .frame(maxWidth: .infinity, minHeight: 100)
+            } else if let note {
+                StreamingCalmLine(text: note)
+            } else {
+                LazyVStack(spacing: 0) {
+                    ForEach(unchosen) { provider in
+                        serviceRow(provider, isChosen: false, note: nil, showsDivider: provider.id != unchosen.last?.id)
+                            .transition(.asymmetric(insertion: .push(from: .top), removal: .opacity))
+                    }
+                }
+            }
+        }
+    }
+
+    /// The grey line under the search when there are no services to list there and something needs saying.
+    private func allServicesNote(unchosen: [StreamingProvider]) -> String? {
+        guard viewModel.isCatalogLoaded, unchosen.isEmpty else { return nil }
+        if isSearching {
+            let typed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            return viewModel.chosenServices(matching: typed).isEmpty ? "No services match “\(typed)”." : nil
+        }
+        return viewModel.catalog.isEmpty ? "No services are listed for \(viewModel.selectedRegionName)." : nil
+    }
+
+    @ViewBuilder
+    private func catalogError(_ message: String) -> some View {
+        StreamingCalmLine(text: message)
+            .settingsRowDivider(true)
+
+        Button {
+            Task { await viewModel.loadCatalog() }
         } label: {
             HStack(spacing: 12) {
-                StreamingProviderLogo(url: provider.logoUrl, name: provider.name, size: 36)
+                Text("Try Again")
+                    .font(SettingsRowText.title)
+                    .foregroundStyle(SettingsRowText.titleColor)
+                Spacer(minLength: 12)
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.3))
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 50)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ProfileMenuRowButtonStyle())
+    }
+
+    private static let logoSize: CGFloat = 30
+    private static let logoSpacing: CGFloat = 12
+
+    private func serviceRow(_ provider: StreamingProvider, isChosen: Bool, note: String?, showsDivider: Bool) -> some View {
+        Button {
+            taps += 1
+            withAnimation(.snappy(duration: 0.3)) {
+                viewModel.toggle(provider)
+            }
+        } label: {
+            HStack(spacing: Self.logoSpacing) {
+                StreamingProviderLogo(url: provider.logoUrl, name: provider.name, size: Self.logoSize)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(provider.name)
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    if isMissing {
-                        Text(missingNote)
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.46))
+                        .font(SettingsRowText.title)
+                        .foregroundStyle(SettingsRowText.titleColor)
+                        .lineLimit(2)
+                    if let note {
+                        Text(note)
+                            .font(SettingsRowText.detail)
+                            .foregroundStyle(SettingsRowText.detailColor)
                     }
                 }
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 12)
 
-                if isSelected {
+                if isChosen {
                     Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 20))
                         .symbolRenderingMode(.palette)
                         .foregroundStyle(.black, .white)
-                        .font(.title3)
                 } else {
                     Image(systemName: "circle")
-                        .font(.title3)
-                        .foregroundStyle(.white.opacity(0.28))
+                        .font(.system(size: 20))
+                        .foregroundStyle(.white.opacity(0.3))
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(minHeight: 50)
             .contentShape(Rectangle())
+            // The hairline starts at the name, past the logo.
+            .settingsRowDivider(showsDivider, leading: 16 + Self.logoSize + Self.logoSpacing)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(isMissing ? "\(provider.name), \(missingNote)" : provider.name)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .buttonStyle(ProfileMenuRowButtonStyle())
+        .accessibilityLabel(note.map { "\(provider.name), \($0)" } ?? provider.name)
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 
-    private var serviceSearchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.white.opacity(0.42))
-                .accessibilityHidden(true)
-            TextField("Search services", text: $serviceQuery)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .foregroundStyle(.white)
-            if !serviceQuery.isEmpty {
-                Button {
-                    serviceQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.white.opacity(0.42))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(.white.opacity(0.09), lineWidth: 1)
-        }
+    private var isSearching: Bool {
+        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private var saveBar: some View {
-        VStack(spacing: 10) {
-            if let message = viewModel.errorMessage {
-                SettingsMessageCard(message: message, systemName: "exclamationmark.triangle.fill", tint: .red)
-            }
-
-            SettingsSaveButton(
-                title: "Save Services",
-                isSaving: viewModel.isSaving,
-                isDisabled: !viewModel.canSave
-            ) {
-                if await viewModel.save() {
-                    dismiss()
-                }
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 12)
-        .padding(.bottom, 8)
-        .background {
-            // Solid behind the button (it is translucent while disabled), fading out above it.
-            SpinePalette.pageBackground
-                .overlay(alignment: .top) {
-                    LinearGradient(
-                        colors: [SpinePalette.pageBackground.opacity(0), SpinePalette.pageBackground],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 24)
-                    .offset(y: -24)
-                }
-                .ignoresSafeArea()
-        }
+    private var errorBinding: Binding<Bool> {
+        Binding(
+            get: { viewModel.errorMessage != nil },
+            set: { if !$0 { viewModel.errorMessage = nil } }
+        )
     }
 }
 
-/// The country list: searchable, with a checkmark on the selected country.
+/// Settings › Streaming Services › Country: a search, then every country with a check on yours. A tap chooses the
+/// country, saves it and goes back.
 private struct StreamingCountryPickerView: View {
     @Environment(\.dismiss) private var dismiss
     let viewModel: StreamingServicesViewModel
     @State private var query = ""
+    /// The country just tapped, for its tick.
+    @State private var picked: String?
 
     var body: some View {
-        ZStack {
-            SpinePageBackground()
-
-            ScrollViewReader { proxy in
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        content
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.top, 12)
-                    .padding(.bottom, 36)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .task(id: viewModel.regions.count) {
-                    guard query.isEmpty, !viewModel.regions.isEmpty, let code = viewModel.selectedRegion else { return }
-                    proxy.scrollTo(code, anchor: .center)
-                }
-            }
+        SettingsPage(title: "Country") {
+            content
         }
-        .navigationTitle("Country")
-        .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, prompt: "Search countries")
+        .imageScale(.medium)
         .task {
             await viewModel.loadRegionsIfNeeded()
         }
+        .sensoryFeedback(.selection, trigger: picked)
     }
 
     @ViewBuilder
     private var content: some View {
         if viewModel.regions.isEmpty {
             if let message = viewModel.regionsErrorMessage, !viewModel.isLoadingRegions {
-                StreamingServicesStateCard(
-                    systemImage: "exclamationmark.triangle.fill",
-                    message: message,
-                    retryTitle: "Try Again"
-                ) {
-                    Task { await viewModel.loadRegions() }
+                ContentUnavailableView {
+                    Label("Could not load", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(message)
+                } actions: {
+                    Button("Retry") {
+                        Task { await viewModel.loadRegions() }
+                    }
                 }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 320)
             } else {
-                ProgressView("Loading countries")
+                ProgressView()
                     .tint(.white)
-                    .foregroundStyle(.white.opacity(0.62))
-                    .frame(maxWidth: .infinity, minHeight: 240)
+                    .frame(maxWidth: .infinity, minHeight: 320)
             }
         } else {
             let regions = viewModel.regions(matching: query)
-            if regions.isEmpty {
-                Text("No countries match “\(query)”.")
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.52))
-                    .frame(maxWidth: .infinity, minHeight: 120)
-            } else {
-                SettingsCard {
+            StreamingListGroup {
+                StreamingSearchRow(prompt: "Search countries", text: $query, showsDivider: true)
+
+                if regions.isEmpty {
+                    StreamingCalmLine(text: "No countries match “\(query.trimmingCharacters(in: .whitespacesAndNewlines))”.")
+                } else {
                     LazyVStack(spacing: 0) {
                         ForEach(regions) { region in
-                            row(region)
-                            if region.id != regions.last?.id {
-                                Rectangle()
-                                    .fill(.white.opacity(0.075))
-                                    .frame(height: 1)
-                                    .padding(.leading, 16)
-                            }
+                            row(region, showsDivider: region.id != regions.last?.id)
                         }
                     }
                 }
@@ -695,57 +682,129 @@ private struct StreamingCountryPickerView: View {
         }
     }
 
-    private func row(_ region: StreamingRegion) -> some View {
+    private func row(_ region: StreamingRegion, showsDivider: Bool) -> some View {
         let isSelected = region.code == viewModel.selectedRegion
 
         return Button {
+            picked = region.code
             Task { await viewModel.selectRegion(region.code) }
             dismiss()
         } label: {
             HStack(spacing: 12) {
                 Text(region.name)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.white)
-                Spacer(minLength: 8)
+                    .font(SettingsRowText.title)
+                    .foregroundStyle(SettingsRowText.titleColor)
+                    .lineLimit(1)
+                Spacer(minLength: 12)
                 if isSelected {
                     Image(systemName: "checkmark")
-                        .font(.body.weight(.semibold))
+                        .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(.white)
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 13)
+            .frame(minHeight: 50)
             .contentShape(Rectangle())
+            .settingsRowDivider(showsDivider)
         }
-        .buttonStyle(.plain)
-        .id(region.code)
+        .buttonStyle(ProfileMenuRowButtonStyle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
-/// An error with a retry button, inside the dark settings look.
-private struct StreamingServicesStateCard: View {
-    let systemImage: String
-    let message: String
-    let retryTitle: String
-    let onRetry: () -> Void
+/// A slim search line as a group's first row: the magnifier, the words, and a clear button once something's typed.
+private struct StreamingSearchRow: View {
+    let prompt: String
+    @Binding var text: String
+    /// The magnifier's column. The services page gives it the logos' width, so what you type lines up with the names.
+    var glyphWidth: CGFloat = 20
+    let showsDivider: Bool
 
     var body: some View {
-        VStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 26, weight: .bold))
-                .foregroundStyle(.white.opacity(0.78))
+        HStack(spacing: 12) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(.white.opacity(0.42))
+                .frame(width: glyphWidth)
                 .accessibilityHidden(true)
-            Text(message)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.white.opacity(0.62))
-                .multilineTextAlignment(.center)
-            Button(retryTitle, action: onRetry)
-                .buttonStyle(.bordered)
-                .tint(.white)
+
+            TextField(prompt, text: $text, prompt: Text(prompt).foregroundStyle(.white.opacity(0.36)))
+                .font(.system(size: 17))
+                .foregroundStyle(.white.opacity(0.9))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 17))
+                        .foregroundStyle(.white.opacity(0.42))
+                        .frame(width: 32, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
         }
-        .frame(maxWidth: .infinity)
-        .padding(20)
-        .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.leading, 16)
+        .padding(.trailing, text.isEmpty ? 16 : 8)
+        .frame(height: 44)
+        .settingsRowDivider(showsDivider)
+    }
+}
+
+/// `SettingsMenuGroup` for a list that can run thousands of points (a country's services, the countries). Liquid Glass
+/// draws nothing for a surface that tall, so the glass behind these rows is at most `glassHeight` and follows the part of
+/// the group on screen, inside the group: its rounded ends show at the group's own top and bottom and are off screen in
+/// between. A short list gets glass of its own size.
+private struct StreamingListGroup<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    /// Taller than the screen with room past both edges, and short enough for the glass to draw.
+    nonisolated private static var glassHeight: CGFloat { 2000 }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: ProfileMenuRow.groupCornerRadius, style: .continuous)
+        VStack(spacing: 0) {
+            content
+        }
+        .clipShape(shape)
+        .background {
+            GeometryReader { group in
+                let groupHeight = group.size.height
+                Color.clear
+                    .frame(height: min(groupHeight, Self.glassHeight))
+                    .modifier(ProfileMenuGroupSurface(shape: shape))
+                    // Read in the render pass, so scrolling moves the glass without laying anything out.
+                    .visualEffect { glass, proxy in
+                        glass.offset(y: Self.glassTop(proxy, groupHeight: groupHeight))
+                    }
+            }
+        }
+    }
+
+    /// The glass's top in the group: centered on what the page shows, never past the group's ends.
+    nonisolated private static func glassTop(_ proxy: GeometryProxy, groupHeight: CGFloat) -> CGFloat {
+        let lowest = groupHeight - glassHeight
+        guard lowest > 0, let visible = proxy.bounds(of: .scrollView(axis: .vertical)) else { return 0 }
+        return min(max(visible.midY - glassHeight / 2, 0), lowest)
+    }
+}
+
+/// One calm grey line in a group, where rows would be.
+private struct StreamingCalmLine: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 16))
+            .foregroundStyle(.white.opacity(0.5))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
     }
 }
