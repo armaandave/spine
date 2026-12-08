@@ -243,8 +243,8 @@ struct GuideStageView: View {
                         loadTitles: { try await model.titles(turn: page.turnID ?? 0, page: $0) }
                     )
                 )
-                // A line opened to show all of it takes the room, and what he holds waits dimmed.
-                .opacity(isOpened ? 0.3 : 1)
+                // A line opened to show all of it takes the room, and what he holds steps out until it closes.
+                .opacity(isOpened ? 0 : 1)
                 .allowsHitTesting(!isOpened)
                 // Its words hang from the room it is given, not from what it would take: given none, it stands over them.
                 .frame(height: isOpened ? plan.heldHeight : nil, alignment: .bottom)
