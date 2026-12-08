@@ -1,14 +1,10 @@
-import SketchedSpine
 import SwiftUI
 
-/// One to three rails he holds: posts as Home's feed draws them, or one title and where the person stands on it. They are
-/// the feed's own rail, one under the other. He grips the top one; each of the others hangs from the one above it by two
-/// short strands. One rail alone is never smaller than the feed's rail with a stars line, and rails together are all as tall
-/// as the tallest (`GuidePostPlan`). When the room is too small for them they shrink together, give up the lines under each
-/// title and then some of the rails (`GuideRailsPlan`) before anything is cut off.
-///
-/// A change that waits for the green check is drawn pale and takes its colour when it is saved (`FeedPostRail.HeldLook`).
-/// The top rail also says where its poster is (`GuideCardPosterKey`), so a poster he picked can be carried to it.
+/// One to three rails he holds: posts as Home's feed draws them. They are the feed's own rail, one under the other, hung
+/// from three strands to the top one as one card. One rail alone is never smaller than the feed's rail with a stars line, and
+/// rails together are all as tall as the tallest (`GuidePostPlan`). They are planned once for the room with the keyboard down
+/// and shrink with it; when even that room is too small they give up the lines under each title and then some of the rails
+/// (`GuideRailsPlan`) before anything is cut off.
 struct GuideRailsView: View {
     /// Names the hold: "posts" or "title".
     let kind: String
@@ -18,38 +14,21 @@ struct GuideRailsView: View {
     @Environment(\.guideOpen) private var open
 
     var body: some View {
-        let plan = GuideRailsPlan.make(cards: rails.map(\.card), area: context.area)
-        VStack(spacing: HomeFeedSpec.postGap * plan.scale) {
+        let plan = GuideRailsPlan.make(cards: rails.map(\.card), area: context.bigArea)
+        // The keyboard takes the room down, and the card with it: planned once, scaled by what is left.
+        let fit = GuideHeldLayout.scale(toFit: CGSize(width: plan.size.width * plan.scale, height: plan.size.height * plan.scale), in: context.area)
+        let scale = plan.scale * fit
+        VStack(spacing: HomeFeedSpec.postGap) {
             // A rail is known by its place, not its post, so the same view carries a change from waiting to saved.
             ForEach(plan.layouts.indices, id: \.self) { index in
-                held(index, plan: plan)
+                railContent(index, plan: plan)
             }
         }
-        .frame(width: context.area.width, height: context.area.height, alignment: .bottom)
-    }
-
-    /// The name of the hold of the rail at `index`: the first keeps the page's own, so one rail alone is named as it always
-    /// was.
-    private func holdID(_ index: Int) -> String {
-        index == 0 ? "\(context.turnID)-\(kind)" : "\(context.turnID)-\(kind)-\(index)"
-    }
-
-    @ViewBuilder
-    private func held(_ index: Int, plan: GuideRailsPlan) -> some View {
-        let id = holdID(index)
-        let scale = plan.scale
-        let layout = plan.layouts[index]
-        let isFirst = index == 0
-        GuideHeld(guide: context.guide, id: id) {
-            railContent(index, plan: plan)
-        }
-        .guideHold(id, grips: GuideHeldLayout.cornerGrips, hangsFrom: isFirst ? nil : holdID(index - 1))
-        // A fan of a day's titles has no one poster to land on.
-        .guideCardPoster(
-            offset: CGPoint(x: (layout.railLeft + HomeFeedSpec.railPadding) * scale, y: HomeFeedSpec.railPaddingY * scale),
-            size: CGSize(width: layout.posterSize.width * scale, height: layout.posterSize.height * scale),
-            isOn: isFirst && plan.cards[index].art.fanCount <= 1
-        )
+        .frame(width: context.area.width, alignment: .top)
+        .scaleEffect(scale, anchor: .top)
+        .frame(width: context.area.width, height: plan.size.height * scale, alignment: .top)
+        .guideGrip("\(context.turnID)-\(kind)", shape: .card)
+        .guideZoomSource(rails.first?.destination)
     }
 
     /// A rail at the size the plan gives it, and under the last one the "+N more" line when some are left out.
@@ -59,13 +38,10 @@ struct GuideRailsView: View {
         let rail = rails[index]
         let more = index == plan.layouts.count - 1 ? plan.more : nil
         let height = layout.height + (more == nil ? 0 : HomeFeedSpec.postGap + GuideRailsPlan.moreHeight)
-        let look = FeedPostRail.HeldLook(
-            isPale: context.state == .waiting, hidesPoster: index == 0 && context.landing
-        )
         return VStack(spacing: HomeFeedSpec.postGap) {
             FeedPostRail(
                 model: plan.cards[index], layout: layout, header: rail.header, rewatchTimes: rail.rewatchTimes,
-                animatesSaving: true, held: look
+                animatesSaving: true, held: FeedPostRail.HeldLook(isPale: false, hidesPoster: false)
             ) { _ in
                 if let destination = rail.destination { open(destination) }
             }
@@ -79,7 +55,5 @@ struct GuideRailsView: View {
             }
         }
         .frame(width: width, height: height, alignment: .top)
-        .scaleEffect(plan.scale, anchor: .topLeading)
-        .frame(width: width * plan.scale, height: height * plan.scale, alignment: .topLeading)
     }
 }

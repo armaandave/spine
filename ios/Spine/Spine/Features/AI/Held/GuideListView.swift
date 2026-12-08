@@ -1,4 +1,3 @@
-import SketchedSpine
 import SwiftUI
 
 /// The list he holds: the app's own glass list card, with the posters that just changed wearing a plain white ring (one
@@ -14,29 +13,23 @@ struct GuideListView: View {
 
     var body: some View {
         let width = context.area.width
+        // Planned at its natural size and scaled by what the room has left, so the keyboard shrinks it and nothing is laid out
+        // again on the way.
         let scale = GuideHeldLayout.scale(toFit: natural, in: context.area)
-        let id = "\(context.turnID)-list"
-        GuideHeld(guide: context.guide, id: id) {
-            Button { open(.route(.list(id: held.list.id))) } label: {
-                CustomListRail(list: held.list, marks: marks(width: width))
-                    // A change that waits for the green check is pale until it is saved.
-                    .modifier(PaleLook(isPale: context.state == .waiting, delay: 0))
-                    .frame(width: width)
-                    // The strip would take all the height it is offered; the card is as tall as what it says.
-                    .fixedSize(horizontal: false, vertical: true)
-                    .onGeometryChange(for: CGSize.self) { $0.size } action: { natural = $0 }
-                    .scaleEffect(scale, anchor: .topLeading)
-                    .frame(
-                        width: width * scale, height: natural.height > 0 ? natural.height * scale : nil,
-                        alignment: .topLeading
-                    )
-            }
-            .buttonStyle(CustomListRailButtonStyle())
-            .accessibilityLabel(spokenLabel)
-            .accessibilityHint("Opens list")
+        Button { open(.route(.list(id: held.list.id))) } label: {
+            CustomListRail(list: held.list, marks: marks(width: width))
+                .frame(width: width)
+                // The strip would take all the height it is offered; the card is as tall as what it says.
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { natural = $0 }
+                .scaleEffect(scale, anchor: .top)
+                .frame(width: width, height: natural.height > 0 ? natural.height * scale : nil, alignment: .top)
         }
-        .guideHold(id, grips: GuideHeldLayout.cornerGrips)
-        .frame(width: context.area.width, height: context.area.height, alignment: .bottom)
+        .buttonStyle(CustomListRailButtonStyle())
+        .guideZoomSource(.route(.list(id: held.list.id)))
+        .guideGrip("\(context.turnID)-list", shape: .card)
+        .accessibilityLabel(spokenLabel)
+        .accessibilityHint("Opens list")
     }
 
     /// The ring on what changed, the dimming on what leaves, and the strip's start when the change is off its end.

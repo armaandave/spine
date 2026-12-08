@@ -1,10 +1,11 @@
-import SketchedSpine
 import SwiftUI
 
-/// The glass field and its round button. The button is the arrow that sends; when a change waits and nothing is typed it
-/// becomes the green check, the one saturated control in the app, and tapping it saves.
+/// The glass field and its round button, at Ask Spine's proportions. In the field's leading edge is the media type he is limited
+/// to, a menu. The button is the arrow that sends; when a change waits and nothing is typed it becomes the green check, the one
+/// saturated control in the app, and tapping it saves.
 struct GuideField: View {
     @Bindable var model: GuideStageModel
+    let mediaTypes: [String]
     var focused: FocusState<Bool>.Binding
 
     @Namespace private var glass
@@ -17,32 +18,34 @@ struct GuideField: View {
     }
 
     var body: some View {
-        // Read here, on the main actor: the closures that measure are not isolated.
-        let space = CoordinateSpace.named(GuideStageSpace.name)
         GlassEffectContainer(spacing: 8) {
             HStack(alignment: .bottom, spacing: 8) {
-                TextField(
-                    // What they type is heard by him; what the model puts in is not.
-                    "", text: Binding(get: { model.draft }, set: { model.heard($0) }),
-                    // While their words are still leaving, the field stays blank: it says it is listening once they are in.
-                    prompt: Text(placeholder).foregroundStyle(model.flight == nil ? HomePlastinate.Ink.ink3 : Color.clear),
-                    axis: .vertical
-                )
-                .lineLimit(1 ... 5)
-                .focused(focused)
-                // As in Search: a title is never "corrected".
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.send)
-                // A field that grows takes Return as a new line and never submits.
-                .onChange(of: model.draft) { old, _ in model.typed(after: old) }
-                .accessibilityLabel("Message")
-                .padding(.horizontal, GuideStageModel.fieldInset)
-                .padding(.vertical, GuideStageModel.fieldPadding)
-                .frame(minHeight: 44)
-                .glassEffect(.regular, in: .rect(cornerRadius: 22))
+                HStack(alignment: .bottom, spacing: 0) {
+                    GuideTypeMenu(selection: typeBinding, types: mediaTypes)
+                    TextField(
+                        // What they type is heard by him; what the model puts in is not.
+                        "", text: Binding(get: { model.draft }, set: { model.heard($0) }),
+                        prompt: Text(placeholder).foregroundStyle(HomePlastinate.Ink.ink3),
+                        axis: .vertical
+                    )
+                    .lineLimit(1 ... 5)
+                    .focused(focused)
+                    // As in Search: a title is never "corrected".
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.send)
+                    // A field that grows takes Return as a new line and never submits.
+                    .onChange(of: model.draft) { old, _ in model.typed(after: old) }
+                    .accessibilityLabel("Message")
+                    .padding(.trailing, 20)
+                    .padding(.vertical, 16)
+                }
+                .frame(minHeight: RailPull.circleSize)
+                // A tap anywhere on the glass starts typing, not only one on the words.
+                .contentShape(.rect(cornerRadius: RailPull.circleSize / 2))
+                .onTapGesture { focused.wrappedValue = true }
+                .glassEffect(.regular, in: .rect(cornerRadius: RailPull.circleSize / 2))
                 .glassEffectID("field", in: glass)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: space) } action: { model.fieldFrame = $0 }
 
                 GuideSendButton(
                     showsCheck: model.showsCheck, isAccepting: model.isAccepting, saveLabel: model.saveLabel,
@@ -51,13 +54,49 @@ struct GuideField: View {
                     if model.showsCheck { model.confirm() } else { model.send() }
                 }
                 .glassEffectID("send", in: glass)
-                .onGeometryChange(for: CGPoint.self) {
-                    let frame = $0.frame(in: space)
-                    return CGPoint(x: frame.midX, y: frame.midY)
-                } action: { model.sendCenter = $0 }
             }
         }
     }
+
+    private var typeBinding: Binding<String> {
+        Binding(get: { model.mediaType }, set: { type in
+            model.mediaType = type
+            model.choseType(type)
+        })
+    }
+}
+
+/// The media type he is limited to, in the field's leading edge: its icon in secondary ink, 28 pt on screen and 44 pt to the
+/// finger, and the types in a menu with a checkmark on the chosen one.
+private struct GuideTypeMenu: View {
+    @Binding var selection: String
+    let types: [String]
+
+    var body: some View {
+        Menu {
+            Picker("Media type", selection: $selection) {
+                Label("Everything", systemImage: Self.allSymbol).tag("")
+                ForEach(types, id: \.self) { type in
+                    let theme = MediaTypeTheme.theme(for: type)
+                    Label(theme.displayName, systemImage: theme.symbolName).tag(type)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: selection.isEmpty ? Self.allSymbol : MediaTypeTheme.theme(for: selection).symbolName)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .padding(.leading, 8)
+        .padding(.bottom, 7)
+        .accessibilityLabel("Media type")
+        .accessibilityValue(selection.isEmpty ? "Everything" : MediaTypeTheme.theme(for: selection).displayName)
+    }
+
+    private static let allSymbol = "square.grid.2x2"
 }
 
 /// The round button: an arrow while there is something to send, a bright green check while a change waits for you. Tapping the
@@ -114,7 +153,7 @@ struct GuideSendButton: View {
             // Swells on the tap. Only the disc: a scaled glass drew its edge off to one side of the button.
             .scaleEffect(isAccepting && !reduceMotion ? 1.12 : 1)
             .animation(.spring(duration: 0.3, bounce: 0.4), value: isAccepting)
-            .frame(width: 44, height: 44)
+            .frame(width: RailPull.circleSize, height: RailPull.circleSize)
             .contentShape(Circle())
         }
         .buttonStyle(GuideSendButtonStyle())

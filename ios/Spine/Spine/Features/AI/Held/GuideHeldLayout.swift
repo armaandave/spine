@@ -376,9 +376,6 @@ nonisolated struct GuideSuggestPlan: Equatable {
         poster.width * CGFloat(shown) + Self.gap * CGFloat(max(shown - 1, 0))
     }
 
-    /// The closed row's foot, in the tile once the top is trimmed.
-    var closedBottom: CGFloat { Self.closedTop + poster.height - Self.trim }
-
     /// How much the tile shrinks, never more than to fit: closed it is the row, open the whole carousel and its words.
     func scale(open: Bool) -> CGFloat {
         let height = max(area.height, 0)
@@ -386,36 +383,12 @@ nonisolated struct GuideSuggestPlan: Equatable {
         return min(1, height / max(poster.height, 1))
     }
 
-    /// Where the trimmed top of the tile is in the room. The open carousel and the closed row both hang at the bottom of it,
-    /// as everything he holds does.
-    func top(open: Bool) -> CGFloat {
-        let scale = scale(open: open)
-        return area.height - (open ? Self.openHeight : closedBottom) * scale
-    }
-
-    /// A rectangle of the tile (in its own coordinates), in the room.
-    func areaRect(_ rect: CGRect, open: Bool) -> CGRect {
-        let scale = scale(open: open)
-        return CGRect(
-            x: width / 2 + (rect.minX - width / 2) * scale,
-            y: top(open: open) + (rect.minY - Self.trim) * scale,
-            width: rect.width * scale,
-            height: rect.height * scale
-        )
-    }
-
-    /// The closed row in the room: the posters it stands side by side, in the middle.
-    var closedRow: CGRect {
-        areaRect(CGRect(x: (width - rowWidth) / 2, y: Self.closedTop, width: rowWidth, height: poster.height), open: false)
-    }
-
-    /// What he holds in the room: the row while it is closed, and the middle poster of the carousel once it is open. Both
-    /// are as wide as the row and in its place across the room, so opening only moves his hold up and down.
-    func rest(open: Bool) -> CGRect {
-        let row = closedRow
-        guard open else { return row }
-        let middle = areaRect(middlePoster, open: true)
-        return CGRect(x: row.minX, y: middle.minY, width: row.width, height: middle.height)
+    /// How much the closed row shrinks with the keyboard (`small`, 0 to 1): from what fits the room to a row of posters 64 pt
+    /// tall.
+    func closedScale(small: CGFloat) -> CGFloat {
+        let fitting = scale(open: false)
+        let little = min(fitting, GuideRowPlan.smallHeight / max(poster.height, 1))
+        return fitting + (little - fitting) * min(max(small, 0), 1)
     }
 
     /// A poster is held once it is this much there. One still fading in or out passes through the room on its way (the next
@@ -433,10 +406,10 @@ nonisolated struct GuideSuggestPlan: Equatable {
     ///   - swipeOpened: a swipe on the closed row opened the tile, so the row follows the finger as the posters leave it.
     func strandTops(
         p: CGFloat, position: CGFloat, rest: Int, lifts: [CGFloat], swipeOpened: Bool, layout: HomeHeaderLayout
-    ) -> [CGPoint] {
+    ) -> [(index: Int, point: CGPoint)] {
         let row = carouselRow(layout: layout)
         let shift = Self.headerTerm(p: p, layout: layout)
-        var tops: [CGPoint] = []
+        var tops: [(index: Int, point: CGPoint)] = []
         for (index, lift) in lifts.enumerated() {
             let fan = row.fan(index: index, rest: rest, count: lifts.count, side: 1, contentWidth: width)
             let closed = OpenPose.Closed(
@@ -451,35 +424,14 @@ nonisolated struct GuideSuggestPlan: Equatable {
             let (placed, local) = spec.pose(p: p, d: d)
             guard placed.opacity > Self.heldOpacity, local.x >= 0, local.x <= width else { continue }
             // Once the tile is open a square cover sits in the middle of its frame: the strand ties to the cover's top.
-            tops.append(CGPoint(x: local.x, y: local.y + shift + lift * placed.scale * placed.along))
+            tops.append((index, CGPoint(x: local.x, y: local.y + shift + lift * placed.scale * placed.along)))
         }
-        return tops.sorted { $0.x < $1.x }
-    }
-
-    /// Where his strands take hold of what he holds at open progress `p`: `tops` (`strandTops`) as unit points of the hold's
-    /// rest, which is the row while it hangs closed and the middle poster's row once it hangs open. The tile is scaled about
-    /// its anchor, at the scale it has at `p`, and the middle of that line is the top middle of the rest in both.
-    func grips(tops: [CGPoint], p: CGFloat, hangsOpen: Bool) -> [CGPoint] {
-        let rest = rest(open: hangsOpen)
-        guard !tops.isEmpty, rest.width > 0, rest.height > 0 else { return [CGPoint(x: 0.5, y: 0)] }
-        let closed = scale(open: false)
-        let drawn = closed + (scale(open: true) - closed) * p
-        return tops.map {
-            CGPoint(x: 0.5 + ($0.x - anchor.x) * drawn / rest.width, y: ($0.y - anchor.y) * drawn / rest.height)
-        }
+        return tops.sorted { $0.point.x < $1.point.x }
     }
 
     /// The point of the tile his strands hold in both states, in the tile: the middle of the line the posters hang from.
     var anchor: CGPoint {
         CGPoint(x: width / 2, y: Self.closedTop)
-    }
-
-    /// Where the tile's own top-left corner is in the room, before it is scaled about its anchor. Opening or closing moves
-    /// his hold, and he glides what he holds to its new place: the tile is laid out there at once, and his glide is what
-    /// carries it, with his strands, from where it was.
-    func origin(open: Bool) -> CGPoint {
-        let rest = rest(open: open)
-        return CGPoint(x: rest.midX - anchor.x, y: rest.minY - anchor.y)
     }
 
     /// The closed row's posters as they stand in the room, where the buttons over them are.

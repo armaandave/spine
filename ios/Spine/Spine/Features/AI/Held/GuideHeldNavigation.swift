@@ -35,6 +35,29 @@ struct GuideTitlesRoute {
 extension EnvironmentValues {
     /// Opens the page a tap on something he holds leads to.
     @Entry var guideOpen: (GuideDestination) -> Void = { _ in }
+    /// The namespace what he holds opens its pages out of: the app's native zoom, from the poster or card that was tapped.
+    @Entry var guideZoom: Namespace.ID?
+}
+
+extension View {
+    /// Marks this as what a page opens out of, so it opens with the app's zoom and closes back into this.
+    func guideZoomSource(_ destination: GuideDestination?) -> some View {
+        modifier(GuideZoomSource(destination: destination))
+    }
+}
+
+private struct GuideZoomSource: ViewModifier {
+    let destination: GuideDestination?
+
+    @Environment(\.guideZoom) private var zoom
+
+    func body(content: Content) -> some View {
+        if let destination, let zoom {
+            content.matchedTransitionSource(id: destination.id, in: zoom)
+        } else {
+            content
+        }
+    }
 }
 
 /// Opens the pages what he holds leads to, through the page's own navigation, so they come up as the same pages Home's
@@ -44,6 +67,7 @@ private struct GuideOpensPages: ViewModifier {
 
     @Environment(\.pushRouteBuilder) private var routes
     @Environment(\.titlePageBuilder) private var titlePages
+    @Environment(\.guideZoom) private var zoom
     @State private var opened: GuideDestination?
 
     func body(content: Content) -> some View {
@@ -53,14 +77,17 @@ private struct GuideOpensPages: ViewModifier {
                 opened = $0
             })
             .pushDestination(item: $opened) { destination in
-                switch destination {
-                case let .route(route):
-                    if let routes { routes.build(route) }
-                case let .title(ref):
-                    if let titlePages { titlePages.build(ref, nil) }
-                case let .titles(route):
-                    GuideTitlesScreen(route: route)
+                Group {
+                    switch destination {
+                    case let .route(route):
+                        if let routes { routes.build(route) }
+                    case let .title(ref):
+                        if let titlePages { titlePages.build(ref, nil) }
+                    case let .titles(route):
+                        GuideTitlesScreen(route: route)
+                    }
                 }
+                .zoomOut(of: destination, in: zoom)
             }
     }
 }
@@ -70,5 +97,17 @@ extension View {
     /// draws.
     func guideOpensPages(onOpen: @escaping () -> Void) -> some View {
         modifier(GuideOpensPages(onOpen: onOpen))
+    }
+}
+
+private extension View {
+    /// The page opens out of what was tapped, when that is on the stage.
+    @ViewBuilder
+    func zoomOut(of destination: GuideDestination, in zoom: Namespace.ID?) -> some View {
+        if let zoom {
+            navigationTransition(.zoom(sourceID: destination.id, in: zoom))
+        } else {
+            self
+        }
     }
 }

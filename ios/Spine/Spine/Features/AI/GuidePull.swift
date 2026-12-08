@@ -13,9 +13,6 @@ enum GuidePull {
     static let limit: CGFloat = 140
     /// Where there is no page to go to, the page gives this far and no more.
     static let rubberLimit: CGFloat = 44
-    /// The spine climbs this many points for each the page moves, so that it has gone about half a step when letting go
-    /// turns the page.
-    static let climbPerPoint: CGFloat = 1.56
     /// A finger has to go this far before it is known whether it is pulling up and down.
     static let slop: CGFloat = 10
 
@@ -34,11 +31,6 @@ enum GuidePull {
         guard hasPage, finger != 0 else { return false }
         let sign: CGFloat = finger < 0 ? -1 : 1
         return abs(finger) > commit || predicted * sign > throwDistance
-    }
-
-    /// How far the spine has climbed for a page that is `offset` points from where it rests, never more than a step.
-    static func climb(forOffset offset: CGFloat, step: CGFloat) -> CGFloat {
-        min(abs(offset) * climbPerPoint, step)
     }
 
     /// Whether a finger that has moved by `translation` is pulling up or down rather than across.
