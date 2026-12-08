@@ -136,6 +136,9 @@ class UnmatchedTests(ImportRunApiTestCase):
         super().setUp()
         self.run = letterboxd_run(self.me)
         self.lost = self.run.unmatched.get()
+        made_by = patch("api.services.media.tmdb.made_by", return_value=["Ruth Director"])
+        made_by.start()
+        self.addCleanup(made_by.stop)
 
     def choose(self, media_id, media_type="movie"):
         metadata = {
@@ -188,9 +191,12 @@ class UnmatchedTests(ImportRunApiTestCase):
         self.assertEqual(timezone.localtime(log.consumed_at).date().isoformat(), "2024-02-03")
         self.assertEqual(Movie.objects.get(user=self.me, item=film).score, 7)
         self.assertTrue(CustomListItem.objects.filter(custom_list__name="Favorites", item=film).exists())
-        # The chosen film as a search result shows it.
+        # The chosen film as a search result shows it, with who made it.
         resolved = response.data["unmatched"]["resolved"]
-        self.assertEqual((resolved["ref"]["item_id"], resolved["title"], resolved["year"]), (film.id, "Film 909", 1971))
+        self.assertEqual(
+            (resolved["ref"]["item_id"], resolved["title"], resolved["year"], resolved["made_by"]),
+            (film.id, "Film 909", 1971, ["Ruth Director"]),
+        )
         summary = response.data["run"]
         self.assertEqual((summary["matched"], summary["to_check"]), (3, 0))
         self.assertEqual(self.counts_added(summary), self.lost.carries)

@@ -13,6 +13,7 @@ struct SettingsMenuRow: View {
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.9))
                 .lineLimit(1)
+                .layoutPriority(1)
             Spacer(minLength: 12)
             if !value.isEmpty {
                 Text(value)
@@ -106,7 +107,6 @@ struct SettingsShareCard: View {
                         .opacity(0.9)
                         .scaleEffect(1.06)
                         .offset(y: 10)
-                        .clipped()
                 }
             }
             .task(id: artKey(content)) {
@@ -128,32 +128,36 @@ struct SettingsBackdropWash: View {
     let url: URL?
 
     var body: some View {
-        SpineAsyncImage(url: url, thumbnailSize: CGSize(width: 400, height: 280)) { phase in
-            if case let .success(image) = phase {
-                image.resizable().scaledToFill()
-            } else {
-                Color.clear
+        // The picture fills an overlay, so its width never becomes the page's: the sheet stays the screen's width.
+        Color.clear
+            .frame(height: 420)
+            .overlay {
+                SpineAsyncImage(url: url, thumbnailSize: CGSize(width: 400, height: 280)) { phase in
+                    if case let .success(image) = phase {
+                        image.resizable().scaledToFill()
+                    } else {
+                        Color.clear
+                    }
+                }
             }
-        }
-        .frame(height: 420)
-        .blur(radius: 64)
-        .saturation(1.5)
-        .brightness(0.15)
-        .opacity(0.46)
-        .frame(maxWidth: .infinity)
-        .frame(height: 620, alignment: .top)
-        .mask {
-            LinearGradient(
-                stops: [
-                    .init(color: .black, location: 0),
-                    .init(color: .black.opacity(0.55), location: 0.5),
-                    .init(color: .clear, location: 1),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+            .blur(radius: 64)
+            .saturation(1.5)
+            .brightness(0.15)
+            .opacity(0.46)
+            .frame(maxWidth: .infinity)
+            .frame(height: 620, alignment: .top)
+            .mask {
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black.opacity(0.55), location: 0.5),
+                        .init(color: .clear, location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

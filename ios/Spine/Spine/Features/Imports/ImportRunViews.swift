@@ -11,14 +11,18 @@ struct ImportPoster: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        SpineAsyncImage(url: url, thumbnailSize: CGSize(width: 180, height: 270)) { phase in
-            if case let .success(image) = phase {
-                image.resizable().scaledToFill()
-            } else {
-                Color.white.opacity(0.06)
+        // The picture fills an overlay, so a cover that isn't 2:3 stays inside its place.
+        Color.clear
+            .overlay {
+                SpineAsyncImage(url: url, thumbnailSize: CGSize(width: 180, height: 270)) { phase in
+                    if case let .success(image) = phase {
+                        image.resizable().scaledToFill()
+                    } else {
+                        Color.white.opacity(0.06)
+                    }
+                }
             }
-        }
-        .clipShape(shape)
+            .clipShape(shape)
         .overlay { shape.strokeBorder(.white.opacity(0.14), lineWidth: 0.5) }
         .accessibilityHidden(true)
     }
@@ -203,29 +207,17 @@ struct ImportingContent: View {
     }
 }
 
-/// A wall of what came in, filling the top of the Done screen.
+/// A wall of what came in, newest first, filling the top of the Done screen edge to edge: up to four rows of six.
 struct ImportPosterWall: View {
     let posters: [URL]
 
     var body: some View {
-        let shown = Array(posters.suffix(25).reversed())
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 5), spacing: 4) {
+        let shown = Array(posters.suffix(24).reversed())
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 6), spacing: 2) {
             ForEach(Array(shown.enumerated()), id: \.offset) { _, url in
-                ImportPoster(url: url, cornerRadius: 4)
+                ImportPoster(url: url, cornerRadius: 3)
                     .aspectRatio(2 / 3, contentMode: .fit)
             }
-        }
-        .padding(.horizontal, 4)
-        .mask {
-            LinearGradient(
-                stops: [
-                    .init(color: .black, location: 0),
-                    .init(color: .black, location: 0.55),
-                    .init(color: .clear, location: 1),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
         }
         .accessibilityHidden(true)
     }
@@ -303,6 +295,12 @@ struct ImportCheckRow: View {
     }
 
     private var detail: String {
+        // Once chosen, the row says what it was put on, as Search said it ("Andrei Tarkovsky · 1979").
+        if let resolved = entry.resolved {
+            let maker = SearchRowText.credits(resolved.madeBy).first.map { $0.more > 0 ? "\($0.name) +\($0.more)" : $0.name }
+            let chosen = [maker, SearchRowText.year(of: resolved)].compactMap { $0 }
+            if !chosen.isEmpty { return chosen.joined(separator: " · ") }
+        }
         var parts: [String] = []
         if let author = entry.author?.trimmingCharacters(in: .whitespacesAndNewlines), !author.isEmpty {
             parts.append(author)

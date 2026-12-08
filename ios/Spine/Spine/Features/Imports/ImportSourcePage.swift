@@ -156,8 +156,10 @@ struct ImportSourcePage: View {
     }
 
     private var replaceWall: AnyView? {
-        guard let preview, preview.scope != "file", !preview.posters.isEmpty else { return nil }
-        let titles = preview.titles ?? 0
+        // Nothing to remove: Replace brings the file in as Add new only would, so the page stays as it is.
+        guard let preview, preview.scope != "file", let titles = preview.titles, titles > 0, !preview.posters.isEmpty else {
+            return nil
+        }
         let noun = source.noun(titles)
         let what = preview.scope == "all" ? "\(noun) in your library" : "\(noun) from your \(source.name) imports"
         let keeps = preview.scope == "all" ? "Every one goes, then the file comes in" : "What you logged in Spine stays"
@@ -165,15 +167,18 @@ struct ImportSourcePage: View {
             VStack(alignment: .leading, spacing: 16) {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1.25), count: 5), spacing: 1.25) {
                     ForEach(Array(preview.posters.prefix(15).enumerated()), id: \.offset) { _, poster in
-                        SpineAsyncImage(url: URL(string: poster.url), thumbnailSize: CGSize(width: 170, height: 255)) { phase in
-                            if case let .success(image) = phase {
-                                image.resizable().scaledToFill()
-                            } else {
-                                Color.white.opacity(0.06)
+                        Color.clear
+                            .aspectRatio(2 / 3, contentMode: .fit)
+                            .overlay {
+                                SpineAsyncImage(url: URL(string: poster.url), thumbnailSize: CGSize(width: 170, height: 255)) { phase in
+                                    if case let .success(image) = phase {
+                                        image.resizable().scaledToFill()
+                                    } else {
+                                        Color.white.opacity(0.06)
+                                    }
+                                }
                             }
-                        }
-                        .aspectRatio(2 / 3, contentMode: .fill)
-                        .clipped()
+                            .clipped()
                         .brightness(poster.removed ? -0.62 : 0)
                         .saturation(poster.removed ? 0.35 : 1)
                         .overlay { Rectangle().strokeBorder(.white.opacity(poster.removed ? 0 : 0.55), lineWidth: 1) }
@@ -391,21 +396,24 @@ struct ImportSourcePage: View {
             } else {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: 0) {
                     ForEach(Array(urls.prefix(24).enumerated()), id: \.offset) { _, url in
-                        SpineAsyncImage(url: url, thumbnailSize: CGSize(width: 120, height: 180)) { phase in
-                            if case let .success(image) = phase {
-                                image.resizable().scaledToFill()
-                            } else {
-                                Color.clear
+                        Color.clear
+                            .aspectRatio(2 / 3, contentMode: .fit)
+                            .overlay {
+                                SpineAsyncImage(url: url, thumbnailSize: CGSize(width: 120, height: 180)) { phase in
+                                    if case let .success(image) = phase {
+                                        image.resizable().scaledToFill()
+                                    } else {
+                                        Color.clear
+                                    }
+                                }
                             }
-                        }
-                        .aspectRatio(2 / 3, contentMode: .fill)
-                        .clipped()
+                            .clipped()
                     }
                 }
                 .padding(-24)
-                .blur(radius: 9)
+                .blur(radius: 14)
                 .saturation(1.35)
-                .opacity(0.58)
+                .opacity(0.36)
             }
             LinearGradient(
                 stops: [

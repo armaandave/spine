@@ -106,9 +106,7 @@ struct ImportRunScreen: View {
             VStack(alignment: .leading, spacing: 0) {
                 if !run.posters.isEmpty {
                     ImportPosterWall(posters: run.posterURLs)
-                        .frame(height: 420, alignment: .top)
-                        .clipped()
-                        .padding(.bottom, -36)
+                        .padding(.bottom, 22)
                 }
 
                 HStack(alignment: .bottom, spacing: 10) {
@@ -293,8 +291,7 @@ struct ImportRunScreen: View {
     }
 
     private var title: String {
-        guard let run = shownRun, !run.isRunning, !run.hasFailed else { return source.name }
-        return (run.finishedDate ?? run.createdDate).map { ImportDates.dayLabel($0) } ?? source.name
+        source.name
     }
 
     private func whenLine(_ run: ImportRun) -> String {
@@ -449,6 +446,7 @@ struct ImportTitlePicker: View {
             title: source.chooseTitle,
             subtitle: subtitle,
             initialQuery: entry.title,
+            showsSearchDismiss: false,
             onCancel: { dismiss() },
             isPicked: { item in picked.map { item.ref.sameTitle(as: $0) } ?? false },
             onUnauthorized: onUnauthorized,

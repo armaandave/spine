@@ -17,6 +17,7 @@ from api.serializers.common import (
     media_summary_from_provider,
     prime_collection_items,
 )
+from api.services import media as media_service
 from api.services.activity import friends_on_results
 from app.models import Book, DiaryEntry, Item, MediaTypes
 from app.providers import services as provider_services
@@ -247,9 +248,10 @@ def _iso(value):
 def _unmatched_list(entries, user, request):
     """Return unmatched titles, each chosen one as a search row shows it."""
     chosen = [entry for entry in entries if entry.resolved_at is not None and entry.resolved_payload]
+    # Who made each chosen film, as its search row said it (Search just looked it up).
     rows = friends_on_results(
         user,
-        [
+        media_service.with_made_by([
             media_summary_from_provider(
                 entry.resolved_payload,
                 entry.media_type,
@@ -259,7 +261,7 @@ def _unmatched_list(entries, user, request):
                 item=entry.resolved_item,
             )
             for entry in chosen
-        ],
+        ]),
         request=request,
     )
     resolved = {entry.pk: row for entry, row in zip(chosen, rows, strict=True)}
