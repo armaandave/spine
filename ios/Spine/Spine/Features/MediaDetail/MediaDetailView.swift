@@ -4521,7 +4521,9 @@ private struct MediaDetailPageView: View {
     }
 
     private func heroPosterTopOffset(for detail: MediaDetail) -> CGFloat {
-        MediaDetailLayout.heroPosterTopOffset + (backdropURLString(for: detail) == nil ? 0 : MediaDetailLayout.backdropTopSpacing)
+        MediaDetailLayout.heroPosterTopOffset
+            + (backdropURLString(for: detail) == nil
+                ? 0 : MediaDetailLayout.backdropTopSpacing + MediaDetailLayout.backdropHeroDrop)
     }
 
     @ViewBuilder
@@ -5692,6 +5694,8 @@ private enum MediaDetailLayout {
     static let episodeAccessibilityArtworkHeight: CGFloat = 280
     static let heroPosterTopOffset: CGFloat = 108
     static let backdropTopSpacing: CGFloat = 137.5
+    /// How much further down a backdrop page's poster and title sit, so most of the backdrop shows above them.
+    static let backdropHeroDrop: CGFloat = 44
     static let genrePillHeight: CGFloat = 31
     static let ratingBadgeSize: CGFloat = 24
     static let ratingPillVerticalPadding: CGFloat = 6
