@@ -428,6 +428,8 @@ struct DiaryTagSuggestion: Codable, Hashable {
     let usageCount: Int
     /// The titles of the tag's newest logs, newest first (up to three), when asked for: the Tags page's poster stack.
     var media: [MediaSummary]? = nil
+    /// The media types of all the tag's logs, sent with `media`: one type's icon, or the globe for a mix.
+    var mediaTypes: [String]? = nil
 }
 
 struct DiaryTagSuggestionsResponse: Codable {

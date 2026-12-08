@@ -19,6 +19,7 @@ from api.services import sharing
 from api.services import tracking as tracking_service
 from app import (
     anime_tracking,
+    exposure,
     series_tracking,
     single_weight,
     tv_tracking,
@@ -36,6 +37,7 @@ from app.models import (
 )
 from app.providers import services as provider_services
 from app.services import create_diary_entry, update_diary_entry
+from lists.models import list_media_type
 from social.models import Activity, Comment, ContentLike
 
 # Where a TV log was saved from; they shape the response, not the log (TV-404, TV-705).
@@ -667,9 +669,11 @@ def add_tag_media(results, entries, *, request=None, viewer=None, per_tag=3):
     """Give each tag result the titles of its newest logs in ``entries`` as ``media``.
 
     Up to ``per_tag`` titles, newest log first, each title once: the Tags page's poster
-    stack. One query for every tag's logs.
+    stack. ``media_types`` are the types of all its logs, as a list card names them.
+    One query for every tag's logs.
     """
     newest = {result["name"]: [] for result in results}
+    held = {name: set() for name in newest}
     links = (
         DiaryEntryTag.objects.filter(diary_entry__in=entries, tag__name__in=list(newest))
         .select_related("diary_entry__item", "tag")
@@ -678,12 +682,15 @@ def add_tag_media(results, entries, *, request=None, viewer=None, per_tag=3):
     for link in links:
         items = newest[link.tag.name]
         item = link.diary_entry.item
+        held[link.tag.name].add(list_media_type(item.media_type))
         if len(items) < per_tag and all(existing.id != item.id for existing in items):
             items.append(item)
     prime_curated_artwork(item for items in newest.values() for item in items)
+    order = exposure.primary_media_types()
     for result in results:
         result["media"] = [
             media_summary_from_item(item, request=request, user=viewer, include_user_state=False)
             for item in newest[result["name"]]
         ]
+        result["media_types"] = [value for value in order if value in held[result["name"]]]
     return results

@@ -730,17 +730,28 @@ private struct ProfileTagRow: View {
 
             Spacer(minLength: 8)
 
-            Text("\(tag.usageCount)")
-                .font(.system(size: 15, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(.white.opacity(0.58))
+            HStack(spacing: 8) {
+                ListMediaTypeIcons(mediaTypes: tag.mediaTypes ?? [], size: 13)
+                    .opacity(0.58)
+
+                Text("\(tag.usageCount)")
+                    .font(.system(size: 15, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.white.opacity(0.58))
+            }
         }
         .padding(.horizontal, 16)
         .frame(height: 76)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(tag.name), \(tag.usageCount) \(tag.usageCount == 1 ? "log" : "logs")")
+        .accessibilityLabel(accessibilityLabel)
+    }
+
+    private var accessibilityLabel: String {
+        let logs = "\(tag.name), \(tag.usageCount) \(tag.usageCount == 1 ? "log" : "logs")"
+        guard let mediaTypes = tag.mediaTypes, !mediaTypes.isEmpty else { return logs }
+        return "\(logs), \(ListMediaTypeIcons.names(mediaTypes))"
     }
 }
 
