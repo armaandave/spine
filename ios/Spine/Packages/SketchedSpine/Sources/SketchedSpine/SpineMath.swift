@@ -10,17 +10,9 @@ extension V2 {
     @inline(__always) init(_ p: CGPoint) { self.init(Double(p.x), Double(p.y)) }
     @inline(__always) var cg: CGPoint { CGPoint(x: x, y: y) }
     @inline(__always) var length: Double { (x * x + y * y).squareRoot() }
-    var isFinite: Bool { x.isFinite && y.isFinite }
 }
 
-@inline(__always) func lerp(_ a: Double, _ b: Double, _ t: Double) -> Double { a + (b - a) * t }
-@inline(__always) func lerp(_ a: V2, _ b: V2, _ t: Double) -> V2 { a + (b - a) * t }
 @inline(__always) func clamp(_ v: Double, _ lo: Double, _ hi: Double) -> Double { min(max(v, lo), hi) }
-@inline(__always) func clamp01(_ v: Double) -> Double { min(max(v, 0), 1) }
-@inline(__always) func smooth(_ t: Double) -> Double { let c = clamp01(t); return c * c * (3 - 2 * c) }
-@inline(__always) func smoother(_ t: Double) -> Double { let c = clamp01(t); return c * c * c * (c * (c * 6 - 15) + 10) }
-/// 0 below `a`, 1 above `b`, smooth between.
-@inline(__always) func ramp(_ v: Double, _ a: Double, _ b: Double) -> Double { smooth((v - a) / (b - a)) }
 
 /// The point at `t` (0...1) on the cubic Bezier from `p0` to `p3` with control points `c1` and `c2`.
 @inline(__always)

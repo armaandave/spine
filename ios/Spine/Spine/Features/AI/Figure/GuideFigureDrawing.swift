@@ -36,8 +36,8 @@ enum GuideFigureDrawing {
     private static func drawHeld(
         rig: GuideRig, body: GuideBody, frame: GuideFrame, mark: CGRect, inside: CGFloat, in context: inout GraphicsContext
     ) {
-        var index = 0
         for strand in rig.strands {
+            var index = strand.phase
             let reach = min(max(strand.reach.x, 0), 1)
             let grip = strand.grip
             for part in strand.parts {
@@ -67,7 +67,8 @@ enum GuideFigureDrawing {
         rig: GuideRig, body: GuideBody, mark: CGRect, lift: CGFloat, inside: CGFloat, in context: inout GraphicsContext
     ) {
         let reach = min(max(rig.looseReach.x, 0), 1)
-        guard reach > 0.002 else { return }
+        // The ends are placed on the rig's first step; before that they are at the origin, so nothing is drawn.
+        guard reach > 0.002, rig.looseIsPlaced else { return }
         let starts = rig.looseStarts(body: body, mark: mark, lift: lift)
         // The wings first, then the tail on top.
         for s in [0, 2, 1] {

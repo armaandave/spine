@@ -24,11 +24,20 @@ struct GuideSpring {
         if let zeta { self.zeta = zeta }
     }
 
+    /// The step is semi-implicit Euler, which is stable only while the spring's rate times the step stays small, so a quick
+    /// spring (a short period, or a damped one) is taken in as many smaller steps as that needs.
     mutating func step(_ dt: CGFloat) {
-        let w = 2 * .pi / period
-        v += (w * w * (target - x) - 2 * zeta * w * v) * dt
-        x += v * dt
+        let w = 2 * .pi / max(period, 0.001)
+        let parts = max(1, Int((w * dt / Self.stableStep).rounded(.up)))
+        let h = dt / CGFloat(parts)
+        for _ in 0 ..< parts {
+            v += (w * w * (target - x) - 2 * zeta * w * v) * h
+            x += v * h
+        }
     }
+
+    /// The largest rate-times-step the integrator keeps bounded, with room to spare (it fails at about 0.8 for zeta 1).
+    static let stableStep: CGFloat = 0.4
 
     /// Close enough to where it is going that nothing could tell.
     var isSettled: Bool { abs(target - x) < 0.01 && abs(v) < 0.05 }
@@ -145,6 +154,9 @@ struct GuideStrandPart {
 /// The strands of one thing, drawn out of the mark when it is taken and back into it when it is let go.
 struct GuideStrandState {
     let id: String
+    /// Which of the sway and trail phases its first part uses: fixed when the strand is made, so another strand leaving never
+    /// changes how this one moves.
+    var phase = 0
     var grip: GuideGrip
     var parts: [GuideStrandPart]
     var reach = GuideSpring(0, period: 0.4, zeta: 1)
@@ -201,10 +213,14 @@ final class GuideRig {
     /// The ends of the strands while his hands are empty, and how far they are drawn out of the mark.
     private var looseX = [GuideSpring](repeating: GuideSpring(period: 0.5, zeta: 0.35), count: 3)
     private var looseY = [GuideSpring](repeating: GuideSpring(period: 0.5, zeta: 0.35), count: 3)
-    private var looseIsPlaced = false
+    private(set) var looseIsPlaced = false
     private(set) var looseReach = GuideSpring(0, period: 0.4, zeta: 1)
 
     private(set) var strands: [GuideStrandState] = []
+    private var nextPhase = 0
+    /// Counts the moods entered: a loop that a mood started stops at its next tick once the mood has changed, so coming back to
+    /// the same mood never leaves two loops running.
+    private var loopGen = 0
     /// Where the mark is, which the loose ends hang from.
     private var mark: CGRect = .zero
 
@@ -254,6 +270,7 @@ final class GuideRig {
         guard next != mood else { return }
         let previous = mood
         mood = next
+        loopGen += 1
         for (i, v) in GuideDial.table(for: next).enumerated() { dials[i].set(v) }
         enter(next, from: previous)
     }
@@ -263,8 +280,8 @@ final class GuideRig {
         switch next {
         case .resting: break
         case .listening: perk()
-        case .thinking: thinkingBlinks()
-        case .working: fetchLoop()
+        case .thinking: thinkingBlinks(loopGen)
+        case .working: fetchLoop(loopGen)
         case .presenting: present()
         case .pleased: pleasedHop()
         case .puzzled: puzzled()
@@ -307,11 +324,16 @@ final class GuideRig {
         let ids = Set(grips.map(\.id))
         for i in strands.indices where !ids.contains(strands[i].id) && !strands[i].isLeaving {
             strands[i].isLeaving = true
-            strands[i].reach.set(0, period: reduce ? 0.06 : 0.16, zeta: 1)
+            strands[i].reach.set(0, period: 0.16, zeta: 1)
+            // With Reduce Motion a strand simply goes: it is not drawn back into the mark.
+            if reduce { strands[i].reach.snap() }
         }
         for grip in grips where !strands.contains(where: { $0.id == grip.id && !$0.isLeaving }) {
             var state = GuideStrandState(id: grip.id, grip: grip, parts: Self.parts(for: grip.shape))
-            state.reach = GuideSpring(0, period: reduce ? 0.06 : 0.38, zeta: 1)
+            state.phase = nextPhase
+            nextPhase += state.parts.count
+            // With Reduce Motion a strand simply appears, at its full reach.
+            state.reach = GuideSpring(reduce ? 1 : 0, period: 0.38, zeta: 1)
             strands.append(state)
             let id = grip.id
             after(reduce ? 0 : 0.12) { rig in
@@ -320,13 +342,17 @@ final class GuideRig {
         }
         // His empty hands hang loose, and are let out once nothing else is drawn out of him.
         let isEmpty = grips.isEmpty
-        looseReach.period = reduce ? 0.06 : (isEmpty ? 0.4 : 0.16)
+        looseReach.period = isEmpty ? 0.4 : 0.16
         if isEmpty {
             after(reduce ? 0 : 0.25) { rig in
-                if rig.strands.allSatisfy(\.isLeaving) { rig.looseReach.set(1) }
+                if rig.strands.allSatisfy(\.isLeaving) {
+                    rig.looseReach.set(1)
+                    if rig.reduce { rig.looseReach.snap() }
+                }
             }
         } else {
             looseReach.set(0)
+            if reduce { looseReach.snap() }
         }
         hold = grips.first.map { if case .card = $0.shape { GuideHold.card } else { GuideHold.row } } ?? .empty
     }
@@ -609,17 +635,17 @@ final class GuideRig {
     }
 
     /// Thinking is slow: a blink now and then, so a long wait does not look frozen.
-    private func thinkingBlinks() {
-        after(3.4) { $0.mood == .thinking ? $0.blink() : () }
-        after(5.6) { $0.mood == .thinking ? $0.blink() : () }
-        after(6.4) { $0.mood == .thinking ? $0.thinkingBlinks() : () }
+    private func thinkingBlinks(_ gen: Int) {
+        after(3.4) { $0.loopGen == gen ? $0.blink() : () }
+        after(5.6) { $0.loopGen == gen ? $0.blink() : () }
+        after(6.4) { $0.loopGen == gen ? $0.thinkingBlinks(gen) : () }
     }
 
     /// While a tool runs he fetches again and again.
-    private func fetchLoop() {
-        guard mood == .working else { return }
+    private func fetchLoop(_ gen: Int) {
+        guard loopGen == gen else { return }
         if hold == .row { shuffle() } else { fetch() }
-        after(2.4) { $0.fetchLoop() }
+        after(2.4) { $0.fetchLoop(gen) }
     }
 
     /// A reach: with a card in hand the wings let go and reach down off the stage around it, with empty hands all three. An
