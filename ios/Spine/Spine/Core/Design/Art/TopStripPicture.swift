@@ -49,24 +49,23 @@ nonisolated enum TopStrip {
     private static let frostContext = CIContext(options: [.cacheIntermediates: false])
 
     /// The strip for a top too busy to grow one from: the picture's top `band` rows mirrored above it and blurred, so
-    /// the colors carry on from its edge, and the picture's own top melting from that blur into sharp over half a
-    /// band. Opaque, the picture's width, `band` rows taller than it.
+    /// the colors carry on from its edge. The blur stays inside the strip (behind the status bar and the island) and
+    /// sharpens over the strip's last sixth into the picture's own top row; the picture itself is never blurred.
+    /// Opaque, the picture's width, `band` rows taller than it.
     static func frostedStrip(_ picture: CGImage, band: Int) -> CGImage? {
         let width = CGFloat(picture.width), height = CGFloat(picture.height), band = CGFloat(min(band, picture.height))
-        let sharp = CIImage(cgImage: picture)
+        let picture = CIImage(cgImage: picture)
         // Core Image counts rows from the bottom: the top rows are the ones under `height`, mirrored to sit above it.
-        let mirrored = sharp
+        let mirrored = picture
             .cropped(to: CGRect(x: 0, y: height - band, width: width, height: band))
             .transformed(by: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 2 * height))
         let extent = CGRect(x: 0, y: 0, width: width, height: height + band)
-        let frosted = mirrored.composited(over: sharp)
-            .clampedToExtent()
-            .applyingGaussianBlur(sigma: band * 0.16)
-            .cropped(to: extent)
+        let sharp = mirrored.composited(over: picture)
+        let frosted = sharp.clampedToExtent().applyingGaussianBlur(sigma: band * 0.16).cropped(to: extent)
         let melt = CIFilter(name: "CILinearGradient", parameters: [
-            "inputPoint0": CIVector(x: 0, y: height - band * 0.5),
+            "inputPoint0": CIVector(x: 0, y: height),
             "inputColor0": CIColor.white,
-            "inputPoint1": CIVector(x: 0, y: height),
+            "inputPoint1": CIVector(x: 0, y: height + band / 6),
             "inputColor1": CIColor.black,
         ])?.outputImage
         let output = sharp.applyingFilter("CIBlendWithMask", parameters: [
@@ -118,7 +117,7 @@ nonisolated struct TopStripProcessor: ImageProcessing, Hashable {
     }
 
     var identifier: String {
-        "com.armaan.spine.topstrip?aspect=\(aspect)&share=\(TopStrip.share)&quilt=\(PictureStrip.version)&frost=1"
+        "com.armaan.spine.topstrip?aspect=\(aspect)&share=\(TopStrip.share)&quilt=\(PictureStrip.version)&frost=2"
     }
 
     /// The part of a `width` x `height` image with `aspect`'s shape: centered across, and from the very top down, so the
