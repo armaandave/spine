@@ -1060,7 +1060,7 @@ struct HomeView: View {
 /// glass circle as the profile's Settings, in the same place (6 below the status bar, 16 from the side), and it goes
 /// while a tile is open. Home's own button, not a toolbar item: an item gives the empty navigation bar its height, which
 /// moved the picture down off the status bar and made the Notifications page's bar show before the page slid in. A view
-/// of its own, so a tile opening redraws the bell and not the page. What's unseen shows as a small red number on its
+/// of its own, so a tile opening redraws the bell and not the page. What's unseen shows as a small white number on its
 /// top corner, like a badged toolbar button, read at the same times as the profile's Notifications row.
 private struct HomeNotificationsBell: View {
     let glow: HomeGlowModel
@@ -1087,10 +1087,10 @@ private struct HomeNotificationsBell: View {
                         Text(unseen, format: .number)
                             .font(.system(size: 11, weight: .semibold))
                             .monospacedDigit()
-                            .foregroundStyle(.white)
+                            .foregroundStyle(.black)
                             .padding(.horizontal, 4.5)
                             .frame(minWidth: 16, minHeight: 16)
-                            .background(.red, in: .capsule)
+                            .background(.white, in: .capsule)
                             .offset(x: 4, y: -2)
                             .allowsHitTesting(false)
                             .transition(.scale.combined(with: .opacity))
