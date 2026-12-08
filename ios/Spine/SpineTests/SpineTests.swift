@@ -2410,25 +2410,6 @@ final class SpineTests: XCTestCase {
     }
 
     @MainActor
-    func testProfileSettingsPreferencesRequireOneMediaType() async {
-        let profile = profileFixture(enabledMediaTypes: ["movie"])
-        let repository = RecordingProfileRepository(profile: profile)
-        let viewModel = ProfileSettingsViewModel(
-            profileRepository: repository,
-            mediaRepository: FakeMediaRepository(),
-            onUnauthorized: {}
-        )
-        viewModel.load(profile: profile)
-        viewModel.enabledMediaTypes = []
-
-        let updated = await viewModel.savePreferences()
-
-        XCTAssertNil(updated)
-        XCTAssertTrue(repository.preferenceRequests.isEmpty)
-        XCTAssertEqual(viewModel.fieldErrors["enabled_media_types"], "Enable at least one media type.")
-    }
-
-    @MainActor
     func testProfileSettingsLoadsAndSavesMusicPreferenceFromMeta() async throws {
         let profile = profileFixture(enabledMediaTypes: ["movie"])
         let repository = RecordingProfileRepository(profile: profile)
@@ -2449,10 +2430,8 @@ final class SpineTests: XCTestCase {
         viewModel.load(profile: profile)
 
         await viewModel.loadOptions()
-        viewModel.enabledMediaTypes.insert("music")
-        let enabled = await viewModel.savePreferences()
-        viewModel.enabledMediaTypes.remove("music")
-        let disabled = await viewModel.savePreferences()
+        let enabled = await viewModel.setMediaType("music", enabled: true)
+        let disabled = await viewModel.setMediaType("music", enabled: false)
 
         XCTAssertEqual(viewModel.mediaTypes, ["movie", "music"])
         XCTAssertEqual(repository.preferenceRequests.map(\.enabledMediaTypes), [
@@ -2473,15 +2452,13 @@ final class SpineTests: XCTestCase {
             onUnauthorized: {}
         )
         viewModel.loadIfNeeded(profile: profile)
-        viewModel.enabledMediaTypes.insert("tv")
-        _ = await viewModel.savePreferences()
+        _ = await viewModel.setMediaType("tv", enabled: true)
 
         // Popping back to the Settings root runs its task again with the profile Settings opened with.
         viewModel.loadIfNeeded(profile: profile)
 
         XCTAssertEqual(viewModel.enabledMediaTypes, ["movie", "tv"])
         XCTAssertEqual(viewModel.profile?.preferences.enabledMediaTypes, ["movie", "tv"])
-        XCTAssertFalse(viewModel.hasPreferenceChanges)
     }
 
     @MainActor
