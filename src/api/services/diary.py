@@ -12,6 +12,7 @@ from api.serializers.common import (
     find_item,
     get_or_create_item_from_metadata,
     media_summary_from_item,
+    prime_collection_items,
     user_state_for_item,
     user_summary,
 )
@@ -25,7 +26,6 @@ from app import (
     tv_tracking,
     user_calendar,
 )
-from app.curation import prime_curated_artwork
 from app.models import (
     DiaryEntryTag,
     Item,
@@ -670,27 +670,27 @@ def add_tag_media(results, entries, *, request=None, viewer=None, per_tag=3):
 
     Up to ``per_tag`` titles, newest log first, each title once: the Tags page's poster
     stack. ``media_types`` are the types of all its logs, as a list card names them.
-    One query for every tag's logs.
+    One light query for every tag's logs, then one for the titles shown.
     """
     newest = {result["name"]: [] for result in results}
     held = {name: set() for name in newest}
     links = (
         DiaryEntryTag.objects.filter(diary_entry__in=entries, tag__name__in=list(newest))
-        .select_related("diary_entry__item", "tag")
         .order_by("-diary_entry__consumed_at", "-diary_entry_id")
+        .values_list("tag__name", "diary_entry__item_id", "diary_entry__item__media_type")
     )
-    for link in links:
-        items = newest[link.tag.name]
-        item = link.diary_entry.item
-        held[link.tag.name].add(list_media_type(item.media_type))
-        if len(items) < per_tag and all(existing.id != item.id for existing in items):
-            items.append(item)
-    prime_curated_artwork(item for items in newest.values() for item in items)
+    for name, item_id, media_type in links:
+        held[name].add(list_media_type(media_type))
+        item_ids = newest[name]
+        if len(item_ids) < per_tag and item_id not in item_ids:
+            item_ids.append(item_id)
+    items = Item.objects.in_bulk({item_id for item_ids in newest.values() for item_id in item_ids})
+    prime_collection_items(items.values(), viewer)
     order = exposure.primary_media_types()
     for result in results:
         result["media"] = [
-            media_summary_from_item(item, request=request, user=viewer, include_user_state=False)
-            for item in newest[result["name"]]
+            media_summary_from_item(items[item_id], request=request, user=viewer, include_user_state=False)
+            for item_id in newest[result["name"]]
         ]
         result["media_types"] = [value for value in order if value in held[result["name"]]]
     return results
