@@ -2583,19 +2583,15 @@ private struct MediaDetailPageView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             }
 
-            if progressUpdateDetail == nil, selectedTab == .search {
+            // With Spine at the left, there's no Search button: Home keeps the right.
+            if progressUpdateDetail == nil, selectedTab == .search, askSpineRepository == nil {
                 ExplorationSearchButton(glass: .clear.interactive())
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
-                    .frame(
-                        maxWidth: .infinity,
-                        maxHeight: .infinity,
-                        alignment: askSpineRepository == nil ? .bottomLeading : .bottomTrailing
-                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
 
-            // With Spine at the left, Search takes Home's place in the Search tab.
-            if progressUpdateDetail == nil, askSpineRepository == nil || selectedTab != .search {
+            if progressUpdateDetail == nil {
                 ExplorationHomeButton(glass: .clear.interactive())
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
