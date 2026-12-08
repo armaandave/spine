@@ -21,7 +21,9 @@ struct GuideStageGeometry: Equatable {
     static let wordsReserve: CGFloat = {
         let said = UIFont.preferredFont(forTextStyle: .subheadline).lineHeight
         let line = UIFontMetrics(forTextStyle: .title3).scaledValue(for: 20) * 1.2 + 3
-        return said + 8 + 3 * line.rounded(.up) + 20
+        // Three lines at the usual size, or four of the smaller one a long line is set in.
+        let small = UIFontMetrics(forTextStyle: .title3).scaledValue(for: 17) * 1.2 + 3
+        return said + 8 + max(3 * line.rounded(.up), 4 * small.rounded(.up)) + 20
     }()
 
     private var clamped: CGFloat { min(max(small, 0), 1) }

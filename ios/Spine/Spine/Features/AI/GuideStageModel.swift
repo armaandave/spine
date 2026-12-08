@@ -251,9 +251,9 @@ final class GuideStageModel {
 
     // MARK: Reading the state
 
-    /// The page on screen: none while a new opening is being fetched.
+    /// The page on screen: the one they left until a new opening has come in to take its place.
     var current: GuidePage? {
-        isRefreshing ? nil : pages.first { $0.key == currentKey }
+        pages.first { $0.key == currentKey }
     }
 
     var currentIndex: Int? {
@@ -310,6 +310,8 @@ final class GuideStageModel {
             pages = loaded
             currentKey = loaded.last?.key
         } catch {
+            // A load that was cancelled (the tab was left before it came back) is no failure: the next visit loads again.
+            if error is CancellationError { return }
             if case APIError.unauthorized = error {
                 onUnauthorized()
                 return
@@ -395,6 +397,7 @@ final class GuideStageModel {
         awaySince = nil
         guard now().timeIntervalSince(since) >= Self.longAway, !pages.isEmpty else { return }
         isRefreshing = true
+        let sendsBefore = sends
         // A fetch that takes longer than this gives the old page back: an empty stage is no answer to being offline.
         let fetch = Task { try? await repository.guideThread(before: nil, mediaType: mediaTypeToSend) }
         let patience = Task {
@@ -404,13 +407,12 @@ final class GuideStageModel {
         let thread = await fetch.value
         patience.cancel()
         isRefreshing = false
-        guard let thread else { return }
+        // Something sent meanwhile is the exchange now: a new opening would bury its answer.
+        guard let thread, sends == sendsBefore else { return }
         // An opening nobody answered is out of date by now: the new one takes its place.
         if let last = pages.last, last.isOpening { pages.removeLast() }
         let page = opening(of: thread)
         pages.append(page)
-        // The page that was on screen has been gone since they came back.
-        currentKey = nil
         show(page.key)
     }
 
@@ -790,7 +792,8 @@ final class GuideStageModel {
                 if case APIError.unauthorized = failure {
                     onUnauthorized()
                 } else {
-                    update(key) { $0.line = GuideCopy.notSaved; $0.spoken = false }
+                    // The same line again is not said again, so what was said stays said and the replies stay.
+                    update(key) { if $0.line != GuideCopy.notSaved { $0.line = GuideCopy.notSaved; $0.spoken = false } }
                     GuideHaptics.failed()
                 }
             }
@@ -803,13 +806,14 @@ final class GuideStageModel {
         let before = pages.first { $0.key == key }?.state
         update(key) { page in
             page.turnID = turn.id
+            if page.line != turn.line { page.spoken = false }
             page.line = turn.line
             page.offer = turn.view
             page.replies = turn.replies
             page.state = turn.state
-            page.spoken = false
         }
-        guard before == .waiting else { return }
+        // A message sent while the save was on its way dropped the page here, but the server saved it all the same.
+        guard before == .waiting || before == .dropped else { return }
         switch turn.state {
         case .saved:
             if mood == .pleased { beats += 1 }

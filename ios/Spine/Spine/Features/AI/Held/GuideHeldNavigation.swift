@@ -32,7 +32,31 @@ struct GuideTitlesRoute {
     }
 }
 
+/// Whether a finger has just been dragging the stage, so that what it was over is not tapped: a drag moves between exchanges and
+/// never opens anything. It is set by the stage's drag and read by everything he holds that a tap opens.
+@MainActor
+final class GuideTouchGate {
+    private var isDragging = false
+    private var endedAt = Date.distantPast
+
+    /// A tap that comes at the end of a drag, or just after one, is not a tap.
+    var blocks: Bool {
+        isDragging || Date().timeIntervalSince(endedAt) < 0.3
+    }
+
+    func begin() {
+        isDragging = true
+    }
+
+    func end() {
+        guard isDragging else { return }
+        isDragging = false
+        endedAt = Date()
+    }
+}
+
 extension EnvironmentValues {
+    @Entry var guideGate = GuideTouchGate()
     /// Opens the page a tap on something he holds leads to.
     @Entry var guideOpen: (GuideDestination) -> Void = { _ in }
     /// The namespace what he holds opens its pages out of: the app's native zoom, from the poster or card that was tapped.
@@ -68,11 +92,13 @@ private struct GuideOpensPages: ViewModifier {
     @Environment(\.pushRouteBuilder) private var routes
     @Environment(\.titlePageBuilder) private var titlePages
     @Environment(\.guideZoom) private var zoom
+    @Environment(\.guideGate) private var gate
     @State private var opened: GuideDestination?
 
     func body(content: Content) -> some View {
         content
             .environment(\.guideOpen, {
+                guard !gate.blocks else { return }
                 onOpen()
                 opened = $0
             })

@@ -28,7 +28,6 @@ struct GuideRailsView: View {
         .scaleEffect(scale, anchor: .top)
         .frame(width: context.area.width, height: plan.size.height * scale, alignment: .top)
         .guideGrip("\(context.turnID)-\(kind)", shape: .card)
-        .guideZoomSource(rails.first?.destination)
     }
 
     /// A rail at the size the plan gives it, and under the last one the "+N more" line when some are left out.
@@ -46,6 +45,8 @@ struct GuideRailsView: View {
                 if let destination = rail.destination { open(destination) }
             }
             .frame(width: width, height: layout.height)
+            // Each rail opens its own page, so each is the thing its page zooms out of.
+            .guideZoomSource(rail.destination)
             if let more {
                 // As the media page says "+N more".
                 Text("+\(more) more")

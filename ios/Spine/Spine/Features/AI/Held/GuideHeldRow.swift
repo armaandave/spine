@@ -93,6 +93,7 @@ struct GuideRow: View {
     let cap: CGFloat
 
     @Environment(\.guideOpen) private var open
+    @Environment(\.guideGate) private var gate
 
     var body: some View {
         let foot = items.map(\.foot.height).max() ?? 0
@@ -121,7 +122,7 @@ struct GuideRow: View {
                 .guideZoomSource(.titles(more.route))
                 .guideGrip("\(context.turnID)-\(item.id)", shape: .poster(slot: slot))
             } else {
-                Button { item.action?(open) } label: {
+                Button { if !gate.blocks { item.action?(open) } } label: {
                     GuideHangingPoster(media: item.media, width: width)
                         .overlay(alignment: .bottom) {
                             if let held = item.held, plan.posterWidth > 56 {

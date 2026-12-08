@@ -1,4 +1,3 @@
-import SketchedSpine
 import SwiftUI
 import XCTest
 @testable import Spine
@@ -266,16 +265,15 @@ final class GuideEventStreamTests: XCTestCase {
 // MARK: - His words
 
 final class GuideSpeechTests: XCTestCase {
-    func testALineIsSaidAtThePaceWithABreathAtACommaAndOneTickPerWord() {
+    func testALineIsSaidAtThePaceWithABreathAtAComma() {
         var speech = GuideSpeech(text: "hello there, you")
 
         // 16 letters take 0.35 s at the pace, and the comma a breath of 0.1 s on top of that.
-        var ticks = speech.advance(0.44)
+        speech.advance(0.44)
         XCTAssertFalse(speech.isDone)
-        ticks += speech.advance(0.02)
+        speech.advance(0.02)
 
         XCTAssertTrue(speech.isDone)
-        XCTAssertEqual(ticks, 3, "one soft tick for each word")
         XCTAssertEqual(speech.said, 16)
     }
 

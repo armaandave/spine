@@ -3,8 +3,8 @@ import Observation
 import QuartzCore
 import UIKit
 
-/// Says one line a page at a time: the pace and breaths of `GuideSpeech`, a soft tick for each word, and a stop at the
-/// end of a full page of a long line, where a tap goes on.
+/// Says one line a letter at a time: the pace and breaths of `GuideSpeech`. A line the stage sets in several pages stops at the
+/// end of a full page, where a tap goes on.
 @MainActor
 @Observable
 final class GuideTypist {
@@ -22,8 +22,6 @@ final class GuideTypist {
     /// The page is said and another waits behind a tap.
     private(set) var isWaitingForTap = false
 
-    /// A word began: the soft tick.
-    @ObservationIgnored var onWord: () -> Void = {}
     /// The line is finished.
     @ObservationIgnored var onFinish: () -> Void = {}
 
@@ -36,7 +34,6 @@ final class GuideTypist {
     @ObservationIgnored private var width: CGFloat = 0
     @ObservationIgnored private var maxLines = 3
     @ObservationIgnored private var runner: Task<Void, Never>?
-    @ObservationIgnored private var lastTick: CFTimeInterval = 0
     @ObservationIgnored private var hasFinished = false
 
     /// Which characters of the line the page that shows now covers.
@@ -128,7 +125,7 @@ final class GuideTypist {
                 // Stopped while it slept: not one more step.
                 guard !Task.isCancelled, let self else { return }
                 let now = CACurrentMediaTime()
-                step(min(now - last, 0.1), at: now)
+                step(min(now - last, 0.1))
                 last = now
                 if speech.isAtLimit {
                     runner = nil
@@ -138,11 +135,8 @@ final class GuideTypist {
         }
     }
 
-    private func step(_ seconds: TimeInterval, at now: CFTimeInterval) {
-        if speech.advance(seconds) > 0, now - lastTick >= 0.085 {
-            lastTick = now
-            onWord()
-        }
+    private func step(_ seconds: TimeInterval) {
+        speech.advance(seconds)
         sync()
     }
 

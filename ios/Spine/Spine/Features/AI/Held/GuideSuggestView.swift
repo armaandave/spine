@@ -12,6 +12,7 @@ struct GuideSuggestView: View {
     let context: GuideOfferContext
 
     @Environment(\.guideOpen) private var open
+    @Environment(\.guideGate) private var gate
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var model: HomeTilesModel
     @State private var state: HomeTilesState
@@ -83,7 +84,6 @@ struct GuideSuggestView: View {
         }
         .frame(width: context.area.width, height: height, alignment: .topLeading)
         .animation(sweep, value: isOpen)
-        .animation(.smooth(duration: 0.3), value: context.small)
         // The tiles are dark art whatever the phone is set to.
         .environment(\.colorScheme, .dark)
         .sensoryFeedback(.impact(weight: .light), trigger: openTicks)
@@ -211,7 +211,7 @@ struct GuideSuggestView: View {
     // MARK: Opening and closing
 
     private func openTile(at index: Int) {
-        guard state.open == nil else { return }
+        guard state.open == nil, !gate.blocks else { return }
         let rest = min(max(index, 0), max(model.trendingPosters.count - 1, 0))
         openTicks += 1
         // As Home does: the light has to be there for the first poster swiped to, or it goes dark in between.

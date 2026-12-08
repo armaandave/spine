@@ -20,6 +20,13 @@ struct GuideStageView: View {
     /// A finger is moving the page, and how far the page has gone with it.
     @State private var drag: CGFloat = 0
     @State private var isDragging = false
+    /// The drag will turn the page when it is let go: only then are the strands let go of.
+    @State private var willTurn = false
+    /// Whether a finger is on the stage's drag now; it goes out by itself when the system takes the touch away.
+    @GestureState private var isTouching = false
+    @State private var gate = GuideTouchGate()
+    /// The tab bar's bottom inset with no keyboard, to tell how much of the stage the keyboard has taken.
+    @State private var restInset: CGFloat = 0
     /// Which way the page is going while it is pulled and until it has landed: 1 for down (an earlier exchange), -1 for up.
     @State private var direction: CGFloat = 0
     /// The suggestions' carousel is open.
@@ -37,12 +44,16 @@ struct GuideStageView: View {
     var body: some View {
         // The island's height is read out here: inside the part that reaches up under it, no top inset is left to read.
         GeometryReader { outside in
-            stage(safeTop: outside.safeAreaInsets.top, isCompact: outside.safeAreaInsets.bottom > Self.keyboardInset)
+            let bottom = outside.safeAreaInsets.bottom
+            stage(safeTop: outside.safeAreaInsets.top, isCompact: bottom > Self.keyboardInset, keyboard: max(bottom - restInset, 0))
+                .onChange(of: bottom, initial: true) { _, bottom in
+                    if bottom <= Self.keyboardInset { restInset = bottom }
+                }
         }
     }
 
-    private func stage(safeTop: CGFloat, isCompact: Bool) -> some View {
-        scene(safeTop: safeTop, isCompact: isCompact)
+    private func stage(safeTop: CGFloat, isCompact: Bool, keyboard: CGFloat) -> some View {
+        scene(safeTop: safeTop, isCompact: isCompact, keyboard: keyboard)
             .safeAreaInset(edge: .bottom, spacing: 0) { bottomBlock(isCompact: isCompact) }
             .background { background }
             // The stage's space starts at the top of the screen: it is set before the top safe area is given up, or everything
@@ -50,6 +61,7 @@ struct GuideStageView: View {
             .coordinateSpace(name: GuideStageSpace.name)
             .ignoresSafeArea(.container, edges: .top)
             .environment(\.guideZoom, zoom)
+            .environment(\.guideGate, gate)
             .dynamicTypeSize(...HomeDesign.Text.maxCategory)
             .task {
                 await model.start()
@@ -82,16 +94,19 @@ struct GuideStageView: View {
 
     // MARK: The scene
 
-    private func scene(safeTop: CGFloat, isCompact: Bool) -> some View {
+    private func scene(safeTop: CGFloat, isCompact: Bool, keyboard: CGFloat) -> some View {
         GeometryReader { proxy in
             GuideSmall(value: isCompact ? 1 : 0) { small in
                 let geometry = GuideStageGeometry(size: proxy.size, safeTop: safeTop, small: small)
-                let bigRoom = GuideStageGeometry(size: proxy.size, safeTop: safeTop, small: 0).heldRoom
+                // What a card is planned for once is the room with the keyboard down, whatever the keyboard has taken now.
+                let bigRoom = GuideStageGeometry(
+                    size: CGSize(width: proxy.size.width, height: proxy.size.height + keyboard), safeTop: safeTop, small: 0
+                ).heldRoom
                 ZStack(alignment: .topLeading) {
                     pages(geometry: geometry, bigRoom: bigRoom)
                     GuideFigure(
                         pose: GuideFigurePose(
-                            mark: geometry.mark, grips: isDragging ? [] : grips, mood: model.mood,
+                            mark: geometry.mark, grips: willTurn ? [] : grips, mood: model.mood,
                             hasArrived: model.hasArrived, pokes: model.pokes, beats: model.beats
                         )
                     )
@@ -126,6 +141,18 @@ struct GuideStageView: View {
             if geometry.mark.insetBy(dx: -12, dy: -12).contains(point) { model.poke() } else { fieldFocused = false }
         }
         .simultaneousGesture(paging)
+        // A touch the system takes away never ends the drag, so the stage lets go of it here.
+        .onChange(of: isTouching) { _, touching in
+            guard !touching else { return }
+            gate.end()
+            guard isDragging else { return }
+            withAnimation(pageAnimation) {
+                isDragging = false
+                willTurn = false
+                drag = 0
+            }
+            direction = 0
+        }
     }
 
     private var pageAnimation: Animation {
@@ -201,7 +228,10 @@ struct GuideStageView: View {
     /// letting go far enough, or throwing, turns one page. Nothing else moves, and nothing opens.
     private var paging: some Gesture {
         DragGesture(minimumDistance: GuidePull.slop, coordinateSpace: .global)
+            .updating($isTouching) { _, touching, _ in touching = true }
             .onChanged { value in
+                // Whatever the finger was over is not tapped when it lifts, whichever way it went.
+                gate.begin()
                 // An open carousel is the finger's own: it swipes sideways and a vertical drag leaves it be.
                 guard !isCarouselUp, GuidePull.isVertical(value.translation) else { return }
                 let finger = value.translation.height
@@ -209,14 +239,19 @@ struct GuideStageView: View {
                 if !isDragging { isDragging = true }
                 direction = hasPage ? (finger > 0 ? 1 : -1) : 0
                 drag = GuidePull.offset(forFinger: finger, hasPage: hasPage)
+                // The strands hold on until the page is on its way: a drag that springs back never lets go of them.
+                let turning = hasPage && abs(finger) > GuidePull.commit
+                if turning != willTurn { willTurn = turning }
             }
             .onEnded { value in
+                gate.end()
                 guard isDragging else { return }
                 let finger = value.translation.height
                 let hasPage = finger > 0 ? model.canGoBack : model.canGoForward
                 let turns = GuidePull.turns(finger: finger, predicted: value.predictedEndTranslation.height, hasPage: hasPage)
                 withAnimation(pageAnimation) {
                     isDragging = false
+                    willTurn = false
                     drag = 0
                     if turns {
                         if finger > 0 { model.goBack() } else { model.goForward() }

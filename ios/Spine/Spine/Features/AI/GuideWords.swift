@@ -117,7 +117,12 @@ struct GuideWords: View {
             // Before the line, not as it appears: with Reduce Motion a line that is there from the start is finished by this
             // first update, and his answers wait to hear that it was said.
             typist.onFinish = { [key = page.key] in onSpoke(key) }
-            typist.configure(font: font, width: feed.width, maxLines: 8)
+            // A line is one page: a long one is set smaller and never split.
+            typist.configure(font: font, width: feed.width, maxLines: 1000)
+            typist.update(line: feed.line, isComplete: feed.isComplete, silent: feed.silent, canSpeak: feed.canSpeak)
+        }
+        // Back from a page he stopped for, he goes on from where he was.
+        .onAppear {
             typist.update(line: feed.line, isComplete: feed.isComplete, silent: feed.silent, canSpeak: feed.canSpeak)
         }
         .onChange(of: typist.isTalking, initial: true) { _, talking in onTalking(page.key, talking) }
@@ -151,6 +156,7 @@ private struct GuideSpokenLine: View {
             // One line takes another's place whole: in a fade SwiftUI would fly the old letters to the new ones' places.
             .contentTransition(.identity)
             .frame(maxWidth: .infinity)
+            .lineLimit(4)
             .fixedSize(horizontal: false, vertical: true)
             .environment(\.openURL, OpenURLAction { url in
                 guard url.scheme == "spine-title", let host = url.host, let index = Int(host), titles.indices.contains(index)
