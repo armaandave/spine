@@ -250,6 +250,46 @@ final class HomeSpineTests: XCTestCase {
         }
     }
 
+    // MARK: Taken in by the mark held at the top of the screen
+
+    /// The intake of a mark held at 0.72 of its size in the word (`MarkLock`).
+    private let intake = HomeSpine.Intake(tip: 5.5 * 0.72, zone: 40 * 0.72)
+
+    func testALineAsLongAsTheSpineDrawsItAsAtRestWhateverItsIntake() {
+        let (line, envelope) = pageTop()
+        let rest = HomeSpine.top(line: line, envelope: envelope)
+        let held = HomeSpine.top(line: line, envelope: envelope, intake: intake)
+        XCTAssertEqual(rest.layers.map(\.lines), held.layers.map(\.lines))
+        XCTAssertEqual(rest.layers.map(\.opacity), held.layers.map(\.opacity))
+        XCTAssertEqual(rest.layers.map(\.width), held.layers.map(\.width))
+    }
+
+    /// The page has come 60 pt up to the held mark, so its line is that much shorter than the spine: what the line would carry
+    /// up past the tail's tip is drawn into it, smaller the nearer the tip, and nothing of it is above the tip.
+    func testAShorterLineTakesTheSpineInAtTheTailGettingSmaller() {
+        let (_, envelope) = pageTop()
+        let line = HomeSpine.line(
+            start: CGPoint(x: 215, y: 160), tailY: 162.5, centerX: 215, edgeX: HomeSectionSpec.cordX,
+            bendStart: 300, bendEnd: 400, endY: 700
+        )
+        XCTAssertLessThan(line.end, envelope.end - 50)
+        /// How far from the line's middle anything of the spine is drawn between `top` and `bottom`.
+        func width(_ drawing: HomeSpine.Drawing, from top: CGFloat, to bottom: CGFloat) -> CGFloat {
+            drawing.layers.flatMap { $0.lines.flatMap { $0 } }.filter { $0.y >= top && $0.y <= bottom }
+                .map { abs($0.x - 215) }.max() ?? 0
+        }
+        let taken = HomeSpine.top(line: line, envelope: envelope, intake: intake)
+        let points = taken.layers.flatMap { $0.lines.flatMap { $0 } }
+        XCTAssertGreaterThanOrEqual(points.map(\.y).min() ?? 0, 160 + intake.tip - 0.5, "nothing above the tail's tip")
+        let full = width(taken, from: 230, to: 290)
+        XCTAssertGreaterThan(full, 6, "full width a little lower down")
+        XCTAssertLessThan(width(taken, from: 160, to: 168), full * 0.35, "small at the tip")
+        XCTAssertLessThan(width(taken, from: 160, to: 168), width(taken, from: 172, to: 180))
+        // Without an intake the same line would carry the spine's full width up to the tip, and its end above it.
+        let carried = HomeSpine.top(line: line, envelope: envelope)
+        XCTAssertGreaterThan(width(carried, from: 160, to: 168), full * 0.6)
+    }
+
     func testTheFeedsLastRowEndsOnAWholeBone() {
         let open = HomeSpine.row(top: 233.5, height: 200.25, x: 28)
         let ending = HomeSpine.row(top: 233.5, height: 200.25, x: 28, ends: true)
