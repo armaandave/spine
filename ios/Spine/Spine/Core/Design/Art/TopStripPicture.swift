@@ -1,5 +1,4 @@
 import CoreGraphics
-import CoreImage
 import CoreML
 import Nuke
 import NukeUI
@@ -11,7 +10,7 @@ import Vision
 /// A picture at the top of a page that starts under the status bar instead of behind it, with the strip behind the
 /// status bar grown from the picture's own top (the PictureStrip package): the media page's and a list's backdrop, a
 /// profile's backdrop and an episode's still. Home's picture does the same in its own bake (`HomeBackdropBand`).
-/// A busy top gets a frosted strip instead (`frostedStrip`): its own top mirrored upward and blurred.
+/// A busy top gets no strip, and the page shows the picture exactly the way it always has.
 nonisolated enum TopStrip {
     /// The strip's height as a share of the picture's width: taller than any iPhone's status bar plus the 6 pt these
     /// pictures reach above the screen (65 of 430 pt on a 14 Pro Max, 68 of 402 on a 17 Pro).
@@ -46,38 +45,6 @@ nonisolated enum TopStrip {
         (image.cgImage?.width ?? 0) <= 1
     }
 
-    private static let frostContext = CIContext(options: [.cacheIntermediates: false])
-
-    /// The strip for a top too busy to grow one from: the picture's top `band` rows mirrored above it and blurred, so
-    /// the colors carry on from its edge. The blur stays inside the strip (behind the status bar and the island) and
-    /// sharpens over the strip's last sixth into the picture's own top row; the picture itself is never blurred.
-    /// Opaque, the picture's width, `band` rows taller than it.
-    static func frostedStrip(_ picture: CGImage, band: Int) -> CGImage? {
-        let width = CGFloat(picture.width), height = CGFloat(picture.height), band = CGFloat(min(band, picture.height))
-        let picture = CIImage(cgImage: picture)
-        // Core Image counts rows from the bottom: the top rows are the ones under `height`, mirrored to sit above it.
-        let mirrored = picture
-            .cropped(to: CGRect(x: 0, y: height - band, width: width, height: band))
-            .transformed(by: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 2 * height))
-        let extent = CGRect(x: 0, y: 0, width: width, height: height + band)
-        let sharp = mirrored.composited(over: picture)
-        let frosted = sharp.clampedToExtent().applyingGaussianBlur(sigma: band * 0.16).cropped(to: extent)
-        let melt = CIFilter(name: "CILinearGradient", parameters: [
-            "inputPoint0": CIVector(x: 0, y: height),
-            "inputColor0": CIColor.white,
-            "inputPoint1": CIVector(x: 0, y: height + band / 6),
-            "inputColor1": CIColor.black,
-        ])?.outputImage
-        let output = sharp.applyingFilter("CIBlendWithMask", parameters: [
-            kCIInputBackgroundImageKey: frosted,
-            kCIInputMaskImageKey: melt ?? CIImage(color: .white),
-        ]).cropped(to: extent)
-        return frostContext.createCGImage(
-            output, from: extent, format: .RGBA8,
-            colorSpace: picture.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)
-        )
-    }
-
     /// The faces in `picture` as areas the strip takes no patches from (`avoidArea`): a piece of a face copied into the
     /// strip reads as a pasted face. Nil when Vision couldn't look, so no strip is made (and kept) without the check.
     static func faceAreas(in picture: CGImage) -> [CGRect]? {
@@ -107,7 +74,7 @@ nonisolated enum TopStrip {
 }
 
 /// Crops the image to the page's shape (`aspect`, width over height) and grows `TopStrip.share` of its width above it:
-/// the strip, then the picture, in one opaque bitmap. A busy top gets a frosted strip (`TopStrip.frostedStrip`).
+/// the strip, then the picture, in one opaque bitmap. A busy top gives `TopStrip.noStrip`.
 nonisolated struct TopStripProcessor: ImageProcessing, Hashable {
     /// Rounded, so the same page on the same phone always makes the same cache key.
     let aspect: CGFloat
@@ -117,7 +84,7 @@ nonisolated struct TopStripProcessor: ImageProcessing, Hashable {
     }
 
     var identifier: String {
-        "com.armaan.spine.topstrip?aspect=\(aspect)&share=\(TopStrip.share)&quilt=\(PictureStrip.version)&frost=2"
+        "com.armaan.spine.topstrip?aspect=\(aspect)&share=\(TopStrip.share)&quilt=\(PictureStrip.version)"
     }
 
     /// The part of a `width` x `height` image with `aspect`'s shape: centered across, and from the very top down, so the
@@ -143,8 +110,7 @@ nonisolated struct TopStripProcessor: ImageProcessing, Hashable {
         // Vision couldn't look for faces: no picture this time (a failure isn't kept), so the page shows it the way it
         // always has and tries again on the next visit.
         guard let faces = TopStrip.faceAreas(in: picture) else { return nil }
-        guard let grown = PictureStrip.grow(picture, band: band, sharpRows: picture.height, avoiding: faces)
-            ?? TopStrip.frostedStrip(picture, band: band) else {
+        guard let grown = PictureStrip.grow(picture, band: band, sharpRows: picture.height, avoiding: faces) else {
             return TopStrip.noStrip(scale: image.scale)
         }
         return PlatformImage(cgImage: grown, scale: image.scale, orientation: image.imageOrientation)

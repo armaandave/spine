@@ -565,7 +565,7 @@ final class BlurredArtTests: XCTestCase {
         XCTAssertLessThan(pixels.alpha(10, output.height - 1), 12)
     }
 
-    func testABusyTopGetsAFrostedStrip() throws {
+    func testABusyTopGetsNoStrip() throws {
         // 600 x 400 of random 6 px blocks of color: nothing in it can be carried on without pasted pieces.
         let width = 600, height = 400
         var bytes = [UInt8](repeating: 255, count: width * height * 4)
@@ -589,14 +589,10 @@ final class BlurredArtTests: XCTestCase {
             )!.makeImage()!
         }
 
-        // The strip is the picture's own top, mirrored and blurred, so it is still there; the picture itself is the
-        // source's rows below the melt.
-        let output = try XCTUnwrap(TopStripProcessor(aspect: 1.5).process(UIImage(cgImage: picture, scale: 3, orientation: .up))?.cgImage)
-        let band = Int((CGFloat(width) * TopStrip.share).rounded())
-        XCTAssertEqual(output.width, width)
-        XCTAssertEqual(output.height, height + band)
-        let pixels = rgbaPixels(output), source = rgbaPixels(picture)
-        XCTAssertEqual(Int(pixels.red(10, band + 300)), Int(source.red(10, 300)), accuracy: 3)
+        // The processor says so with its one-pixel answer, which is cached like a strip; the page then shows the
+        // picture the way it always has.
+        let output = try XCTUnwrap(TopStripProcessor(aspect: 1.5).process(UIImage(cgImage: picture, scale: 3, orientation: .up)))
+        XCTAssertTrue(TopStrip.isNoStrip(output))
     }
 
     func testAPageShowsItsPictureAsItAlwaysHasWhenThereIsNoStrip() throws {
