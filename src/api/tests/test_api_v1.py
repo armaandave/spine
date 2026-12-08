@@ -6069,6 +6069,43 @@ class ApiV1FoundationTests(TestCase):
         self.assertEqual(len(capped.data["results"]), 10)
         self.assertEqual(len(all_tags.data["results"]), 11)
 
+    def test_diary_tags_media_lists_newest_titles_once_and_every_type(self):
+        user = get_user_model().objects.create_user(username="stacks", password="strong-password-123")
+        other = get_user_model().objects.create_user(username="other-stacks", password="strong-password-123")
+        self.client.force_authenticate(user)
+        items = [
+            Item.objects.create(
+                source=Sources.TMDB.value,
+                media_type=MediaTypes.MOVIE.value,
+                media_id=str(8100 + index),
+                title=f"Stacked {index}",
+            )
+            for index in range(5)
+        ]
+        now = timezone.now()
+        # Oldest to newest: 0, 1, 2, 3, then 1 again (a rewatch).
+        # Someone else's newer log doesn't count.
+        for days_ago, item in [(9, items[0]), (7, items[1]), (5, items[2]), (3, items[3]), (1, items[1])]:
+            entry = DiaryEntry.objects.create(user=user, item=item, consumed_at=now - timedelta(days=days_ago))
+            update_diary_entry_tags(entry, ["theater"])
+        theirs = DiaryEntry.objects.create(user=other, item=items[4], consumed_at=now)
+        update_diary_entry_tags(theirs, ["theater"])
+        # An older book still counts toward the tag's media types.
+        book = Item.objects.create(
+            source=Sources.HARDCOVER.value, media_type=MediaTypes.BOOK.value, media_id="b81", title="Old Book"
+        )
+        read = DiaryEntry.objects.create(user=user, item=book, consumed_at=now - timedelta(days=20))
+        update_diary_entry_tags(read, ["theater"])
+
+        plain = self.client.get("/api/v1/diary/tags/", {"mine": "true", "all": "true"})
+        stacked = self.client.get("/api/v1/diary/tags/", {"mine": "true", "all": "true", "media": "true"})
+
+        self.assertNotIn("media", plain.data["results"][0])
+        theater = stacked.data["results"][0]
+        self.assertEqual(theater["usage_count"], 6)
+        self.assertEqual([media["title"] for media in theater["media"]], ["Stacked 1", "Stacked 3", "Stacked 2"])
+        self.assertEqual(theater["media_types"], ["movie", "book"])
+
     @patch("app.providers.tmdb.get_title_logo")
     @patch("app.providers.tmdb.get_title_logos")
     def test_media_logos_endpoint_returns_options_and_external_selection(self, logos_mock, logo_mock):
