@@ -382,13 +382,20 @@ struct HomeTitleWord: View {
 }
 
 /// A piece of the word where `MarkLock.letters` has it: blurred at its own size, then scaled about its middle and moved.
+/// The blur is there only while the letter is being drawn in (Home's one live blur, `HomeSourceGuardrailTests`): not
+/// before, and not once it has faded out.
 private struct LetterPose: ViewModifier {
     let letter: MarkLock.Letter
 
     func body(content: Content) -> some View {
-        content
-            .blur(radius: letter.blur)
-            .scaleEffect(letter.scale)
+        Group {
+            if letter.blur > 0, letter.opacity > 0 {
+                content.blur(radius: letter.blur)
+            } else {
+                content
+            }
+        }
+        .scaleEffect(letter.scale)
             .offset(letter.offset)
             .opacity(letter.opacity)
     }
