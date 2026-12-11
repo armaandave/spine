@@ -145,6 +145,32 @@ final class MarkLockTests: XCTestCase {
         }
     }
 
+    /// Riding the bend it leans with the spine, its tail toward the left edge, then comes back upright, swinging no more
+    /// than a hair past, and is exactly upright before the bend and a little way down the edge, smoothly all the way.
+    func testItLeansWithTheBendAndSettlesUprightJustPastIt() {
+        for layout in layouts {
+            let bend = HomeSectionSpec.bendEnd(rowTop: layout.rowTop) - HomeSectionSpec.bendStart(rowTop: layout.rowTop)
+            let settled = bendReached(layout) + bend + MarkLock.tiltSettle
+            var most: CGFloat = 0
+            var least: CGFloat = 0
+            var last: CGFloat = 0
+            for scroll in stride(from: heldFrom(layout), through: settled + 200, by: 0.5) {
+                let tilt = MarkLock.pose(scroll: scroll, layout: layout)?.tilt ?? .nan
+                let at = "\(layout.width) pt wide, \(scroll) down"
+                if scroll <= bendReached(layout) || scroll >= settled {
+                    XCTAssertEqual(tilt, 0, at)
+                }
+                XCTAssertLessThan(abs(tilt - last), 0.02, "no jump, \(at)")
+                most = max(most, tilt)
+                least = min(least, tilt)
+                last = tilt
+            }
+            XCTAssertGreaterThan(most, 0.3, "\(layout.width) pt wide")
+            XCTAssertLessThan(most, 0.55, "\(layout.width) pt wide")
+            XCTAssertGreaterThan(least, -0.08, "\(layout.width) pt wide")
+        }
+    }
+
     /// Docked, the spine is gone at its tail's tip, and the page and the feed's rows hand it over to the mark's own drawing
     /// under the stretch where its bones get smaller.
     func testDockedItTakesTheSpineInAtItsTailsTip() {

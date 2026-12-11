@@ -256,6 +256,7 @@ private struct HeaderPose: ViewModifier, Animatable {
         let scale: CGFloat
         let origin: CGPoint
         let opacity: Double
+        var tilt: CGFloat = 0
         switch piece {
         case .mark:
             let header = OpenPose.header(p: p, layout: layout, lock: lock)
@@ -263,12 +264,15 @@ private struct HeaderPose: ViewModifier, Animatable {
             origin = header.markRect.origin
             // Docked over the feed, the screen draws it (`HomeHeldMark`); an open tile's mark is always here.
             opacity = Double(OpenPose.lerp(lock?.headerOpacity ?? 1, 1, OpenPose.headerProgress(p)))
+            // Turned as it rides the bend, upright again as a tile opens.
+            tilt = (lock?.tilt ?? 0) * (1 - OpenPose.headerProgress(p))
         case .word:
             scale = 1
             origin = CGPoint(x: layout.hLeft, y: layout.wordTop)
             opacity = OpenPose.headingOpacity(p)
         }
         return content
+            .rotationEffect(.radians(tilt), anchor: layout.tailAnchor)
             .scaleEffect(scale, anchor: .topLeading)
             .offset(x: origin.x, y: origin.y)
             .opacity(opacity)
@@ -434,6 +438,7 @@ struct HomeHeldMark: View {
                 let box = pose.markRect(layout: layout)
                 HomeMark(color: tint.color, glow: tint.color)
                     .frame(width: layout.markRect.width, height: layout.markRect.height)
+                    .rotationEffect(.radians(pose.tilt), anchor: layout.tailAnchor)
                     .scaleEffect(pose.scale, anchor: .topLeading)
                     .offset(x: box.minX, y: box.minY - glow.scrollOffset + layout.topInset)
             }
@@ -442,6 +447,13 @@ struct HomeHeldMark: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+private extension HomeHeaderLayout {
+    /// The tail's point as a share of the mark's box: what the mark turns about as it rides the bend (`MarkLock.tilt`).
+    var tailAnchor: UnitPoint {
+        UnitPoint(x: (tail.x - markRect.minX) / markRect.width, y: (tail.y - markRect.minY) / markRect.height)
     }
 }
 

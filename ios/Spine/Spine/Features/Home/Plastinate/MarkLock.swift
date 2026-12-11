@@ -8,7 +8,8 @@ import SketchedSpine
 /// up to it: the closed row's posters, caught under its wings as their row reaches them and reeled in one after another,
 /// the last just before the row's headings leave; and its own spine, whose bones slide up into its tail getting smaller
 /// (`HomeSpine.Intake`). When the spine's bend reaches it, it rides the bend: its tail stays on the spine as the bend
-/// carries it to the left edge, and it gets smaller as the spine gets narrower there. Over the straight stretch down the
+/// carries it to the left edge, leaning with it and coming back upright as it straightens (`tilt`), and it gets smaller
+/// as the spine gets narrower there. Over the straight stretch down the
 /// left edge it is docked: held there, over the feed, for as far as the page goes, taking in the feed's spine. Docked, the
 /// screen draws it (`HomeHeldMark`), since the page top it is drawn in scrolls away.
 ///
@@ -43,6 +44,8 @@ nonisolated enum MarkLock {
         var held: CGFloat
         /// 0 until the spine's bend reaches it, then how far it has ridden the bend to the left edge, to 1.
         var ride: CGFloat = 0
+        /// How far it is turned about its tail's point (radians, clockwise) as it rides the bend (`MarkLock.tilt`).
+        var tilt: CGFloat = 0
 
         /// It has ridden the whole bend and is held over the straight stretch down the left edge: the screen draws it.
         var docked: Bool { ride >= 1 }
@@ -98,8 +101,53 @@ nonisolated enum MarkLock {
             tail: CGPoint(x: point.x + (anchor.x - layout.centerX) * (1 - held), y: y),
             scale: size + (feedScale - size) * ride,
             held: held,
-            ride: ride
+            ride: ride,
+            tilt: tilt(tailY: y, layout: layout)
         )
+    }
+
+    // MARK: The bend
+
+    /// Riding the bend, it turns about its tail's point with the spine it hangs from, by this share of the spine's own
+    /// turn, and follows it on a spring a little late (its stiffness and damping, per point of scroll): it leans into the
+    /// bend, comes back upright as the spine straightens down the left edge, swings a hair past and settles, all within
+    /// `tiltSettle` of scroll past the bend's end.
+    static let tiltShare: CGFloat = 0.32
+    static let tiltStiffness: CGFloat = 0.14
+    static let tiltDamping: CGFloat = 0.45
+    static let tiltSettle: CGFloat = 40
+    /// The last stretch of `tiltSettle` over which what is left of the swing is let go of, so it ends exactly upright.
+    static let tiltLetGo: CGFloat = 16
+
+    /// How far it is turned (radians, clockwise: its tail toward the left edge) with its tail `y` down the page: none
+    /// above the bend or once it has settled. The spring runs from the bend's start to `y` each time, so it is a pure
+    /// function of the scroll and runs back exactly.
+    static func tilt(tailY y: CGFloat, layout: HomeHeaderLayout) -> CGFloat {
+        let start = HomeSectionSpec.bendStart(rowTop: layout.rowTop)
+        let end = HomeSectionSpec.bendEnd(rowTop: layout.rowTop)
+        let rest = end + tiltSettle
+        guard y > start, y < rest else { return 0 }
+        var angle: CGFloat = 0
+        var speed: CGFloat = 0
+        func follow(_ turn: CGFloat, over step: CGFloat) {
+            let pull = tiltStiffness * tiltStiffness * (tiltShare * turn - angle) - 2 * tiltDamping * tiltStiffness * speed
+            speed += pull * step
+            angle += speed * step
+        }
+        let bend = HomeSpine.bendPoints(
+            centerX: layout.centerX, edgeX: HomeSectionSpec.cordX, bendStart: start, bendEnd: end, count: 96
+        )
+        for (a, b) in zip(bend, bend.dropFirst()) where a.y < y {
+            // The spine's turn from straight down here: toward the left edge as it goes down.
+            follow(atan2(a.x - b.x, b.y - a.y), over: min(b.y, y) - a.y)
+        }
+        // Down the left edge the spine is straight.
+        var at = end
+        while at < y {
+            follow(0, over: min(1, y - at))
+            at += 1
+        }
+        return angle * smoothstep((rest - y) / tiltLetGo)
     }
 
     // MARK: The word

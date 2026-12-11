@@ -611,11 +611,7 @@ public enum HomeSpine {
     public static func bendPoint(y: CGFloat, centerX: CGFloat, edgeX: CGFloat, bendStart: CGFloat, bendEnd: CGFloat) -> CGPoint {
         guard y > bendStart else { return CGPoint(x: centerX, y: y) }
         guard y < bendEnd else { return CGPoint(x: edgeX, y: y) }
-        let height = bendEnd - bendStart
-        let b0 = CGPoint(x: centerX, y: bendStart)
-        let b1 = CGPoint(x: centerX, y: bendStart + height * bendTopReach)
-        let b2 = CGPoint(x: edgeX, y: bendEnd - height * bendBottomReach)
-        let b3 = CGPoint(x: edgeX, y: bendEnd)
+        let (b0, b1, b2, b3) = bendControls(centerX: centerX, edgeX: edgeX, bendStart: bendStart, bendEnd: bendEnd)
         var low: CGFloat = 0
         var high: CGFloat = 1
         for _ in 0 ..< 40 {
@@ -623,6 +619,23 @@ public enum HomeSpine {
             if cubic(b0, b1, b2, b3, mid).y < y { low = mid } else { high = mid }
         }
         return CGPoint(x: cubic(b0, b1, b2, b3, (low + high) / 2).x, y: y)
+    }
+
+    /// The S-bend of `bendPoint`, as `count` + 1 points from its start to its end, evenly spaced along the curve's
+    /// parameter (not its length): for following its turn without solving for each y.
+    public static func bendPoints(centerX: CGFloat, edgeX: CGFloat, bendStart: CGFloat, bendEnd: CGFloat, count: Int) -> [CGPoint] {
+        let (b0, b1, b2, b3) = bendControls(centerX: centerX, edgeX: edgeX, bendStart: bendStart, bendEnd: bendEnd)
+        return (0 ... count).map { cubic(b0, b1, b2, b3, CGFloat($0) / CGFloat(count)) }
+    }
+
+    private static func bendControls(
+        centerX: CGFloat, edgeX: CGFloat, bendStart: CGFloat, bendEnd: CGFloat
+    ) -> (CGPoint, CGPoint, CGPoint, CGPoint) {
+        let height = bendEnd - bendStart
+        return (
+            CGPoint(x: centerX, y: bendStart), CGPoint(x: centerX, y: bendStart + height * bendTopReach),
+            CGPoint(x: edgeX, y: bendEnd - height * bendBottomReach), CGPoint(x: edgeX, y: bendEnd)
+        )
     }
 
     // MARK: The page top's bones
