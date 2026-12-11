@@ -3,11 +3,64 @@ import SwiftUI
 import XCTest
 @testable import Spine
 
-/// Home's main cord as a hand-sketched spine: how wide it is along the line, its bones (every one its own, the first at the
-/// mark's tail), the fibres parting around the drops, that the page top and the feed's rows draw one spine with no seam, and
-/// how it leaves the screen as a tile opens.
+/// Home's main cord as a fibre spine: how wide it is along the line (no more than three quarters of the old spine), its
+/// bones (every one its own, the first at the mark's tail), that the page top and the feed's rows draw one spine with no
+/// seam, and how it leaves the screen as a tile opens.
 final class HomeSpineTests: XCTestCase {
     private let accuracy: CGFloat = 0.000_1
+
+    /// A stroke a drawing draws: one segment of a line, with its layer's width and opacity.
+    private struct Ink {
+        var width: Double
+        var opacity: Double
+        var from: CGPoint
+        var to: CGPoint
+
+        func matches(_ other: Ink) -> Bool {
+            func near(_ p: CGPoint, _ q: CGPoint) -> Bool { abs(p.x - q.x) < 0.01 && abs(p.y - q.y) < 0.01 }
+            return width == other.width && opacity == other.opacity
+                && (near(from, other.from) && near(to, other.to) || near(from, other.to) && near(to, other.from))
+        }
+    }
+
+    /// Every segment of `drawing`, `down` further down.
+    private func ink(_ drawing: HomeSpine.Drawing, down: CGFloat = 0) -> [Ink] {
+        drawing.layers.flatMap { layer in
+            layer.lines.flatMap { line in
+                zip(line, line.dropFirst()).map {
+                    Ink(
+                        width: Double(layer.width), opacity: Double(layer.opacity),
+                        from: CGPoint(x: $0.x, y: $0.y + down), to: CGPoint(x: $1.x, y: $1.y + down)
+                    )
+                }
+            }
+        }
+    }
+
+    private func ink(_ layers: [HomeSpineTop.Layer]) -> [Ink] {
+        layers.flatMap { layer in
+            let ends = points(in: layer)
+            return stride(from: 0, to: ends.count - 1, by: 2).map {
+                Ink(width: Double(layer.width), opacity: layer.opacity, from: ends[$0], to: ends[$0 + 1])
+            }
+        }
+    }
+
+    /// Checks that every segment of `a` with both ends within `ys` (and `including`) is one `b` draws too, in the same
+    /// stroke, and says how many there were.
+    @discardableResult
+    private func assertDrawn(
+        _ a: [Ink], by b: [Ink], ys: ClosedRange<CGFloat>, including: (CGPoint) -> Bool = { _ in true }, _ message: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) -> Int {
+        var count = 0
+        for s in a where ys.contains(s.from.y) && ys.contains(s.to.y) && including(s.from) && including(s.to) {
+            let drawn = b.contains { $0.matches(s) }
+            XCTAssertTrue(drawn, "\(message): \(s.from) to \(s.to) drawn by one and not the other", file: file, line: line)
+            count += 1
+        }
+        return count
+    }
 
     /// A page top like Home's at 430 pt: the tail's tip 5.5 pt down the line, the bend from 300 to 400, the bottom edge at 700.
     private func pageTop() -> (line: HomeSpine.Line, envelope: HomeSpine.Envelope) {
@@ -23,13 +76,47 @@ final class HomeSpineTests: XCTestCase {
 
     func testTheSpineIsAsWideAsTheDesignSaysAlongTheLine() {
         let envelope = HomeSpine.Envelope(tip: 5.5, bendStart: 300, bendEnd: 450, end: 700)
-        XCTAssertEqual(envelope.half(2.5), 2.2, accuracy: accuracy, "small bones out of the tail")
-        XCTAssertEqual(envelope.half(48.5), 7.4, accuracy: accuracy, "full width 43 pt under the tail's tip")
-        for s in stride(from: CGFloat(48.5), through: 442, by: 7) {
-            XCTAssertEqual(envelope.half(s), 7.4, accuracy: accuracy, "between the posters and through the bend")
+        XCTAssertEqual(envelope.half(2.5), 2, accuracy: accuracy, "fine out of the tail")
+        XCTAssertEqual(envelope.half(105.5), 9, accuracy: accuracy, "full width 100 pt under the tail's tip")
+        for s in stride(from: CGFloat(105.5), through: 286, by: 7) {
+            XCTAssertEqual(envelope.half(s), 9, accuracy: accuracy, "between the posters")
         }
-        XCTAssertEqual(envelope.half(486), 5, accuracy: accuracy, "the feed's width a little past the bend")
-        XCTAssertEqual(envelope.half(5000), 5, accuracy: accuracy)
+        for s in stride(from: CGFloat(312), through: 438, by: 7) {
+            XCTAssertEqual(envelope.half(s), 6.8, accuracy: accuracy, "a little slimmer through the bend")
+        }
+        XCTAssertEqual(envelope.half(506), 4.1, accuracy: accuracy, "the feed's width a little past the bend")
+        XCTAssertEqual(envelope.half(5000), 4.1, accuracy: accuracy)
+    }
+
+    /// The old spine reached 15.5 pt from its line between the posters, 16.5 in the bend and 11.9 down the feed: this one
+    /// reaches no more than three quarters of that, the strokes' own width included.
+    func testTheSpineIsNoMoreThanThreeQuartersAsWideAsTheOldOne() {
+        let (line, envelope) = pageTop()
+        let drawing = HomeSpine.top(line: line, envelope: envelope)
+        /// How far it reaches from the line where its nearest place on the line is within `arcs`.
+        func reach(_ arcs: ClosedRange<CGFloat>) -> CGFloat {
+            var farthest: CGFloat = 0
+            for layer in drawing.layers {
+                for p in layer.lines.joined() {
+                    let nearest = line.points.indices.min {
+                        hypot(line.points[$0].x - p.x, line.points[$0].y - p.y)
+                            < hypot(line.points[$1].x - p.x, line.points[$1].y - p.y)
+                    } ?? 0
+                    guard arcs.contains(CGFloat(nearest) * HomeSpine.step) else { continue }
+                    let distance = hypot(line.points[nearest].x - p.x, line.points[nearest].y - p.y)
+                    farthest = max(farthest, distance + layer.width / 2)
+                }
+            }
+            return farthest
+        }
+        let gap = line.arc(atY: 182.5) ... line.arc(atY: 290)
+        XCTAssertGreaterThan(reach(gap), 6)
+        XCTAssertLessThanOrEqual(reach(gap), 15.5 * 0.75, "between the posters")
+        XCTAssertLessThanOrEqual(reach(line.bendStart ... line.bendEnd), 16.5 * 0.75, "in the bend")
+        let feed = HomeSpine.row(top: 0, height: 2000, x: 0)
+        let feedReach = feed.layers.flatMap { layer in layer.lines.joined().map { abs($0.x) + layer.width / 2 } }.max() ?? 0
+        XCTAssertGreaterThan(feedReach, 3)
+        XCTAssertLessThanOrEqual(feedReach, 11.9 * 0.75, "down the feed")
     }
 
     // MARK: Bones
@@ -42,7 +129,7 @@ final class HomeSpineTests: XCTestCase {
             XCTAssertEqual(a.a + a.p, b.a, accuracy: accuracy, "each starts where the one before ends")
             XCTAssertEqual(b.index, a.index + 1)
         }
-        // Each is about as long as its width asks: 10 pt at the tail and down the feed, 14.4 between the posters.
+        // Each is about as long as its width asks: 10 pt at the tail and down the feed, about 17.5 between the posters.
         for b in bones {
             let pitch = HomeSpine.pitch(half: envelope.half(b.c))
             XCTAssertGreaterThan(b.p, pitch * 0.6)
@@ -60,33 +147,9 @@ final class HomeSpineTests: XCTestCase {
         XCTAssertEqual(Set(bones.map(\.W)).count, bones.count)
         XCTAssertEqual(Set(bones.map(\.tilt)).count, bones.count)
         for b in bones {
-            XCTAssertEqual(b.W, 5, accuracy: 5 * 0.166, "the feed's width, give or take")
+            XCTAssertEqual(b.W, 4.1, accuracy: 4.1 * 0.166, "the feed's width, give or take")
             XCTAssertEqual(b.p, 10, accuracy: 10 * 0.28, "one bone per 10 pt, give or take")
         }
-        // And each is drawn in its own strokes.
-        let sketches = bones.prefix(20).map(HomeSpine.sketch)
-        for (a, b) in zip(sketches, sketches.dropFirst()) {
-            XCTAssertNotEqual(a, b)
-        }
-        XCTAssertEqual(HomeSpine.sketch(bones[7]), HomeSpine.sketch(HomeSpine.feedBone(7)), "the same on every launch")
-    }
-
-    // MARK: Fibres
-
-    func testTheFibresPartAroundEachDrop() {
-        let bones = (-2 ..< 40).map(HomeSpine.feedBone)
-        var cursor = 0
-        var parted = 0
-        for s in stride(from: CGFloat(0), through: 380, by: 0.5) {
-            let spread = HomeSpine.spread(at: s, bones: bones, cursor: &cursor)
-            guard spread.tw > 0 else { continue }
-            parted += 1
-            for index in HomeSpine.fibres.indices {
-                let v = HomeSpine.offset(fibre: index, spread: spread, phase: HomeSpine.anchor + s) - spread.c
-                XCTAssertGreaterThanOrEqual(abs(v), spread.tw + 0.45 - accuracy, "fibre \(index) at \(s)")
-            }
-        }
-        XCTAssertGreaterThan(parted, 100, "every bone has its drop")
     }
 
     // MARK: Seams
@@ -102,42 +165,19 @@ final class HomeSpineTests: XCTestCase {
             XCTAssertEqual(b.W, feed.W, accuracy: accuracy)
             XCTAssertEqual(b.seed, feed.seed)
         }
-        // So the fibres spread the same on both sides of the bottom edge.
-        let feedBones = (-6 ..< 6).map(HomeSpine.feedBone)
-        var top = 0
-        var feed = 0
-        for y in stride(from: CGFloat(-20), through: 8, by: 1) {
-            let a = HomeSpine.spread(at: end + y, bones: bones, cursor: &top)
-            let b = HomeSpine.spread(at: y, bones: feedBones, cursor: &feed)
-            XCTAssertEqual(a.w, b.w, accuracy: accuracy, "at \(y)")
-            XCTAssertEqual(a.c, b.c, accuracy: accuracy)
-            XCTAssertEqual(a.tw, b.tw, accuracy: accuracy)
-        }
     }
 
     func testTheFeedsRowsMeetWithNoSeam() {
         let rows: [(top: CGFloat, height: CGFloat)] = [(0, 137.5), (137.5, 96), (233.5, 200.25)]
-        let drawings = rows.map { HomeSpine.row(top: $0.top, height: $0.height, x: HomeSectionSpec.cordX) }
-        // Each fibre is its own layer, by its stroke: the same page y gives the same x in both rows.
-        func fibrePoints(_ drawing: HomeSpine.Drawing, _ index: Int) -> [CGPoint] {
-            let fibre = HomeSpine.fibres[index]
-            return drawing.layers.first { $0.width == fibre.width && $0.opacity == fibre.opacity }?.lines.first ?? []
-        }
-        for index in HomeSpine.fibres.indices {
-            for (row, next) in zip(rows.indices, rows.indices.dropFirst()) {
-                let a = fibrePoints(drawings[row], index)
-                let b = fibrePoints(drawings[next], index)
-                XCTAssertFalse(a.isEmpty)
-                var shared = 0
-                for p in a {
-                    let y = p.y + rows[row].top
-                    if let q = b.first(where: { abs($0.y + rows[next].top - y) < accuracy }) {
-                        XCTAssertEqual(p.x, q.x, accuracy: accuracy, "fibre \(index), y \(y)")
-                        shared += 1
-                    }
-                }
-                XCTAssertGreaterThan(shared, 1, "they overlap at the seam")
-            }
+        // In the page's y.
+        let drawn = rows.map { ink(HomeSpine.row(top: $0.top, height: $0.height, x: HomeSectionSpec.cordX), down: $0.top) }
+        for (row, next) in zip(rows.indices, rows.indices.dropFirst()) {
+            // Both draw from a point above the seam to a point past it: there, all one draws the other does too.
+            let seam = rows[next].top
+            let ys = (seam - 1).rounded(.down) ... (seam + 1).rounded(.up)
+            let shared = assertDrawn(drawn[row], by: drawn[next], ys: ys, "the seam at \(seam)")
+            // Each of the six strands crosses it, in more than one piece.
+            XCTAssertGreaterThanOrEqual(shared, 12, "they overlap at the seam")
         }
     }
 
@@ -157,12 +197,6 @@ final class HomeSpineTests: XCTestCase {
             }
         }
         return points
-    }
-
-    /// The points of one fibre, as the page top or a row draws it.
-    private func points(ofFibre index: Int, in layers: [HomeSpineTop.Layer]) -> [CGPoint] {
-        let fibre = HomeSpine.fibres[index]
-        return layers.first { $0.width == fibre.width && $0.opacity == Double(fibre.opacity) }.map(points) ?? []
     }
 
     /// The page top's spine in a page top `height` tall with the tile closed; the header and the tile have made it taller or
@@ -186,19 +220,16 @@ final class HomeSpineTests: XCTestCase {
                 let top = spine(p: p, q: 1, width: width)
                 let shift = OpenPose.pageShift(p: p, layout: layout)
                 // All there is of it on the screen is down the left edge, from a little above what follows the closed row.
-                let seen = top.flatMap(points).filter { $0.x > 0 }
+                let all = top.flatMap(points)
+                let seen = all.filter { $0.x > 0 }
                 let bendEnd = HomeSectionSpec.bendEnd(rowTop: layout.rowTop) + shift
                 XCTAssertLessThan(seen.map(\.x).max() ?? 0, HomeSectionSpec.cordX + 14, "\(width) pt wide, \(p) open")
                 XCTAssertGreaterThan(seen.map(\.y).min() ?? 0, bendEnd - 50, "\(width) pt wide, \(p) open")
-                // It starts outside and crosses the edge once, so it has no end on the screen.
-                for index in HomeSpine.fibres.indices {
-                    let fibre = points(ofFibre: index, in: top)
-                    let onScreen = fibre.drop { $0.x < 0 }
-                    XCTAssertLessThan(onScreen.count, fibre.count)
-                    XCTAssertEqual(onScreen.first?.x ?? 100, 0, accuracy: 2, "fibre \(index), \(width) pt wide, \(p) open")
-                    XCTAssertGreaterThan(onScreen.map(\.x).min() ?? -100, -2, "fibre \(index), \(width) pt wide, \(p) open")
-                    XCTAssertGreaterThanOrEqual(onScreen.last?.y ?? 0, 720 + shift)
-                }
+                // It comes in across the screen's edge, so its end is off the screen, and runs on to the page top's bottom.
+                XCTAssertTrue(all.contains { $0.x < 0 }, "\(width) pt wide, \(p) open")
+                let highest = seen.min { $0.y < $1.y }
+                XCTAssertLessThan(highest?.x ?? 100, 3, "\(width) pt wide, \(p) open")
+                XCTAssertGreaterThanOrEqual(seen.map(\.y).max() ?? 0, 720 + shift)
             }
         }
     }
@@ -226,25 +257,20 @@ final class HomeSpineTests: XCTestCase {
 
     func testItsStraightPartStaysOneSpineWithTheFeeds() {
         let layout = HomeHeaderLayout(width: 430, topInset: 62)
-        let feed = HomeSpine.row(top: 0, height: 200, x: HomeSectionSpec.cordX).layers.map {
-            HomeSpineTop.Layer(path: Path($0.path), width: $0.width, opacity: Double($0.opacity))
-        }
+        let feed = HomeSpine.row(top: 0, height: 200, x: HomeSectionSpec.cordX)
         // With Up next, and without it, where the feed starts 45 pt under the bend.
         for height in [720, HomeSectionSpec.bendEnd(rowTop: layout.rowTop) + 45] {
             for q in stride(from: CGFloat(0), through: 1, by: 0.125) {
                 for p in openProgress(q: q) {
-                    let top = spine(p: p, q: q, height: height)
+                    let top = ink(spine(p: p, q: q, height: height))
                     let bottom = height + OpenPose.pageShift(p: p, layout: layout)
-                    for index in HomeSpine.fibres.indices {
-                        let row = points(ofFibre: index, in: feed)
-                        var shared = 0
-                        for a in points(ofFibre: index, in: top) where a.x > 0 && a.y > bottom - 0.5 {
-                            guard let b = row.first(where: { abs($0.y + bottom - a.y) < 0.01 }) else { continue }
-                            XCTAssertEqual(a.x, b.x, accuracy: 0.01, "fibre \(index) at \(q)")
-                            shared += 1
-                        }
-                        XCTAssertGreaterThan(shared, 0, "they overlap at the seam")
-                    }
+                    // Past its bottom edge, all the page top draws on the screen is what the feed's first row draws there.
+                    let shared = assertDrawn(
+                        top, by: ink(feed, down: bottom), ys: bottom - 0.5 ... .greatestFiniteMagnitude,
+                        including: { $0.x > 0 }, "\(height) pt tall, \(q) of the way off"
+                    )
+                    // Each of the six strands crosses it.
+                    XCTAssertGreaterThanOrEqual(shared, 6, "they overlap at the seam")
                 }
             }
         }
@@ -285,9 +311,12 @@ final class HomeSpineTests: XCTestCase {
         XCTAssertGreaterThan(full, 6, "full width a little lower down")
         XCTAssertLessThan(width(taken, from: 160, to: 168), full * 0.35, "small at the tip")
         XCTAssertLessThan(width(taken, from: 160, to: 168), width(taken, from: 172, to: 180))
-        // Without an intake the same line would carry the spine's full width up to the tip, and its end above it.
+        // Without an intake the same line would carry the spine as it is further down up to the line's start, above the
+        // tail's tip, and wider there.
         let carried = HomeSpine.top(line: line, envelope: envelope)
-        XCTAssertGreaterThan(width(carried, from: 160, to: 168), full * 0.6)
+        let carriedTop = carried.layers.flatMap { $0.lines.flatMap { $0 } }.map(\.y).min() ?? 0
+        XCTAssertLessThan(carriedTop, 160 + intake.tip - 0.5)
+        XCTAssertGreaterThan(width(carried, from: 160, to: 168), 2 * width(taken, from: 160, to: 168))
     }
 
     /// Docked over the feed, the mark's own drawing (`edge`) takes the spine in at its tail's tip, and under the stretch where
@@ -296,28 +325,19 @@ final class HomeSpineTests: XCTestCase {
     func testTheDockedMarksSpineIsTheRowsOwnUnderItsIntake() {
         let (_, envelope) = pageTop()
         let zone: CGFloat = 20
-        let cut: CGFloat = 30
+        let cut: CGFloat = 60
         for tip in [envelope.end - 12, envelope.end + 300] {
             let edge = HomeSpine.edge(envelope: envelope, tip: tip, zone: zone, cut: cut)
             let all = edge.layers.flatMap { $0.lines.flatMap { $0 } }
             XCTAssertGreaterThanOrEqual(all.map(\.y).min() ?? -1, 0, "nothing above the tip")
             XCTAssertGreaterThan(all.map(\.y).max() ?? 0, cut, "it runs past the cut")
-            // A row from the page top's bottom edge down, in the page top's arcs past it.
-            let row = HomeSpine.row(top: 0, height: 600, x: 0)
-            func fibre(_ drawing: HomeSpine.Drawing, _ index: Int) -> [CGPoint] {
-                let fibre = HomeSpine.fibres[index]
-                return drawing.layers.first { $0.width == fibre.width && $0.opacity == fibre.opacity }?.lines.first ?? []
-            }
-            for index in HomeSpine.fibres.indices {
-                var shared = 0
-                for p in fibre(edge, index) where p.y >= zone && p.y + tip >= envelope.end {
-                    let y = p.y + tip - envelope.end
-                    guard let q = fibre(row, index).first(where: { abs($0.y - y) < 0.01 }) else { continue }
-                    XCTAssertEqual(p.x, q.x, accuracy: 0.01, "fibre \(index), \(p.y) under the tip at \(tip)")
-                    shared += 1
-                }
-                XCTAssertGreaterThan(shared, 5, "fibre \(index), tip at \(tip)")
-            }
+            // A row from the page top's bottom edge down, in the tip's coordinates. A bone's reach under the zone, all the
+            // edge draws is the row's own.
+            let row = ink(HomeSpine.row(top: 0, height: 600, x: 0), down: envelope.end - tip)
+            let shared = assertDrawn(
+                ink(edge), by: row, ys: zone + 2 * HomeSpine.reach ... .greatestFiniteMagnitude, "tip at \(tip)"
+            )
+            XCTAssertGreaterThan(shared, 100, "tip at \(tip)")
             // Small at the tip, full width under the zone.
             func width(from top: CGFloat, to bottom: CGFloat) -> CGFloat {
                 all.filter { $0.y >= top && $0.y <= bottom }.map { abs($0.x) }.max() ?? 0

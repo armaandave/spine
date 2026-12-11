@@ -41,8 +41,8 @@ final class GuideBoneArt: @unchecked Sendable {
         self.index = index
         let W = b.W
         let h = b.h
-        // How loose the pencil is: Home's mid bones (6 across) use 1.1, and a bigger bone is drawn looser (the wander and the
-        // spurs grow with its size, a little less than in proportion, or it would look as steady as a ruler's).
+        // How loose the pencil is: round 8's mid bones (6 across) used 1.1, and a bigger bone is drawn looser (the wander and
+        // the spurs grow with its size, a little less than in proportion, or it would look as steady as a ruler's).
         let scaleUp = Double(R) / 6
         let k = CGFloat(1.65 * scaleUp.squareRoot())
         // How heavy the pencil presses: a bone nearer the viewer is drawn a little bolder, never in proportion.
@@ -111,8 +111,8 @@ final class GuideBoneArt: @unchecked Sendable {
         reach = max(-painted.minX, painted.maxX)
     }
 
-    /// Home's pencil (`HomeSpine.pencil`): a closed outline split into a few strokes that overlap, wander off the line and
-    /// overshoot their ends; `spur` is what the overshoot is scaled by (`k` scales the rest).
+    /// Round 8's pencil (Home's spine drew its bones with it): a closed outline split into a few strokes that overlap,
+    /// wander off the line and overshoot their ends; `spur` is what the overshoot is scaled by (`k` scales the rest).
     static func pencil(_ dense: [CGPoint], _ random: inout HomeSpine.Stream, _ o: HomeSpine.Strokes, _ k: CGFloat, spur: CGFloat) -> [[CGPoint]] {
         let n = dense.count
         let tau = CGFloat.pi * 2
