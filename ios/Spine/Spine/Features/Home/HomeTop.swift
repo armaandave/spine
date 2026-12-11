@@ -1,3 +1,4 @@
+import SketchedSpine
 import SwiftUI
 
 /// The first item of Home's lazy stack, one plain view: the header (your picture, the date and the word with the mark in
@@ -56,6 +57,10 @@ struct HomeTop: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // How tall it is: where the feed's rows take the spine on, which the mark docked over the feed counts from.
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            if viewModel.glowModel.pageTopHeight != height { viewModel.glowModel.pageTopHeight = height }
+        }
         // Behind the whole top (so behind the word and the mark the strands come out of), full width, and never part of
         // its layout.
         .background {
@@ -256,8 +261,8 @@ private struct HeaderPose: ViewModifier, Animatable {
             let header = OpenPose.header(p: p, layout: layout, lock: lock)
             scale = header.scale
             origin = header.markRect.origin
-            // Held, it fades out as the spine's bend takes it; an open tile's mark is always there.
-            opacity = Double(OpenPose.lerp(lock?.opacity ?? 1, 1, OpenPose.headerProgress(p)))
+            // Docked over the feed, the screen draws it (`HomeHeldMark`); an open tile's mark is always here.
+            opacity = Double(OpenPose.lerp(lock?.headerOpacity ?? 1, 1, OpenPose.headerProgress(p)))
         case .word:
             scale = 1
             origin = CGPoint(x: layout.hLeft, y: layout.wordTop)
@@ -271,8 +276,9 @@ private struct HeaderPose: ViewModifier, Animatable {
 }
 
 /// The mark's pose (`HeaderPose`) with the page scrolled: once its tail nears the top of the screen it stays there, smaller
-/// and in the middle, until the spine's bend takes it (`MarkLock`). Only this reads the scroll offset, so a scroll moves the
-/// mark and redraws nothing else of the header. Under Reduce Motion it scrolls away with the word.
+/// and in the middle, then rides the spine's bend to the left edge, where the screen takes it over (`MarkLock`,
+/// `HomeHeldMark`). Only this reads the scroll offset, so a scroll moves the mark and redraws nothing else of the header.
+/// Under Reduce Motion it scrolls away with the word.
 private struct MarkPose: ViewModifier {
     let p: CGFloat
     let layout: HomeHeaderLayout
@@ -363,6 +369,64 @@ private struct HomeMark: View {
             .fill(color, style: FillStyle(eoFill: true))
             .shadow(color: glow.opacity(HomeTopSpec.titleGlowTightOpacity), radius: 6)
             .shadow(color: glow.opacity(HomeTopSpec.titleGlowWideOpacity), radius: 16)
+    }
+}
+
+/// The mark docked over the feed (`MarkLock`): once it has ridden the spine's bend to the left edge, the page top it was
+/// drawn in scrolls away, so the screen holds it there, over the straight stretch of the spine, for as far as the page goes,
+/// and draws the spine it takes in down to where the page's own drawing of it starts (`MarkLock.dockedCut`). The header
+/// hides its own as this shows it, on the same scroll, in the same place. Nothing while it isn't docked, while a tile is
+/// open, or under Reduce Motion. Over the page, it takes no taps.
+struct HomeHeldMark: View {
+    let glow: HomeGlowModel
+    let tint: HomeHeaderTintModel
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let layout = HomeHeaderLayout(width: glow.screenWidth, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
+        ZStack(alignment: .topLeading) {
+            if !reduceMotion, !glow.isOpen, let pose = MarkLock.pose(scroll: glow.scrollOffset, layout: layout), pose.docked {
+                HeldSpine(glow: glow, layout: layout, color: tint.color)
+                let box = pose.markRect(layout: layout)
+                HomeMark(color: tint.color, glow: tint.color)
+                    .frame(width: layout.markRect.width, height: layout.markRect.height)
+                    .scaleEffect(pose.scale, anchor: .topLeading)
+                    .offset(x: box.minX, y: box.minY - glow.scrollOffset + layout.topInset)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The spine a docked mark takes in (`HomeSpine.edge`), from its tail's tip down to the cut, drawn where the page has it:
+/// the only part of Home that reads how far the page has scrolled all the way down the feed.
+private struct HeldSpine: View {
+    let glow: HomeGlowModel
+    let layout: HomeHeaderLayout
+    let color: Color
+
+    var body: some View {
+        let tip = MarkLock.dockedTip(layout: layout)
+        let cut = MarkLock.dockedCut(layout: layout) - tip
+        let intake = MarkLock.intake(markScale: MarkLock.feedScale)
+        let rest = HomeSpineTop.rest(layout: layout, height: glow.pageTopHeight)
+        // The arc of the page top's line at rest where the tip is: the line runs straight down the left edge past its bend.
+        let tipPage = tip - layout.topInset + glow.pageScroll
+        let arc = rest.line.bendEnd + tipPage - HomeSectionSpec.bendEnd(rowTop: layout.rowTop)
+        let layers = HomeSpine.edge(envelope: rest.envelope, tip: arc, zone: intake.zone, cut: cut).layers.map {
+            HomeSpineTop.Layer(path: Path($0.path), width: $0.width, opacity: Double($0.opacity))
+        }
+        Canvas { context, _ in
+            var drawing = context
+            drawing.translateBy(x: HomeSectionSpec.cordX, y: tip)
+            HomeStrand.strokeSpine(
+                layers, from: CGPoint(x: 0, y: -intake.tip), ivoryAt: intake.zone, clipBelow: cut, tint: color, in: &drawing
+            )
+        }
     }
 }
 

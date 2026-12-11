@@ -5,9 +5,12 @@ import SketchedSpine
 /// The mark held at the top of the screen as Home scrolls, the way a profile holds its picture, but only the mark, on
 /// nothing. It rides up with the word until it nears the top of the screen, then settles there, smaller and in the page's
 /// middle, while "H" and "me" scroll on under the status bar. Held, it takes in what hangs from it as the page comes
-/// up to it: the closed row's posters, reeled into its wings faster so the last is in before their row reaches it, and its
-/// own spine, whose bones slide up into its tail getting smaller (`HomeSpine.Intake`). When the spine's bend reaches it, the
-/// bend carries it off with the page and it fades out, as the spine turns left for Up next and the feed.
+/// up to it: the closed row's posters, caught under its wings as their row reaches them and reeled in one after another,
+/// the last just before the row's headings leave; and its own spine, whose bones slide up into its tail getting smaller
+/// (`HomeSpine.Intake`). When the spine's bend reaches it, it rides the bend: its tail stays on the spine as the bend
+/// carries it to the left edge, and it gets smaller as the spine gets narrower there. Over the straight stretch down the
+/// left edge it is docked: held there, over the feed, for as far as the page goes, taking in the feed's spine. Docked, the
+/// screen draws it (`HomeHeldMark`), since the page top it is drawn in scrolls away.
 ///
 /// All of it is one pure function of the scroll offset, so it follows the finger and runs back exactly. Places are the
 /// page's (x across the screen, y down from the top of Home's content), as in `HomeHeaderLayout`.
@@ -16,16 +19,20 @@ nonisolated enum MarkLock {
     /// level with the bell.
     static let scale: CGFloat = 0.72
     static let topGap: CGFloat = 8
-    /// Half the scroll over which its top (and then its tail) settles at the top, and half the scroll over which the bend
-    /// takes it.
+    /// Its size over the feed, where the spine is narrower (5 pt to the page top's 7.4): its wings stay left of the posts.
+    static let feedScale: CGFloat = 0.5
+    /// Half the scroll over which its top (and then its tail) settles at the top.
     static let settle: CGFloat = 28
-    static let letGo: CGFloat = 20
-    /// The scroll from the bend taking it to its being gone.
-    static let fade: CGFloat = 44
-    /// How far under the held wings the closed row's top (where the strands land) is when its last poster is in.
+    /// How far under the held wings the closed row's top (where the strands land) is kept, once the row reaches them: the
+    /// posters are caught there, and the scroll over which that catch eases in.
     static let rowInGap: CGFloat = 6
+    static let catchSoftness: CGFloat = 18
+    /// The last poster is in this far (of scroll) before the closed row's headings start to leave (`ClosedRowPull.heading`).
+    static let reelLead: CGFloat = 4
     /// How far under the tail's tip the spine's bones start to get smaller, at the word's size (`HomeSpine.Intake`).
     static let intakeZone: CGFloat = 40
+    /// Docked, how far past where its bones get smaller the held drawing of the spine runs before the page's own takes over.
+    static let cutRoom: CGFloat = 10
 
     /// Where the mark is.
     struct Pose: Equatable {
@@ -34,8 +41,13 @@ nonisolated enum MarkLock {
         var scale: CGFloat
         /// 0 riding up with the word, 1 settled at the top.
         var held: CGFloat
-        /// 1 until the bend takes it, then down to 0.
-        var opacity: CGFloat
+        /// 0 until the spine's bend reaches it, then how far it has ridden the bend to the left edge, to 1.
+        var ride: CGFloat = 0
+
+        /// It has ridden the whole bend and is held over the straight stretch down the left edge: the screen draws it.
+        var docked: Bool { ride >= 1 }
+        /// How much of it the header draws: all of it, until it is docked.
+        var headerOpacity: CGFloat { docked ? 0 : 1 }
 
         /// The mark's box: the word's, scaled about the tail's point.
         func markRect(layout: HomeHeaderLayout) -> CGRect {
@@ -62,7 +74,8 @@ nonisolated enum MarkLock {
     ///
     /// Its top and its tail each slow down onto the line it is held on instead of stopping dead, the top first, and between
     /// them it gets smaller: so its top never dips back down the screen as it shrinks, and its tail is never higher in the
-    /// page than in the word (the spine that hangs from it would come away from it).
+    /// page than in the word (the spine that hangs from it would come away from it). Once its tail meets the spine's bend
+    /// it stays on the spine: it is where the bend crosses the line it is held on, smaller the further left.
     static func pose(scroll: CGFloat, layout: HomeHeaderLayout) -> Pose? {
         let anchor = layout.tail
         let height = anchor.y - layout.markRect.minY
@@ -74,26 +87,56 @@ nonisolated enum MarkLock {
         let y = scroll + topGap + height * scale + smoothMax0(tailBelow, settle)
         let size = (y - top) / height
         let held = (1 - size) / (1 - scale)
-        // It goes no lower in the page than where the spine's bend starts: from there the bend carries it with the page.
-        let bend = HomeSectionSpec.bendStart(rowTop: layout.rowTop)
-        let room = bend - y
+        let edgeX = HomeSectionSpec.cordX
+        let point = HomeSpine.bendPoint(
+            y: y, centerX: layout.centerX, edgeX: edgeX, bendStart: HomeSectionSpec.bendStart(rowTop: layout.rowTop),
+            bendEnd: HomeSectionSpec.bendEnd(rowTop: layout.rowTop)
+        )
+        let ride = min(max((layout.centerX - point.x) / (layout.centerX - edgeX), 0), 1)
         return Pose(
-            tail: CGPoint(x: anchor.x + (layout.centerX - anchor.x) * held, y: bend - smoothMax0(room, letGo)),
-            scale: size,
+            // Settling, it slides from the word's tail to the page's middle, where the spine runs.
+            tail: CGPoint(x: point.x + (anchor.x - layout.centerX) * (1 - held), y: y),
+            scale: size + (feedScale - size) * ride,
             held: held,
-            opacity: 1 - smoothstep(-room / fade)
+            ride: ride
         )
     }
 
-    /// The closed row's pull (`ClosedRowPull.progress`) with the mark at `pose`: as the row comes up to the held wings its
-    /// posters are reeled in faster, from the pull's own pace, so the last is in when the row's top is `rowInGap` under them.
+    // MARK: The closed row
+
+    /// The scroll at which the last poster is in: just before the closed row's headings start to leave.
+    static func reelEnd(layout: HomeHeaderLayout) -> CGFloat {
+        ClosedRowPull.headingStart(layout: layout) - reelLead
+    }
+
+    /// How far the closed row's top is under the held left wing (negative once the page has carried it above them).
+    private static func rowGap(_ pose: Pose, layout: HomeHeaderLayout) -> CGFloat {
+        layout.rowTop - pose.mapped(layout.leftWing, layout: layout).y
+    }
+
+    /// The closed row's pull (`ClosedRowPull.progress`) with the mark at `pose`: from the page's own slow pace as the row
+    /// rides up, it is reeled in faster as the row comes up to the held wings, so the last poster is in at `reelEnd`.
     static func rowProgress(scroll: CGFloat, layout: HomeHeaderLayout, pose: Pose?) -> CGFloat {
         let base = ClosedRowPull.progress(scroll: scroll, layout: layout)
         guard let pose else { return base }
         let restGap = layout.rowTop - layout.leftWing.y
-        let gap = layout.rowTop - pose.mapped(layout.leftWing, layout: layout).y
-        let closing = min(max((restGap - gap) / (restGap - rowInGap), 0), 1)
+        let endGap = Self.pose(scroll: reelEnd(layout: layout), layout: layout).map { rowGap($0, layout: layout) } ?? rowInGap
+        let closing = min(max((restGap - rowGap(pose, layout: layout)) / max(restGap - endGap, 1), 0), 1)
         return base + (1 - base) * pow(closing, 1.5)
+    }
+
+    /// The page's y the closed row's strands land no higher than, with the mark at `pose`: just under its wings, where the
+    /// posters are caught as their row reaches them.
+    static func catchLine(pose: Pose, layout: HomeHeaderLayout) -> CGFloat {
+        pose.mapped(layout.leftWing, layout: layout).y + rowInGap
+    }
+
+    /// Where a strand landing at `y` (the closed row's top) lands with the posters caught at `line`: with the page until the
+    /// row nears the line, then easing onto it and kept there. `weight` lets go of the catch (an opening tile).
+    static func caught(_ y: CGFloat, line: CGFloat?, weight: CGFloat = 1) -> CGFloat {
+        guard let line, weight > 0 else { return y }
+        let kept = line + smoothMax0(y - line, catchSoftness)
+        return y + (kept - y) * weight
     }
 
     /// How much of a strand from the mark at `pose` is drawn: one to a poster fades with it as it is reeled into the held
@@ -103,9 +146,10 @@ nonisolated enum MarkLock {
         guard let pose else { return 1 }
         if pulled { return 1 + (poster - 1) * Double(pose.held) }
         let restGap = layout.rowTop - layout.leftWing.y
-        let gap = layout.rowTop - pose.mapped(layout.leftWing, layout: layout).y
-        return Double(smoothstep((gap - rowInGap) / (restGap - rowInGap)))
+        return Double(smoothstep((rowGap(pose, layout: layout) - rowInGap) / (restGap - rowInGap)))
     }
+
+    // MARK: The spine
 
     /// Where the spine is taken in by a held mark `markScale` of its size in the word: at its tail's tip (an arc of the
     /// spine's line, which starts inside the tail), the bones getting smaller over a stretch as much smaller than the word's
@@ -115,6 +159,17 @@ nonisolated enum MarkLock {
             tip: (HomeLineGeometry.insideMark + HomeSpineTop.tailLift) * markScale,
             zone: intakeZone * markScale
         )
+    }
+
+    /// Docked, where on the screen (y down from its very top) the spine is gone, and the line under which the page and the
+    /// feed's rows draw it as it is: above it the held mark's own drawing (`HomeHeldMark`) takes it in.
+    static func dockedTip(layout: HomeHeaderLayout) -> CGFloat {
+        let height = layout.tail.y - layout.markRect.minY
+        return layout.topInset + topGap + height * scale + HomeSpineTop.tailLift * feedScale
+    }
+
+    static func dockedCut(layout: HomeHeaderLayout) -> CGFloat {
+        dockedTip(layout: layout) + intakeZone * feedScale + cutRoom
     }
 
     // MARK: Pure parts

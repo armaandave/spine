@@ -780,6 +780,8 @@ struct HomeView: View {
                         HomeFeedRows(model: viewModel.feedModel, glow: glow, onOpen: openCard)
                         HomeFeedFooter(feed: viewModel.feed)
                     }
+                    // Where a mark docked over the feed takes the spine in: the rows draw none of theirs above it.
+                    .modifier(HomeSpineCutScope(glow: glow))
                     // The picture's long press, for the one who may change it: a region above the header row, so the
                     // header and the tiles keep their taps. A press that is held, not a tap, so scrolling works.
                     .overlay(alignment: .top) {
@@ -815,6 +817,12 @@ struct HomeView: View {
                     glow.scrollOffset = offset
                 }
                 .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    // All the way down the feed, for the mark held over it.
+                    max(0, geometry.contentOffset.y + geometry.contentInsets.top)
+                } action: { _, offset in
+                    glow.pageScroll = offset
+                }
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
                     geometry.contentInsets.top
                 } action: { _, top in
                     if glow.contentTopInset != top { glow.contentTopInset = top }
@@ -826,6 +834,8 @@ struct HomeView: View {
                 }
 
                 HomeCornerTitle(art: viewModel.topArt, glow: glow)
+                // The mark, held over the feed once it has ridden the spine's bend there.
+                HomeHeldMark(glow: glow, tint: viewModel.headerTint)
                 HomeNotificationsBell(glow: glow, socialRepository: socialRepository, onUnauthorized: onUnauthorized)
                 HomeRefreshIndicator(model: refresh)
             }

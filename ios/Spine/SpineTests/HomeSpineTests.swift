@@ -290,6 +290,42 @@ final class HomeSpineTests: XCTestCase {
         XCTAssertGreaterThan(width(carried, from: 160, to: 168), full * 0.6)
     }
 
+    /// Docked over the feed, the mark's own drawing (`edge`) takes the spine in at its tail's tip, and under the stretch where
+    /// the bones get smaller it is the page top's and the feed's rows' spine exactly, so the hand-over at the cut has no seam:
+    /// with the tip still on the page top's straight stretch, and with it well down the feed.
+    func testTheDockedMarksSpineIsTheRowsOwnUnderItsIntake() {
+        let (_, envelope) = pageTop()
+        let zone: CGFloat = 20
+        let cut: CGFloat = 30
+        for tip in [envelope.end - 12, envelope.end + 300] {
+            let edge = HomeSpine.edge(envelope: envelope, tip: tip, zone: zone, cut: cut)
+            let all = edge.layers.flatMap { $0.lines.flatMap { $0 } }
+            XCTAssertGreaterThanOrEqual(all.map(\.y).min() ?? -1, 0, "nothing above the tip")
+            XCTAssertGreaterThan(all.map(\.y).max() ?? 0, cut, "it runs past the cut")
+            // A row from the page top's bottom edge down, in the page top's arcs past it.
+            let row = HomeSpine.row(top: 0, height: 600, x: 0)
+            func fibre(_ drawing: HomeSpine.Drawing, _ index: Int) -> [CGPoint] {
+                let fibre = HomeSpine.fibres[index]
+                return drawing.layers.first { $0.width == fibre.width && $0.opacity == fibre.opacity }?.lines.first ?? []
+            }
+            for index in HomeSpine.fibres.indices {
+                var shared = 0
+                for p in fibre(edge, index) where p.y >= zone && p.y + tip >= envelope.end {
+                    let y = p.y + tip - envelope.end
+                    guard let q = fibre(row, index).first(where: { abs($0.y - y) < 0.01 }) else { continue }
+                    XCTAssertEqual(p.x, q.x, accuracy: 0.01, "fibre \(index), \(p.y) under the tip at \(tip)")
+                    shared += 1
+                }
+                XCTAssertGreaterThan(shared, 5, "fibre \(index), tip at \(tip)")
+            }
+            // Small at the tip, full width under the zone.
+            func width(from top: CGFloat, to bottom: CGFloat) -> CGFloat {
+                all.filter { $0.y >= top && $0.y <= bottom }.map { abs($0.x) }.max() ?? 0
+            }
+            XCTAssertLessThan(width(from: 0, to: 3), width(from: zone + 2, to: cut) * 0.35, "tip at \(tip)")
+        }
+    }
+
     func testTheFeedsLastRowEndsOnAWholeBone() {
         let open = HomeSpine.row(top: 233.5, height: 200.25, x: 28)
         let ending = HomeSpine.row(top: 233.5, height: 200.25, x: 28, ends: true)

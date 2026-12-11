@@ -23,6 +23,11 @@ final class HomeGlowModel {
     var isSwipeOpen = false
     /// Points the page has scrolled down; negative while it is pulled past the top.
     var scrollOffset: CGFloat = 0
+    /// Points the page has scrolled down, all the way down the feed, where `scrollOffset` stops counting. Only the mark held
+    /// over the feed reads it (`HomeHeldMark`).
+    var pageScroll: CGFloat = 0
+    /// The page top's height: where the feed's rows start, and take the spine on.
+    var pageTopHeight: CGFloat = 0
     /// Whether today's picture covers the top of the page at rest. Without one the page is plain black there and the
     /// glow shows only while a tile is open.
     var hasRestPicture = false
