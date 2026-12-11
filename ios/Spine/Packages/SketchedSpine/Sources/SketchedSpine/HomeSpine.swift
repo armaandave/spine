@@ -1,18 +1,16 @@
 import CoreGraphics
 import Foundation
 
-/// The main cord as a spine (round 8, "Sketched by hand", its "Loose" look, `round-8e/hand.js`): vertebrae seen from
-/// behind, each one drawn on its own in a few loose pencil strokes that overlap, wander off the line and overshoot their
-/// ends, the side away from the light gone over again and hatched, and now and then a few searching strokes around it.
-/// Nine fibres run through the bones: gathered at each disc, wide inside each bone, parting around each spinous drop, a
-/// pair of them trading places here and there. Two faint construction lines run down the whole length, the way a drawing
-/// starts.
+/// Home's spine: a cable of fine twisted strands and nothing else (no outline, nothing sticking out), drawn in
+/// `HomeSpineNerve.swift`. This file holds its line, its width, its bones and how it is drawn into the page top, the
+/// feed's rows and a held mark; the bones' pencil outline and drop, and the round-8 fibres (`spread`, `offset`), are the
+/// Guide's.
 ///
 /// The line is the cord's: out of the mark's tail, one soft S into the page's middle, straight down between the two groups
-/// of posters, one long soft S-bend to the left edge, then straight down it through the whole feed. The bones come out of
-/// the tail small, are at their widest between the inner posters and through the bend, and settle to the feed's width down
-/// the left edge. No two are alike: each has its own length, width, tilt, wings, drop and disc, and its own strokes, all
-/// from numbers seeded by its place, so the spine is the same on every launch.
+/// of posters, one long soft S-bend to the left edge, then straight down it through the whole feed. The cord comes out of
+/// the tail fine, is at its widest between the inner posters, a little slimmer through the bend, and settles to the feed's
+/// width down the left edge. The bones are no longer drawn, but they still keep its rhythm: each has its own length and
+/// width, seeded by its place, and the cord swells and narrows by them, so the spine is the same on every launch.
 ///
 /// The bones are counted from the page top's bottom edge, on a scale of one bone per pitch (`boundary`): bone 0 starts
 /// there, give or take, the feed's run on down from it and the top's up from it to the mark. So each of the feed's rows,
@@ -25,11 +23,11 @@ public enum HomeSpine {
     /// How far apart the centre line's samples are, in points of arc.
     public static let step: CGFloat = 2
     /// The bones' half-width down the feed, and a bone's length there with its disc: one bone per 10 points.
-    static let feedHalf: CGFloat = 5
+    static let feedHalf: CGFloat = 4.1
     public static let feedPitch: CGFloat = 10
-    /// How far a bone's strokes can reach past its own length: a canvas draws every bone within this of its edges.
+    /// How far past a canvas's edges its bones are taken: the cord between them is drawn from the bones around it.
     public static let reach: CGFloat = 6
-    /// At the feed's end the fibres run on this far past the last bone, gathered, and stop.
+    /// At the feed's end the strands run on this far past the last bone, and stop.
     public static let endRoom: CGFloat = 6
 
     /// A bone's length, with its disc, for its half-width: about twice as long as it is wide, never under 10 points.
@@ -43,16 +41,8 @@ public enum HomeSpine {
     enum Loose {
         /// How much each bone differs from the next (the design's `V`).
         static let variety: CGFloat = 1.5
-        /// The pencil strokes of a bone's outline.
-        static let outline = Strokes(count: 5, overlap: 0.05, overshoot: 1.6, wander: 0.34, offset: 0.45, skip: 0.1)
-        /// How often a bone gets a few searching strokes around it.
-        static let search: CGFloat = 0.8
         /// The fibres' second, shorter wobble.
         static let wobble: CGFloat = 0.06
-        /// The searching strokes: three, further off the line and wandering more, half of them left out.
-        static let searching = Strokes(
-            count: 3, overlap: 0, overshoot: outline.overshoot, wander: outline.wander * 1.6, offset: 1.6, skip: 0.55
-        )
     }
 
     /// How an outline is drawn in strokes (the design's `strokesK` options): how many (`n`), how far they run past each
@@ -183,97 +173,6 @@ public enum HomeSpine {
 
     // MARK: A bone's strokes
 
-    /// A bone's strokes, in its own coordinates (x across, to the right; y along, down the line; 0 at its middle), in the
-    /// design's four groups: every stroke thin, the middle of each stroke again (heavier on the side away from the light),
-    /// and the searching strokes and the hatching.
-    public struct Sketch: Equatable {
-        public enum Kind: Int {
-            case thin, light, heavy, extra
-        }
-
-        public struct Group: Equatable {
-            public var kind: Kind
-            public var width: CGFloat
-            public var opacity: CGFloat
-            public var lines: [[CGPoint]]
-        }
-
-        public var groups: [Group]
-    }
-
-    /// The design's `lookHand`, for one bone: its outline in a few strokes, its drop in two, then its searching strokes and
-    /// its hatching.
-    public static func sketch(_ b: Bone) -> Sketch {
-        var random = Stream(seed: b.seed)
-        let k = clamp(b.W / 6, 0.45, 1.1)
-        let dense = loop(outline(b, &random), 5).map { tilted($0, b) }
-        var strokes = pencil(dense, &random, Loose.outline, k)
-        for line in drop(b, &random, k) {
-            strokes.append(line.map { tilted($0, b) })
-        }
-        var thin: [[CGPoint]] = []
-        var light: [[CGPoint]] = []
-        var heavy: [[CGPoint]] = []
-        for line in strokes {
-            thin.append(line)
-            let m = line.count
-            let lower = Int((CGFloat(m) * 0.16).rounded(.down))
-            let upper = min(Int((CGFloat(m) * 0.84).rounded(.up)), m)
-            guard upper - lower >= 2 else { continue }
-            let core = Array(line[lower ..< upper])
-            let across = line.reduce(0) { $0 + $1.x } / CGFloat(m)
-            let along = line.reduce(0) { $0 + $1.y } / CGFloat(m)
-            if across > 0.12 * b.W || along > 0.3 * b.h {
-                heavy.append(core)
-            } else {
-                light.append(core)
-            }
-        }
-        var extra: [[CGPoint]] = []
-        if random.next() < Loose.search {
-            extra += pencil(dense, &random, Loose.searching, k)
-        }
-        if b.W > 3.6 {
-            // A few short diagonals down the side away from the light, and two ticks under its wing.
-            let count = 2 + Int(random.next() * 3)
-            let u0 = (-0.12 + random.next() * 0.1) * b.h
-            for j in 0 ..< count {
-                let u = u0 + CGFloat(j) * (0.9 + random.next() * 0.4)
-                let v0 = (0.48 + random.next() * 0.1) * b.W
-                let length = (0.26 + random.next() * 0.14) * b.W
-                extra.append([
-                    tilted(CGPoint(x: v0, y: u + 0.45 * length), b), tilted(CGPoint(x: v0 + length * 0.8, y: u - 0.15 * length), b),
-                ])
-            }
-            let wing = b.uR + b.tR / 2
-            for j in 0 ..< 2 {
-                let v0 = (1.06 + CGFloat(j) * 0.18 + random.next() * 0.06) * b.W
-                extra.append([
-                    tilted(CGPoint(x: v0, y: (wing + 0.03) * b.h + 1.6 * k), b),
-                    tilted(CGPoint(x: v0 + 0.16 * b.W, y: (wing + 0.03) * b.h), b),
-                ])
-            }
-        }
-        let thinWidth = 0.34 + random.next() * 0.06
-        let thinOpacity = 0.4 + random.next() * 0.1
-        var groups = [Sketch.Group(kind: .thin, width: thinWidth, opacity: thinOpacity, lines: thin)]
-        if !light.isEmpty {
-            let width = 0.46 + random.next() * 0.12
-            let opacity = 0.44 + random.next() * 0.14
-            groups.append(Sketch.Group(kind: .light, width: width, opacity: opacity, lines: light))
-        }
-        if !heavy.isEmpty {
-            let width = 0.62 + random.next() * 0.16
-            let opacity = 0.58 + random.next() * 0.14
-            groups.append(Sketch.Group(kind: .heavy, width: width, opacity: opacity, lines: heavy))
-        }
-        if !extra.isEmpty {
-            let opacity = 0.28 + random.next() * 0.1
-            groups.append(Sketch.Group(kind: .extra, width: 0.34, opacity: opacity, lines: extra))
-        }
-        return Sketch(groups: groups)
-    }
-
     /// The bone's outline as a closed control polygon, before its tilt (`bonePolyK`): a block, a little waisted, with a
     /// short thick wing high on each side, every point a little off.
     static func outline(_ b: Bone, _ random: inout Stream) -> [CGPoint] {
@@ -324,63 +223,6 @@ public enum HomeSpine {
             for j in 0 ..< k {
                 out.append(catmullRom(V2(p0), V2(p1), V2(p2), V2(p3), Double(j) / Double(k)).cg)
             }
-        }
-        return out
-    }
-
-    /// JavaScript's `Math.round`: halves go up.
-    private static func jsRound(_ value: CGFloat) -> Int {
-        Int((value + 0.5).rounded(.down))
-    }
-
-    /// A closed outline split into a few strokes that overlap, wander off the line and overshoot their ends (`strokesK`).
-    static func pencil(_ dense: [CGPoint], _ random: inout Stream, _ o: Strokes, _ k: CGFloat) -> [[CGPoint]] {
-        let n = dense.count
-        let r0 = random.next()
-        var cuts: [CGFloat] = []
-        for j in 0 ..< o.count {
-            let jitter = (random.next() - 0.5) * 0.5 / CGFloat(o.count)
-            cuts.append((r0 + CGFloat(j) / CGFloat(o.count) + jitter + 1).truncatingRemainder(dividingBy: 1))
-        }
-        cuts.sort()
-        func extend(_ p: CGPoint, from q: CGPoint, by length: CGFloat) -> CGPoint {
-            var l = hypot(p.x - q.x, p.y - q.y)
-            if l == 0 { l = 1 }
-            return CGPoint(x: p.x + (p.x - q.x) / l * length, y: p.y + (p.y - q.y) / l * length)
-        }
-        var out: [[CGPoint]] = []
-        for j in 0 ..< o.count {
-            if o.skip > 0, random.next() < o.skip { continue }
-            let i0 = jsRound((cuts[j] - o.overlap * random.next()) * CGFloat(n))
-            let next = j + 1 < o.count ? cuts[j + 1] : cuts[0] + 1
-            let i1 = jsRound((next + o.overlap * random.next()) * CGFloat(n))
-            let amp = o.wander * k * (0.5 + random.next())
-            let ph1 = random.next() * tau
-            let ph2 = random.next() * tau
-            let off0 = (random.next() - 0.5) * o.offset * k
-            var points: [CGPoint] = []
-            if i1 >= i0 {
-                points.reserveCapacity(i1 - i0 + 3)
-                for i in i0 ... i1 {
-                    let ii = ((i % n) + n) % n
-                    let a = dense[(ii - 1 + n) % n]
-                    let c = dense[(ii + 1) % n]
-                    var l = hypot(c.x - a.x, c.y - a.y)
-                    if l == 0 { l = 1 }
-                    let t = CGFloat(i - i0) / CGFloat(max(1, i1 - i0))
-                    let d = off0 + amp * (0.6 * sin(tau * 1.3 * t + ph1) + 0.4 * sin(tau * 2.7 * t + ph2))
-                    points.append(CGPoint(x: dense[ii].x + (c.y - a.y) / l * d, y: dense[ii].y - (c.x - a.x) / l * d))
-                }
-            }
-            if points.count > 3 {
-                let first = extend(points[0], from: points[2], by: o.overshoot * k * (0.4 + random.next()))
-                points.insert(first, at: 0)
-                let last = extend(
-                    points[points.count - 1], from: points[points.count - 3], by: o.overshoot * k * (0.4 + random.next())
-                )
-                points.append(last)
-            }
-            out.append(points)
         }
         return out
     }
@@ -542,39 +384,12 @@ public enum HomeSpine {
         return g.c + v
     }
 
-    // MARK: The construction lines
-
-    /// The two faint construction lines (`guideK`): one down the middle, one 6.5 pt to its right, each wandering on two
-    /// slow sines.
-    struct ConstructionLine {
-        var offset: CGFloat
-        var phase: CGFloat
-        var phase2: CGFloat
-        var opacity: CGFloat
-    }
-
-    static let guides: [ConstructionLine] = [guide(offset: 0, seed: 901, opacity: 0.16), guide(offset: 6.5, seed: 907, opacity: 0.11)]
-    static let guideWidth: CGFloat = 0.4
-    /// The construction lines' samples are this far apart.
-    static let guideStep: CGFloat = 3
-
-    private static func guide(offset: CGFloat, seed: UInt32, opacity: CGFloat) -> ConstructionLine {
-        var random = Stream(seed: seed)
-        let phase = random.next() * tau
-        let phase2 = random.next() * tau
-        return ConstructionLine(offset: offset, phase: phase, phase2: phase2, opacity: opacity)
-    }
-
-    static func offset(guide: ConstructionLine, phase: CGFloat) -> CGFloat {
-        guide.offset + 0.5 * sin(phase / 230 * tau + guide.phase) + 0.3 * sin(phase / 71 * tau + guide.phase2)
-    }
-
     // MARK: Width
 
     /// How wide the spine is: its bones' half-width at `s` points of arc from the line's start, given where the mark's
-    /// tail ends (`tip`), where the bend starts and ends, and where the page top ends (`end`): 2.2 at the tail, 7.4 from 43
-    /// pt under the tail's tip, between the inner posters and through the bend, settling to the feed's 5 a little past the
-    /// bend.
+    /// tail ends (`tip`), where the bend starts and ends, and where the page top ends (`end`): 2 at the tail, growing over
+    /// 100 pt under the tail's tip to 9 between the inner posters, 6.8 through the bend, settling to the feed's 4.1 past
+    /// the bend. The cord takes most of it (`cordShare`).
     public struct Envelope {
         public var tip: CGFloat
         public var bendStart: CGFloat
@@ -588,18 +403,20 @@ public enum HomeSpine {
             self.end = end
         }
 
-        static let tail: CGFloat = 2.2
-        static let full: CGFloat = 7.4
+        static let tail: CGFloat = 2.0
+        static let full: CGFloat = 9.0
+        static let bend: CGFloat = 6.8
 
-        /// Where it has settled to the feed's width: 36 pt past the bend, and always 30 pt before the page top ends, so
+        /// Where it has settled to the feed's width: 56 pt past the bend, and always 30 pt before the page top ends, so
         /// the bones that meet the feed are the feed's.
         private var settled: CGFloat {
-            max(min(bendEnd + 36, end - 30), bendEnd - 7)
+            max(min(bendEnd + 56, end - 30), bendEnd - 7)
         }
 
         private var keys: [(at: CGFloat, value: CGFloat)] {
             var keys: [(at: CGFloat, value: CGFloat)] = [
-                (tip - 3, Self.tail), (tip + 43, Self.full), (bendStart - 6, Self.full), (bendEnd - 8, Self.full),
+                (tip - 3, Self.tail), (tip + 20, 2.8), (tip + 48, 4.2), (tip + 76, 6.3), (tip + 100, Self.full),
+                (bendStart - 14, Self.full), (bendStart + 12, Self.bend), (bendEnd - 12, Self.bend),
                 (settled, HomeSpine.feedHalf),
             ]
             for index in keys.indices.dropFirst() where keys[index].at < keys[index - 1].at {
@@ -863,8 +680,8 @@ public enum HomeSpine {
 
     // MARK: Drawings
 
-    /// What the spine draws, in layers of one stroke width and opacity: every fibre and construction line its own, the
-    /// bones' strokes gathered by their group, width and opacity (each to 0.04), so a canvas draws a few dozen paths.
+    /// What the spine draws, in layers of one stroke width and opacity: one for each depth and weight of strand, so a
+    /// canvas draws a few dozen paths.
     public struct Drawing {
         public struct Layer {
             public var width: CGFloat
@@ -899,15 +716,17 @@ public enum HomeSpine {
             }
         }
 
-        mutating func add(_ sketch: Sketch, fade: CGFloat = 1, placing place: ([CGPoint]) -> [CGPoint]) {
-            for group in sketch.groups {
-                let width = (group.width / 0.04).rounded()
-                let opacity = (group.opacity * fade / 0.04).rounded()
-                guard opacity > 0 else { continue }
-                add(
-                    group.lines.map(place), key: 1000 + group.kind.rawValue * 10000 + Int(width) * 100 + Int(opacity),
-                    width: width * 0.04, opacity: opacity * 0.04
-                )
+        /// The strands: far layers first, so the near ones lie over them.
+        mutating func add(_ drawn: HomeLines) {
+            var lines = drawn
+            lines.finish()
+            for depth in 0 ..< depths {
+                for cls in 0 ..< classes {
+                    add(
+                        lines.layers[depth * classes + cls], key: 10 + depth * classes + cls,
+                        width: classWidth[cls] * depthWidth[depth], opacity: min(classOpacity[cls] * depthOpacity[depth], 0.85)
+                    )
+                }
             }
         }
     }
@@ -917,10 +736,10 @@ public enum HomeSpine {
 
     /// How the spine's free end is taken in when the line has grown shorter than the spine: the mark held at the top of the
     /// screen as Home scrolls, the page coming up to it. Whatever the line would carry up past the tail's tip is drawn into
-    /// it instead: within `zone` of `tip` (an arc of the line) every bone and fibre is smaller, and closer to the next, the
-    /// nearer it is to the tip, so the bones slide up into the tail getting smaller and are gone there.
+    /// it instead: within `zone` of `tip` (an arc of the line) the cord is narrower, and its stretch shorter, the nearer it
+    /// is to the tip, so it slides up into the tail getting smaller and is gone there.
     public struct Intake: Equatable, Sendable {
-        /// The arc of the line where the spine is gone, and how far below it the bones start to get smaller.
+        /// The arc of the line where the spine is gone, and how far below it the cord starts to get smaller.
         public var tip: CGFloat
         public var zone: CGFloat
 
@@ -928,12 +747,6 @@ public enum HomeSpine {
             self.tip = tip
             self.zone = zone
         }
-
-        /// A bone is gone by the time it is this small, and whole from this size up.
-        static let goneScale: CGFloat = 0.05
-        static let wholeScale: CGFloat = 0.18
-        /// And it is gone this close to the tip, whatever its size.
-        static let goneRoom: CGFloat = 2
 
         /// Where a place the line would carry to arc `x` is drawn, and how big it is there, with the intake `weight` of the
         /// way in (0: as the line carries it; 1: all of it within the zone). Fully in, the drawn arc is the tip plus `zone`
@@ -944,17 +757,11 @@ public enum HomeSpine {
             let e = exp((x - from) / zone)
             return (x + weight * (tip + zone * e - x), 1 + weight * (e - 1))
         }
-
-        /// How much of a bone drawn at arc `at`, at `scale` of its size, is still to be seen: it fades out as it gets small,
-        /// and as it reaches the tip.
-        func shown(at: CGFloat, scale: CGFloat) -> CGFloat {
-            smoothstep((scale - Self.goneScale) / (Self.wholeScale - Self.goneScale)) * smoothstep((at - tip) / Self.goneRoom)
-        }
     }
 
     /// The spine of the page top along `line`, which ends (`line.end`) at the page top's bottom edge. `envelope` is the
-    /// spine at rest, and so are its bones: as a tile opens or closes, it is the same spine and is only carried, every bone
-    /// and fibre as it was drawn. It hangs from the page top's bottom edge, so a line that has grown longer pulls its free
+    /// spine at rest, and so are its bones: as a tile opens or closes, it is the same spine and is only carried, every
+    /// strand as it was drawn. It hangs from the page top's bottom edge, so a line that has grown longer pulls its free
     /// end down from the mark. `reel` is how much of it is wound up at the end of the bend, once that is off the screen:
     /// all above it has been drawn that much further down the line. `whip` swings its free end out, to the right going down.
     /// `intake`: a line shorter than the spine takes its free end in at the mark's tail (`Intake`), as much more of it the
@@ -997,51 +804,31 @@ public enum HomeSpine {
         // What is added to an arc to get its phase: `anchor` at the page top's bottom edge.
         let shift = anchor - end
         var collector = Collector()
-        // The construction lines and the fibres on the feed's grid (whole points from the bottom edge), one sample past it.
-        for (index, guide) in guides.enumerated() {
-            var points: [CGPoint] = []
-            var s = end - (end / guideStep).rounded(.down) * guideStep
-            while s <= end + guideStep + 0.001 {
-                let place = placed(s)
-                if !isIn(place) {
-                    let across = offset(guide: guide, phase: s + shift) * place.scale
-                    points.append(frame(at: place.at, s: s).place(CGPoint(x: across, y: 0)))
-                }
-                s += guideStep
-            }
-            collector.add([points], key: index, width: guideWidth, opacity: guide.opacity)
-        }
-        var lines = [[CGPoint]](repeating: [], count: fibres.count)
+        // The fibres on the feed's grid (whole points from the bottom edge), one sample past it.
+        var lines = HomeLines()
         var cursor = 0
         var s = end - end.rounded(.down)
         while s <= end + 1.001 {
             let place = placed(s)
             if !isIn(place) {
-                let g = spread(at: s, bones: bones, cursor: &cursor)
+                let turn = homeTurn(line, at: place.at)
+                let g = homeSpread(
+                    at: s, bones: bones, cursor: &cursor, tail: 1 - smoothstep((s - envelope.tip) / 85),
+                    bend: smoothstep(abs(turn) / homeBendTurn), below: s - envelope.tip
+                )
                 let f = frame(at: place.at, s: s)
-                for index in fibres.indices {
-                    let across = offset(fibre: index, spread: g, phase: s + shift) * place.scale
-                    lines[index].append(f.place(CGPoint(x: across, y: 0)))
+                for index in homeStrands.indices {
+                    let st = homeStrand(index, cord: g, phase: s + shift)
+                    let across = st.x * homeTaper(place.scale)
+                    lines.add(
+                        f.place(CGPoint(x: across, y: 0)), local: CGPoint(x: across, y: place.at), fibre: index,
+                        depth: st.depth
+                    )
                 }
             }
             s += 1
         }
-        for (index, fibre) in fibres.enumerated() {
-            collector.add([lines[index]], key: 10 + index, width: fibre.width, opacity: fibre.opacity)
-        }
-        // Every bone that starts above the bottom edge's reach (the last one is only there for the fibres).
-        for b in bones.dropLast() {
-            let place = placed(b.c)
-            let shown = weight > 0 ? intake?.shown(at: place.at, scale: place.scale) ?? 1 : 1
-            guard shown > 0.01 else { continue }
-            let f = frame(at: place.at, s: b.c)
-            // One that has left the screen is nothing to draw.
-            guard f.point.x > -2 * Envelope.full - reach else { continue }
-            let k = place.scale
-            collector.add(sketch(b), fade: shown) { points in
-                points.map { f.place(CGPoint(x: $0.x * k, y: $0.y * k)) }
-            }
-        }
+        collector.add(lines)
         return collector.drawing
     }
 
@@ -1049,8 +836,8 @@ public enum HomeSpine {
     /// bend: what `top` draws with an `intake` there, but from the page top's bones and the feed's alike, so it carries on
     /// down the feed. `envelope` is the page top's at rest (its bones; `envelope.end` is the page top's bottom edge, where
     /// the feed's rows take over), and `tip` the arc of the page top's line at rest where the spine is gone (the tail's
-    /// tip), past `envelope.end` once the feed is under the mark. Within `zone` under the tip every bone and fibre is
-    /// smaller and closer to the next, as `Intake` has them; from there on all is as the page top and the rows draw it, and
+    /// tip), past `envelope.end` once the feed is under the mark. Within `zone` under the tip the cord is narrower and its
+    /// stretch shorter, as `Intake` has them; from there on all is as the page top and the rows draw it, and
     /// the drawing runs a bone past `cut` under the tip, where they take over. In the tip's own coordinates: the tip at
     /// (0, 0), the line straight down +y.
     public static func edge(envelope: Envelope, tip: CGFloat, zone: CGFloat, cut: CGFloat) -> Drawing {
@@ -1083,51 +870,28 @@ public enum HomeSpine {
         // The phase at an arc: `anchor` at the page top's bottom edge, as `top` and `row` count it.
         let shift = anchor - end
         var collector = Collector()
-        for (index, guide) in guides.enumerated() {
-            var points: [CGPoint] = []
-            var s = end + ((low - end) / guideStep).rounded(.down) * guideStep
-            while s <= high + guideStep + 0.001 {
-                let place = placed(s)
-                if place.scale >= 0.02 {
-                    points.append(CGPoint(x: offset(guide: guide, phase: s + shift) * place.scale, y: place.at))
-                }
-                s += guideStep
-            }
-            collector.add([points], key: index, width: guideWidth, opacity: guide.opacity)
-        }
-        var lines = [[CGPoint]](repeating: [], count: fibres.count)
+        var lines = HomeLines()
         var cursor = 0
         var s = end + (low - end).rounded(.down)
         while s <= high + 1.001 {
             let place = placed(s)
             if place.scale >= 0.02 {
-                let g = spread(at: s, bones: bones, cursor: &cursor)
-                for index in fibres.indices {
-                    let across = offset(fibre: index, spread: g, phase: s + shift) * place.scale
-                    lines[index].append(CGPoint(x: across, y: place.at))
+                let g = homeSpread(at: s, bones: bones, cursor: &cursor)
+                for index in homeStrands.indices {
+                    let st = homeStrand(index, cord: g, phase: s + shift)
+                    lines.add(CGPoint(x: st.x * homeTaper(place.scale), y: place.at), fibre: index, depth: st.depth)
                 }
             }
             s += 1
         }
-        for (index, fibre) in fibres.enumerated() {
-            collector.add([lines[index]], key: 10 + index, width: fibre.width, opacity: fibre.opacity)
-        }
-        for b in bones where b.a + b.p + reach > low && b.a - reach < high {
-            let place = placed(b.c)
-            let shown = intake.shown(at: place.at, scale: place.scale)
-            guard shown > 0.01 else { continue }
-            let k = place.scale
-            collector.add(sketch(b), fade: shown) { points in
-                points.map { CGPoint(x: $0.x * k, y: place.at + $0.y * k) }
-            }
-        }
+        collector.add(lines)
         return collector.drawing
     }
 
     /// The spine down the feed's left edge, at `x`, through one row: `top` is the row's top (points under the page top's
     /// bottom edge) and `height` its height, and the drawing is in the row's own coordinates. `ends`: the feed ends with
-    /// this row, so the spine does too, on a whole bone at least `endRoom` before the row's end, the fibres and the
-    /// construction lines gathering for `endRoom` after it.
+    /// this row, so the spine does too, on a whole bone at least `endRoom` before the row's end, the fibres running on for
+    /// `endRoom` after it.
     public static func row(top: CGFloat, height: CGFloat, x: CGFloat, ends: Bool = false) -> Drawing {
         let bottom = top + height
         let first = Int(((top - reach) / feedPitch).rounded(.down)) - 2
@@ -1142,35 +906,19 @@ public enum HomeSpine {
         guard let lastBone = bones.last else { return collector.drawing }
         // Where the lines stop: a sample past the row's end, or, at the feed's end, just after the last bone.
         let end = ends ? min(bottom, lastBone.a + lastBone.p + endRoom) : .infinity
-        for (index, guide) in guides.enumerated() {
-            var points: [CGPoint] = []
-            var y = ((top - guideStep) / guideStep).rounded(.down) * guideStep
-            let stop = min(bottom + guideStep, end)
-            while y <= stop + 0.001 {
-                points.append(CGPoint(x: x + offset(guide: guide, phase: anchor + y), y: y - top))
-                y += guideStep
-            }
-            collector.add([points], key: index, width: guideWidth, opacity: guide.opacity)
-        }
-        var lines = [[CGPoint]](repeating: [], count: fibres.count)
+        var lines = HomeLines()
         var cursor = 0
         var y = top.rounded(.down) - 1
         let stop = min(bottom.rounded(.up) + 1, end)
         while y <= stop + 0.001 {
-            let g = spread(at: y, bones: bones, cursor: &cursor)
-            for index in fibres.indices {
-                lines[index].append(CGPoint(x: x + offset(fibre: index, spread: g, phase: anchor + y), y: y - top))
+            let g = homeSpread(at: y, bones: bones, cursor: &cursor)
+            for index in homeStrands.indices {
+                let st = homeStrand(index, cord: g, phase: anchor + y)
+                lines.add(CGPoint(x: x + st.x, y: y - top), fibre: index, depth: st.depth)
             }
             y += 1
         }
-        for (index, fibre) in fibres.enumerated() {
-            collector.add([lines[index]], key: 10 + index, width: fibre.width, opacity: fibre.opacity)
-        }
-        for b in bones where b.a - reach < bottom && b.a + b.p + reach > top {
-            collector.add(sketch(b)) { points in
-                points.map { CGPoint(x: x + $0.x, y: b.c - top + $0.y) }
-            }
-        }
+        collector.add(lines)
         return collector.drawing
     }
 

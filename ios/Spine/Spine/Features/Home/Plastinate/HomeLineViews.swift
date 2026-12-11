@@ -381,7 +381,7 @@ enum HomeStrand {
 }
 
 /// The spine down the left edge through one feed row, and that row's post's branch to its poster: a tiny `Canvas` per row.
-/// `top` is where the row starts under the page top's bottom edge and `height` is the row's: the bones and fibres are
+/// `top` is where the row starts under the page top's bottom edge and `height` is the row's: the bones and strands are
 /// worked out from that place (`HomeSpine.row`), so they carry on from the page top and from row to row with no seam. The
 /// rows carry their own spacing, and the spine runs on to the last row (`ends`), where it ends on a whole bone.
 struct FeedRowLines: View {
@@ -408,8 +408,8 @@ struct FeedRowLines: View {
         }
         ZStack(alignment: .topLeading) {
             Canvas { context, size in
-                // Each row draws only its own stretch: the bones it shares with the rows around it are drawn whole by each,
-                // and cut at the seam.
+                // Each row draws only its own stretch: its strands run a point past each edge, just as the rows around it
+                // draw them there, and are cut at the seam.
                 var drawing = context
                 drawing.clip(to: Path(CGRect(origin: .zero, size: size)))
                 for layer in spine {
