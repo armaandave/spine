@@ -148,7 +148,7 @@ private struct HomeTopHeader: View {
             // opening a plain cut-out) is drawn in it, so it reads as the word's "o". At launch the launch screen's
             // logo flies into the mark's place and "H me" slides in beside it (`LaunchHandoff`); until they land the
             // real ones stay hidden under them.
-            HomeTitleWord(color: wordColor, markWidth: HomeHeaderLayout.markWidth)
+            ScrolledWord(color: wordColor, glow: glow)
                 .animation(SpineMotion.animation(reduceMotion: reduceMotion), value: tints)
                 .animation(SpineMotion.animation(reduceMotion: reduceMotion), value: launch?.heldWordColor == nil)
                 .opacity(hidesLogo ? 0 : 1)
@@ -292,6 +292,24 @@ private struct MarkPose: ViewModifier {
     }
 }
 
+/// The word with its letters where the scroll has them: drawn into the mark as it settles at the top (`MarkLock.letters`).
+/// Only this reads the scroll offset, so a scroll redraws the two letters and nothing else of the header. Under Reduce
+/// Motion the word scrolls away whole.
+private struct ScrolledWord: View {
+    let color: Color
+    let glow: HomeGlowModel
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let layout = HomeHeaderLayout(width: glow.screenWidth, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
+        let letters = reduceMotion
+            ? (h: MarkLock.Letter(), me: MarkLock.Letter())
+            : MarkLock.letters(scroll: glow.scrollOffset, layout: layout)
+        HomeTitleWord(color: color, markWidth: HomeHeaderLayout.markWidth, h: letters.h, me: letters.me)
+    }
+}
+
 /// The header's room: down to the closed row, and only down to the open tile's start while one is open.
 private struct HeaderHeight: ViewModifier, Animatable {
     var p: CGFloat
@@ -315,6 +333,9 @@ struct HomeTitleWord: View {
     let color: Color
     /// The width of the gap the mark fills, between the two pieces.
     var markWidth: CGFloat
+    /// Where each piece is drawn, from its place in the word: as the page scrolls they are drawn into the mark.
+    var h = MarkLock.Letter()
+    var me = MarkLock.Letter()
 
     private static let size = HomePlastinate.Text.wordSize
 
@@ -322,9 +343,11 @@ struct HomeTitleWord: View {
         HStack(spacing: 0) {
             piece("H")
                 .frame(width: HomeHeaderLayout.hBoxWidth, alignment: .trailing)
+                .modifier(LetterPose(letter: h))
             Color.clear
                 .frame(width: HomeHeaderLayout.wordGap + markWidth + HomeHeaderLayout.wordGap)
             piece("me")
+                .modifier(LetterPose(letter: me))
         }
         .frame(height: Self.size)
         .fixedSize()
@@ -355,6 +378,19 @@ struct HomeTitleWord: View {
         renderer.scale = scale
         renderer.isOpaque = false
         return renderer.uiImage
+    }
+}
+
+/// A piece of the word where `MarkLock.letters` has it: blurred at its own size, then scaled about its middle and moved.
+private struct LetterPose: ViewModifier {
+    let letter: MarkLock.Letter
+
+    func body(content: Content) -> some View {
+        content
+            .blur(radius: letter.blur)
+            .scaleEffect(letter.scale)
+            .offset(letter.offset)
+            .opacity(letter.opacity)
     }
 }
 

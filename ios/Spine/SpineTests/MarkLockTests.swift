@@ -211,6 +211,52 @@ final class MarkLockTests: XCTestCase {
         }
     }
 
+    /// "H" and "me" are just the word until the mark starts to settle. Then they go with it and are drawn into it: smaller
+    /// and fainter with every point of scroll, never a jump, ending in its body, gone before the closed row reaches its
+    /// wings (where the posters are caught).
+    func testTheWordIsDrawnIntoTheMarkBeforeThePostersAre() {
+        for layout in layouts {
+            let start = layout.markRect.minY - MarkLock.topGap - MarkLock.settle
+            let end = start + MarkLock.wordIntake
+            let at = "\(layout.width) pt wide"
+            for scroll in stride(from: CGFloat(0), through: start, by: 4) {
+                let letters = MarkLock.letters(scroll: scroll, layout: layout)
+                XCTAssertEqual(letters.h, MarkLock.Letter(), at)
+                XCTAssertEqual(letters.me, MarkLock.Letter(), at)
+            }
+            var last = MarkLock.letters(scroll: start, layout: layout)
+            for scroll in stride(from: start + 0.5, through: end + 100, by: 0.5) {
+                let now = MarkLock.letters(scroll: scroll, layout: layout)
+                for (before, after) in [(last.h, now.h), (last.me, now.me)] {
+                    XCTAssertLessThanOrEqual(after.opacity, before.opacity + accuracy, "\(at), \(scroll) down")
+                    XCTAssertLessThanOrEqual(after.scale, before.scale + accuracy, "\(at), \(scroll) down")
+                    let moved = hypot(after.offset.width - before.offset.width, after.offset.height - before.offset.height)
+                    XCTAssertLessThan(moved, 2, "\(at), \(scroll) down")
+                }
+                last = now
+            }
+            let gone = MarkLock.letters(scroll: end, layout: layout)
+            XCTAssertEqual(gone.h.opacity, 0, accuracy: accuracy, at)
+            XCTAssertEqual(gone.me.opacity, 0, accuracy: accuracy, at)
+            // Their middles end in the held mark.
+            guard let pose = MarkLock.pose(scroll: end, layout: layout) else { return XCTFail(at) }
+            let box = pose.markRect(layout: layout)
+            let middleY = layout.wordTop + HomePlastinate.Text.wordSize / 2
+            let middles = [
+                (layout.hLeft + HomeHeaderLayout.hBoxWidth / 2, gone.h),
+                (layout.meLeft + HomeHeaderLayout.meInk.advance / 2, gone.me),
+            ]
+            for (x, letter) in middles {
+                let middle = CGPoint(x: x + letter.offset.width, y: middleY + letter.offset.height)
+                XCTAssertTrue(box.contains(middle), "\(at): \(middle) in \(box)")
+            }
+            // The closed row reaches the held wings later.
+            let wingBelowTail = (layout.leftWing.y - layout.tail.y) * MarkLock.scale
+            let rowReached = layout.rowTop - MarkLock.rowInGap - MarkLock.topGap - height(layout) * MarkLock.scale - wingBelowTail
+            XCTAssertLessThan(end, rowReached, at)
+        }
+    }
+
     /// Held, a strand goes with what it holds: a poster's fades with the poster, so no stub is left hanging from the mark, and
     /// one to what an empty tile offers is gone by the time the row reaches it.
     func testItsStrandsGoWithWhatTheyHoldOnceItIsHeld() {

@@ -102,6 +102,56 @@ nonisolated enum MarkLock {
         )
     }
 
+    // MARK: The word
+
+    /// Over this much scroll from where the mark starts to settle, "H" and "me" are drawn into it.
+    static let wordIntake: CGFloat = 110
+    /// Drawn in, each letter is this much smaller and this blurred (points, at its own size) at the end, and fully there
+    /// until this share of the way.
+    static let letterShrink: CGFloat = 0.75
+    static let letterBlur: CGFloat = 6
+    static let letterFadeFrom: CGFloat = 0.3
+
+    /// One of the word's letters ("H" or "me") as the mark is held: moved, scaled about its own middle, blurred and faded.
+    struct Letter: Equatable {
+        var offset: CGSize = .zero
+        var scale: CGFloat = 1
+        var blur: CGFloat = 0
+        var opacity: Double = 1
+    }
+
+    /// "H" and "me" with the page scrolled `scroll` down: they go with the mark as it settles at the top, smaller, as if
+    /// still its word, and are drawn into it on the way, getting smaller, blurred and fainter the nearer they get, gone
+    /// before the closed row's posters reach its wings. Before the mark starts to settle they are just the word.
+    static func letters(scroll: CGFloat, layout: HomeHeaderLayout) -> (h: Letter, me: Letter) {
+        guard let pose = pose(scroll: scroll, layout: layout) else { return (Letter(), Letter()) }
+        let start = layout.markRect.minY - topGap - settle
+        let t = min(max((scroll - start) / wordIntake, 0), 1)
+        // In slowly, then faster: taken in.
+        let pull = t * t
+        let fade = smoothstep((t - letterFadeFrom) / (1 - letterFadeFrom))
+        // The mark's body, where the letters go.
+        let body = CGPoint(
+            x: layout.markRect.midX,
+            y: layout.baseline - (HomeHeaderLayout.logoBaseline - HomeHeaderLayout.logoBodyTop) * layout.unit / 2
+        )
+        let into = pose.mapped(body, layout: layout)
+        func letter(_ middle: CGPoint) -> Letter {
+            let settled = pose.mapped(middle, layout: layout)
+            let at = CGPoint(x: settled.x + (into.x - settled.x) * pull, y: settled.y + (into.y - settled.y) * pull)
+            return Letter(
+                offset: CGSize(width: at.x - middle.x, height: at.y - middle.y),
+                scale: pose.scale * (1 - letterShrink * pull),
+                blur: letterBlur * pull,
+                opacity: Double(1 - fade)
+            )
+        }
+        let middleY = layout.wordTop + HomePlastinate.Text.wordSize / 2
+        let h = CGPoint(x: layout.hLeft + HomeHeaderLayout.hBoxWidth / 2, y: middleY)
+        let me = CGPoint(x: layout.meLeft + HomeHeaderLayout.meInk.advance / 2, y: middleY)
+        return (letter(h), letter(me))
+    }
+
     // MARK: The closed row
 
     /// The scroll at which the last poster is in: just before the closed row's headings start to leave.
