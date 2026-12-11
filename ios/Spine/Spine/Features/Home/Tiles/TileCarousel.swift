@@ -228,7 +228,8 @@ struct PosterPull: ViewModifier, Animatable {
         let progress = gain * MarkLock.rowProgress(scroll: scroll, layout: layout, pose: lock)
         let pull = ClosedRowPull.poster(
             tile: tile, slot: slot, progress: progress, layout: layout, contentWidth: contentWidth,
-            wings: lock?.wings(layout: layout), inside: HomeLineGeometry.insideMark * (lock?.scale ?? 1)
+            wings: lock?.wings(layout: layout), inside: HomeLineGeometry.insideMark * (lock?.scale ?? 1),
+            catchLine: lock.map { MarkLock.catchLine(pose: $0, layout: layout) }, catchWeight: gain
         )
         let rowScale = max(rowScale, 0.01)
         content

@@ -638,6 +638,36 @@ public enum HomeSpine {
                 point: CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t), tangent: CGPoint(x: tx / l, y: ty / l)
             )
         }
+
+        /// The arc where the line is `y` down the page (the line only ever runs down it), between samples.
+        public func arc(atY y: CGFloat) -> CGFloat {
+            guard let first = points.first, y > first.y else { return 0 }
+            var low = 0
+            var high = points.count - 1
+            guard y < points[high].y else { return CGFloat(high) * HomeSpine.step }
+            while high - low > 1 {
+                let mid = (low + high) / 2
+                if points[mid].y <= y { low = mid } else { high = mid }
+            }
+            let t = (y - points[low].y) / max(points[high].y - points[low].y, 1e-6)
+            return (CGFloat(low) + t) * HomeSpine.step
+        }
+
+        /// The line from arc `arc` on: what is left of it once a mark riding it has taken in all above that.
+        public func dropping(_ arc: CGFloat) -> Line {
+            guard arc > 0 else { return self }
+            let total = CGFloat(points.count - 1) * HomeSpine.step
+            var kept: [CGPoint] = []
+            var turns: [CGPoint] = []
+            var s = arc
+            while s <= total {
+                let f = frame(at: s)
+                kept.append(f.point)
+                turns.append(f.tangent)
+                s += HomeSpine.step
+            }
+            return Line(points: kept, tangents: turns, bendStart: bendStart - arc, bendEnd: bendEnd - arc, end: end - arc)
+        }
     }
 
     /// A place on the spine: where it is, and which way the spine runs there.
@@ -757,6 +787,25 @@ public enum HomeSpine {
 
     private static func cubic(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint, _ d: CGPoint, _ t: CGFloat) -> CGPoint {
         bezier(V2(a), V2(b), V2(c), V2(d), Double(t)).cg
+    }
+
+    /// Where the S-bend of `line` (its end in its place) is `y` down the page: straight above it, `centerX`; below it,
+    /// `edgeX`. The bend only ever runs down the page, so there is one such point.
+    public static func bendPoint(y: CGFloat, centerX: CGFloat, edgeX: CGFloat, bendStart: CGFloat, bendEnd: CGFloat) -> CGPoint {
+        guard y > bendStart else { return CGPoint(x: centerX, y: y) }
+        guard y < bendEnd else { return CGPoint(x: edgeX, y: y) }
+        let height = bendEnd - bendStart
+        let b0 = CGPoint(x: centerX, y: bendStart)
+        let b1 = CGPoint(x: centerX, y: bendStart + height * bendTopReach)
+        let b2 = CGPoint(x: edgeX, y: bendEnd - height * bendBottomReach)
+        let b3 = CGPoint(x: edgeX, y: bendEnd)
+        var low: CGFloat = 0
+        var high: CGFloat = 1
+        for _ in 0 ..< 40 {
+            let mid = (low + high) / 2
+            if cubic(b0, b1, b2, b3, mid).y < y { low = mid } else { high = mid }
+        }
+        return CGPoint(x: cubic(b0, b1, b2, b3, (low + high) / 2).x, y: y)
     }
 
     // MARK: The page top's bones
@@ -991,6 +1040,85 @@ public enum HomeSpine {
             let k = place.scale
             collector.add(sketch(b), fade: shown) { points in
                 points.map { f.place(CGPoint(x: $0.x * k, y: $0.y * k)) }
+            }
+        }
+        return collector.drawing
+    }
+
+    /// The spine taken in by a mark held over its straight stretch down the left edge, once Home has scrolled past the
+    /// bend: what `top` draws with an `intake` there, but from the page top's bones and the feed's alike, so it carries on
+    /// down the feed. `envelope` is the page top's at rest (its bones; `envelope.end` is the page top's bottom edge, where
+    /// the feed's rows take over), and `tip` the arc of the page top's line at rest where the spine is gone (the tail's
+    /// tip), past `envelope.end` once the feed is under the mark. Within `zone` under the tip every bone and fibre is
+    /// smaller and closer to the next, as `Intake` has them; from there on all is as the page top and the rows draw it, and
+    /// the drawing runs a bone past `cut` under the tip, where they take over. In the tip's own coordinates: the tip at
+    /// (0, 0), the line straight down +y.
+    public static func edge(envelope: Envelope, tip: CGFloat, zone: CGFloat, cut: CGFloat) -> Drawing {
+        let end = envelope.end
+        let intake = Intake(tip: 0, zone: zone)
+        // Arcs (of the line at rest) from where it is too small to draw to a bone past the cut.
+        let low = tip + zone * (1 + log(0.02))
+        let high = tip + cut + reach
+        // The bones there: the page top's while it reaches that far, then the feed's, on from the page top's last.
+        var bones: [Bone] = []
+        var next = Int(((low - end - reach) / feedPitch).rounded(.down)) - 2
+        if low - 2 * pitch(half: Envelope.full) < end {
+            let top = topBones(envelope: envelope)
+            bones = Array(top.dropLast())
+            next = top.last?.index ?? next
+        }
+        let last = Int(((high - end + reach) / feedPitch).rounded(.up)) + 2
+        if next <= last {
+            for index in next ... last {
+                var b = feedBone(index)
+                b.a += end
+                b.c += end
+                bones.append(b)
+            }
+        }
+        guard !bones.isEmpty else { return Drawing() }
+        func placed(_ s: CGFloat) -> (at: CGFloat, scale: CGFloat) {
+            intake.place(s - tip, weight: 1)
+        }
+        // The phase at an arc: `anchor` at the page top's bottom edge, as `top` and `row` count it.
+        let shift = anchor - end
+        var collector = Collector()
+        for (index, guide) in guides.enumerated() {
+            var points: [CGPoint] = []
+            var s = end + ((low - end) / guideStep).rounded(.down) * guideStep
+            while s <= high + guideStep + 0.001 {
+                let place = placed(s)
+                if place.scale >= 0.02 {
+                    points.append(CGPoint(x: offset(guide: guide, phase: s + shift) * place.scale, y: place.at))
+                }
+                s += guideStep
+            }
+            collector.add([points], key: index, width: guideWidth, opacity: guide.opacity)
+        }
+        var lines = [[CGPoint]](repeating: [], count: fibres.count)
+        var cursor = 0
+        var s = end + (low - end).rounded(.down)
+        while s <= high + 1.001 {
+            let place = placed(s)
+            if place.scale >= 0.02 {
+                let g = spread(at: s, bones: bones, cursor: &cursor)
+                for index in fibres.indices {
+                    let across = offset(fibre: index, spread: g, phase: s + shift) * place.scale
+                    lines[index].append(CGPoint(x: across, y: place.at))
+                }
+            }
+            s += 1
+        }
+        for (index, fibre) in fibres.enumerated() {
+            collector.add([lines[index]], key: 10 + index, width: fibre.width, opacity: fibre.opacity)
+        }
+        for b in bones where b.a + b.p + reach > low && b.a - reach < high {
+            let place = placed(b.c)
+            let shown = intake.shown(at: place.at, scale: place.scale)
+            guard shown > 0.01 else { continue }
+            let k = place.scale
+            collector.add(sketch(b), fade: shown) { points in
+                points.map { CGPoint(x: $0.x * k, y: place.at + $0.y * k) }
             }
         }
         return collector.drawing

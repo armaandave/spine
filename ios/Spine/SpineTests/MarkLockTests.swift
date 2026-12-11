@@ -1,3 +1,4 @@
+import SketchedSpine
 import XCTest
 @testable import Spine
 
@@ -46,8 +47,8 @@ final class MarkLockTests: XCTestCase {
 
     func testHeldItStaysJustUnderTheStatusBarSmallerAndInTheMiddle() {
         for layout in layouts {
-            XCTAssertLessThan(heldFrom(layout) + 40, bendReached(layout) - MarkLock.letGo, "held for a while")
-            for scroll in stride(from: heldFrom(layout), through: bendReached(layout) - MarkLock.letGo, by: 3) {
+            XCTAssertLessThan(heldFrom(layout) + 40, bendReached(layout), "held for a while")
+            for scroll in stride(from: heldFrom(layout), through: bendReached(layout), by: 3) {
                 let pose = MarkLock.pose(scroll: scroll, layout: layout)
                 let box = onScreen(scroll, layout).box
                 let at = "\(layout.width) pt wide, \(scroll) down"
@@ -55,28 +56,34 @@ final class MarkLockTests: XCTestCase {
                 XCTAssertEqual(box.midX, layout.centerX, accuracy: accuracy, at)
                 XCTAssertEqual(box.height, layout.markRect.height * MarkLock.scale, accuracy: accuracy, at)
                 XCTAssertEqual(pose?.held ?? 0, 1, accuracy: accuracy, at)
-                XCTAssertEqual(pose?.opacity ?? 0, 1, accuracy: accuracy, at)
+                XCTAssertEqual(pose?.ride ?? 1, 0, accuracy: accuracy, at)
             }
         }
     }
 
-    /// It never jumps, never moves back down the screen (not even its top as it shrinks toward its tail) and never faster
-    /// than the page, and its tail is never higher in the page than in the word: the spine that hangs from it would come
-    /// away from it.
-    func testItLandsAndLeavesSmoothlyAndNeverPullsAwayFromItsSpine() {
+    /// It never jumps, never moves back down the screen and never faster than the page, and its tail is never higher in the
+    /// page than in the word: the spine that hangs from it would come away from it. Its top doesn't dip as it shrinks toward
+    /// its tail either, until the bend takes it (then it gets smaller about its tail, which stays put on the spine).
+    func testItLandsRidesAndDocksSmoothlyAndNeverPullsAwayFromItsSpine() {
         let step: CGFloat = 0.25
         for layout in layouts {
             var last = onScreen(0, layout)
             var lastScale: CGFloat = 1
-            for scroll in stride(from: step, through: 700, by: step) {
+            for scroll in stride(from: step, through: 1200, by: step) {
                 let now = onScreen(scroll, layout)
                 let scale = MarkLock.pose(scroll: scroll, layout: layout)?.scale ?? 1
                 let at = "\(layout.width) pt wide, \(scroll) down"
-                for (before, after) in [(last.box.minY, now.box.minY), (last.tail.y, now.tail.y)] {
-                    XCTAssertLessThanOrEqual(after, before + accuracy, at)
-                    XCTAssertGreaterThanOrEqual(after, before - step - accuracy, at)
+                XCTAssertLessThanOrEqual(now.tail.y, last.tail.y + accuracy, at)
+                XCTAssertGreaterThanOrEqual(now.tail.y, last.tail.y - step - accuracy, at)
+                if scroll <= bendReached(layout) {
+                    XCTAssertLessThanOrEqual(now.box.minY, last.box.minY + accuracy, at)
+                    XCTAssertGreaterThanOrEqual(now.box.minY, last.box.minY - step - accuracy, at)
+                    XCTAssertLessThan(abs(now.tail.x - last.tail.x), step, at)
+                } else {
+                    // Riding the bend it goes across as fast as the bend does, never back.
+                    XCTAssertLessThanOrEqual(now.tail.x, last.tail.x + accuracy, at)
+                    XCTAssertLessThan(last.tail.x - now.tail.x, 5 * step, at)
                 }
-                XCTAssertLessThan(abs(now.tail.x - last.tail.x), step, at)
                 XCTAssertLessThanOrEqual(scale, lastScale + accuracy, at)
                 XCTAssertLessThan(lastScale - scale, 0.005, at)
                 XCTAssertGreaterThanOrEqual(now.tail.y + scroll, layout.tail.y - accuracy, at)
@@ -86,27 +93,82 @@ final class MarkLockTests: XCTestCase {
         }
     }
 
-    func testTheSpinesBendCarriesItOffWithThePageAndItFadesOut() {
+    /// Where the spine's line is `y` down the page, across.
+    private func x(of line: HomeSpine.Line, atY y: CGFloat) -> CGFloat {
+        let points = line.points
+        guard let index = points.firstIndex(where: { $0.y >= y }), index > 0 else { return points.first?.x ?? 0 }
+        let a = points[index - 1]
+        let b = points[index]
+        return a.x + (b.x - a.x) * (y - a.y) / max(b.y - a.y, 1e-6)
+    }
+
+    /// Once the spine's bend reaches it, its tail stays on the spine as the bend carries it to the left edge, and it gets
+    /// smaller as the spine gets narrower there; then it is held over the left edge at the feed's size, however far the page
+    /// goes on.
+    func testTheSpinesBendCarriesItToTheLeftEdgeWhereItStays() {
         for layout in layouts {
-            let bend = HomeSectionSpec.bendStart(rowTop: layout.rowTop)
-            for scroll in stride(from: CGFloat(0), through: 700, by: 1) {
-                guard let pose = MarkLock.pose(scroll: scroll, layout: layout) else { continue }
+            let bendStart = HomeSectionSpec.bendStart(rowTop: layout.rowTop)
+            let bendEnd = HomeSectionSpec.bendEnd(rowTop: layout.rowTop)
+            let line = HomeSpine.line(
+                start: CGPoint(x: layout.centerX, y: bendStart - 100), tailY: bendStart - 97.5, centerX: layout.centerX,
+                edgeX: HomeSectionSpec.cordX, bendStart: bendStart, bendEnd: bendEnd, endY: bendEnd + 100
+            )
+            let docks = bendEnd - MarkLock.topGap - height(layout) * MarkLock.scale
+            var rode = false
+            for scroll in stride(from: heldFrom(layout), through: 4000, by: 1) {
+                guard let pose = MarkLock.pose(scroll: scroll, layout: layout) else {
+                    XCTFail("held from \(heldFrom(layout))")
+                    continue
+                }
                 let at = "\(layout.width) pt wide, \(scroll) down"
-                XCTAssertLessThanOrEqual(pose.tail.y, bend + accuracy, at)
-                if scroll <= bendReached(layout) { XCTAssertEqual(pose.opacity, 1, accuracy: accuracy, at) }
-                if scroll >= bendReached(layout) + MarkLock.letGo { XCTAssertEqual(pose.tail.y, bend, accuracy: accuracy, at) }
-                if scroll >= bendReached(layout) + MarkLock.fade { XCTAssertEqual(pose.opacity, 0, accuracy: accuracy, at) }
+                XCTAssertEqual(pose.tail.y - scroll, MarkLock.topGap + height(layout) * MarkLock.scale, accuracy: accuracy, at)
+                if pose.tail.y < bendEnd + 50 {
+                    XCTAssertEqual(pose.tail.x, x(of: line, atY: pose.tail.y), accuracy: 0.5, "on the spine, \(at)")
+                }
+                if scroll <= bendReached(layout) {
+                    XCTAssertEqual(pose.ride, 0, accuracy: accuracy, at)
+                    XCTAssertEqual(pose.scale, MarkLock.scale, accuracy: accuracy, at)
+                } else if scroll < docks {
+                    XCTAssertFalse(pose.docked, at)
+                    XCTAssertEqual(pose.headerOpacity, 1, at)
+                    XCTAssertGreaterThanOrEqual(pose.scale, MarkLock.feedScale - accuracy, at)
+                    XCTAssertLessThanOrEqual(pose.scale, MarkLock.scale + accuracy, at)
+                    if (0.2 ... 0.8).contains(pose.ride) { rode = true }
+                } else {
+                    XCTAssertTrue(pose.docked, at)
+                    XCTAssertEqual(pose.headerOpacity, 0, at)
+                    XCTAssertEqual(pose.tail.x, HomeSectionSpec.cordX, accuracy: accuracy, at)
+                    XCTAssertEqual(pose.scale, MarkLock.feedScale, accuracy: accuracy, at)
+                }
             }
+            XCTAssertTrue(rode, "it rides the bend over a stretch of scroll")
         }
     }
 
-    /// Held, the posters are reeled in faster than the page's own pull, so the last is in before their row reaches its wings:
-    /// never slower than that pull, never back out, and no jump.
-    func testTheRowsPostersAreAllInBeforeTheirRowReachesTheHeldMark() {
+    /// Docked, the spine is gone at its tail's tip, and the page and the feed's rows hand it over to the mark's own drawing
+    /// under the stretch where its bones get smaller.
+    func testDockedItTakesTheSpineInAtItsTailsTip() {
+        for layout in layouts {
+            let docks = HomeSectionSpec.bendEnd(rowTop: layout.rowTop) - MarkLock.topGap - height(layout) * MarkLock.scale
+            guard let pose = MarkLock.pose(scroll: docks + 200, layout: layout) else { return XCTFail() }
+            let tailOnScreen = pose.tail.y - (docks + 200) + layout.topInset
+            let tip = MarkLock.dockedTip(layout: layout)
+            XCTAssertEqual(tip, tailOnScreen + HomeSpineTop.tailLift * MarkLock.feedScale, accuracy: accuracy)
+            let intake = MarkLock.intake(markScale: MarkLock.feedScale)
+            XCTAssertGreaterThan(MarkLock.dockedCut(layout: layout), tip + intake.zone, "under the smaller bones")
+            XCTAssertLessThan(MarkLock.dockedCut(layout: layout), tip + intake.zone + 20)
+        }
+    }
+
+    /// Held, the posters are reeled in faster than the page's own pull: never slower than that pull, never back out, and no
+    /// jump. The last is in just before the row's headings start to leave, and not long before.
+    func testTheRowsPostersAreAllInJustBeforeItsHeadingsLeave() {
         for layout in layouts {
             let contentWidth = layout.width - 2 * HomeDesign.Metric.pageMargin
+            let end = MarkLock.reelEnd(layout: layout)
+            XCTAssertLessThan(end, ClosedRowPull.headingStart(layout: layout))
+            XCTAssertGreaterThan(end, ClosedRowPull.headingStart(layout: layout) - 10)
             var last: CGFloat = 0
-            var reached = false
             for scroll in stride(from: CGFloat(0), through: 700, by: 0.5) {
                 let pose = MarkLock.pose(scroll: scroll, layout: layout)
                 let progress = MarkLock.rowProgress(scroll: scroll, layout: layout, pose: pose)
@@ -117,20 +179,35 @@ final class MarkLockTests: XCTestCase {
                 XCTAssertLessThan(progress - last, 0.02, at)
                 if pose == nil { XCTAssertEqual(progress, pull, accuracy: accuracy, at) }
                 last = progress
-                // The row's top, where the strands land, has come up to the held wings.
-                guard let pose, layout.rowTop - pose.wings(layout: layout).left.y <= MarkLock.rowInGap else { continue }
-                reached = true
-                for tile in 0 ... 1 {
-                    for slot in 0 ... 2 {
-                        let poster = ClosedRowPull.poster(
+                let shown = (0 ... 1).flatMap { tile in
+                    (0 ... 2).map { slot in
+                        ClosedRowPull.poster(
                             tile: tile, slot: slot, progress: progress, layout: layout, contentWidth: contentWidth,
-                            wings: pose.wings(layout: layout)
-                        )
-                        XCTAssertEqual(poster.opacity, 0, accuracy: accuracy, "\(tile), \(slot), \(at)")
+                            wings: pose?.wings(layout: layout)
+                        ).opacity
                     }
                 }
+                if scroll >= end { XCTAssertEqual(shown.max() ?? 1, 0, accuracy: accuracy, at) }
+                if scroll <= end - 30 { XCTAssertGreaterThan(shown.max() ?? 0, 0, "still coming in, \(at)") }
             }
-            XCTAssertTrue(reached)
+        }
+    }
+
+    /// Caught under the held wings, a poster's strand lands no higher than just under them, goes with the row while the row
+    /// is well below that, and lets go as the catch does.
+    func testThePostersAreCaughtUnderTheHeldWings() {
+        let line: CGFloat = 100
+        XCTAssertEqual(MarkLock.caught(160, line: nil), 160)
+        XCTAssertEqual(MarkLock.caught(160, line: line), 160, accuracy: accuracy, "well below it, with the row")
+        XCTAssertEqual(MarkLock.caught(60, line: line), line, accuracy: accuracy, "the row gone up past it, kept on it")
+        XCTAssertEqual(MarkLock.caught(60, line: line, weight: 0), 60, "let go")
+        var last = MarkLock.caught(40, line: line)
+        for y in stride(from: CGFloat(40.5), through: 200, by: 0.5) {
+            let now = MarkLock.caught(y, line: line)
+            XCTAssertGreaterThanOrEqual(now, line - accuracy)
+            XCTAssertGreaterThanOrEqual(now, last - accuracy, "no jump back, \(y)")
+            XCTAssertLessThanOrEqual(now - last, 0.5 + accuracy, "never faster than the row, \(y)")
+            last = now
         }
     }
 
