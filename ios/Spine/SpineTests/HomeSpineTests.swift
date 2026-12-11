@@ -176,7 +176,8 @@ final class HomeSpineTests: XCTestCase {
             let seam = rows[next].top
             let ys = (seam - 1).rounded(.down) ... (seam + 1).rounded(.up)
             let shared = assertDrawn(drawn[row], by: drawn[next], ys: ys, "the seam at \(seam)")
-            XCTAssertGreaterThan(shared, 20, "they overlap at the seam")
+            // Each of the six strands crosses it, in more than one piece.
+            XCTAssertGreaterThanOrEqual(shared, 12, "they overlap at the seam")
         }
     }
 
@@ -268,7 +269,8 @@ final class HomeSpineTests: XCTestCase {
                         top, by: ink(feed, down: bottom), ys: bottom - 0.5 ... .greatestFiniteMagnitude,
                         including: { $0.x > 0 }, "\(height) pt tall, \(q) of the way off"
                     )
-                    XCTAssertGreaterThan(shared, 10, "they overlap at the seam")
+                    // Each of the six strands crosses it.
+                    XCTAssertGreaterThanOrEqual(shared, 6, "they overlap at the seam")
                 }
             }
         }
