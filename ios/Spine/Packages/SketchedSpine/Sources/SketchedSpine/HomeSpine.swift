@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// Home's spine: a cable of fine twisted strands and nothing else (no outline, nothing sticking out), drawn in
+/// Home's spine: a ribbon of six fine strands and nothing else (no outline, nothing sticking out), drawn in
 /// `HomeSpineNerve.swift`. This file holds its line, its width, its bones and how it is drawn into the page top, the
 /// feed's rows and a held mark; the bones' pencil outline and drop, and the round-8 fibres (`spread`, `offset`), are the
 /// Guide's.

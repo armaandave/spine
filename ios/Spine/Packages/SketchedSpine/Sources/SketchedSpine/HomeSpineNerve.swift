@@ -1,101 +1,72 @@
 import CoreGraphics
 import Foundation
 
-/// Home's own spine: a cable of sixteen fine ivory strands and nothing else, no outline and nothing sticking out. They lie
-/// in four sub-bundles that spiral round the cord's axis, each strand with its own pitch drifting slowly, so from the front
-/// they cross in long shallow X's that gather and part; the near side of each turn is brighter and heavier than the far,
-/// three brighter carriers run the whole way, and the lesser strands leave where the cord grows slim. Everything is seeded
-/// by place (a bone's index, or the absolute phase), so every row and the page top agree on it.
+/// Home's own spine: a ribbon of six fine ivory strands and nothing else, no outline and nothing sticking out. Each strand
+/// keeps its own lane across the ribbon. The ribbon turns over once a spindle (44 to 60 points, breathing slowly down the
+/// page), gathering softly at each waist (never to a point) and opening into a long clean spindle between, and its strands
+/// cross there in a symmetric row of X's, outermost last. The middle strands are brightest and the outer ones fainter, so
+/// the edge stays soft. Everything is a function of the absolute phase (`anchor + y`, or an arc plus the shift), so every
+/// row and the page top agree on it.
 extension HomeSpine {
-    // MARK: The cord
+    // MARK: The ribbon
 
-    /// How much of the envelope's half-width the cord itself takes, and the least it narrows to down the feed.
-    static let cordShare: CGFloat = 0.94
-    static let cordFloor: CGFloat = 2.2
+    /// How much of the envelope's half-width the ribbon takes.
+    static let cordShare: CGFloat = 0.9
 
-    /// How many strands the cord is laid from, and their classes (five weights, the carriers' the heaviest) and depth
-    /// slots (far to near).
-    static let strandCount = 16
-    static let classes = 5
-    static let carriers = [1, 6, 11]
-    static let depths = 6
+    /// How many strands, and the layers they are drawn in: one weight class, four depth slots.
+    static let strandCount = 6
+    static let classes = 1
+    static let depths = 4
+    /// How far (radians of the ribbon's turn) the outermost strands are behind the middle ones as it turns over.
+    static let stagger: CGFloat = 1.15
 
-    /// One strand of the lay: it spirals round the cord's axis, so from the front it weaves across and back.
-    struct Strand {
-        var cls: Int
-        var amp: CGFloat
-        var pitch: CGFloat
-        var phase: CGFloat
-        var drift: CGFloat
-        var driftLength: CGFloat
-        var driftPhase: CGFloat
-        var drift2: CGFloat = 0
-        var drift2Length: CGFloat = 100
-        var drift2Phase: CGFloat = 0
-        var rank: CGFloat = 0
-        var handCos: CGFloat = 1
-        var handSin: CGFloat = 0
-        var pressCos: CGFloat
-        var pressSin: CGFloat
-
-        func phased(rank: Int) -> Strand {
-            var out = self
-            out.rank = CGFloat(rank)
-            out.handCos = cos(driftPhase)
-            out.handSin = sin(driftPhase)
-            return out
+    /// How many times the ribbon has turned over (once a spindle) by `phase`, from a table integrated once: a spindle
+    /// breathes slowly between 44 and 60 points over 960 points, and the table repeats at that period, so every row and
+    /// the page top agree on it.
+    static let turnPeriod: CGFloat = 960
+    static let turnStep: CGFloat = 0.5
+    static let turnTable: [CGFloat] = {
+        let n = Int(turnPeriod / turnStep)
+        var table = [CGFloat](repeating: 0, count: n + 1)
+        for i in 1 ... n {
+            let p = (CGFloat(i) - 0.5) * turnStep
+            let length = 52 + 8 * sin(2 * .pi * p / turnPeriod)
+            table[i] = table[i - 1] + turnStep / length
         }
+        return table
+    }()
 
-        /// The strand's near side is turned by `shift` radians (its own, a hand's pressure), as a cosine and sine.
-        func pressed(_ shift: CGFloat) -> Strand {
-            var out = self
-            out.pressCos = cos(shift * 1.3)
-            out.pressSin = sin(shift * 1.3)
-            return out
-        }
+    static func homeTurns(_ phase: CGFloat) -> CGFloat {
+        let laps = (phase / turnPeriod).rounded(.down)
+        let r = (phase - laps * turnPeriod) / turnStep
+        let i = min(Int(r), turnTable.count - 2)
+        let f = r - CGFloat(i)
+        let one = turnTable[turnTable.count - 1]
+        return laps * one + turnTable[i] * (1 - f) + turnTable[i + 1] * f
     }
 
-    /// The strands (seed 41), in four sub-bundles that twist with a pitch of their own, so they gather and part.
+    /// One strand: its share of the ribbon's width (a hair off 1, so no two are quite alike), its lane across the ribbon
+    /// (-1 to 1), and how important it is (0 first; mirror strands go together, so what is left where the cord is
+    /// squeezed is still symmetric).
+    struct Strand {
+        var cls = 0
+        var amp: CGFloat
+        var lane: CGFloat
+        var rank: CGFloat
+    }
+
     static let homeStrands: [Strand] = {
-        var random = Stream(seed: 41)
-        let groups = 4
-        let groupPitch = (0 ..< groups).map { 38 + 44 * (CGFloat($0) + random.next() * 0.8) / CGFloat(groups) }
-        let groupPhase = (0 ..< groups).map { _ in random.next() * tau }
-        let groupAmp = (0 ..< groups).map { _ in 0.7 + 0.3 * random.next() }
-        // Classes dealt so each sub-bundle has a mix.
-        var deal = (0 ..< strandCount).map { $0 % 4 }
-        for i in stride(from: deal.count - 1, to: 0, by: -1) {
-            deal.swapAt(i, Int(random.next() * CGFloat(i + 1)) % (i + 1))
-        }
+        let order = [2, 3, 1, 4, 0, 5]
         return (0 ..< strandCount).map { index in
-            let g = index % groups
-            let amp = min(1, groupAmp[g] * (0.6 + 0.5 * random.next()))
-            let pitch = groupPitch[g] * (1 + (random.next() - 0.5) * 0.52)
-            let phase = groupPhase[g] + (random.next() - 0.5) * 3.0
-            var strand = Strand(
-                cls: carriers.contains(index) ? 4 : deal[index], amp: amp, pitch: pitch, phase: phase,
-                drift: 0.2 + 0.56 * random.next(), driftLength: 170 + random.next() * 150, driftPhase: random.next() * tau,
-                pressCos: 0, pressSin: 0
+            let wobble = 1 + 0.05 * (homeUnits(homeHash(index, 5)).0 - 0.5)
+            return Strand(
+                amp: wobble, lane: (CGFloat(index) - 2.5) / 2.5,
+                rank: CGFloat(order.firstIndex(of: index) ?? 0)
             )
-            // A number the design drew here and no longer uses, still drawn so every strand after it is as designed.
-            _ = random.next()
-            strand.drift2 = 0.08 + 0.21 * random.next()
-            strand.drift2Length = 61 + random.next() * 47
-            strand.drift2Phase = random.next() * tau
-            return strand.pressed(random.next() - 0.5).phased(rank: homeRank[index])
         }
     }()
 
-    /// How important each strand is (0 first): the carriers, then the rest in a seeded scatter. The finer ones leave first
-    /// where the cord narrows.
-    static let homeRank: [Int] = {
-        var rest = (0 ..< strandCount).filter { !carriers.contains($0) }
-        rest.sort { homeHash($0, 77) < homeHash($1, 77) }
-        var rank = [Int](repeating: 0, count: strandCount)
-        for (k, i) in carriers.enumerated() { rank[i] = k }
-        for (k, i) in rest.enumerated() { rank[i] = carriers.count + k }
-        return rank
-    }()
+    static let homeRank: [Int] = homeStrands.map { Int($0.rank) }
 
     static func homeHash(_ a: Int, _ b: Int) -> UInt32 {
         var hash = UInt32(truncatingIfNeeded: a &* 73_856_093) ^ UInt32(truncatingIfNeeded: b &* 19_349_663)
@@ -118,21 +89,6 @@ extension HomeSpine {
         return 1 + (random.next() - 0.5) * 0.22 * Loose.variety
     }
 
-    /// The long swell of the cord at bone-place `q` (a bone's index plus how far down it): three slow sines that never
-    /// line up, so the cord widens and narrows over three to seven bones at a time.
-    static func homeSwell(_ q: CGFloat) -> CGFloat {
-        // The place is warped by a slower wave and the depth breathes, so no two lenses share a length or a depth.
-        let w = q + 1.9 * sin(q / 17.3 * tau + 0.7) + 0.8 * sin(q / 7.9 * tau + 4.1)
-        let depth = 0.82 + 0.3 * sin(q / 23.1 * tau + 2.0)
-        let wave = 0.66 * sin(w / 6.6 * tau + 1.1) + 0.17 * sin(w / 3.7 * tau + 2.3) + 0.1 * sin(w / 11.3 * tau + 0.4)
-        return min(0.63 + 0.5 * depth * wave, 1.02)
-    }
-
-    /// How much of the swell's contrast a cord of this half-width keeps: down the slim feed it is a little calmer.
-    static func homeCalm(_ half: CGFloat) -> CGFloat {
-        0.72 + 0.28 * smoothstep((half - 4.2) / 2.8)
-    }
-
     /// The line's turn at arc `at` (radians a point, positive toward the normal) and the turn that counts as the whole
     /// bend.
     static let homeBendTurn: CGFloat = 0.006
@@ -143,37 +99,17 @@ extension HomeSpine {
         return ((b.tangent.x - a.tangent.x) * n.x + (b.tangent.y - a.tangent.y) * n.y) / 32
     }
 
-    /// A soft waist at each disc, each its own depth: the cord never narrows to more than about 90 percent of itself there.
-    static func homeWaist(_ q: CGFloat) -> CGFloat {
-        let nearest = q.rounded()
-        let d = abs(q - nearest)
-        let depth = 0.04 + 0.12 * homeUnits(homeHash(Int(nearest), 11)).0
-        let soft = 0.5 + 0.5 * cos(.pi * clamp(d / 0.36, 0, 1))
-        return 1 - depth * soft * soft
-    }
-
-    /// The cord's half-width at bone-place `q`, where the envelope's half-width is `half`.
-    static func homeCord(q: CGFloat, half: CGFloat, tail: CGFloat = 0, bend: CGFloat = 0) -> CGFloat {
-        let waist = 1 - (1 - homeWaist(q)) * (1 - 0.8 * bend)
-        let raw = cordShare * (1 + 0.17 * smoothstep((half - 4.6) / 2.4)) * half * (1 + (1 - tail) * (1 - 0.7 * bend) * homeCalm(half) * (homeSwell(q) - 1)) * waist
-        // Down the slim feed the cord never narrows past a few hairlines: a smooth floor, so it does not become one rod.
-        let floor = cordFloor * smoothstep((half - 2.6) / 1.4) * (1 - tail)
-        let k: CGFloat = 0.4
-        return floor > 0 ? 0.5 * (raw + floor + (((raw - floor) * (raw - floor)) + k * k).squareRoot()) : raw
-    }
-
-    /// The cord at a place: its half-width (`w`), how far into the tail it is (`tail`, 1 at its tip), the envelope's
-    /// half-width there (`half`) and the bones' small ripple in every strand's turn (`ripple`).
+    /// The cord at a place: its half-width (`w`), how far into the tail and the bend it is, and the envelope's half-width.
     struct Cord {
         var w: CGFloat
         var tail: CGFloat
         var half: CGFloat
-        var ripple: CGFloat
+        var bend: CGFloat
     }
 
     /// The cord at `s`, among `bones`: its half-width is the envelope's, taken smoothly between the bones' middles
-    /// (without each bone's own spread), times the swell and the waist. `tail` and `bend` say how far into the tail and
-    /// the bend `s` is, and `below` how far under the tail's tip.
+    /// (without each bone's own spread). `tail` and `bend` say how far into the tail and the bend `s` is, and `below` how
+    /// far under the tail's tip.
     static func homeSpread(
         at s: CGFloat, bones: [Bone], cursor: inout Int, tail: CGFloat = 0, bend: CGFloat = 0, below: CGFloat = 1000
     ) -> Cord {
@@ -186,10 +122,9 @@ extension HomeSpine {
         let gap = abs(nb.c - b.c)
         let u = gap > 1e-6 ? clamp(abs(s - b.c) / gap, 0, 1) : 0
         let half = (b.W / homeRatio(b.index)) * (1 - u) + (nb.W / homeRatio(nb.index)) * u
-        let q = CGFloat(b.index) + clamp((s - b.a) / b.p, 0, 1)
-        let w = homeCord(q: q, half: half, tail: tail, bend: bend) * (1 - 0.12 * tail * tail) * (1 + 1.6 * tail * (1 - tail))
-            * (0.58 + 0.42 * smoothstep(below / 28))
-        return Cord(w: w, tail: tail, half: half, ripple: 0.09 * sin(q * tau + 1.6 * sin(q * 1.37 + 0.5)))
+        let w = cordShare * (1 + 0.17 * smoothstep((half - 4.6) / 2.4)) * half * (1 - 0.12 * tail * tail)
+            * (1 + 1.6 * tail * (1 - tail)) * (0.58 + 0.42 * smoothstep(below / 28))
+        return Cord(w: w, tail: tail, half: half, bend: bend)
     }
 
     /// How wide a squeezed cord is drawn at a place `scale` of its size: a little more than the scale, and easing to its
@@ -198,10 +133,10 @@ extension HomeSpine {
         scale >= 1 ? 1 : max(scale * (2 - scale), 0)
     }
 
-    static let depthWidth: [CGFloat] = [0.8, 0.9, 1.0, 1.08, 1.18, 1.28]
-    static let depthOpacity: [CGFloat] = [0.2, 0.46, 0.62, 0.78, 0.94, 1.1]
-    static let classWidth: [CGFloat] = [0.42, 0.48, 0.54, 0.6, 0.7]
-    static let classOpacity: [CGFloat] = [0.7, 0.78, 0.86, 0.92, 0.96]
+    static let depthWidth: [CGFloat] = [0.5, 0.6, 0.72, 0.86]
+    static let depthOpacity: [CGFloat] = [0.24, 0.42, 0.64, 0.88]
+    static let classWidth: [CGFloat] = [1]
+    static let classOpacity: [CGFloat] = [1]
 
     /// The strands' samples, in layers of (depth, class) (`layers[depth * classes + class]`), runs joined where they change.
     struct HomeLines {
@@ -213,7 +148,7 @@ extension HomeSpine {
         private var raw = [CGPoint?](repeating: nil, count: strandCount)
         /// The order strands drop out in where the drawing is squeezed (a spine taken in by a held mark).
         private static let rank = homeRank
-        private static let dropStep: [CGFloat] = rank.map { let t = 0.06 + 0.032 * CGFloat($0); return t * t }
+        private static let dropStep: [CGFloat] = rank.map { let t = 0.12 + 0.05 * CGFloat($0); return t * t }
         /// A run of fewer samples than this, between two gaps, is a stub and is not drawn.
         private static let minRun = 14
 
@@ -270,32 +205,30 @@ extension HomeSpine {
         }
     }
 
-    /// A strand's place across the cord and how near it is (0 far, 1 near): it spirals round the axis, its pitch
-    /// drifting slowly, so it weaves across the full width and back. `depth` is nil where the cord is too narrow for it;
-    /// a strand that is going fades through the faintest depth first, so none ends abruptly.
+    /// A strand's place across the ribbon and how near it is (0 far, 1 near) at `phase`: one wave, the ribbon's width
+    /// gathering softly to a waist every `spindle` points and opening between. `depth` is nil where the ribbon is too
+    /// narrow for it (the squeezed end); a strand that is going fades through the faintest depth first.
     static func homeStrand(_ index: Int, cord g: Cord, phase: CGFloat) -> (x: CGFloat, depth: CGFloat?) {
         let s = homeStrands[index]
         let rank = s.rank
-        // The cord must be wide enough for the strand: the lesser ones fade over half a point and go.
-        let need = rank < 3 ? 0 : (0.4 + 0.1 * (rank - 3)) * (1 - 0.9 * g.tail)
-        var vis = rank < 3 ? clamp(g.w / 0.5, 0, 1) : clamp((g.w - need) / 0.6, 0, 1)
-        // The last four lie only in the wide cord between the posters and the bend: down the slim feed the count is steady.
-        if rank >= 12 { vis = min(vis, max(smoothstep((g.half - 5) / 1.2), g.tail)) }
+        let need = rank < 2 ? 0 : (0.3 + 0.15 * (rank - 2)) * (1 - 0.9 * g.tail)
+        let vis = rank < 2 ? clamp(g.w / 0.5, 0, 1) : clamp((g.w - need) / 0.6, 0, 1)
         guard vis > 0.04 else { return (0, nil) }
-        let turns = phase / s.pitch + s.drift * sin(phase / s.driftLength + s.driftPhase)
-            + s.drift2 * sin(phase / s.drift2Length + s.drift2Phase)
-        // The bones' own soft rhythm, a small ripple in the turn.
-        let theta = turns * tau + s.phase + g.ripple
-        let sine = sin(theta)
-        let near = cos(theta)
-        // A small quicker wobble of the pen, so no strand is a true sine.
-        let hand = 0.04 * (sine * (3 - 4 * sine * sine) * s.handCos + near * (4 * near * near - 3) * s.handSin)
-        let gather = 0.84 + 0.16 * smoothstep((g.half - 4.5) / 2.2)
-        var depth = clamp(0.5 + 0.5 * (near * s.pressCos + sine * s.pressSin), 0, 0.999)
-        if s.cls == 4 { depth = 0.5 + 0.5 * depth }
-        // A strand that is still coming in or going lies nearer the axis, so none hovers alone at the cord's edge, and so
-        // does the far side of a strand, so a faint one never hangs out beside the cord.
-        let x = g.w * gather * (0.5 + 0.5 * vis) * (0.9 + 0.1 * depth) * (s.amp * sine * (1 + 0.05 * near) + hand)
-        return (x, (0.18 + 0.82 * depth) * vis * vis * (3 - 2 * vis))
+        // The ribbon turns over once per `spindle`: it is narrowest edge-on (the waist), widest face-on. Each strand has its
+        // own lane across it and is a little ahead or behind its neighbours (`stagger`), so as the ribbon turns over the
+        // strands cross one lane-pair after another, outermost last, in a row of X's that is the same each time.
+        let lane = s.lane
+        let base = .pi * homeTurns(phase)
+        let angle = base + stagger * abs(lane)
+        let turn = cos(angle)
+        // The ribbon as a whole gathers softly to about half its width at the waist and never to a point.
+        let floor = 0.64 + 0.2 * (1 - smoothstep((g.half - 4.2) / 2.8)) + 0.1 * g.bend
+        let gather = 1 - (1 - (floor + (1 - floor) * cos(base) * cos(base))) * (1 - g.tail)
+        let feed = 1 + 0.32 * (1 - smoothstep((g.half - 4.2) / 1.6))
+        let x = g.w * feed * gather * s.amp * lane * turn * (0.5 + 0.5 * vis)
+        // How near a strand is is its own (the middle ones are brightest, the outer ones fainter, so the ribbon's edge is
+        // soft), so a strand is one weight along its whole length.
+        let depth = (0.99 - 0.5 * abs(lane)) * (0.94 + 0.06 * cos(base))
+        return (x, (0.14 + 0.86 * depth) * vis * vis * (3 - 2 * vis))
     }
 }
