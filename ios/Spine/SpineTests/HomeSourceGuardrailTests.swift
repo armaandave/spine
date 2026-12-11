@@ -91,7 +91,13 @@ final class HomeSourceGuardrailTests: XCTestCase {
         for path in ["HomeTop.swift", "HomeTopArt.swift", "HomeFeedRows.swift", "HomeFeedModel.swift"] {
             let text = code(try read("Features/Home/\(path)"))
             for (name, pattern) in Self.banned {
-                XCTAssertNil(text.range(of: pattern, options: .regularExpression), "\(path) uses \(name)")
+                // The deliberate exception: "H" and "me" blur while they are drawn into the mark as Home scrolls
+                // (HomeTop.swift's `LetterPose`): two short texts, over about 110 pt of scroll and only then. One blur
+                // there, no more.
+                let allowed = path == "HomeTop.swift" && name == "a live blur" ? 1 : 0
+                let uses = try NSRegularExpression(pattern: pattern)
+                    .numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
+                XCTAssertLessThanOrEqual(uses, allowed, "\(path) uses \(name)")
             }
         }
     }
