@@ -13,9 +13,8 @@ extension HomeSpine {
     /// How much of the envelope's half-width the ribbon takes.
     static let cordShare: CGFloat = 0.9
 
-    /// How many strands, and the layers they are drawn in: one weight class, four depth slots.
+    /// How many strands, and how many depth slots (layers) they are drawn in.
     static let strandCount = 6
-    static let classes = 1
     static let depths = 4
     /// How far (radians of the ribbon's turn) the outermost strands are behind the middle ones as it turns over.
     static let stagger: CGFloat = 1.15
@@ -46,10 +45,9 @@ extension HomeSpine {
     }
 
     /// One strand: its share of the ribbon's width (a hair off 1, so no two are quite alike), its lane across the ribbon
-    /// (-1 to 1), and how important it is (0 first; mirror strands go together, so what is left where the cord is
-    /// squeezed is still symmetric).
+    /// (-1 to 1), and how important it is (0 first: the middle two, then outward, so where the cord is squeezed the
+    /// outer strands go first).
     struct Strand {
-        var cls = 0
         var amp: CGFloat
         var lane: CGFloat
         var rank: CGFloat
@@ -135,12 +133,10 @@ extension HomeSpine {
 
     static let depthWidth: [CGFloat] = [0.5, 0.6, 0.72, 0.86]
     static let depthOpacity: [CGFloat] = [0.24, 0.42, 0.64, 0.88]
-    static let classWidth: [CGFloat] = [1]
-    static let classOpacity: [CGFloat] = [1]
 
-    /// The strands' samples, in layers of (depth, class) (`layers[depth * classes + class]`), runs joined where they change.
+    /// The strands' samples, in one layer per depth slot, runs joined where the slot changes.
     struct HomeLines {
-        var layers = [[[CGPoint]]](repeating: [], count: depths * classes)
+        var layers = [[[CGPoint]]](repeating: [], count: depths)
         /// Whether each strand is out (not drawn) at its last sample.
         private var out = [Bool](repeating: true, count: strandCount)
         /// Every strand's samples (a point and its depth slot, nil where it is out), kept until `finish` so short stubs can go.
@@ -169,7 +165,7 @@ extension HomeSpine {
                         for k in i ..< j {
                             guard let sample = list[k] else { continue }
                             if sample.depth != slot {
-                                if run.count > 1, slot >= 0 { layers[slot * classes + homeStrands[index].cls].append(run) }
+                                if run.count > 1, slot >= 0 { layers[slot].append(run) }
                                 let joint = run.last
                                 run.removeAll(keepingCapacity: true)
                                 if let joint, slot >= 0 { run.append(joint) }
@@ -177,7 +173,7 @@ extension HomeSpine {
                             }
                             run.append(sample.point)
                         }
-                        if run.count > 1, slot >= 0 { layers[slot * classes + homeStrands[index].cls].append(run) }
+                        if run.count > 1, slot >= 0 { layers[slot].append(run) }
                     }
                     i = j
                 }
@@ -187,7 +183,7 @@ extension HomeSpine {
         /// Adds strand `index`'s next sample, drawn at `point`. `local` is where it is in the cord's own coordinates
         /// (across, and along the line), which say how squeezed it is there: by them, not by where the line has carried it,
         /// so a line that bends a little differently draws the cord just the same.
-        mutating func add(_ point: CGPoint, local: CGPoint? = nil, fibre index: Int, depth: CGFloat?) {
+        mutating func add(_ point: CGPoint, local: CGPoint? = nil, strand index: Int, depth: CGFloat?) {
             let here = local ?? point
             let step = raw[index].map { ($0.x - here.x) * ($0.x - here.x) + ($0.y - here.y) * ($0.y - here.y) } ?? 1
             raw[index] = here

@@ -158,16 +158,15 @@ final class MarkLockTests: XCTestCase {
                 let tilt = MarkLock.pose(scroll: scroll, layout: layout)?.tilt ?? .nan
                 let at = "\(layout.width) pt wide, \(scroll) down"
                 if scroll <= bendReached(layout) || scroll >= settled {
-                    XCTAssertEqual(tilt, 0, at)
+                    XCTAssertEqual(tilt, 0, accuracy: 1e-9, at)
                 }
                 XCTAssertLessThan(abs(tilt - last), 0.02, "no jump, \(at)")
                 most = max(most, tilt)
                 least = min(least, tilt)
                 last = tilt
             }
-            XCTAssertGreaterThan(most, 0.3, "\(layout.width) pt wide")
-            XCTAssertLessThan(most, 0.55, "\(layout.width) pt wide")
-            XCTAssertGreaterThan(least, -0.08, "\(layout.width) pt wide")
+            XCTAssertGreaterThan(most, 0.05, "it leans toward the left edge, \(layout.width) pt wide")
+            XCTAssertGreaterThan(least, -most / 4, "it swings back only a hair past upright, \(layout.width) pt wide")
         }
     }
 

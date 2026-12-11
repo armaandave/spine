@@ -15,7 +15,7 @@ import Foundation
 /// The bones are counted from the page top's bottom edge, on a scale of one bone per pitch (`boundary`): bone 0 starts
 /// there, give or take, the feed's run on down from it and the top's up from it to the mark. So each of the feed's rows,
 /// drawn in its own small canvas, draws the same bones as the rows around it and as the top where they meet, and the
-/// fibres' waves run on a phase that counts the same on both sides of every seam.
+/// strands' turns run on a phase that counts the same on both sides of every seam.
 public enum HomeSpine {
     static let tau = CGFloat.pi * 2
     /// The phase at the page top's bottom edge, which is the top edge of the feed's first row; it counts up the feed's y.
@@ -564,7 +564,7 @@ public enum HomeSpine {
         }
         let footLast = raw.count - 1
         y = foot.y + 2
-        // On past the end, so the bones and fibres that cross the page top's bottom edge have a line under them.
+        // On past the end, so the strands that cross the page top's bottom edge have a line under them.
         while y <= max(endY, foot.y) + 4 * feedPitch {
             raw.append(CGPoint(x: edgeX, y: y))
             y += 2
@@ -641,7 +641,7 @@ public enum HomeSpine {
     // MARK: The page top's bones
 
     /// The page top's bones along a line whose spine is `envelope` wide, from the mark's tail to the one that holds the
-    /// page top's bottom edge, and one more for the fibres there. They are counted up from the bottom edge, each as long as
+    /// page top's bottom edge, and one more for the strands there. They are counted up from the bottom edge, each as long as
     /// its width asks, so the ones there are the feed's own; the top few are stretched a little (or the next one taken in)
     /// so the first starts right at the tail's tip.
     public static func topBones(envelope: Envelope) -> [Bone] {
@@ -734,12 +734,7 @@ public enum HomeSpine {
             var lines = drawn
             lines.finish()
             for depth in 0 ..< depths {
-                for cls in 0 ..< classes {
-                    add(
-                        lines.layers[depth * classes + cls], key: 10 + depth * classes + cls,
-                        width: classWidth[cls] * depthWidth[depth], opacity: min(classOpacity[cls] * depthOpacity[depth], 0.85)
-                    )
-                }
+                add(lines.layers[depth], key: 10 + depth, width: depthWidth[depth], opacity: min(depthOpacity[depth], 0.85))
             }
         }
     }
@@ -763,7 +758,7 @@ public enum HomeSpine {
 
         /// Where a place the line would carry to arc `x` is drawn, and how big it is there, with the intake `weight` of the
         /// way in (0: as the line carries it; 1: all of it within the zone). Fully in, the drawn arc is the tip plus `zone`
-        /// times the size, so each place is shrunk by just as much as it is squeezed toward the tip: the bones keep touching.
+        /// times the size, so each place is shrunk by just as much as it is squeezed toward the tip: the cord keeps its shape.
         public func place(_ x: CGFloat, weight: CGFloat) -> (at: CGFloat, scale: CGFloat) {
             let from = tip + zone
             guard weight > 0, x < from else { return (x, 1) }
@@ -817,7 +812,7 @@ public enum HomeSpine {
         // What is added to an arc to get its phase: `anchor` at the page top's bottom edge.
         let shift = anchor - end
         var collector = Collector()
-        // The fibres on the feed's grid (whole points from the bottom edge), one sample past it.
+        // The strands on the feed's grid (whole points from the bottom edge), one sample past it.
         var lines = HomeLines()
         var cursor = 0
         var s = end - end.rounded(.down)
@@ -834,7 +829,7 @@ public enum HomeSpine {
                     let st = homeStrand(index, cord: g, phase: s + shift)
                     let across = st.x * homeTaper(place.scale)
                     lines.add(
-                        f.place(CGPoint(x: across, y: 0)), local: CGPoint(x: across, y: place.at), fibre: index,
+                        f.place(CGPoint(x: across, y: 0)), local: CGPoint(x: across, y: place.at), strand: index,
                         depth: st.depth
                     )
                 }
@@ -892,7 +887,7 @@ public enum HomeSpine {
                 let g = homeSpread(at: s, bones: bones, cursor: &cursor)
                 for index in homeStrands.indices {
                     let st = homeStrand(index, cord: g, phase: s + shift)
-                    lines.add(CGPoint(x: st.x * homeTaper(place.scale), y: place.at), fibre: index, depth: st.depth)
+                    lines.add(CGPoint(x: st.x * homeTaper(place.scale), y: place.at), strand: index, depth: st.depth)
                 }
             }
             s += 1
@@ -903,7 +898,7 @@ public enum HomeSpine {
 
     /// The spine down the feed's left edge, at `x`, through one row: `top` is the row's top (points under the page top's
     /// bottom edge) and `height` its height, and the drawing is in the row's own coordinates. `ends`: the feed ends with
-    /// this row, so the spine does too, on a whole bone at least `endRoom` before the row's end, the fibres running on for
+    /// this row, so the spine does too, on a whole bone at least `endRoom` before the row's end, the strands running on for
     /// `endRoom` after it.
     public static func row(top: CGFloat, height: CGFloat, x: CGFloat, ends: Bool = false) -> Drawing {
         let bottom = top + height
@@ -927,7 +922,7 @@ public enum HomeSpine {
             let g = homeSpread(at: y, bones: bones, cursor: &cursor)
             for index in homeStrands.indices {
                 let st = homeStrand(index, cord: g, phase: anchor + y)
-                lines.add(CGPoint(x: x + st.x, y: y - top), fibre: index, depth: st.depth)
+                lines.add(CGPoint(x: x + st.x, y: y - top), strand: index, depth: st.depth)
             }
             y += 1
         }

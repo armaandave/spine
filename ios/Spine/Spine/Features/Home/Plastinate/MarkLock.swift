@@ -6,8 +6,8 @@ import SketchedSpine
 /// nothing. It rides up with the word until it nears the top of the screen, then settles there, smaller and in the page's
 /// middle, while "H" and "me" scroll on under the status bar. Held, it takes in what hangs from it as the page comes
 /// up to it: the closed row's posters, caught under its wings as their row reaches them and reeled in one after another,
-/// the last just before the row's headings leave; and its own spine, whose bones slide up into its tail getting smaller
-/// (`HomeSpine.Intake`). When the spine's bend reaches it, it rides the bend: its tail stays on the spine as the bend
+/// the last just before the row's headings leave; and its own spine, whose strands are drawn up into its tail getting
+/// smaller (`HomeSpine.Intake`). When the spine's bend reaches it, it rides the bend: its tail stays on the spine as the bend
 /// carries it to the left edge, leaning with it and coming back upright as it straightens (`tilt`), and it gets smaller
 /// as the spine gets narrower there. Over the straight stretch down the
 /// left edge it is docked: held there, over the feed, for as far as the page goes, taking in the feed's spine. Docked, the
