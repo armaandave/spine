@@ -21,6 +21,8 @@ final class GoodreadsImportCoordinator {
     var uploadFileSize: Int64?
     var lastFileName: String?
     var isCheckingStatus = false
+    /// The server's record of the import on screen: how far it has got, then what came in.
+    var run: ImportRun?
     /// The file's own shelves, each with our guess until they change it.
     var shelves: [GoodreadsShelf] = []
     /// What to check after the finished import, such as a book it couldn't find, a line each.
@@ -69,6 +71,7 @@ final class GoodreadsImportCoordinator {
     }
 
     func startImport(fileURL: URL, mode: ImportMode) {
+        run = nil
         uploadTask?.cancel()
         pollingTask?.cancel()
         clearPersistedJob() // this import replaces any earlier one
@@ -83,6 +86,7 @@ final class GoodreadsImportCoordinator {
     /// Imports the file with each shelf's books as they're set now.
     func importSortedShelves() {
         guard let sortedFile else { return }
+        run = nil
         uploadTask?.cancel()
         pollingTask?.cancel()
         pollingTask = nil
@@ -106,6 +110,8 @@ final class GoodreadsImportCoordinator {
     }
 
     func cancelUploadFailure() {
+        ImportLiveActivity.drop(source: .goodreads)
+        run = nil
         uploadTask?.cancel()
         pollingTask?.cancel()
         pollingTask = nil
@@ -164,6 +170,8 @@ final class GoodreadsImportCoordinator {
     }
 
     func clearFinishedJob() {
+        ImportLiveActivity.drop(source: .goodreads)
+        run = nil
         pollingTask?.cancel()
         uploadTask?.cancel()
         clearPersistedJob()
@@ -216,6 +224,7 @@ final class GoodreadsImportCoordinator {
         let startedAt = Date()
         persist(taskId: response.taskId, mode: mode, startedAt: startedAt)
         phase = .processing(taskId: response.taskId, statusLabel: Self.statusLabel(for: response.status), startedAt: startedAt)
+        ImportLiveActivity.started(source: .goodreads, taskId: response.taskId, repository: importRepository)
         startPolling(taskId: response.taskId, startedAt: startedAt)
     }
 
@@ -267,6 +276,7 @@ final class GoodreadsImportCoordinator {
             }
 
             if Date().timeIntervalSince(startedAt) >= timeout {
+                ImportLiveActivity.drop(source: .goodreads, unlessPushed: true)
                 phase = .failed(message: Self.timeoutMessage)
                 pollingTask = nil
                 return
@@ -282,8 +292,13 @@ final class GoodreadsImportCoordinator {
 
     @discardableResult
     private func handle(task: ImportTaskStatus, taskId: String, startedAt: Date) -> Bool {
-        switch task.status.uppercased() {
+        if let latest = task.run { run = latest }
+        // The server's record says when an import stopped on the way (its worker restarted), whatever the task says.
+        var status = task.status.uppercased()
+        if status != "SUCCESS", status != "FAILURE", task.run?.hasFailed == true { status = "FAILURE" }
+        switch status {
         case "SUCCESS":
+            ImportLiveActivity.finish(taskId: taskId, run: run, failed: false)
             clearPersistedJob()
             clearShelves()
             problems = task.problems ?? []
@@ -295,11 +310,14 @@ final class GoodreadsImportCoordinator {
             )
             return true
         case "FAILURE":
+            ImportLiveActivity.finish(taskId: taskId, run: run, failed: true)
             clearPersistedJob()
-            phase = .failed(message: task.result?.trimmedNonEmpty ?? "Goodreads import failed.")
+            phase = .failed(message: task.result?.trimmedNonEmpty ?? run?.message?.trimmedNonEmpty ?? "Goodreads import failed.")
             return true
         default:
+            ImportLiveActivity.update(taskId: taskId, run: run)
             if Date().timeIntervalSince(startedAt) >= timeout {
+                ImportLiveActivity.drop(source: .goodreads, unlessPushed: true)
                 phase = .failed(message: Self.timeoutMessage)
             } else {
                 phase = .processing(taskId: taskId, statusLabel: Self.statusLabel(for: task.status), startedAt: startedAt)
@@ -336,6 +354,7 @@ final class GoodreadsImportCoordinator {
     }
 
     private func forgetUnknownJob() {
+        ImportLiveActivity.drop(source: .goodreads)
         pollingTask?.cancel()
         pollingTask = nil
         clearPersistedJob()

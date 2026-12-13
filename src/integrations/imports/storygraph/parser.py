@@ -95,10 +95,11 @@ def parse_export(file_or_bytes):
         msg = f"Unsupported StoryGraph CSV format. Missing columns: {', '.join(sorted(missing))}."
         raise MediaImportError(msg)
 
-    return [_normalize_row(index, row) for index, row in enumerate(reader, start=1)]
+    return [normalize_row(index, row) for index, row in enumerate(reader, start=1)]
 
 
-def _normalize_row(index, row):
+def normalize_row(index, row):
+    """Return one CSV row as a StoryGraphRow; a row's ``raw`` reads back the same."""
     row = {key.strip(): (value or "").strip() for key, value in row.items() if key}
     dates_read_raw = row.get("Dates Read", "")
     read_dates = _read_dates(dates_read_raw)

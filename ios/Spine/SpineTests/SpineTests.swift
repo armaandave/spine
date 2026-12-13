@@ -2410,7 +2410,35 @@ final class SpineTests: XCTestCase {
     }
 
     @MainActor
-    func testProfileSettingsPreferencesRequireOneMediaType() async {
+    func testProfileSettingsKeepsAndSavesWhatsTypedWhileASaveIsOnItsWay() async {
+        let profile = profileFixture(enabledMediaTypes: ["movie"])
+        let repository = RecordingProfileRepository(profile: profile)
+        repository.holdsProfileUpdates = true
+        let viewModel = ProfileSettingsViewModel(
+            profileRepository: repository,
+            mediaRepository: FakeMediaRepository(),
+            onUnauthorized: {}
+        )
+        viewModel.load(profile: profile)
+        viewModel.displayName = "Updated"
+
+        // The name's field is left and saves; while that save is on its way, the location is typed and left too.
+        let firstSave = Task { await viewModel.saveTypedChanges() }
+        while repository.profileRequests.isEmpty { await Task.yield() }
+        viewModel.location = "Lisbon"
+        let askedDuringSave = await viewModel.saveTypedChanges()
+        repository.releaseProfileUpdates()
+        let saved = await firstSave.value
+
+        XCTAssertNil(askedDuringSave)
+        XCTAssertEqual(repository.profileRequests.map(\.location), ["", "Lisbon"])
+        XCTAssertEqual(viewModel.location, "Lisbon")
+        XCTAssertEqual(saved?.location, "Lisbon")
+        XCTAssertFalse(viewModel.hasProfileChanges)
+    }
+
+    @MainActor
+    func testProfileSettingsTypedSaveLeavesTheSwitchesToTheirOwnSaves() async {
         let profile = profileFixture(enabledMediaTypes: ["movie"])
         let repository = RecordingProfileRepository(profile: profile)
         let viewModel = ProfileSettingsViewModel(
@@ -2419,13 +2447,109 @@ final class SpineTests: XCTestCase {
             onUnauthorized: {}
         )
         viewModel.load(profile: profile)
-        viewModel.enabledMediaTypes = []
+        viewModel.location = "Lisbon"
+        // The private switch has moved and its own save is still on its way.
+        viewModel.isPrivate = true
 
-        let updated = await viewModel.savePreferences()
+        let saved = await viewModel.saveTypedChanges()
 
-        XCTAssertNil(updated)
-        XCTAssertTrue(repository.preferenceRequests.isEmpty)
-        XCTAssertEqual(viewModel.fieldErrors["enabled_media_types"], "Enable at least one media type.")
+        XCTAssertEqual(repository.profileRequests.map(\.isPrivate), [nil])
+        XCTAssertEqual(saved?.location, "Lisbon")
+        XCTAssertTrue(viewModel.isPrivate)
+    }
+
+    @MainActor
+    func testProfileSettingsSaysWhyWhatWasTypedDidntSaveOnceThePageIsLeft() async {
+        let profile = profileFixture(enabledMediaTypes: ["movie"])
+        let repository = RecordingProfileRepository(profile: profile)
+        repository.profileFailure = URLError(.notConnectedToInternet)
+        let viewModel = ProfileSettingsViewModel(
+            profileRepository: repository,
+            mediaRepository: FakeMediaRepository(),
+            onUnauthorized: {}
+        )
+        viewModel.load(profile: profile)
+        viewModel.isProfilePageShown = true
+        viewModel.location = "Lisbon"
+
+        await viewModel.saveTypedChanges()
+        XCTAssertNil(viewModel.unsavedProfileMessage, "On the page, its own note says why")
+
+        viewModel.isProfilePageShown = false
+        await viewModel.saveTypedChanges()
+        XCTAssertNotNil(viewModel.unsavedProfileMessage)
+        XCTAssertEqual(viewModel.location, "Lisbon")
+    }
+
+    @MainActor
+    func testProfileSettingsTypingTheSavedUsernameBackClearsItsNote() async {
+        let profile = profileFixture(enabledMediaTypes: ["movie"])
+        let repository = RecordingProfileRepository(profile: profile)
+        repository.profileFailure = APIError.httpStatus(400, #"{"username":["A user with that username already exists."]}"#)
+        let viewModel = ProfileSettingsViewModel(
+            profileRepository: repository,
+            mediaRepository: FakeMediaRepository(),
+            onUnauthorized: {}
+        )
+        viewModel.load(profile: profile)
+        viewModel.isProfilePageShown = true
+        viewModel.username = "taken"
+        await viewModel.saveTypedChanges()
+        XCTAssertNotNil(viewModel.fieldErrors["username"])
+
+        viewModel.username = profile.username
+        await viewModel.saveTypedChanges()
+        XCTAssertTrue(viewModel.fieldErrors.isEmpty)
+        XCTAssertNil(viewModel.errorMessage, "Nor does it move to the page's alert")
+    }
+
+    @MainActor
+    func testProfileSettingsMediaSwitchesSaveOneAtATimeAndEndAsThePageShows() async {
+        let profile = profileFixture(enabledMediaTypes: ["book", "movie", "tv"])
+        let repository = RecordingProfileRepository(profile: profile)
+        repository.holdsProfileUpdates = true
+        let viewModel = ProfileSettingsViewModel(
+            profileRepository: repository,
+            mediaRepository: FakeMediaRepository(),
+            onUnauthorized: {}
+        )
+        viewModel.load(profile: profile)
+
+        // TV goes off, and while that save is on its way, Books too.
+        let firstSave = Task { await viewModel.setMediaType("tv", enabled: false) }
+        while repository.preferenceRequests.isEmpty { await Task.yield() }
+        let movedDuringSave = await viewModel.setMediaType("book", enabled: false)
+        repository.releaseProfileUpdates()
+        let saved = await firstSave.value
+
+        XCTAssertNil(movedDuringSave)
+        XCTAssertEqual(repository.preferenceRequests.map(\.enabledMediaTypes), [["book", "movie"], ["movie"]])
+        XCTAssertEqual(viewModel.enabledMediaTypes, ["movie"])
+        XCTAssertEqual(saved?.preferences.enabledMediaTypes, ["movie"])
+    }
+
+    @MainActor
+    func testProfileSettingsPrivateSwitchSavesOneAtATimeAndEndsAsThePageShows() async {
+        let profile = profileFixture(enabledMediaTypes: ["movie"])
+        let repository = RecordingProfileRepository(profile: profile)
+        repository.holdsProfileUpdates = true
+        let viewModel = ProfileSettingsViewModel(
+            profileRepository: repository,
+            mediaRepository: FakeMediaRepository(),
+            onUnauthorized: {}
+        )
+        viewModel.load(profile: profile)
+
+        let firstSave = Task { await viewModel.setPrivate(true) }
+        while repository.profileRequests.isEmpty { await Task.yield() }
+        let movedDuringSave = await viewModel.setPrivate(false)
+        repository.releaseProfileUpdates()
+        let saved = await firstSave.value
+
+        XCTAssertNil(movedDuringSave)
+        XCTAssertEqual(repository.profileRequests.map(\.isPrivate), [true, false])
+        XCTAssertFalse(viewModel.isPrivate)
+        XCTAssertEqual(saved?.isPrivate, false)
     }
 
     @MainActor
@@ -2449,10 +2573,8 @@ final class SpineTests: XCTestCase {
         viewModel.load(profile: profile)
 
         await viewModel.loadOptions()
-        viewModel.enabledMediaTypes.insert("music")
-        let enabled = await viewModel.savePreferences()
-        viewModel.enabledMediaTypes.remove("music")
-        let disabled = await viewModel.savePreferences()
+        let enabled = await viewModel.setMediaType("music", enabled: true)
+        let disabled = await viewModel.setMediaType("music", enabled: false)
 
         XCTAssertEqual(viewModel.mediaTypes, ["movie", "music"])
         XCTAssertEqual(repository.preferenceRequests.map(\.enabledMediaTypes), [
@@ -2473,15 +2595,13 @@ final class SpineTests: XCTestCase {
             onUnauthorized: {}
         )
         viewModel.loadIfNeeded(profile: profile)
-        viewModel.enabledMediaTypes.insert("tv")
-        _ = await viewModel.savePreferences()
+        _ = await viewModel.setMediaType("tv", enabled: true)
 
         // Popping back to the Settings root runs its task again with the profile Settings opened with.
         viewModel.loadIfNeeded(profile: profile)
 
         XCTAssertEqual(viewModel.enabledMediaTypes, ["movie", "tv"])
         XCTAssertEqual(viewModel.profile?.preferences.enabledMediaTypes, ["movie", "tv"])
-        XCTAssertFalse(viewModel.hasPreferenceChanges)
     }
 
     @MainActor
@@ -2648,6 +2768,25 @@ final class SpineTests: XCTestCase {
 
         coordinator.cancelUploadFailure()
         XCTAssertFalse(FileManager.default.fileExists(atPath: LetterboxdExport.fileURL.path()))
+    }
+
+    @MainActor
+    func testAnImportTheServerMarkedFailedStopsWhileItsTaskStillSaysRunning() async throws {
+        // A deploy restarted the worker mid-import: the task never finishes, and the server's record says it stopped.
+        let stopped = ImportRun(id: 7, source: "letterboxd", mode: "new", status: "failed", createdAt: "2026-12-12T10:00:00Z", message: "This import stopped.")
+        let coordinator = LetterboxdImportCoordinator(
+            importRepository: ScriptedLetterboxdImportRepository(statuses: [
+                ImportTaskStatus(taskId: "task-1", taskName: nil, status: "STARTED", dateCreated: nil, dateDone: nil, result: nil, run: stopped)
+            ]),
+            defaults: isolatedDefaults("LetterboxdImportStopsOnFailedRun"),
+            pollInterval: .milliseconds(10),
+            timeout: 5
+        )
+
+        let fileURL = try makeTemporaryZip()
+        coordinator.startImport(fileURL: fileURL, mode: .new)
+
+        try await waitUntil { coordinator.phase == .failed(message: "This import stopped.") }
     }
 
     @MainActor
@@ -8742,9 +8881,20 @@ private final class RecordingProfileRepository: ProfileRepository {
     var passwordRequests: [PasswordChangeRequest] = []
     var avatarUploads: [(data: Data, fileName: String, mimeType: String)] = []
     var didDeleteAvatar = false
+    /// Holds profile and preference saves on their way until `releaseProfileUpdates()`.
+    var holdsProfileUpdates = false
+    /// Profile saves fail with this, once recorded.
+    var profileFailure: Error?
+    private var heldProfileUpdates: [CheckedContinuation<Void, Never>] = []
 
     init(profile: UserProfile) {
         self.profile = profile
+    }
+
+    func releaseProfileUpdates() {
+        holdsProfileUpdates = false
+        heldProfileUpdates.forEach { $0.resume() }
+        heldProfileUpdates = []
     }
 
     func me() async throws -> UserProfile {
@@ -8753,6 +8903,10 @@ private final class RecordingProfileRepository: ProfileRepository {
 
     func updateProfile(_ request: ProfileUpdateRequest) async throws -> UserProfile {
         profileRequests.append(request)
+        if holdsProfileUpdates {
+            await withCheckedContinuation { heldProfileUpdates.append($0) }
+        }
+        if let profileFailure { throw profileFailure }
         profile = UserProfile(
             id: profile.id,
             username: request.username ?? profile.username,
@@ -8793,6 +8947,9 @@ private final class RecordingProfileRepository: ProfileRepository {
 
     func updatePreferences(_ request: PreferencesUpdateRequest) async throws -> UserPreferences {
         preferenceRequests.append(request)
+        if holdsProfileUpdates {
+            await withCheckedContinuation { heldProfileUpdates.append($0) }
+        }
         let preferences = UserPreferences(
             enabledMediaTypes: request.enabledMediaTypes ?? profile.preferences.enabledMediaTypes,
             dateFormat: request.dateFormat ?? profile.preferences.dateFormat,

@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from app.models import Status
+from app.models import Sources, Status
 
 
 class ImportSerializer(serializers.Serializer):
@@ -38,3 +38,19 @@ class GoodreadsShelvesSerializer(serializers.Serializer):
     """Validate a Goodreads export sent to have its shelves read."""
 
     file = serializers.FileField()
+
+
+class ImportResolveSerializer(serializers.Serializer):
+    """Validate the title chosen for one an import couldn't find: a search row's ids."""
+
+    media_type = serializers.CharField(max_length=20)
+    source = serializers.ChoiceField(choices=Sources.values)
+    media_id = serializers.CharField(max_length=36)
+
+
+class LiveActivitySerializer(serializers.Serializer):
+    """Validate the app's Live Activity push token for an import."""
+
+    token = serializers.RegexField(r"^[0-9A-Fa-f]+$", max_length=200)
+    environment = serializers.ChoiceField(choices=["production", "sandbox"])
+    bundle_id = serializers.RegexField(r"^[A-Za-z0-9.-]+$", max_length=150)

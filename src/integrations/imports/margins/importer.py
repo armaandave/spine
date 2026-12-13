@@ -23,6 +23,7 @@ from app.models import (
     Tag,
 )
 from app.tasks import update_daily_statistics
+from integrations import import_runs
 from integrations.imports import helpers
 from integrations.imports.margins.parser import (
     READ,
@@ -30,8 +31,10 @@ from integrations.imports.margins.parser import (
     STOPPED,
     TO_READ,
     parse_export,
+    restored_row,
+    stored_row,
 )
-from integrations.imports.margins.resolver import MarginsResolver
+from integrations.imports.margins.resolver import MarginsResolver, book_key
 
 IMPORT_SOURCE = "margins"
 DATED_LABELS = {READ: "Read", STOPPED: "Stopped", READING: "Reading since"}
@@ -41,6 +44,21 @@ UNDATED_LABELS = {READ: "Read, no date", STOPPED: "Stopped", READING: "Reading",
 def importer(file, user, mode):
     """Import books from a Margins CSV export."""
     return MarginsImporter(file, user, mode).import_data()
+
+
+def replay(user, stored, item):
+    """Import the rows of a book the import couldn't find onto ``item``, as Add new only would.
+
+    A book breaking a reading rule raises, as the import would have reported it. Returns
+    the counts it brought in.
+    """
+    rows = [restored_row(row) for row in stored["rows"]]
+    margins = MarginsImporter(None, user, "new", resolver=import_runs.NO_LOOKUPS)
+    with transaction.atomic():
+        # The Item as the import fills it: a page count from the file is on it.
+        item = margins._get_or_create_item(import_runs.chosen_book(item), rows)
+        margins._import_book(item, rows)
+    return {key: count for key, count in margins.counts.items() if count}
 
 
 class MarginsImporter:
@@ -62,19 +80,30 @@ class MarginsImporter:
                 known.append(row)
             else:
                 self.warnings.append(f"{_label(row)}: Unknown Margins status {row.status!r}.")
+        progress = import_runs.progress()
+        progress.start(len({book_key(row) for row in known}))
+        if hasattr(self.resolver, "on_resolved"):
+            # Each book shows as it's found, with its cover.
+            self.resolver.on_resolved = lambda row, result: import_runs.found_book(result)
         resolved = self.resolver.resolve_rows(known)
 
         rows_by_book = defaultdict(list)
         results = {}
+        missing = defaultdict(list)
         for row in known:
             result = resolved.get(row.index)
             if result is None:
-                reason = "No matching book found" if row.authors else "No author in the Margins file"
-                self.warnings.append(f"{_label(row)}: {_summary(row)}. {reason}.")
+                self.warnings.append(_not_found(row))
+                missing[book_key(row)].append(row)
                 continue
             key = (result["source"], str(result["media_id"]))
             results.setdefault(key, result)
             rows_by_book[key].append(row)
+            import_runs.found_book(result)
+        for book_rows in missing.values():
+            if book_rows[0].title:
+                progress.unmatched(**_unmatched(book_rows))
+        progress.flush()
 
         with transaction.atomic():
             for key, book_rows in rows_by_book.items():
@@ -211,6 +240,28 @@ class MarginsImporter:
                     date_str=day.isoformat(),
                 ),
             )
+
+
+def _not_found(row):
+    reason = "No matching book found" if row.authors else "No author in the Margins file"
+    return f"{_label(row)}: {_summary(row)}. {reason}."
+
+
+def _unmatched(rows):
+    """Describe a book no lookup found, with every row the file has for it."""
+    return {
+        "title": rows[0].title,
+        "media_type": MediaTypes.BOOK.value,
+        "author": ", ".join(rows[0].authors),
+        "carries": {
+            MediaTypes.BOOK.value: 1,
+            "diary": len({row.end_date for row in rows if row.state == READ and row.end_date}),
+            "ratings": sum(row.rating is not None for row in rows),
+            "reviews": sum(bool(row.review) for row in rows),
+        },
+        "file_data": {"rows": [stored_row(row) for row in rows]},
+        "warnings": [_not_found(row) for row in rows],
+    }
 
 
 def _start(row):

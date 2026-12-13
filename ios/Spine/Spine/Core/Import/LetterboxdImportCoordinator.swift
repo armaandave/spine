@@ -19,6 +19,8 @@ final class LetterboxdImportCoordinator {
     var uploadFileSize: Int64?
     var lastFileName: String?
     var isCheckingStatus = false
+    /// The server's record of the import on screen: how far it has got, then what came in.
+    var run: ImportRun?
 
     @ObservationIgnored var onUnauthorized: (() -> Void)?
     /// Consulted before a running import is resumed. The session says no until a request has got through, because
@@ -65,6 +67,7 @@ final class LetterboxdImportCoordinator {
     }
 
     func startImport(fileURL: URL, mode: ImportMode) {
+        run = nil
         uploadTask?.cancel()
         pollingTask?.cancel()
         clearPersistedJob() // this import replaces any earlier one
@@ -81,6 +84,8 @@ final class LetterboxdImportCoordinator {
     }
 
     func cancelUploadFailure() {
+        ImportLiveActivity.drop(source: .letterboxd)
+        run = nil
         uploadTask?.cancel()
         pollingTask?.cancel()
         pollingTask = nil
@@ -139,6 +144,8 @@ final class LetterboxdImportCoordinator {
     }
 
     func clearFinishedJob() {
+        ImportLiveActivity.drop(source: .letterboxd)
+        run = nil
         pollingTask?.cancel()
         uploadTask?.cancel()
         LetterboxdExport.removeFile()
@@ -173,6 +180,7 @@ final class LetterboxdImportCoordinator {
             let startedAt = Date()
             persist(taskId: response.taskId, mode: mode, startedAt: startedAt)
             phase = .processing(taskId: response.taskId, statusLabel: Self.statusLabel(for: response.status), startedAt: startedAt)
+            ImportLiveActivity.started(source: .letterboxd, taskId: response.taskId, repository: importRepository)
             startPolling(taskId: response.taskId, startedAt: startedAt)
         } catch is CancellationError {
             // Whoever cancelled the upload (a restarted import, `cancelUploadFailure`, `clearFinishedJob`) has
@@ -219,6 +227,7 @@ final class LetterboxdImportCoordinator {
             }
 
             if Date().timeIntervalSince(startedAt) >= timeout {
+                ImportLiveActivity.drop(source: .letterboxd, unlessPushed: true)
                 phase = .failed(message: Self.timeoutMessage)
                 pollingTask = nil
                 return
@@ -234,8 +243,13 @@ final class LetterboxdImportCoordinator {
 
     @discardableResult
     private func handle(task: ImportTaskStatus, taskId: String, startedAt: Date) -> Bool {
-        switch task.status.uppercased() {
+        if let latest = task.run { run = latest }
+        // The server's record says when an import stopped on the way (its worker restarted), whatever the task says.
+        var status = task.status.uppercased()
+        if status != "SUCCESS", status != "FAILURE", task.run?.hasFailed == true { status = "FAILURE" }
+        switch status {
         case "SUCCESS":
+            ImportLiveActivity.finish(taskId: taskId, run: run, failed: false)
             LetterboxdExport.removeFile()
             clearPersistedJob()
             phase = .succeeded(message: task.result?.trimmedNonEmpty ?? "Letterboxd import complete.")
@@ -246,11 +260,14 @@ final class LetterboxdImportCoordinator {
             )
             return true
         case "FAILURE":
+            ImportLiveActivity.finish(taskId: taskId, run: run, failed: true)
             clearPersistedJob()
-            phase = .failed(message: task.result?.trimmedNonEmpty ?? "Letterboxd import failed.")
+            phase = .failed(message: task.result?.trimmedNonEmpty ?? run?.message?.trimmedNonEmpty ?? "Letterboxd import failed.")
             return true
         default:
+            ImportLiveActivity.update(taskId: taskId, run: run)
             if Date().timeIntervalSince(startedAt) >= timeout {
+                ImportLiveActivity.drop(source: .letterboxd, unlessPushed: true)
                 phase = .failed(message: Self.timeoutMessage)
             } else {
                 phase = .processing(taskId: taskId, statusLabel: Self.statusLabel(for: task.status), startedAt: startedAt)
@@ -287,6 +304,7 @@ final class LetterboxdImportCoordinator {
     }
 
     private func forgetUnknownJob() {
+        ImportLiveActivity.drop(source: .letterboxd)
         pollingTask?.cancel()
         pollingTask = nil
         clearPersistedJob()

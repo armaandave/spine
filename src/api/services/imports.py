@@ -1,13 +1,16 @@
 import json
 import os
+import re
 import tempfile
 from contextlib import suppress
 from pathlib import Path
 
 from django_celery_results.models import TaskResult
 
-from integrations import tasks
+from api.services import import_runs as run_service
+from integrations import import_runs, tasks
 from integrations.imports import goodreads
+from integrations.models import ImportRun
 
 TASKS_BY_SOURCE = {
     "trakt": tasks.import_trakt,
@@ -32,6 +35,9 @@ FILE_SUFFIXES = {
     "goodreads": ".csv",
     "mal_export": ".xml",
 }
+# A task's owner, in the kwargs Celery stores for it:
+# "'user_id': 12" or '"user_id": 12'.
+USER_ID = re.compile(r"""["']user_id["']\s*:\s*(\d+)""")
 
 
 def goodreads_shelves(file):
@@ -46,6 +52,7 @@ def queue_import(source, user, data, files=None):
     username = data.get("username")
     if source in FILE_SUFFIXES:
         uploaded_file = data.get("file") or (files.get("file") if files else None)
+        run = None
         fd, path = tempfile.mkstemp(suffix=FILE_SUFFIXES[source])
         try:
             with os.fdopen(fd, "wb") as tmp:
@@ -57,11 +64,16 @@ def queue_import(source, user, data, files=None):
             answers = {}
             if source == "goodreads" and "shelf_statuses" in data:
                 answers["shelf_statuses"] = data["shelf_statuses"]
-            result = task.delay(file_path=path, user_id=user.id, mode=mode, **answers)
+            # The run the app follows while the import runs, and finds it by afterwards.
+            run = ImportRun.objects.create(user=user, source=source, mode=mode)
+            result = task.delay(file_path=path, user_id=user.id, mode=mode, **answers, run_id=run.pk)
         except Exception:
             with suppress(OSError):
                 Path(path).unlink()
+            if run is not None:
+                run.delete()
             raise
+        ImportRun.objects.filter(pk=run.pk).update(task_id=result.id)
     elif source in {"yamtrack", "hltb", "imdb"}:
         uploaded_file = data.get("file") or (files.get("file") if files else None)
         result = task.delay(file=uploaded_file, user_id=user.id, mode=mode)
@@ -72,15 +84,19 @@ def queue_import(source, user, data, files=None):
     return {"task_id": result.id, "status": "queued"}
 
 
-def task_status(task_id, user):
-    """Return task status if it belongs to the current user."""
+def task_status(task_id, user, request=None):
+    """Return task status if it belongs to the current user.
+
+    A task with a run is its run's owner's; any other is the user_id its kwargs name.
+    """
     task = TaskResult.objects.filter(task_id=task_id).first()
     if task is None:
         return None
 
-    kwargs_text = task.task_kwargs or ""
-    user_markers = (f"'user_id': {user.id}", f'"user_id": {user.id}')
-    if not any(marker in kwargs_text for marker in user_markers):
+    run = run_service.runs_of(user).filter(task_id=task_id).first()
+    if run is None and (
+        ImportRun.objects.filter(task_id=task_id).exists() or task_owner(task.task_kwargs) != user.id
+    ):
         return None
 
     message = _result_message(task)
@@ -96,10 +112,27 @@ def task_status(task_id, user):
         # thing to check, such as a book that wasn't found.
         "summary": summary.strip() or None,
         "problems": [line.strip() for line in problems.splitlines() if line.strip()],
+        # The import run the app shows, for a file import queued from it.
+        "run": run_service.run_summary(run, user, request) if run is not None else None,
     }
 
 
-UNEXPECTED_FAILURE_MESSAGE = "Import failed due to an unexpected error. Please try again later."
+def task_owner(kwargs_text):
+    """Return the user id a task's stored kwargs name, or None."""
+    match = USER_ID.search(kwargs_text or "")
+    return int(match.group(1)) if match else None
+
+
+def schedule_owner(schedule):
+    """Return the user id a periodic import's kwargs name, or None."""
+    try:
+        user_id = json.loads(schedule.kwargs or "{}").get("user_id")
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return user_id if isinstance(user_id, int) else None
+
+
+UNEXPECTED_FAILURE_MESSAGE = import_runs.UNEXPECTED_FAILURE_MESSAGE
 
 
 def _result_message(task):

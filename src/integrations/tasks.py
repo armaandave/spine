@@ -12,6 +12,7 @@ from app.mixins import collect_external_rating_item_ids, disable_fetch_releases
 from app.models import MediaTypes
 from app.tasks import enqueue_external_rating_batches, sweep_item_metadata
 from app.templatetags import app_tags
+from integrations import import_runs
 from integrations.imports import (
     anilist,
     goodreads,
@@ -117,7 +118,10 @@ def import_media(
     # the import just used reset first.
     sweep_item_metadata.apply_async(countdown=IMPORT_FILL_DELAY_SECONDS)
 
-    return format_import_message(imported_counts, warnings)
+    message = format_import_message(imported_counts, warnings)
+    # A file import queued from the app keeps a run: this ends it with what came in.
+    import_runs.progress().finish(imported_counts, warnings, message)
+    return message
 
 
 @shared_task(name="Import from Trakt")
@@ -185,10 +189,10 @@ def import_imdb(file, user_id, mode):
 
 
 @shared_task(name="Import from GoodReads")
-def import_goodreads(file_path, user_id, mode, shelf_statuses=None):
+def import_goodreads(file_path, user_id, mode, shelf_statuses=None, run_id=None):
     """Celery task for importing media data from GoodReads."""
     try:
-        with open(file_path, "rb") as export_file:
+        with import_runs.track(run_id, user_id), open(file_path, "rb") as export_file:
             return import_media(
                 goodreads.importer,
                 export_file,
@@ -204,10 +208,10 @@ def import_goodreads(file_path, user_id, mode, shelf_statuses=None):
 
 
 @shared_task(name="Import from Letterboxd")
-def import_letterboxd(file_path, user_id, mode):
+def import_letterboxd(file_path, user_id, mode, run_id=None):
     """Celery task for importing media data from Letterboxd."""
     try:
-        with open(file_path, "rb") as export_file:
+        with import_runs.track(run_id, user_id), open(file_path, "rb") as export_file:
             return import_media(letterboxd.importer, export_file, user_id, mode)
     finally:
         try:
@@ -217,10 +221,10 @@ def import_letterboxd(file_path, user_id, mode):
 
 
 @shared_task(name="Import from StoryGraph")
-def import_storygraph(file_path, user_id, mode):
+def import_storygraph(file_path, user_id, mode, run_id=None):
     """Celery task for importing book data from a StoryGraph CSV export."""
     try:
-        with open(file_path, "rb") as export_file:
+        with import_runs.track(run_id, user_id), open(file_path, "rb") as export_file:
             return import_media(storygraph.importer, export_file, user_id, mode)
     finally:
         try:
@@ -230,10 +234,10 @@ def import_storygraph(file_path, user_id, mode):
 
 
 @shared_task(name="Import from Margins")
-def import_margins(file_path, user_id, mode):
+def import_margins(file_path, user_id, mode, run_id=None):
     """Celery task for importing book data from a Margins CSV export."""
     try:
-        with open(file_path, "rb") as export_file:
+        with import_runs.track(run_id, user_id), open(file_path, "rb") as export_file:
             return import_media(margins.importer, export_file, user_id, mode)
     finally:
         try:
@@ -243,10 +247,10 @@ def import_margins(file_path, user_id, mode):
 
 
 @shared_task(name="Import from MyAnimeList export")
-def import_mal_export(file_path, user_id, mode):
+def import_mal_export(file_path, user_id, mode, run_id=None):
     """Celery task for importing anime and manga from a MyAnimeList XML export."""
     try:
-        with open(file_path, "rb") as export_file:
+        with import_runs.track(run_id, user_id), open(file_path, "rb") as export_file:
             return import_media(mal_export.importer, export_file, user_id, mode)
     finally:
         try:
