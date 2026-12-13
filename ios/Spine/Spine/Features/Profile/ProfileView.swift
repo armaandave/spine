@@ -799,6 +799,8 @@ struct ProfileView: View {
     @State private var viewModel: ProfileViewModel
     @State private var selectedRef: MediaRef?
     @State private var selectedPerson: PersonRef?
+    /// A Recent activity poster's log or day of progress.
+    @State private var selectedPost: ActivityPostRef?
     @State private var isSettingsPresented = false
     @State private var isSharing = false
     @State private var isHallOfFameEditorPresented = false
@@ -944,7 +946,7 @@ struct ProfileView: View {
                 Swift.Task<Void, Never> { await viewModel.reloadPinnedLists() }
             }
             .onReceive(NotificationCenter.default.publisher(for: .mediaStateDidChange)) { _ in
-                if selectedRef == nil && selectedPerson == nil {
+                if selectedRef == nil && selectedPerson == nil && selectedPost == nil {
                     // A change from another tab: nothing of the profile is open, so reload as before.
                     Swift.Task<Void, Never> { await viewModel.reload() }
                 } else {
@@ -983,6 +985,38 @@ struct ProfileView: View {
                     onSelectTab: onSelectTab,
                     onUnauthorized: onUnauthorized
                 )
+            }
+            .pushDestination(item: $selectedPost, onDismiss: {
+                // An edit or delete made on the post reloads here when it goes back.
+                Swift.Task<Void, Never> { await viewModel.reloadIfStale() }
+            }) { post in
+                switch post {
+                case let .log(id):
+                    DiaryLogDetailView(
+                        entryId: id,
+                        diaryRepository: diaryRepository,
+                        mediaRepository: mediaRepository,
+                        trackingRepository: trackingRepository,
+                        currentUserId: currentUserId ?? viewModel.profile?.id,
+                        selectedTab: selectedTab,
+                        onSelectTab: onSelectTab,
+                        onUnauthorized: onUnauthorized
+                    )
+                case let .progress(id):
+                    ProgressPostDetailView(
+                        progressId: id,
+                        activityRepository: activityRepository,
+                        diaryRepository: diaryRepository,
+                        mediaRepository: mediaRepository,
+                        trackingRepository: trackingRepository,
+                        currentUserId: currentUserId ?? viewModel.profile?.id,
+                        selectedTab: selectedTab,
+                        onSelectTab: onSelectTab,
+                        onUnauthorized: onUnauthorized
+                    )
+                case .list:
+                    EmptyView()
+                }
             }
             .sheet(isPresented: $isSharing) {
                 shareSheet
@@ -1746,6 +1780,11 @@ struct ProfileView: View {
                     EmptyProfileCard(title: "No activity yet", systemName: "bolt")
                 } else {
                     RecentActivityRail(items: viewModel.recentActivityItems) { item in
+                        // A poster opens what it shows: that log or that day's progress.
+                        if let post = item.activity.post {
+                            selectedPost = post
+                            return
+                        }
                         switch item.subject {
                         case let .media(media):
                             selectedRef = media.ref
@@ -2765,10 +2804,14 @@ private struct RecentActivityPoster: View {
     }
 
     private var accessibilityHint: String {
-        switch item.subject {
-        case .media:
+        switch (item.activity.post, item.subject) {
+        case (.log?, _):
+            "Opens the log"
+        case (.progress?, _):
+            "Opens the day's progress"
+        case (_, .media):
             "Opens media details"
-        case .person:
+        case (_, .person):
             "Opens person details"
         }
     }
