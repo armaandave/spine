@@ -81,10 +81,12 @@ nonisolated enum ClosedRowPull {
     }
 
     /// `wings` are where the prongs are if not at rest (an open tile's header has taken them up and made them smaller, and
-    /// `inside` with them).
+    /// `inside` with them). `catchLine` is the page's y the strand lands no higher than, once a held mark has caught the row
+    /// under its wings (`MarkLock.caught`), `catchWeight` of the way.
     static func poster(
         tile: Int, slot: Int, progress p: CGFloat, layout: HomeHeaderLayout, contentWidth: CGFloat,
-        wings: (left: CGPoint, right: CGPoint)? = nil, inside: CGFloat = HomeLineGeometry.insideMark
+        wings: (left: CGPoint, right: CGPoint)? = nil, inside: CGFloat = HomeLineGeometry.insideMark,
+        catchLine: CGFloat? = nil, catchWeight: CGFloat = 1
     ) -> Poster {
         // Only the three posters of the closed row hang on strands. A tile that opens mounts all of its titles, and the
         // ones past the third have no strand and nothing to be pulled by: they are never moved.
@@ -95,12 +97,14 @@ nonisolated enum ClosedRowPull {
         }
         let t = local(p, tile: tile, slot: slot)
         let rest = landing(tile: tile, slot: slot, layout: layout, contentWidth: contentWidth)
+        // Caught under the held wings, the poster stays there while the page goes on up, and is reeled in from there.
+        let held = CGPoint(x: rest.x, y: MarkLock.caught(rest.y, line: catchLine, weight: catchWeight))
         let left = tile == 0
         let full = HomeLineGeometry.wingLine(
             from: left ? (wings?.left ?? layout.leftWing) : (wings?.right ?? layout.rightWing),
             // The angles run from the group's outer edge in: the left group's inner poster is its last.
             angle: (left ? HomeLineGeometry.leftAngles : HomeLineGeometry.rightAngles)[left ? 2 - slot : slot],
-            to: rest,
+            to: held,
             index: slot,
             taut: t,
             inside: inside
@@ -125,11 +129,15 @@ nonisolated enum ClosedRowPull {
     /// A heading is fully there until this share of its way out, and gone at the end of it.
     static let headingFadeFrom: CGFloat = 0.3
 
+    /// The scroll at which the headings start to leave.
+    static func headingStart(layout: HomeHeaderLayout) -> CGFloat {
+        layout.rowTop + TileGeometry.titleClosedTop - headingLeavesAt
+    }
+
     /// The closed row's headings (with their counts) at `scroll`: they follow the last posters off the top, slowly at first
     /// and then faster than the page, fading as they go, so nothing is left to slide behind the clock.
     static func heading(scroll: CGFloat, layout: HomeHeaderLayout) -> (lift: CGFloat, opacity: Double) {
-        let start = layout.rowTop + TileGeometry.titleClosedTop - headingLeavesAt
-        let t = min(max((scroll - start) / headingTravel, 0), 1)
+        let t = min(max((scroll - headingStart(layout: layout)) / headingTravel, 0), 1)
         let fade = min(max((t - headingFadeFrom) / (1 - headingFadeFrom), 0), 1)
         return (headingLift * t * t, Double(1 - fade * fade * (3 - 2 * fade)))
     }
