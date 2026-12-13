@@ -38,7 +38,7 @@ struct SettingsPasswordPage: View {
                 .onSubmit { Task { await save() } }
             }
 
-            SettingsErrorNote(message: viewModel.errorMessage)
+            SettingsErrorNote(message: viewModel.passwordError)
 
             VStack(alignment: .leading, spacing: 9) {
                 PasswordCheck(title: "8 or more characters", isMet: isLongEnough)
@@ -54,10 +54,9 @@ struct SettingsPasswordPage: View {
             }
         }
         .sensoryFeedback(.success, trigger: savedCount)
-        .animation(.easeOut(duration: 0.18), value: viewModel.errorMessage)
+        .animation(.easeOut(duration: 0.18), value: viewModel.passwordError)
         .onAppear {
-            viewModel.errorMessage = nil
-            viewModel.fieldErrors = [:]
+            viewModel.passwordError = nil
         }
     }
 

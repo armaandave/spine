@@ -86,6 +86,7 @@ final class GoodreadsImportCoordinator {
     /// Imports the file with each shelf's books as they're set now.
     func importSortedShelves() {
         guard let sortedFile else { return }
+        run = nil
         uploadTask?.cancel()
         pollingTask?.cancel()
         pollingTask = nil
@@ -109,6 +110,7 @@ final class GoodreadsImportCoordinator {
     }
 
     func cancelUploadFailure() {
+        ImportLiveActivity.drop(source: .goodreads)
         run = nil
         uploadTask?.cancel()
         pollingTask?.cancel()
@@ -168,6 +170,7 @@ final class GoodreadsImportCoordinator {
     }
 
     func clearFinishedJob() {
+        ImportLiveActivity.drop(source: .goodreads)
         run = nil
         pollingTask?.cancel()
         uploadTask?.cancel()
@@ -273,6 +276,7 @@ final class GoodreadsImportCoordinator {
             }
 
             if Date().timeIntervalSince(startedAt) >= timeout {
+                ImportLiveActivity.drop(source: .goodreads, unlessPushed: true)
                 phase = .failed(message: Self.timeoutMessage)
                 pollingTask = nil
                 return
@@ -289,7 +293,10 @@ final class GoodreadsImportCoordinator {
     @discardableResult
     private func handle(task: ImportTaskStatus, taskId: String, startedAt: Date) -> Bool {
         if let latest = task.run { run = latest }
-        switch task.status.uppercased() {
+        // The server's record says when an import stopped on the way (its worker restarted), whatever the task says.
+        var status = task.status.uppercased()
+        if status != "SUCCESS", status != "FAILURE", task.run?.hasFailed == true { status = "FAILURE" }
+        switch status {
         case "SUCCESS":
             ImportLiveActivity.finish(taskId: taskId, run: run, failed: false)
             clearPersistedJob()
@@ -305,11 +312,12 @@ final class GoodreadsImportCoordinator {
         case "FAILURE":
             ImportLiveActivity.finish(taskId: taskId, run: run, failed: true)
             clearPersistedJob()
-            phase = .failed(message: task.result?.trimmedNonEmpty ?? "Goodreads import failed.")
+            phase = .failed(message: task.result?.trimmedNonEmpty ?? run?.message?.trimmedNonEmpty ?? "Goodreads import failed.")
             return true
         default:
             ImportLiveActivity.update(taskId: taskId, run: run)
             if Date().timeIntervalSince(startedAt) >= timeout {
+                ImportLiveActivity.drop(source: .goodreads, unlessPushed: true)
                 phase = .failed(message: Self.timeoutMessage)
             } else {
                 phase = .processing(taskId: taskId, statusLabel: Self.statusLabel(for: task.status), startedAt: startedAt)
@@ -346,6 +354,7 @@ final class GoodreadsImportCoordinator {
     }
 
     private func forgetUnknownJob() {
+        ImportLiveActivity.drop(source: .goodreads)
         pollingTask?.cancel()
         pollingTask = nil
         clearPersistedJob()

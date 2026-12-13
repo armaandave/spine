@@ -14,6 +14,7 @@ struct SettingsProfilePage: View {
     @State private var isBackdropOptionsPresented = false
     @State private var savedCount = 0
     @FocusState private var focus: Field?
+    @Environment(\.scenePhase) private var scenePhase
 
     let fallbackProfile: UserProfile
     let profileRepository: ProfileRepository
@@ -63,6 +64,8 @@ struct SettingsProfilePage: View {
         }
         .animation(.easeOut(duration: 0.18), value: viewModel.fieldErrors)
         .onAppear {
+            viewModel.isProfilePageShown = true
+            viewModel.unsavedProfileMessage = nil
             viewModel.loadIfNeeded(profile: fallbackProfile)
             // Typing that couldn't save as you left keeps its note, so coming back says why.
             guard !viewModel.hasProfileChanges else { return }
@@ -74,6 +77,12 @@ struct SettingsProfilePage: View {
             Task { await saveTyped() }
         }
         .onDisappear {
+            viewModel.isProfilePageShown = false
+            Task { await saveTyped() }
+        }
+        // Leaving the app with a field still being typed in saves it too.
+        .onChange(of: scenePhase) { _, phase in
+            guard phase != .active else { return }
             Task { await saveTyped() }
         }
         .onChange(of: viewModel.bio) { _, bio in

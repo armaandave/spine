@@ -1,45 +1,42 @@
 import SwiftUI
 
-/// Asks what the books on someone's own Goodreads shelves are, each shelf set to our guess.
+/// Asks what the books on someone's own Goodreads shelves are, each shelf set to our guess. It's a step of the import's
+/// own screen, which is already in Settings' navigation, so its buttons go in that screen's bar.
 struct GoodreadsShelvesView: View {
     @Bindable var coordinator: GoodreadsImportCoordinator
     let onCancel: () -> Void
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    ForEach($coordinator.shelves) { $shelf in
-                        Picker(selection: $shelf.status) {
-                            ForEach(GoodreadsShelf.statuses, id: \.self) { status in
-                                Text(status == "In progress" ? MediaRef.inProgressWord(mediaType: "book") : status)
-                                    .tag(status)
-                            }
-                        } label: {
-                            Text(shelf.name)
-                            Text(shelf.count == 1 ? "1 book" : "\(shelf.count) books")
+        Form {
+            Section {
+                ForEach($coordinator.shelves) { $shelf in
+                    Picker(selection: $shelf.status) {
+                        ForEach(GoodreadsShelf.statuses, id: \.self) { status in
+                            Text(status == "In progress" ? MediaRef.inProgressWord(mediaType: "book") : status)
+                                .tag(status)
                         }
+                    } label: {
+                        Text(shelf.name)
+                        Text(shelf.count == 1 ? "1 book" : "\(shelf.count) books")
                     }
-                } header: {
-                    Text("Goodreads doesn't say if you finished these. Check our guesses.")
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.6))
-                        .textCase(nil)
-                        .padding(.bottom, 6)
                 }
-                .logRowBackground()
+            } header: {
+                Text("Goodreads doesn't say if you finished these. Check our guesses.")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.6))
+                    .textCase(nil)
+                    .padding(.bottom, 6)
             }
-            .scrollContentBackground(.hidden)
-            .background(SpinePageBackground())
-            .navigationTitle("Your Shelves")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .close, action: onCancel)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Import", action: coordinator.importSortedShelves)
-                }
+            .logRowBackground()
+        }
+        .scrollContentBackground(.hidden)
+        .background(SpinePageBackground())
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button(role: .close, action: onCancel)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Import", action: coordinator.importSortedShelves)
             }
         }
         .tint(.white)

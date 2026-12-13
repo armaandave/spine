@@ -39,7 +39,7 @@ struct SettingsPreferencesPage: View {
         return SettingsToggleRow(
             title: theme.displayName,
             isOn: Binding(
-                get: { isOn },
+                get: { viewModel.enabledMediaTypes.contains(mediaType) },
                 set: { enabled in
                     Task {
                         if let updated = await viewModel.setMediaType(mediaType, enabled: enabled) {
@@ -56,6 +56,8 @@ struct SettingsPreferencesPage: View {
                 .animation(.easeOut(duration: 0.18), value: isOn)
                 .accessibilityHidden(true)
         }
+        // The last type on stays on, so its switch can't move.
+        .disabled(isOn && viewModel.enabledMediaTypes.count == 1)
     }
 
     private var saveErrorBinding: Binding<Bool> {

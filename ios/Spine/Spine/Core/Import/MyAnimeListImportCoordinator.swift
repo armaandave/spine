@@ -80,6 +80,7 @@ final class MyAnimeListImportCoordinator {
     }
 
     func cancelUploadFailure() {
+        ImportLiveActivity.drop(source: .myAnimeList)
         run = nil
         uploadTask?.cancel()
         pollingTask?.cancel()
@@ -138,6 +139,7 @@ final class MyAnimeListImportCoordinator {
     }
 
     func clearFinishedJob() {
+        ImportLiveActivity.drop(source: .myAnimeList)
         run = nil
         pollingTask?.cancel()
         uploadTask?.cancel()
@@ -219,6 +221,7 @@ final class MyAnimeListImportCoordinator {
             }
 
             if Date().timeIntervalSince(startedAt) >= timeout {
+                ImportLiveActivity.drop(source: .myAnimeList, unlessPushed: true)
                 phase = .failed(message: Self.timeoutMessage)
                 pollingTask = nil
                 return
@@ -235,7 +238,10 @@ final class MyAnimeListImportCoordinator {
     @discardableResult
     private func handle(task: ImportTaskStatus, taskId: String, startedAt: Date) -> Bool {
         if let latest = task.run { run = latest }
-        switch task.status.uppercased() {
+        // The server's record says when an import stopped on the way (its worker restarted), whatever the task says.
+        var status = task.status.uppercased()
+        if status != "SUCCESS", status != "FAILURE", task.run?.hasFailed == true { status = "FAILURE" }
+        switch status {
         case "SUCCESS":
             ImportLiveActivity.finish(taskId: taskId, run: run, failed: false)
             clearPersistedJob()
@@ -249,11 +255,12 @@ final class MyAnimeListImportCoordinator {
         case "FAILURE":
             ImportLiveActivity.finish(taskId: taskId, run: run, failed: true)
             clearPersistedJob()
-            phase = .failed(message: task.result?.trimmedNonEmpty ?? "MyAnimeList import failed.")
+            phase = .failed(message: task.result?.trimmedNonEmpty ?? run?.message?.trimmedNonEmpty ?? "MyAnimeList import failed.")
             return true
         default:
             ImportLiveActivity.update(taskId: taskId, run: run)
             if Date().timeIntervalSince(startedAt) >= timeout {
+                ImportLiveActivity.drop(source: .myAnimeList, unlessPushed: true)
                 phase = .failed(message: Self.timeoutMessage)
             } else {
                 phase = .processing(taskId: taskId, statusLabel: Self.statusLabel(for: task.status), startedAt: startedAt)
@@ -290,6 +297,7 @@ final class MyAnimeListImportCoordinator {
     }
 
     private func forgetUnknownJob() {
+        ImportLiveActivity.drop(source: .myAnimeList)
         pollingTask?.cancel()
         pollingTask = nil
         clearPersistedJob()

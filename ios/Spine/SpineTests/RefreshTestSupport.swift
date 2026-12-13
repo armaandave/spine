@@ -644,6 +644,19 @@ final class SessionLogRecorder: @unchecked Sendable {
     }
 }
 
+/// Test fakes that only queue and poll imports don't need the rest. Here, not in the app, so the app's own
+/// repository has to answer every call.
+extension ImportRepository {
+    func importSources() async throws -> [ImportSourceSummary] { [] }
+    func importRuns(source: String) async throws -> [ImportRun] { [] }
+    func importRun(id: Int) async throws -> ImportRun { throw APIError.httpStatus(404, nil) }
+    func resolveUnmatched(id: Int, title: MediaSummary) async throws -> ImportResolveResponse {
+        throw APIError.httpStatus(404, nil)
+    }
+    func replacePreview(source: String) async throws -> ImportReplacePreview { ImportReplacePreview(scope: "file") }
+    func registerLiveActivity(taskId: String, registration: LiveActivityRegistration) async throws {}
+}
+
 /// Every import call fails as if offline: keeps persisted import jobs from touching the fake server.
 struct OfflineImportRepository: ImportRepository {
     func queueLetterboxdImport(

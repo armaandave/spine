@@ -72,15 +72,15 @@ struct ImportSourcePage: View {
         .background(ImportPalette.page.ignoresSafeArea())
         .navigationTitle(source.name)
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { Task { await loadHistory() } }
+        .onAppear { Task { await refresh() } }
         .task(id: mode) {
             guard mode == .overwrite, preview == nil else { return }
-            preview = try? await repository.replacePreview(source: source.key)
+            await loadPreview()
         }
         .onChange(of: job.jobState) { _, state in
             switch state {
             case .succeeded, .failed, .idle:
-                Task { await loadHistory() }
+                Task { await refresh() }
                 onChange()
             case .uploading, .sortingShelves, .processing:
                 break
@@ -242,19 +242,23 @@ struct ImportSourcePage: View {
             .padding(.horizontal, 18)
         } else {
             VStack(spacing: 12) {
-                if source.fetchesData {
-                    primaryButton("Sign in to \(source.name)", systemImage: "person.crop.circle") { begin(.signIn) }
-                    Button { begin(.upload) } label: {
-                        Label("Upload the \(source.fileWord)", systemImage: "square.and.arrow.up")
-                            .font(.system(size: 17, weight: .semibold))
-                            .frame(maxWidth: .infinity, minHeight: 48)
+                Group {
+                    if source.fetchesData {
+                        primaryButton("Sign in to \(source.name)", systemImage: "person.crop.circle") { begin(.signIn) }
+                        Button { begin(.upload) } label: {
+                            Label("Upload the \(source.fileWord)", systemImage: "square.and.arrow.up")
+                                .font(.system(size: 17, weight: .semibold))
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                        }
+                        .buttonStyle(.glass)
+                    } else {
+                        primaryButton("Upload the \(source.fileWord)", systemImage: "square.and.arrow.up") { begin(.upload) }
                     }
-                    .buttonStyle(.glass)
-                } else {
-                    primaryButton("Upload the \(source.fileWord)", systemImage: "square.and.arrow.up") { begin(.upload) }
                 }
+                .disabled(otherImport != nil)
+                .opacity(otherImport != nil ? 0.4 : 1)
 
-                Text(source.how)
+                Text(otherImport.map { "Your \($0.name) import is still going. This one can start once it's done." } ?? source.how)
                     .font(.footnote)
                     .foregroundStyle(.white.opacity(0.58))
                     .multilineTextAlignment(.center)
@@ -287,6 +291,11 @@ struct ImportSourcePage: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+    }
+
+    /// Imports go one at a time: another source's import still going holds this one's ways in until it's done.
+    private var otherImport: ImportSourceKind? {
+        ImportSourceKind.allCases.first { $0 != source && jobs.job(for: $0).jobState.isBusy }
     }
 
     private var busyLine: String {
@@ -467,6 +476,7 @@ struct ImportSourcePage: View {
     }
 
     private func begin(_ wayIn: WayIn) {
+        guard otherImport == nil else { return }
         pendingWayIn = wayIn
         if mode == .overwrite {
             isReplaceConfirmationPresented = true
@@ -503,6 +513,18 @@ struct ImportSourcePage: View {
         case let .failure(error):
             job.failBeforeUpload(message: error.localizedDescription)
             showsImport = true
+        }
+    }
+
+    /// History, and the Replace count if it was shown: an import here changes what Replace would remove.
+    private func refresh() async {
+        await loadHistory()
+        if preview != nil { await loadPreview() }
+    }
+
+    private func loadPreview() async {
+        if let fresh = try? await repository.replacePreview(source: source.key) {
+            preview = fresh
         }
     }
 

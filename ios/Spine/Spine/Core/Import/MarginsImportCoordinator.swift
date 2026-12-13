@@ -80,6 +80,7 @@ final class MarginsImportCoordinator {
     }
 
     func cancelUploadFailure() {
+        ImportLiveActivity.drop(source: .margins)
         run = nil
         uploadTask?.cancel()
         pollingTask?.cancel()
@@ -138,6 +139,7 @@ final class MarginsImportCoordinator {
     }
 
     func clearFinishedJob() {
+        ImportLiveActivity.drop(source: .margins)
         run = nil
         pollingTask?.cancel()
         uploadTask?.cancel()
@@ -219,6 +221,7 @@ final class MarginsImportCoordinator {
             }
 
             if Date().timeIntervalSince(startedAt) >= timeout {
+                ImportLiveActivity.drop(source: .margins, unlessPushed: true)
                 phase = .failed(message: Self.timeoutMessage)
                 pollingTask = nil
                 return
@@ -235,7 +238,10 @@ final class MarginsImportCoordinator {
     @discardableResult
     private func handle(task: ImportTaskStatus, taskId: String, startedAt: Date) -> Bool {
         if let latest = task.run { run = latest }
-        switch task.status.uppercased() {
+        // The server's record says when an import stopped on the way (its worker restarted), whatever the task says.
+        var status = task.status.uppercased()
+        if status != "SUCCESS", status != "FAILURE", task.run?.hasFailed == true { status = "FAILURE" }
+        switch status {
         case "SUCCESS":
             ImportLiveActivity.finish(taskId: taskId, run: run, failed: false)
             clearPersistedJob()
@@ -249,11 +255,12 @@ final class MarginsImportCoordinator {
         case "FAILURE":
             ImportLiveActivity.finish(taskId: taskId, run: run, failed: true)
             clearPersistedJob()
-            phase = .failed(message: task.result?.trimmedNonEmpty ?? "Margins import failed.")
+            phase = .failed(message: task.result?.trimmedNonEmpty ?? run?.message?.trimmedNonEmpty ?? "Margins import failed.")
             return true
         default:
             ImportLiveActivity.update(taskId: taskId, run: run)
             if Date().timeIntervalSince(startedAt) >= timeout {
+                ImportLiveActivity.drop(source: .margins, unlessPushed: true)
                 phase = .failed(message: Self.timeoutMessage)
             } else {
                 phase = .processing(taskId: taskId, statusLabel: Self.statusLabel(for: task.status), startedAt: startedAt)
@@ -290,6 +297,7 @@ final class MarginsImportCoordinator {
     }
 
     private func forgetUnknownJob() {
+        ImportLiveActivity.drop(source: .margins)
         pollingTask?.cancel()
         pollingTask = nil
         clearPersistedJob()

@@ -30,6 +30,13 @@ struct ImportRunScreen: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+        // While the file uploads, leaving or letting the phone lock would stop it, so the screen stays and stays awake.
+        // Goodreads' shelves have their own ✕ and Import.
+        .navigationBarBackButtonHidden(holdsScreen)
+        .interactiveDismissDisabled(holdsScreen)
+        .onChange(of: isUploading, initial: true) { _, uploading in
+            UIApplication.shared.isIdleTimerDisabled = uploading
+        }
         .task(id: loadKey) { await load() }
         .sheet(item: $picking) { entry in
             ImportTitlePicker(
@@ -47,6 +54,7 @@ struct ImportRunScreen: View {
             Text(resolveError ?? "")
         }
         .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
             // Seen: the source page goes back to its ways in, and History has this import.
             if case .succeeded = job?.jobState { job?.clearFinishedJob() }
         }
@@ -61,7 +69,7 @@ struct ImportRunScreen: View {
                 matched: 0,
                 total: nil,
                 posters: [],
-                status: "Uploading \(job?.lastFileName ?? "your file")",
+                status: "Uploading \(job?.lastFileName ?? "your file"). Keep Spine open until it's sent.",
                 fraction: progress
             )
         case .sortingShelves:
@@ -284,14 +292,29 @@ struct ImportRunScreen: View {
         return job?.run ?? detail
     }
 
+    /// Changes when the details are worth loading again: the run is known, the live import finished, or the screen
+    /// stopped following it (a History row of this phone's import, once it ends).
     private var loadKey: String {
         let id = runId ?? job?.run?.id
         let finished = job.map { if case .succeeded = $0.jobState { true } else { false } } ?? false
-        return "\(id.map(String.init) ?? "-")|\(finished)"
+        return "\(id.map(String.init) ?? "-")|\(finished)|\(job != nil)"
+    }
+
+    private var isUploading: Bool {
+        if case .uploading = liveState { return true }
+        return false
+    }
+
+    private var holdsScreen: Bool {
+        switch liveState {
+        case .uploading, .sortingShelves: true
+        default: false
+        }
     }
 
     private var title: String {
-        source.name
+        if case .sortingShelves = liveState { return "Your Shelves" }
+        return source.name
     }
 
     private func whenLine(_ run: ImportRun) -> String {
@@ -301,26 +324,33 @@ struct ImportRunScreen: View {
     }
 
     /// History opens an import by its id; the live one loads its details once it has finished. One still running
-    /// without this phone following it checks back every few seconds.
+    /// without this phone following it checks back every few seconds. A check that doesn't get through is tried again,
+    /// waiting longer each time, until the server answers.
     private func load() async {
         guard let id = runId ?? job?.run?.id else { return }
         if job != nil {
             guard case .succeeded = job?.jobState else { return }
         }
+        var wait: Duration = .seconds(2)
         while !Task.isCancelled {
             do {
                 let run = try await repository.importRun(id: id)
                 detail = run
                 loadError = nil
                 guard run.isRunning, job == nil else { return }
+                wait = .seconds(2)
             } catch is CancellationError {
                 return
             } catch {
-                if case APIError.unauthorized = error { onUnauthorized() }
+                if case APIError.unauthorized = error {
+                    onUnauthorized()
+                    return
+                }
                 if detail == nil { loadError = error.localizedDescription }
-                return
+                if case APIError.httpStatus(404, _) = error { return }
+                wait = min(wait * 2, .seconds(30))
             }
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: wait)
         }
     }
 

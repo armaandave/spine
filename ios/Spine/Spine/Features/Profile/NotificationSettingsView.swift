@@ -9,6 +9,8 @@ final class NotificationSettingsViewModel {
     var saveErrorMessage: String?
     /// iOS has notifications off for the app: the switches can't bring any back until they're on there.
     var isOffInSettings = false
+    /// Counts the switches you move, for their tick: loading the page moves none.
+    var switchMoves = 0
 
     private let repository: SocialRepository
     private let onUnauthorized: () -> Void
@@ -39,6 +41,7 @@ final class NotificationSettingsViewModel {
         var after = before
         after[keyPath: keyPath] = value
         settings = after
+        switchMoves += 1
         do {
             settings = try await repository.updateNotificationSettings(after)
         } catch {
@@ -79,7 +82,7 @@ struct NotificationSettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             Task { await viewModel.load() }
         }
-        .sensoryFeedback(.selection, trigger: viewModel.settings.map(NotificationSettingsLink.summary))
+        .sensoryFeedback(.selection, trigger: viewModel.switchMoves)
         .alert("Couldn't save", isPresented: saveErrorBinding) {
             Button("OK", role: .cancel) {}
         } message: {

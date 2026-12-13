@@ -859,18 +859,6 @@ protocol ImportRepository {
     func registerLiveActivity(taskId: String, registration: LiveActivityRegistration) async throws
 }
 
-/// Fakes that only queue and poll imports don't need the rest.
-extension ImportRepository {
-    func importSources() async throws -> [ImportSourceSummary] { [] }
-    func importRuns(source: String) async throws -> [ImportRun] { [] }
-    func importRun(id: Int) async throws -> ImportRun { throw APIError.httpStatus(404, nil) }
-    func resolveUnmatched(id: Int, title: MediaSummary) async throws -> ImportResolveResponse {
-        throw APIError.httpStatus(404, nil)
-    }
-    func replacePreview(source: String) async throws -> ImportReplacePreview { ImportReplacePreview(scope: "file") }
-    func registerLiveActivity(taskId: String, registration: LiveActivityRegistration) async throws {}
-}
-
 struct AppRepositories {
     let auth: AuthRepository
     let media: MediaRepository

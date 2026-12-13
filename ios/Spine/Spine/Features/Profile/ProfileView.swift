@@ -389,8 +389,20 @@ final class ProfileSettingsViewModel {
     var isSavingPassword = false
     var errorMessage: String?
     var fieldErrors: [String: String] = [:]
+    /// Why the new password didn't save: the Password page's own, so a profile save can't show there.
+    var passwordError: String?
+    /// Whether Settings › Profile is on screen. What's typed there also saves as you leave, and a save that fails
+    /// once you've left says why on Settings' root (`unsavedProfileMessage`), where you are.
+    var isProfilePageShown = false
+    var unsavedProfileMessage: String?
     /// A save of what's typed asked for while one was on its way: it goes once that one is back.
     private var savesTypedAgain = false
+    /// The media types' save on its way, and whether the switches moved again since it left; the same for the
+    /// private switch. One save at a time each, so answers can't arrive out of order.
+    private var isSavingMediaTypes = false
+    private var mediaTypesMovedAgain = false
+    private var isSavingPrivate = false
+    private var privateMovedAgain = false
 
     private let profileRepository: ProfileRepository
     private let mediaRepository: MediaRepository
@@ -443,7 +455,6 @@ final class ProfileSettingsViewModel {
             || bio != (profile.bio ?? "")
             || pronouns != (profile.pronouns ?? "")
             || location != (profile.location ?? "")
-            || isPrivate != profile.isPrivate
     }
 
     @discardableResult
@@ -451,6 +462,7 @@ final class ProfileSettingsViewModel {
         let trimmedUsername = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedUsername.isEmpty else {
             fieldErrors = ["username": "Username is required."]
+            if !isProfilePageShown { unsavedProfileMessage = fieldErrors["username"] }
             return nil
         }
 
@@ -460,24 +472,27 @@ final class ProfileSettingsViewModel {
 
         let sent = (name: displayName, username: username, bio: bio, location: location)
         do {
+            // Only what's typed: the switches each save themselves as they move.
             let updated = try await profileRepository.updateProfile(ProfileUpdateRequest(
                 username: trimmedUsername,
                 displayName: displayName,
                 bio: bio,
                 pronouns: pronouns,
-                location: location,
-                isPrivate: isPrivate
+                location: location
             ))
-            let typed = (name: displayName, username: username, bio: bio, location: location)
-            apply(updated)
-            // What was typed while the save was on its way stays; the rest shows what the server kept.
-            if typed.name != sent.name { displayName = typed.name }
-            if typed.username != sent.username { username = typed.username }
-            if typed.bio != sent.bio { bio = typed.bio }
-            if typed.location != sent.location { location = typed.location }
+            profile = updated
+            // What was typed while the save was on its way stays; the rest shows what the server kept. The switches
+            // stay as they are: one may be saving its own move right now.
+            displayName = displayName != sent.name ? displayName : updated.displayName
+            username = username != sent.username ? username : updated.username
+            bio = bio != sent.bio ? bio : updated.bio ?? ""
+            location = location != sent.location ? location : updated.location ?? ""
+            pronouns = updated.pronouns ?? ""
+            NotificationCenter.default.post(name: .profileDidUpdate, object: nil, userInfo: ["profile": updated])
             return updated
         } catch {
             handle(error)
+            if !isProfilePageShown { unsavedProfileMessage = errorMessage }
             return nil
         }
     }
@@ -486,7 +501,11 @@ final class ProfileSettingsViewModel {
     /// that one is back, with what's typed by then.
     @discardableResult
     func saveTypedChanges() async -> UserProfile? {
-        guard hasProfileChanges else { return nil }
+        guard hasProfileChanges else {
+            // What's typed is what's saved again, so a note on what couldn't save no longer applies.
+            if !fieldErrors.isEmpty { clearMessages() }
+            return nil
+        }
         guard !isSavingProfile else {
             savesTypedAgain = true
             return nil
@@ -572,39 +591,53 @@ final class ProfileSettingsViewModel {
     }
 
     /// A media type's switch: saved as soon as it moves, with nothing else, so the stored preferences Settings no longer
-    /// shows (week start, quick log date) stay as they are. The last type on stays on. A failed save goes back to what
-    /// the server last had.
+    /// shows (week start, quick log date) stay as they are. The last type on stays on. Switches moved while a save is on
+    /// its way go in the next one, so the server ends with what the page shows. A failed save goes back to what the
+    /// server last had.
     @discardableResult
     func setMediaType(_ mediaType: String, enabled: Bool) async -> UserProfile? {
-        let before = enabledMediaTypes
-        var after = before
+        var after = enabledMediaTypes
         if enabled {
             after.insert(mediaType)
         } else {
             after.remove(mediaType)
         }
-        guard !after.isEmpty, after != before else { return nil }
+        guard !after.isEmpty, after != enabledMediaTypes else { return nil }
         enabledMediaTypes = after
         mediaTypeSaveError = nil
-
-        do {
-            let preferences = try await profileRepository.updatePreferences(
-                PreferencesUpdateRequest(enabledMediaTypes: after.sorted())
-            )
-            guard let updated = profile?.replacingPreferences(preferences) else { return nil }
-            // Only the switches: other pages' unsaved edits stay as they are.
-            profile = updated
-            NotificationCenter.default.post(name: .profileDidUpdate, object: nil, userInfo: ["profile": updated])
-            return updated
-        } catch {
-            enabledMediaTypes = profile.map { Set($0.preferences.enabledMediaTypes) } ?? before
-            if case APIError.unauthorized = error {
-                onUnauthorized()
-            } else if !(error is CancellationError) {
-                mediaTypeSaveError = error.localizedDescription
-            }
+        guard !isSavingMediaTypes else {
+            mediaTypesMovedAgain = true
             return nil
         }
+
+        isSavingMediaTypes = true
+        defer { isSavingMediaTypes = false }
+        var saved: UserProfile?
+        repeat {
+            mediaTypesMovedAgain = false
+            let sent = enabledMediaTypes
+            do {
+                let preferences = try await profileRepository.updatePreferences(
+                    PreferencesUpdateRequest(enabledMediaTypes: sent.sorted())
+                )
+                guard let updated = profile?.replacingPreferences(preferences) else { return nil }
+                // Only the switches: other pages' unsaved edits stay as they are.
+                profile = updated
+                saved = updated
+                if !mediaTypesMovedAgain { enabledMediaTypes = Set(preferences.enabledMediaTypes) }
+                NotificationCenter.default.post(name: .profileDidUpdate, object: nil, userInfo: ["profile": updated])
+            } catch {
+                mediaTypesMovedAgain = false
+                enabledMediaTypes = profile.map { Set($0.preferences.enabledMediaTypes) } ?? sent
+                if case APIError.unauthorized = error {
+                    onUnauthorized()
+                } else if !(error is CancellationError) {
+                    mediaTypeSaveError = error.localizedDescription
+                }
+                return nil
+            }
+        } while mediaTypesMovedAgain
+        return saved
     }
 
     /// Saves the AI switch as soon as it moves, on its own; a failed save puts it back.
@@ -631,42 +664,55 @@ final class ProfileSettingsViewModel {
         }
     }
 
-    /// Saves the private switch as soon as it moves, on its own; a failed save puts it back and says why in
-    /// `errorMessage`.
+    /// Saves the private switch as soon as it moves, on its own, one save at a time (moves made meanwhile go in the
+    /// next); a failed save puts it back to what the server last had and says why in `errorMessage`.
     @discardableResult
     func setPrivate(_ value: Bool) async -> UserProfile? {
-        let before = isPrivate
         isPrivate = value
-        do {
-            let updated = try await profileRepository.updateProfile(ProfileUpdateRequest(isPrivate: value))
-            // Only the switch: the name, username, location and bio being typed save when their field is left.
-            profile = updated
-            isPrivate = updated.isPrivate
-            NotificationCenter.default.post(name: .profileDidUpdate, object: nil, userInfo: ["profile": updated])
-            return updated
-        } catch {
-            isPrivate = before
-            if case APIError.unauthorized = error {
-                onUnauthorized()
-            } else if !(error is CancellationError) {
-                handle(error)
-            }
+        guard !isSavingPrivate else {
+            privateMovedAgain = true
             return nil
         }
+
+        isSavingPrivate = true
+        defer { isSavingPrivate = false }
+        var saved: UserProfile?
+        repeat {
+            privateMovedAgain = false
+            let sent = isPrivate
+            do {
+                let updated = try await profileRepository.updateProfile(ProfileUpdateRequest(isPrivate: sent))
+                // Only the switch: the name, username, location and bio being typed save when their field is left.
+                profile = updated
+                saved = updated
+                if !privateMovedAgain { isPrivate = updated.isPrivate }
+                NotificationCenter.default.post(name: .profileDidUpdate, object: nil, userInfo: ["profile": updated])
+            } catch {
+                privateMovedAgain = false
+                isPrivate = profile?.isPrivate ?? !sent
+                if case APIError.unauthorized = error {
+                    onUnauthorized()
+                } else if !(error is CancellationError) {
+                    handle(error)
+                }
+                return nil
+            }
+        } while privateMovedAgain
+        return saved
     }
 
     func changePassword() async -> Bool {
         guard newPassword == newPasswordConfirm else {
-            fieldErrors = ["new_password_confirm": "Passwords do not match."]
+            passwordError = "Passwords do not match."
             return false
         }
         guard newPassword.count >= 8 else {
-            fieldErrors = ["new_password": "Password must be at least 8 characters."]
+            passwordError = "Password must be at least 8 characters."
             return false
         }
 
         isSavingPassword = true
-        clearMessages()
+        passwordError = nil
         defer { isSavingPassword = false }
 
         do {
@@ -680,15 +726,13 @@ final class ProfileSettingsViewModel {
             newPasswordConfirm = ""
             return true
         } catch {
-            handle(error)
+            let fields = APIValidationMessages.fieldErrors(from: error)
+            passwordError = fields.isEmpty ? error.localizedDescription : fields.values.joined(separator: "\n")
+            if case APIError.unauthorized = error {
+                onUnauthorized()
+            }
             return false
         }
-    }
-
-    private func apply(_ updated: UserProfile) {
-        profile = updated
-        load(profile: updated)
-        NotificationCenter.default.post(name: .profileDidUpdate, object: nil, userInfo: ["profile": updated])
     }
 
     /// A saved photo: the saved profile and everything showing it change, and what's being typed stays as it is.
@@ -2873,7 +2917,8 @@ private struct ProfileSettingsSheet: View {
                 viewModel.loadIfNeeded(profile: profile)
                 await viewModel.loadOptions()
             }
-            .task { await loadImportSources() }
+            // Again whenever an import starts or ends, so the rows' days follow.
+            .task(id: busyImports) { await loadImportSources() }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button {
@@ -2883,6 +2928,11 @@ private struct ProfileSettingsSheet: View {
                     }
                     .accessibilityLabel("Close")
                 }
+            }
+            .alert("Your profile didn't save", isPresented: unsavedProfileBinding) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(viewModel.unsavedProfileMessage ?? "")
             }
             .confirmationDialog(
                 "Sign out of Spine?",
@@ -3017,6 +3067,22 @@ private struct ProfileSettingsSheet: View {
             }
         }
         .buttonStyle(ProfileMenuRowButtonStyle())
+    }
+
+    /// The sources importing right now.
+    private var busyImports: String {
+        ImportSourceKind.allCases
+            .filter { importJobs.job(for: $0).jobState.isBusy }
+            .map(\.key)
+            .joined(separator: ",")
+    }
+
+    /// What was typed on Profile and couldn't save as you left it.
+    private var unsavedProfileBinding: Binding<Bool> {
+        Binding(
+            get: { viewModel.unsavedProfileMessage != nil && !viewModel.isProfilePageShown },
+            set: { if !$0 { viewModel.unsavedProfileMessage = nil } }
+        )
     }
 
     /// The row's value: "Importing" while one runs, else the day of the newest import that finished.

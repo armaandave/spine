@@ -4,7 +4,7 @@ import XCTest
 @MainActor
 final class SettingsPrivateSwitchTests: XCTestCase {
     func testThePrivateSwitchSavesOnlyItself() async {
-        // Settings › Profile's switch saves as it moves: it sends nothing else, and what's typed waits for the ✓.
+        // Settings › Profile's switch saves as it moves: it sends nothing else, and what's typed waits for its field to be left.
         let profiles = PrivateSwitchProfileRepository(profile: TVTrackingSurfacesTests.profile(enabled: ["movie"]))
         let viewModel = ProfileSettingsViewModel(
             profileRepository: profiles,

@@ -74,6 +74,18 @@ enum ImportLiveActivity {
         }
     }
 
+    /// Takes down the source's activity that still says it's running, once nothing will move it again: the import was
+    /// put away (Done, signing out, an import the server no longer knows), or, `unlessPushed`, the app stopped
+    /// following it and the server can't move it either (Spine Dev gets no pushes).
+    static func drop(source: ImportSourceKind, unlessPushed: Bool = false) {
+        if unlessPushed, PushNotifications.isAvailable { return }
+        for activity in Activity<ImportActivityAttributes>.activities
+        where activity.attributes.source == source.key && activity.activityState == .active {
+            startedAt[activity.attributes.taskId] = nil
+            Task { await activity.end(nil, dismissalPolicy: .immediate) }
+        }
+    }
+
     private static func activity(for taskId: String) -> Activity<ImportActivityAttributes>? {
         Activity<ImportActivityAttributes>.activities.first { $0.attributes.taskId == taskId }
     }
