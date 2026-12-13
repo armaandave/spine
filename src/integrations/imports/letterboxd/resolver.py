@@ -30,15 +30,18 @@ class LetterboxdResolver:
     # Called with (uri, result) as each link is found, so an import can show its progress.
     on_resolved = None
 
-    def __init__(self, max_workers=10):
+    def __init__(self, max_workers=10, known=None):
         self.max_workers = max_workers
         self.session = LimiterSession(per_second=5)
         self.session.headers.update({"User-Agent": USER_AGENT})
+        # {uri: result} for links this import's owner put on a film themselves, after an
+        # earlier import of theirs couldn't find it. Theirs alone: never cached for anyone.
+        self.known = known or {}
 
     def resolve_rows(self, rows):
         """Resolve each film once and return uri -> result for all of its links."""
         uris = {row.get("uri") for row in rows if row.get("uri")}
-        cached = set(_exact_matches(uris).values_list("uri", flat=True))
+        cached = set(_exact_matches(uris).values_list("uri", flat=True)) | (uris & self.known.keys())
         lookups = _lookups_by_uri(rows, cached)
         resolved = self.resolve_many(sorted(set(lookups.values())), rows)
 
@@ -65,6 +68,7 @@ class LetterboxdResolver:
             }
             for cache in _exact_matches(uris)
         }
+        cached.update({uri: self.known[uri] for uri in uris if uri in self.known})
         by_uri = {row.get("uri"): row for row in rows if row.get("uri")}
         missing = [uri for uri in uris if uri not in cached]
         resolved = dict(cached)

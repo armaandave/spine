@@ -231,27 +231,38 @@ class RunProgress:
         self._save(force=True)
 
     def finish(self, counts, warnings, message):
-        """Record a finished import: its counts, the titles to check, and its notes."""
+        """Record a finished import: its counts, the titles to check, and its notes.
+
+        The import's writes have committed by now, so it's done even when the titles to
+        check or the notes can't be kept: then the run keeps what came in without them.
+        """
         lines = [line for line in (warnings or "").splitlines() if line.strip()]
         notes = [line for line in dict.fromkeys(lines) if line not in self.unmatched_lines]
         self.total = self.matched + len(self.unmatched_rows)
         now = timezone.now()
-        with transaction.atomic():
-            ImportUnmatched.objects.bulk_create(
-                ImportUnmatched(run_id=self.run.pk, **row) for row in self.unmatched_rows
-            )
-            ImportRun.objects.filter(pk=self.run.pk).update(
-                status=ImportRun.Status.SUCCEEDED,
-                finished_at=now,
-                total=self.total,
-                matched=self.matched,
-                counts={key: int(value) for key, value in (counts or {}).items()},
-                posters=self.posters,
-                message=message or "",
-                notes=notes,
-                updated_at=now,
-            )
+        done = {
+            "status": ImportRun.Status.SUCCEEDED,
+            "finished_at": now,
+            "total": self.total,
+            "matched": self.matched,
+            "counts": {key: int(value) for key, value in (counts or {}).items()},
+            "posters": self.posters,
+            "updated_at": now,
+        }
         self.finished = True
+        try:
+            with transaction.atomic():
+                ImportUnmatched.objects.bulk_create(
+                    ImportUnmatched(run_id=self.run.pk, **row) for row in self.unmatched_rows
+                )
+                ImportRun.objects.filter(pk=self.run.pk).update(**done, message=message or "", notes=notes)
+        except Exception:
+            logger.exception("Couldn't keep all of import run %s; recording it done without it", self.run.pk)
+            try:
+                ImportRun.objects.filter(pk=self.run.pk).update(**done)
+            except Exception:
+                logger.exception("Couldn't record import run %s as done", self.run.pk)
+                return
         self._send_live_activity(ended=True, phase="done")
         push_finished(self.run.pk)
 
@@ -413,6 +424,17 @@ def settle(runs):
                 UNEXPECTED_FAILURE_MESSAGE,
                 now,
             )
+            _end_live_activity(run)
         else:
             run.refresh_from_db()
     return runs
+
+
+def _end_live_activity(run):
+    """End a settled run's Live Activity as failed. A push going wrong never fails the read."""
+    try:
+        reporter = RunProgress(run)
+        reporter.total, reporter.matched = run.total, run.matched
+        reporter._send_live_activity(ended=True, phase="failed")
+    except Exception:
+        logger.exception("Couldn't end the Live Activity of import run %s", run.pk)

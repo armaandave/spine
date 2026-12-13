@@ -111,7 +111,8 @@ def stored_row(row):
     if stored.get("rating") is not None:
         stored["rating"] = str(stored["rating"])
     if stored.get("date") is not None:
-        stored["date"] = stored["date"].isoformat()
+        # The file's day, not a moment: wherever it's put back, it's that day there.
+        stored["date"] = stored["date"].date().isoformat()
     return stored
 
 
@@ -121,7 +122,9 @@ def restored_row(stored):
     if row.get("rating") is not None:
         row["rating"] = Decimal(row["rating"])
     if row.get("date"):
-        row["date"] = datetime.fromisoformat(row["date"])
+        # Midnight where it's put back, as the parser makes it. A row kept as a whole
+        # moment starts with its day.
+        row["date"] = _date(row["date"][:10])
     return row
 
 

@@ -6,6 +6,7 @@ Progress, history, the titles to check, and what Replace would remove.
 from collections import defaultdict
 from datetime import UTC
 
+import requests
 from django.db.models import Count, Max, Q
 from rest_framework import serializers
 
@@ -19,7 +20,7 @@ from api.serializers.common import (
 )
 from api.services import media as media_service
 from api.services.activity import friends_on_results
-from app.models import Book, DiaryEntry, Item, MediaTypes
+from app.models import Book, DiaryEntry, Item, MediaTypes, Sources
 from app.providers import services as provider_services
 from integrations import import_resolve, import_runs
 from integrations.models import ImportRun, ImportUnmatched
@@ -38,12 +39,20 @@ RUNS_LISTED = 50
 # StoryGraph and Goodreads leave none.
 EARLIER_MARKERS = {"letterboxd": "letterboxd", "mal_export": "myanimelist", "margins": "margins"}
 LETTERBOXD = "letterboxd"
+# Where the app's title picker searches, for each kind of title to check.
+PICKER_SOURCES = {
+    MediaTypes.MOVIE.value: {Sources.TMDB.value},
+    MediaTypes.BOOK.value: {Sources.HARDCOVER.value, Sources.OPENLIBRARY.value},
+}
 
 
 def runs_of(user):
     """Return the user's runs, newest first, each with its titles left to check."""
-    return ImportRun.objects.filter(user=user).annotate(
-        to_check=Count("unmatched", filter=Q(unmatched__resolved_at__isnull=True)),
+    # An aggregate drops the model's own ordering, so it's said again.
+    return (
+        ImportRun.objects.filter(user=user)
+        .annotate(to_check=Count("unmatched", filter=Q(unmatched__resolved_at__isnull=True)))
+        .order_by("-created_at", "-id")
     )
 
 
@@ -172,6 +181,8 @@ def resolve(unmatched_id, user, data, request):
         raise serializers.ValidationError({"media_type": ["Choose a title of the same kind."]})
     if not entry.can_resolve or entry.run.source not in import_resolve.REPLAYS:
         raise serializers.ValidationError(["This title can't be put on another one."])
+    if data["source"] not in PICKER_SOURCES.get(entry.media_type, ()):
+        raise serializers.ValidationError({"source": ["Choose a title from search."]})
     ref = {
         "source": data["source"],
         "media_type": data["media_type"],
@@ -285,7 +296,7 @@ def _chosen_title(ref):
     item = find_item(ref)
     try:
         metadata = provider_services.get_media_metadata(ref["media_type"], ref["media_id"], ref["source"])
-    except provider_services.ProviderAPIError:
+    except (provider_services.ProviderAPIError, requests.RequestException):
         metadata = {}
     if item is None:
         if not (metadata or {}).get("title"):
@@ -312,7 +323,8 @@ def _search_row(item, metadata):
     if released:
         row["release_date"] = str(released)
     elif item.release_year:
-        row["year"] = item.release_year
+        # The app reads a row's year as its subtitle, which is text.
+        row["year"] = str(item.release_year)
     if item.media_type == MediaTypes.BOOK.value:
         authors = _names(metadata.get("author_name") or details.get("authors") or details.get("author"))
         if authors:

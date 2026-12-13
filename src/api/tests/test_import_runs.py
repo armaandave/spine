@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import requests
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
@@ -15,9 +16,10 @@ from django_celery_results.models import TaskResult
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from app import single_weight
 from app.models import DiaryEntry, Item, MediaTypes, Movie, Sources
 from integrations.models import ImportRun, ImportUnmatched, LetterboxdUriCache
-from integrations.tests.imports.test_import_runs import letterboxd_run
+from integrations.tests.imports.test_import_runs import letterboxd_run, looked_up_run
 from lists.models import CustomList, CustomListItem
 
 SUMMARY_KEYS = {
@@ -140,18 +142,25 @@ class UnmatchedTests(ImportRunApiTestCase):
         made_by.start()
         self.addCleanup(made_by.stop)
 
-    def choose(self, media_id, media_type="movie"):
-        metadata = {
-            "title": f"Film {media_id}",
-            "image": f"https://image.tmdb.org/t/p/w500/{media_id}.jpg",
-            "max_progress": 1,
-            "details": {"release_date": "1971-05-01"},
-        }
-        with patch("app.providers.services.get_media_metadata", return_value=metadata):
+    def choose(self, media_id, media_type="movie", *, source="tmdb", metadata=None, **headers):
+        """Choose a title for Lost Film.
+
+        ``metadata`` is what the provider answers, or an error it raises.
+        """
+        if metadata is None:
+            metadata = {
+                "title": f"Film {media_id}",
+                "image": f"https://image.tmdb.org/t/p/w500/{media_id}.jpg",
+                "max_progress": 1,
+                "details": {"release_date": "1971-05-01"},
+            }
+        answer = {"side_effect": metadata} if isinstance(metadata, Exception) else {"return_value": metadata}
+        with patch("app.providers.services.get_media_metadata", **answer):
             return self.client.post(
                 f"/api/v1/imports/unmatched/{self.lost.pk}/resolve/",
-                {"media_type": media_type, "source": "tmdb", "media_id": media_id},
+                {"media_type": media_type, "source": source, "media_id": media_id},
                 format="json",
+                **headers,
             )
 
     def counts_added(self, summary):
@@ -217,11 +226,52 @@ class UnmatchedTests(ImportRunApiTestCase):
         self.assertEqual((summary["matched"], summary["to_check"]), (3, 0))
         self.assertEqual(self.counts_added(summary), self.lost.carries)
 
-    def test_the_chosen_film_is_remembered_for_the_next_import(self):
+    def test_your_own_rating_stays_when_another_film_is_chosen(self):
+        film = self.film("909")
+        single_weight.set_rating(self.me, film, 8)
+        self.choose("909")
+        self.assertEqual(Movie.objects.get(user=self.me, item=film).score, 7)
+
+        self.choose("910")
+
+        self.assertEqual(Movie.objects.get(user=self.me, item=film).score, 8)
+
+    def test_the_chosen_film_is_found_by_its_owners_next_import(self):
         self.choose("909")
 
-        cached = LetterboxdUriCache.objects.get(uri="https://boxd.it/lost")
-        self.assertEqual((cached.tmdb_id, cached.confidence), ("909", "user"))
+        run = looked_up_run(self.me)
+
+        self.assertEqual((run.matched, run.unmatched.count()), (3, 0))
+        self.assertEqual(DiaryEntry.objects.filter(user=self.me, item__media_id="909").count(), 1)
+        # Only theirs: nothing anyone else's import reads remembers it.
+        self.assertFalse(LetterboxdUriCache.objects.filter(uri__startswith="https://boxd.it/lost").exists())
+
+    def test_another_users_import_is_not_decided_by_the_choice(self):
+        self.choose("909")
+
+        run = looked_up_run(self.other)
+
+        self.assertEqual(run.unmatched.get().title, "Lost Film")
+        self.assertFalse(DiaryEntry.objects.filter(user=self.other, item__media_id="909").exists())
+
+    def test_the_log_lands_on_the_files_day_where_the_film_is_chosen(self):
+        # Imported on the server's clock, chosen on a phone further west.
+        with timezone.override("America/New_York"):
+            self.lost = looked_up_run(self.me).unmatched.get()
+
+        self.choose("909", HTTP_X_SPINE_TIMEZONE="America/Los_Angeles")
+
+        log = DiaryEntry.objects.get(user=self.me, item__media_id="909")
+        self.assertEqual(log.consumed_at.date().isoformat(), "2024-02-03")
+
+    def test_a_film_goes_on_its_list_after_the_list_is_renamed(self):
+        favorites = CustomList.objects.get(owner=self.me, name="Favorites")
+        CustomList.objects.filter(pk=favorites.pk).update(name="Best Ever")
+
+        response = self.choose("909")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(list(CustomList.objects.filter(owner=self.me, items__media_id="909")), [favorites])
 
     def test_a_title_of_another_kind_is_refused(self):
         response = self.choose("909", media_type="book")
@@ -229,6 +279,34 @@ class UnmatchedTests(ImportRunApiTestCase):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("media_type", response.data["error"]["fields"])
         self.assertFalse(Item.objects.filter(media_id="909").exists())
+
+    def test_only_a_title_from_search_can_be_chosen(self):
+        response = self.choose("909", source=Sources.MANUAL.value)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("source", response.data["error"]["fields"])
+        self.assertFalse(Item.objects.filter(media_id="909").exists())
+
+    def test_a_provider_that_cant_be_reached_is_refused_cleanly(self):
+        response = self.choose("909", metadata=requests.ConnectionError("unreachable"))
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.lost.refresh_from_db()
+        self.assertIsNone(self.lost.resolved_at)
+
+    def test_a_chosen_title_known_by_its_year_alone_gives_it_as_text(self):
+        Item.objects.create(
+            source=Sources.TMDB.value,
+            media_type=MediaTypes.MOVIE.value,
+            media_id="909",
+            title="Film 909",
+            release_year=1971,
+        )
+
+        response = self.choose("909", metadata={})
+
+        resolved = response.data["unmatched"]["resolved"]
+        self.assertEqual((resolved["subtitle"], resolved["year"]), ("1971", 1971))
 
 
 class RunHistoryTests(ImportRunApiTestCase):
@@ -260,6 +338,17 @@ class RunHistoryTests(ImportRunApiTestCase):
             format="json",
         )
         self.assertEqual(live.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_a_sources_newest_run_comes_first(self):
+        older = ImportRun.objects.create(user=self.me, source="letterboxd", mode="new", task_id="older")
+        newer = ImportRun.objects.create(user=self.me, source="letterboxd", mode="new", task_id="newer")
+        ImportRun.objects.filter(pk=older.pk).update(created_at=timezone.now() - timedelta(days=1))
+
+        runs = self.client.get("/api/v1/imports/runs/?source=letterboxd").data["results"]
+        sources = {source["source"]: source for source in self.client.get("/api/v1/imports/sources/").data["sources"]}
+
+        self.assertEqual([run["id"] for run in runs], [newer.pk, older.pk])
+        self.assertEqual(sources["letterboxd"]["last_run"]["id"], newer.pk)
 
     def test_what_earlier_imports_brought_in_comes_from_their_logs(self):
         newer, older, logged_here = self.film("1"), self.film("2"), self.film("3")

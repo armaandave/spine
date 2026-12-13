@@ -18,6 +18,7 @@ from integrations.imports.letterboxd.parser import (
     stored_row,
 )
 from integrations.imports.letterboxd.resolver import LetterboxdResolver, film_key
+from integrations.models import ImportUnmatched, LetterboxdUriCache
 from lists.models import CustomList, CustomListItem
 
 logger = logging.getLogger(__name__)
@@ -51,6 +52,29 @@ def film_links(stored):
     return sorted({row["uri"] for row in export.rows_with_uris() if row.get("uri")})
 
 
+def chosen_films(user):
+    """Return {link: result} for the films this user chose where their imports found none.
+
+    Their next import finds those films by these links. Only theirs: one person's
+    choice never decides what anyone else's import finds.
+    """
+    chosen = {}
+    picks = (
+        ImportUnmatched.objects.filter(
+            run__user=user,
+            run__source="letterboxd",
+            resolved_item__source=Sources.TMDB.value,
+            resolved_item__media_type=MediaTypes.MOVIE.value,
+        )
+        .order_by("resolved_at", "id")
+        .values_list("file_data", "resolved_item__media_id")
+    )
+    for stored, tmdb_id in picks:
+        for uri in film_links(stored):
+            chosen[uri] = {"tmdb_id": str(tmdb_id), "confidence": LetterboxdUriCache.Confidence.USER.value}
+    return chosen
+
+
 class LetterboxdImporter:
     """Import Letterboxd export data into Spine movies."""
 
@@ -58,7 +82,7 @@ class LetterboxdImporter:
         self.file = file
         self.user = user
         self.mode = mode
-        self.resolver = resolver or LetterboxdResolver()
+        self.resolver = resolver or LetterboxdResolver(known=chosen_films(user))
         self.warnings = []
         self.counts = defaultdict(int)
         self.items_by_tmdb_id = {}
@@ -284,17 +308,7 @@ class LetterboxdImporter:
 
     def _import_lists(self, lists, resolved):
         for letterboxd_list in lists:
-            custom_list, created = CustomList.objects.get_or_create(
-                owner=self.user,
-                name=letterboxd_list.name,
-                import_source="letterboxd",
-                defaults={
-                    "slug": f"letterboxd-{slugify(letterboxd_list.name)}"[:255],
-                    "description": letterboxd_list.description,
-                    "tags": letterboxd_list.tags,
-                    "visibility": CustomList.Visibility.PRIVATE,
-                },
-            )
+            custom_list, created = self._list_for(letterboxd_list)
             fields = []
             if not created and letterboxd_list.description:
                 custom_list.description = letterboxd_list.description
@@ -316,6 +330,32 @@ class LetterboxdImporter:
                 if item_created:
                     self.counts["list_items"] += 1
             self.counts["lists"] += int(created)
+
+    def _list_for(self, letterboxd_list):
+        """Return the user's list a Letterboxd list goes in, and whether it was just made.
+
+        It's the one with the list's name, else the one made with its address: renaming a
+        list in Spine keeps the address. A new list never takes an address already in use.
+        """
+        imported = CustomList.objects.filter(owner=self.user, import_source="letterboxd")
+        slug = _list_slug(letterboxd_list.name)
+        custom_list = imported.filter(name=letterboxd_list.name).order_by("id").first()
+        if custom_list:
+            return custom_list, False
+        renamed = imported.filter(slug=slug).first()
+        # One still named for that address is another Letterboxd list with a like name.
+        if renamed and _list_slug(renamed.name) != slug:
+            return renamed, False
+        custom_list = CustomList.objects.create(
+            owner=self.user,
+            name=letterboxd_list.name,
+            import_source="letterboxd",
+            slug=_free_slug(self.user, slug),
+            description=letterboxd_list.description,
+            tags=letterboxd_list.tags,
+            visibility=CustomList.Visibility.PRIVATE,
+        )
+        return custom_list, True
 
     def _import_likes(self, rows, resolved, already_liked):
         for row in rows:
@@ -408,6 +448,21 @@ class LetterboxdImporter:
 def _unresolved_warning(row):
     label = row.get("name") or row.get("uri") or "Unknown film"
     return f"{label}: Couldn't resolve Letterboxd film to TMDB"
+
+
+def _list_slug(name):
+    """Return the address an imported list named ``name`` is made with."""
+    return f"letterboxd-{slugify(name)}"[:255]
+
+
+def _free_slug(user, slug):
+    """Return ``slug``, or it ending -2, -3… if the user's lists already use it."""
+    candidate, number = slug, 1
+    while CustomList.objects.filter(owner=user, slug=candidate).exists():
+        number += 1
+        suffix = f"-{number}"
+        candidate = f"{slug[: 255 - len(suffix)]}{suffix}"
+    return candidate
 
 
 def _film_identity(row):

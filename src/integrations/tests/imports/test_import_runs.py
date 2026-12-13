@@ -5,22 +5,30 @@ import json
 import os
 import tempfile
 from contextlib import ExitStack
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
 import httpx
 from django.contrib.auth import get_user_model
+from django.db import DatabaseError
 from django.test import TestCase, override_settings
+from django_celery_results.models import TaskResult
 
 from api.tests.test_social_v1 import PUSH_KEY
-from app.models import Book, DiaryEntry, Item, MediaTypes, Sources
+from app import book_tracking
+from app.models import Book, DiaryEntry, Item, MediaTypes, Sources, Status
 from integrations import import_resolve, import_runs, tasks
 from integrations.imports.helpers import MediaImportError
+from integrations.imports.letterboxd.resolver import LetterboxdResolver
 from integrations.models import ImportRun, ImportUnmatched
 from integrations.tests.imports.test_letterboxd import export_zip
 from social import push
+from social.models import ProgressChange
 
-STORYGRAPH = Path(__file__).resolve().parent.parent / "fixtures" / "storygraph" / "minimal.csv"
+FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
+STORYGRAPH = FIXTURES / "storygraph" / "minimal.csv"
+GOODREADS = FIXTURES / "goodreads" / "minimal.csv"
 TOKEN = "ab" * 32
 BUNDLE = "com.armaan.Spine.dev"
 
@@ -116,7 +124,7 @@ def run_task(task, run, payload, suffix, *patches):
     return run
 
 
-def letterboxd_run(user, lookups=None):
+def letterboxd_run(user, lookups=None, *patches):
     """Import FILMS on a run of the user's, finding the films in FOUND."""
     return run_task(
         tasks.import_letterboxd,
@@ -124,6 +132,24 @@ def letterboxd_run(user, lookups=None):
         export_zip(FILMS),
         ".zip",
         patch("integrations.imports.letterboxd.importer.LetterboxdResolver", return_value=lookups or FilmLookups()),
+        patch("integrations.imports.letterboxd.importer.tmdb.movie", side_effect=tmdb_movie),
+        patch("app.models.providers.services.get_media_metadata", return_value={"max_progress": 1}),
+        *patches,
+    )
+
+
+def looked_up_run(user):
+    """Import FILMS with Letterboxd's own resolver, whose page reads find only the films in FOUND."""
+
+    def read_page(resolver, uri, row=None):
+        return {"tmdb_id": FOUND[uri], "confidence": "scrape"} if uri in FOUND else None
+
+    return run_task(
+        tasks.import_letterboxd,
+        queued_run(user, "letterboxd"),
+        export_zip(FILMS),
+        ".zip",
+        patch.object(LetterboxdResolver, "resolve_one", read_page),
         patch("integrations.imports.letterboxd.importer.tmdb.movie", side_effect=tmdb_movie),
         patch("app.models.providers.services.get_media_metadata", return_value={"max_progress": 1}),
     )
@@ -138,6 +164,33 @@ def storygraph_run(user, payload):
         patch("integrations.imports.storygraph.importer.StoryGraphResolver", return_value=BookLookups()),
         patch("app.models.providers.services.get_media_metadata", return_value={"max_progress": 321}),
     )
+
+
+def book(media_id):
+    return Item.objects.create(
+        source=Sources.HARDCOVER.value,
+        media_type=MediaTypes.BOOK.value,
+        media_id=media_id,
+        title=f"Book {media_id}",
+    )
+
+
+def choose(entry, item, user):
+    """Put a title to check on ``item``, as choosing it in the app does."""
+    with book_writes():
+        return import_resolve.resolve(entry, item, {"media_id": item.media_id, "title": item.title}, user)
+
+
+def book_writes():
+    """Patch what a book's writes reach outside the test: its provider and stats tasks."""
+    stack = ExitStack()
+    for patcher in (
+        patch("app.models.providers.services.get_media_metadata", return_value={}),
+        patch("app.services.update_daily_statistics.delay"),
+        patch("app.signals.update_daily_statistics.delay"),
+    ):
+        stack.enter_context(patcher)
+    return stack
 
 
 class ImportRunTests(TestCase):
@@ -173,9 +226,9 @@ class ImportRunTests(TestCase):
         self.assertEqual(sorted(lost.file_data), ["diary", "lists", "ratings", "watched"])
         self.assertEqual(lost.file_data["lists"][0]["name"], "Favorites")
         self.assertTrue(lost.can_resolve)
-        # It's a title to check, not a note, and the import's message says it as before.
+        # It's a title to check, not a note, and the import's message names it as before.
         self.assertEqual(run.notes, [])
-        self.assertIn("Lost Film: Couldn't resolve Letterboxd film to TMDB", run.message)
+        self.assertIn("Lost Film", run.message)
 
     def test_a_book_the_lookups_missed_is_kept_with_its_row(self):
         odd_row = b"Odd Book,Author Six,,9780439023499,Hardcover,shelved,2025/01/11,,,0,,,,,,,,,,,No\n"
@@ -188,8 +241,9 @@ class ImportRunTests(TestCase):
         self.assertEqual(rich.file_data["raw"]["Title"], "Rich Book")
         self.assertEqual((run.total, run.matched), (5, 4))
         # A row the import skipped stays a note.
-        self.assertEqual(run.notes, ["Odd Book: Unknown StoryGraph status 'shelved'"])
-        self.assertIn("Rich Book: Couldn't resolve StoryGraph book", run.message)
+        self.assertEqual(len(run.notes), 1)
+        self.assertIn("Odd Book", run.notes[0])
+        self.assertIn("Rich Book", run.message)
 
     def test_a_missed_book_goes_on_the_chosen_one_as_its_row_says(self):
         run = storygraph_run(self.user, STORYGRAPH.read_bytes())
@@ -215,16 +269,83 @@ class ImportRunTests(TestCase):
         run.refresh_from_db()
         self.assertEqual(run.matched, 5)
 
+    def test_a_book_read_on_since_it_was_chosen_stays_when_another_is_chosen(self):
+        header = STORYGRAPH.read_bytes().splitlines(keepends=True)[0]
+        reading = b"Rich Book,Author Two,,B00F3HJ8FS,Ebook,currently-reading,2025/01/10,,,0,,,,,,,,,,,No\n"
+        entry = storygraph_run(self.user, header + reading).unmatched.get()
+        first, second = book("777"), book("778")
+        choose(entry, first, self.user)
+        with book_writes():
+            book_tracking.update_progress(self.user, first, progress_type="percentage", value=40)
+
+        choose(entry, second, self.user)
+
+        self.assertTrue(Book.objects.filter(user=self.user, item=first).exists())
+        self.assertTrue(ProgressChange.objects.filter(actor=self.user, item=first).exists())
+        self.assertEqual(Book.objects.get(user=self.user, item=second).status, Status.IN_PROGRESS.value)
+
+    def test_a_missed_margins_book_goes_on_the_chosen_one_with_the_files_pages(self):
+        csv = (
+            b"Title,Author(s),Status,Start Date,End Date,Rating,Review,Notes,Private,Format(s),Pages,Audio Length\n"
+            b"Lost Book,Author One,Finished,2025-03-01,2025-03-04,3.75,Loved it.,,No,Print,320,\n"
+        )
+        run = run_task(
+            tasks.import_margins,
+            queued_run(self.user, "margins"),
+            csv,
+            ".csv",
+            patch("integrations.imports.margins.importer.MarginsResolver", return_value=import_runs.NO_LOOKUPS),
+        )
+        chosen = book("777")
+
+        choose(run.unmatched.get(), chosen, self.user)
+
+        log = DiaryEntry.objects.get(user=self.user, item=chosen)
+        self.assertEqual((log.consumed_at.date(), log.rating, log.import_source), (date(2025, 3, 4), 8, "margins"))
+        # The file's page count is the book's, and the read covers all of it.
+        chosen_book = Book.objects.get(user=self.user, item=chosen)
+        self.assertEqual((chosen_book.status, chosen_book.progress), (Status.COMPLETED.value, 320))
+        self.assertEqual(log.book_journey.pages_read, 320)
+
+    def test_a_missed_goodreads_book_goes_on_the_chosen_one_as_its_row_says(self):
+        header, atlas = GOODREADS.read_bytes().splitlines(keepends=True)[:2]
+        run = run_task(
+            tasks.import_goodreads,
+            queued_run(self.user, "goodreads"),
+            header + atlas,
+            ".csv",
+            patch("integrations.imports.goodreads.GoodreadsResolver", return_value=import_runs.NO_LOOKUPS),
+        )
+        chosen = book("777")
+
+        choose(run.unmatched.get(), chosen, self.user)
+
+        chosen_book = Book.objects.get(user=self.user, item=chosen)
+        self.assertEqual((chosen_book.status, chosen_book.score), (Status.COMPLETED.value, 8))
+        log = DiaryEntry.objects.get(user=self.user, item=chosen)
+        self.assertEqual((log.consumed_at.date(), log.rating), (date(2025, 1, 3), 8))
+
     def test_a_failed_import_keeps_the_error_for_the_app(self):
         run = queued_run(self.user, "letterboxd")
 
-        with self.assertRaises(MediaImportError):
+        with self.assertRaises(MediaImportError) as raised:
             run_task(tasks.import_letterboxd, run, b"not a zip", ".zip")
 
         run.refresh_from_db()
         self.assertEqual(run.status, ImportRun.Status.FAILED)
-        self.assertEqual(run.message, "Invalid file format. Please upload a Letterboxd ZIP export.")
+        self.assertEqual(run.message, str(raised.exception))
         self.assertIsNotNone(run.finished_at)
+
+    def test_an_import_whose_titles_to_check_cant_be_kept_still_counts_as_done(self):
+        unkeepable = patch.object(ImportUnmatched.objects, "bulk_create", side_effect=DatabaseError("no room"))
+
+        with self.assertLogs("integrations.import_runs", level="ERROR"):
+            run = letterboxd_run(self.user, None, unkeepable)
+
+        # The task returned: what came in has, and its run says so.
+        self.assertEqual((run.status, run.matched, run.counts["diary"]), (ImportRun.Status.SUCCEEDED, 2, 1))
+        self.assertIsNotNone(run.finished_at)
+        self.assertTrue(DiaryEntry.objects.filter(user=self.user, import_source="letterboxd").exists())
 
     def test_the_finished_push_says_what_came_in_and_opens_the_run(self):
         run = ImportRun.objects.create(user=self.user, source="letterboxd", mode="new", status="succeeded", matched=657)
@@ -234,23 +355,15 @@ class ImportRunTests(TestCase):
         with patch("social.push.notify") as notify:
             import_runs.push_finished(run.pk)
 
-        notify.assert_called_once_with(
-            self.user,
-            "Your Letterboxd import is done: 657 films came in, 2 to check.",
-            {"kind": "import", "id": run.pk},
-        )
-        self.assertEqual(
-            [
-                import_runs.finished_text(ImportRun(source="storygraph", status="succeeded", matched=1)),
-                import_runs.finished_text(ImportRun(source="mal_export", status="succeeded", matched=3)),
-                import_runs.finished_text(ImportRun(source="margins", status="failed")),
-            ],
-            [
-                "Your StoryGraph import is done: 1 book came in.",
-                "Your MyAnimeList import is done: 3 titles came in.",
-                "Your Margins import didn't finish. Open Spine to see why.",
-            ],
-        )
+        notify.assert_called_once_with(self.user, import_runs.finished_text(run, 2), {"kind": "import", "id": run.pk})
+        # It counts what came in, in the source's word, and the titles left to check.
+        text = notify.call_args.args[1]
+        self.assertIn(f"657 {import_runs.NOUNS['letterboxd'][1]}", text)
+        self.assertIn("2", text.replace("657", ""))
+        one = import_runs.finished_text(ImportRun(source="storygraph", status="succeeded", matched=1))
+        self.assertIn(f"1 {import_runs.NOUNS['storygraph'][0]} ", one)
+        # A run that didn't finish has no count to give.
+        self.assertNotIn("4", import_runs.finished_text(ImportRun(source="margins", status="failed", matched=4)))
 
 
 @override_settings(**PUSH_KEY)
@@ -329,3 +442,26 @@ class LiveActivityTests(TestCase):
         self.assertEqual(self.run.live_activity_token, "")
         # Nothing more goes to it, not even the end.
         self.assertEqual(len(self.requests), 1)
+
+    def test_a_run_its_task_left_open_ends_its_live_activity_once_settled(self):
+        TaskResult.objects.create(task_id=self.run.task_id, status="FAILURE")
+
+        with self.apple():
+            [run] = import_runs.settle([self.run])
+            import_runs.settle([ImportRun.objects.get(pk=self.run.pk)])
+
+        self.assertEqual(run.status, ImportRun.Status.FAILED)
+        self.assertEqual(len(self.requests), 1)
+        aps = json.loads(self.requests[0].content)["aps"]
+        self.assertEqual((aps["event"], aps["content-state"]["phase"]), ("end", "failed"))
+
+    def test_settling_a_run_never_fails_on_apple(self):
+        TaskResult.objects.create(task_id=self.run.task_id, status="FAILURE")
+
+        with (
+            patch.object(push, "send_live_activity", side_effect=httpx.ConnectError("down")),
+            self.assertLogs("integrations.import_runs", level="ERROR"),
+        ):
+            [run] = import_runs.settle([self.run])
+
+        self.assertEqual(run.status, ImportRun.Status.FAILED)

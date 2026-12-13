@@ -55,7 +55,8 @@ def replay(user, stored, item):
     rows = [restored_row(row) for row in stored["rows"]]
     margins = MarginsImporter(None, user, "new", resolver=import_runs.NO_LOOKUPS)
     with transaction.atomic():
-        margins._get_or_create_item(import_runs.chosen_book(item), rows)
+        # The Item as the import fills it: a page count from the file is on it.
+        item = margins._get_or_create_item(import_runs.chosen_book(item), rows)
         margins._import_book(item, rows)
     return {key: count for key, count in margins.counts.items() if count}
 
