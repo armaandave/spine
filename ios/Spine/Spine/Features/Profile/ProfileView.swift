@@ -918,7 +918,9 @@ struct ProfileView: View {
         }
     }
 
-    private var profileScreen: some View {
+    /// The first half of `profileScreen`'s modifiers (its pages), apart: as one chain they were more than the compiler
+    /// would type-check.
+    private var profileWithPages: some View {
         profileContent
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .navigationBar)
@@ -1018,6 +1020,10 @@ struct ProfileView: View {
                     EmptyView()
                 }
             }
+    }
+
+    private var profileScreen: some View {
+        profileWithPages
             .sheet(isPresented: $isSharing) {
                 shareSheet
             }
