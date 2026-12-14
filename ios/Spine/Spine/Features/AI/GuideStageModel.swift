@@ -1,6 +1,5 @@
 import Foundation
 import Observation
-import SketchedSpine
 import SwiftUI
 import UIKit
 
@@ -128,37 +127,18 @@ enum GuideCopy {
     }
 }
 
-/// The soft taps that go with him: a tick for each word he says, and the beats of a send, an arrival and a save.
+/// The soft taps that go with him: the beats of a send, a save and a page change.
 @MainActor
 enum GuideHaptics {
-    private static let tick = UIImpactFeedbackGenerator(style: .soft)
     private static let beat = UIImpactFeedbackGenerator(style: .light)
     private static let notify = UINotificationFeedbackGenerator()
     private static let select = UISelectionFeedbackGenerator()
 
-    static func word() { tick.impactOccurred(intensity: 0.34) }
     static func sent() { beat.impactOccurred(intensity: 0.7) }
-    static func arrived() { beat.impactOccurred(intensity: 0.45) }
     static func saved() { notify.notificationOccurred(.success) }
     static func failed() { notify.notificationOccurred(.error) }
     static func changedPage() { select.selectionChanged() }
     static func poked() { beat.impactOccurred(intensity: 0.5) }
-}
-
-/// Their words, from where they were typed to his opening.
-struct GuideWordsFlight: Equatable {
-    let text: String
-    /// The field they were typed in, and the head they go to, in the stage's space.
-    let from: CGRect
-    let to: CGPoint
-}
-
-/// The poster picked from a choice, which stays in his hand while he works on the answer.
-struct GuideKeptChoice: Equatable {
-    /// The page that offered the choice.
-    let key: Int
-    /// Which poster of it was picked.
-    let pick: Int
 }
 
 /// The AI tab's one screen: what is on it, what he is doing, and every rule about what gets saved. The views only draw
@@ -178,24 +158,23 @@ final class GuideStageModel {
     var mediaType = ""
     /// A change is being saved or dropped right now.
     private(set) var isChecking = false
-    /// The green check was tapped and the save is on its way: the button has given its green to him, and what the answer
-    /// brings is shown only once his light has arrived.
+    /// The green check was tapped and the save is on its way.
     private(set) var isAccepting = false
     /// An earlier page is being fetched.
     private(set) var isLoadingEarlier = false
     /// The server has exchanges older than the first one here.
     private(set) var hasEarlier = false
-    /// Their words on their way into his opening, while they travel.
-    private(set) var flight: GuideWordsFlight?
     /// The first moments are over: he has come down and his line may begin.
     private(set) var hasArrived = false
-    /// His line is not finished: it is being said or waits behind a tap. His replies stay back until it is.
+    /// Counted up each time he is tapped and each time a mood's one-shot should play again without the mood changing: the
+    /// figure plays them.
+    private(set) var pokes = 0
+    private(set) var beats = 0
+    /// His line is not finished: it is being said. His replies stay back until it is.
     var isSpeaking = false
 
     /// Letters are coming out right now, which is when he speaks.
-    var isTalking = false {
-        didSet { if isTalking != oldValue { refreshMood() } }
-    }
+    var isTalking = false
 
     /// How many times something was sent or picked: the screen takes the keyboard down for each.
     private(set) var sends = 0
@@ -205,69 +184,20 @@ final class GuideStageModel {
         didSet { if isKeyboardUp != oldValue { refreshMood() } }
     }
 
-    /// Where the field, the send button and his head are, in the stage's space: for his eyes and for the flight of
-    /// their words.
-    var fieldFrame: CGRect = .zero
-    /// Where waiting looks for the check.
-    var sendCenter: CGPoint = .zero {
-        didSet { if sendCenter != oldValue { guide.sendPoint = sendCenter == .zero ? nil : sendCenter } }
-    }
-    var headCenter: CGPoint = .zero
-    var headHeight: CGFloat = 0
-    /// The type bar's middle, where his eye goes when a type is chosen.
-    var typeBarCenter: CGPoint = .zero
-
-    var fieldCenter: CGPoint { CGPoint(x: fieldFrame.midX, y: fieldFrame.midY) }
-
-    /// Where the end of what they have typed is, in the stage's space: his eye follows it, not the middle of the field.
-    var caret: CGPoint {
-        let inner = max(fieldFrame.width - 2 * Self.fieldInset, 0)
-        let end = GuideLinePager.end(of: draft, font: Self.fieldFont, width: inner)
-        return CGPoint(
-            x: fieldFrame.minX + Self.fieldInset + min(end, inner),
-            y: fieldFrame.maxY - Self.fieldPadding - Self.fieldFont.lineHeight / 2
-        )
-    }
-
-    /// The page he has just let go of, kept a moment so its things can be seen going.
-    private(set) var leaving: GuidePage?
-    /// Which poster of `leaving` was picked, so the ones that were let go of earlier don't come back as it goes.
-    private(set) var leavingPick: Int?
-    /// A poster he picked from a choice, still in his hand while the answer is worked out: the others have let go.
-    private(set) var kept: GuideKeptChoice?
     /// Coming back after a long time away: nothing of the old page shows while the new opening is fetched.
     private(set) var isRefreshing = false
-    /// His line about the poster in front of the open carousel, once it has settled: it takes the box's place until the
-    /// carousel closes or settles on another. Nil: the page's own line.
+    /// His line about the poster in front of the open carousel, once it has settled: it takes the place of the page's own
+    /// line until the carousel closes or settles on another. Nil: the page's own line.
     private(set) var carouselLine: String?
-    /// The words in the box are fading out, to make way for another line.
+    /// The words are fading out, to make way for another line.
     private(set) var isLineFading = false
-    /// The card has come while the poster he picked is still in his hand: its own poster waits, hidden, for the picked one to
-    /// arrive in its place.
-    private(set) var isLanding = false
-    /// Where the card's poster is, once the card has drawn it: the picked poster is on its way there, and stays drawn until the
-    /// card's own poster has faded in over it.
-    private(set) var handoff: CGRect?
-
-    /// The top of what he holds on the page on screen, in the stage's space: he comes down to meet it. Nil while the page
-    /// holds nothing; while a page that holds something has not drawn it yet, the last one stands, so he doesn't swing
-    /// back and forth.
-    private(set) var heldTop: CGFloat?
-
-    /// The app's logo, which he is drawn from.
-    private static let mark: @Sendable (CGRect) -> Path = { HomeMarkShape().path(in: $0) }
-
-    /// Made when first used, so a screen that builds this model again and keeps the first one pays nothing for the rest.
-    @ObservationIgnored lazy var guide = Guide(mark: Self.mark)
-    /// The spine's slide through him, eased from one place to the next.
-    @ObservationIgnored private let climber = GuideClimb()
 
     /// The clock, so a long time away can be tried without waiting for it.
     var now: () -> Date = { Date() }
     /// How long an empty stage waits for the new opening before the old page comes back.
     var refreshPatience: TimeInterval = 2.5
-    /// Waits `seconds`: what every short pacing here (his light arriving, the carousel settling, a poster landing) is counted
-    /// on. A test swaps it, so nothing is waited for.
+    /// Waits `seconds`: what every short pacing here (the carousel settling, a mood's moment) is counted on. A test swaps
+    /// it, so nothing is waited for.
     @ObservationIgnored var pause: (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
 
     private let repository: AIRepository
@@ -276,16 +206,17 @@ final class GuideStageModel {
     private var stream: Task<Void, Never>?
     /// Which send's events count: a stream that was dropped can still deliver a last piece, and it is ignored.
     private var generation = 0
+    /// What he is doing for a moment: a mood that ends by itself.
     private var pleasedUntil: Date = .distantPast
-    private var offeringUntil: Date = .distantPast
+    private var presentingUntil: Date = .distantPast
+    private var listeningUntil: Date = .distantPast
+    /// His mood, which the stage draws him in.
+    private(set) var mood: GuideMood = .resting
     private var moodTimer: Task<Void, Never>?
-    private var leavingTask: Task<Void, Never>?
     private var awaySince: Date?
-    @ObservationIgnored private var glanceUntil: Date = .distantPast
     @ObservationIgnored private var carouselTask: Task<Void, Never>?
     /// The poster the open carousel is on, as the views last said: his reasons can come after the carousel is open.
     @ObservationIgnored private var carouselFront: (id: String, isMoving: Bool)?
-    @ObservationIgnored private var landingTask: Task<Void, Never>?
     @ObservationIgnored private var openingTask: Task<Void, Never>?
     /// The opening for each type, as it was fetched: choosing a type again, or clearing it, is at once.
     @ObservationIgnored private var openings: [String: GuideTurn] = [:]
@@ -294,49 +225,18 @@ final class GuideStageModel {
     static let longAway: TimeInterval = 30 * 60
     /// Earlier pages are asked for when this few are left behind the one on screen.
     private static let earlierMargin = 4
-    /// How long the things he lets go of take to go: the box changes and the next thing arrives after it.
-    static let leaveDuration: TimeInterval = 0.34
-    /// Points of spine he climbs for each page that is scrolled back.
-    static let climbStep: CGFloat = 96
-    /// How much of its light the stage has while a change waits: the card is drawn pale and the light is low, and both come
-    /// up when it is saved.
-    static let waitingLight = 0.4
     /// How long the carousel stands still before he talks about the poster in front, and how long the words he said before
     /// take to fade out.
     static let settleDelay: TimeInterval = 0.25
     static let lineFade: TimeInterval = 0.12
-    /// How long a card is given to say where its poster is before the poster he picked is let go anyway.
-    static let landingPatience: TimeInterval = 0.5
-    /// How long his eye stays on the type bar after a type was chosen.
-    static let glanceDuration: TimeInterval = 1
-    /// The field's text: its font, and how far in from the field's edge it starts and from its bottom it ends.
-    static let fieldFont = UIFont.preferredFont(forTextStyle: .body)
-    static let fieldInset: CGFloat = 16
-    static let fieldPadding: CGFloat = 11
+    /// How long the saved spark lasts, how long he listens before he thinks, and how long he presents what he found.
+    static let pleasedDuration: TimeInterval = 1.6
+    static let listeningDuration: TimeInterval = 0.5
+    static let presentingDuration: TimeInterval = 0.9
 
-    init(repository: AIRepository, onUnauthorized: @escaping () -> Void, guide: Guide? = nil) {
+    init(repository: AIRepository, onUnauthorized: @escaping () -> Void) {
         self.repository = repository
         self.onUnauthorized = onUnauthorized
-        if let guide {
-            self.guide = guide
-        } else {
-            // What he is made of is drawn once now, while the tab is made, so none of it costs a hitch in his arrival. Asking
-            // again does nothing.
-            Guide.prewarm(mark: Self.mark)
-        }
-        climber.onChange = { [weak self] value in self?.guide.climb = value }
-    }
-
-    /// Where the spine is headed: where the page on screen says it should be.
-    var climbTarget: CGFloat { climber.target }
-
-    /// Slides the spine to `target` points of climb: eased, so the bones never jump (at once with Reduce Motion).
-    private func climb(to target: CGFloat, brisk: Bool = false) {
-        if guide.reduceMotion {
-            climber.snap(to: target)
-        } else {
-            climber.move(to: target, omega: brisk ? 30 : 12)
-        }
     }
 
     /// One page of everything behind a grid's "+N", counting from 1.
@@ -351,20 +251,9 @@ final class GuideStageModel {
 
     // MARK: Reading the state
 
-    /// The page on screen: none while a new opening is being fetched.
+    /// The page on screen: the one they left until a new opening has come in to take its place.
     var current: GuidePage? {
-        isRefreshing ? nil : pages.first { $0.key == currentKey }
-    }
-
-    /// The page whose posters he picked from, while the poster he picked is still in his hand.
-    var keptPage: GuidePage? {
-        kept.flatMap { kept in pages.first { $0.key == kept.key } }
-    }
-
-    /// Which poster of `page`'s choice was picked and is still in his hand, or was as it let go.
-    func picked(on page: GuidePage) -> Int? {
-        if kept?.key == page.key { return kept?.pick }
-        return leaving?.key == page.key ? leavingPick : nil
+        pages.first { $0.key == currentKey }
     }
 
     var currentIndex: Int? {
@@ -374,16 +263,6 @@ final class GuideStageModel {
     /// The page on screen is the latest one: the field, the replies and the check belong to it.
     var isNewest: Bool {
         currentKey != nil && currentKey == pages.last?.key
-    }
-
-    /// How many exchanges lie between the page on screen and the latest.
-    var pagesBack: Int {
-        guard let index = currentIndex else { return 0 }
-        return pages.count - 1 - index
-    }
-
-    var climbDistance: CGFloat {
-        CGFloat(pagesBack) * Self.climbStep
     }
 
     var trimmedDraft: String {
@@ -399,11 +278,6 @@ final class GuideStageModel {
     var showsCheck: Bool {
         guard isNewest, let page = current, page.state == .waiting, page.turnID != nil, page.offer != nil else { return false }
         return trimmedDraft.isEmpty
-    }
-
-    /// How much of its light the stage has: a change that waits is held in dim light, which comes up when it is saved.
-    var lightLevel: Double {
-        current?.waits == true ? Self.waitingLight : 1
     }
 
     /// The answers he offers under his line.
@@ -435,8 +309,9 @@ final class GuideStageModel {
             loaded.append(opening(of: thread))
             pages = loaded
             currentKey = loaded.last?.key
-            refreshHeldTop()
         } catch {
+            // A load that was cancelled (the tab was left before it came back) is no failure: the next visit loads again.
+            if error is CancellationError { return }
             if case APIError.unauthorized = error {
                 onUnauthorized()
                 return
@@ -450,19 +325,13 @@ final class GuideStageModel {
             page.retry = .load
             pages = [page]
             currentKey = page.key
-            refreshHeldTop()
         }
-        climber.snap(to: 0)
         refreshMood()
         if !hasArrived {
-            if guide.reduceMotion {
-                // Nothing comes down with less motion: he is there from the start.
+            // Nothing comes down with less motion: he is there from the start.
+            Task {
+                await pause(UIAccessibility.isReduceMotionEnabled ? 0 : 0.7)
                 hasArrived = true
-            } else {
-                Task {
-                    try? await Task.sleep(for: .seconds(0.9))
-                    hasArrived = true
-                }
             }
         }
     }
@@ -483,10 +352,9 @@ final class GuideStageModel {
 
     // MARK: Choosing a type
 
-    /// A type was chosen on the bar, or cleared ("" is every type). He notes it: his eye goes to the bar. On the opening page,
-    /// before anything is said, he also swaps what he holds and says for what he has in that type, and clearing goes back.
+    /// A type was chosen, or cleared ("" is every type). On the opening page, before anything is said, he swaps what he holds
+    /// and says for what he has in that type, and clearing goes back.
     func choseType(_ type: String) {
-        glance()
         openingTask?.cancel()
         guard let page = current, page.isOpening, !page.isFailed, isNewest else { return }
         openingTask = Task {
@@ -513,27 +381,13 @@ final class GuideStageModel {
         guard turn.line != old.line || Self.titles(in: turn.view) != Self.titles(in: old.offer) else { return }
         let page = opening(turn)
         pages.append(page)
-        // The bar has ticked for the choice already.
         show(page.key, haptic: false)
         pages.removeAll { $0.key == old.key }
     }
 
-    /// His eye goes to the type bar for a moment.
-    private func glance() {
-        guard typeBarCenter != .zero else { return }
-        glanceUntil = Date().addingTimeInterval(Self.glanceDuration)
-        refreshMood()
-    }
-
     /// The tab went off screen or the app went to the background.
     func leave() {
-        cancelPull()
         if awaySince == nil { awaySince = now() }
-        // A flight cut short by leaving must not hold the screen: their words are simply where they were going.
-        if flight != nil {
-            flight = nil
-            refreshMood()
-        }
     }
 
     /// The tab is back. After a long time away he opens the way he does on a first visit: the old page is gone the moment
@@ -543,6 +397,7 @@ final class GuideStageModel {
         awaySince = nil
         guard now().timeIntervalSince(since) >= Self.longAway, !pages.isEmpty else { return }
         isRefreshing = true
+        let sendsBefore = sends
         // A fetch that takes longer than this gives the old page back: an empty stage is no answer to being offline.
         let fetch = Task { try? await repository.guideThread(before: nil, mediaType: mediaTypeToSend) }
         let patience = Task {
@@ -552,33 +407,25 @@ final class GuideStageModel {
         let thread = await fetch.value
         patience.cancel()
         isRefreshing = false
-        guard let thread else { return }
+        // Something sent meanwhile is the exchange now: a new opening would bury its answer.
+        guard let thread, sends == sendsBefore else { return }
         // An opening nobody answered is out of date by now: the new one takes its place.
         if let last = pages.last, last.isOpening { pages.removeLast() }
         let page = opening(of: thread)
         pages.append(page)
-        // The page that was on screen has been gone since they came back: nothing of it is let go of now.
-        currentKey = nil
         show(page.key)
     }
 
     // MARK: Going through the exchanges
 
-    /// Shows the page with `key`. His hands let go of what he held, and take hold of what this page has once it is drawn.
+    /// Shows the page with `key`.
     func show(_ key: Int, haptic: Bool = true) {
         guard key != currentKey, pages.contains(where: { $0.key == key }) else { return }
-        releaseKept()
-        letGo(of: currentKey)
         finishSpeaking(of: currentKey)
         resetCarousel()
         currentKey = key
-        refreshHeldTop()
         isSpeaking = false
         isTalking = false
-        endRide()
-        pullBase = []
-        guide.hold([])
-        climb(to: climbDistance)
         if haptic { GuideHaptics.changedPage() }
         refreshMood()
         loadEarlierIfNeeded()
@@ -607,93 +454,6 @@ final class GuideStageModel {
         currentIndex.map { $0 < pages.count - 1 } ?? false
     }
 
-    // MARK: Pulling on him
-
-    /// How far what he holds is pulled, in points, down being positive.
-    private(set) var pull: CGFloat = 0
-    /// How far his words are: they spring back on their own, while what he holds is taken back by him.
-    private(set) var boxPull: CGFloat = 0
-    /// Which way the page is going while it is pulled and until it has landed: 1 for down (an earlier exchange), -1 for up.
-    /// His words slide out and in that way.
-    private(set) var pullDirection: CGFloat = 0
-
-    private enum PullAxis { case vertical, horizontal }
-    @ObservationIgnored private var pullAxis: PullAxis?
-    /// What he holds, where it rests, so his reach can be moved with the page.
-    @ObservationIgnored private var pullBase: [Guide.Hold] = []
-    @ObservationIgnored private var pullReset: Task<Void, Never>?
-
-    /// A finger is pulling the page up or down. Whatever is under it is not tapped by the same touch: a button gives its
-    /// tap to a finger let go within about seventy points of it, which a page's pull stays inside.
-    private(set) var isPulling = false
-
-    /// The finger has moved by `translation` since it went down: once it is clearly going up or down, the page goes with
-    /// it, what he holds and his words, and the spine slides through his body.
-    func pull(by translation: CGSize) {
-        if pullAxis == nil {
-            guard hypot(translation.width, translation.height) >= GuidePull.slop else { return }
-            pullAxis = GuidePull.isVertical(translation) ? .vertical : .horizontal
-            if pullAxis == .vertical {
-                pullReset?.cancel()
-                isPulling = true
-            }
-        }
-        guard pullAxis == .vertical else { return }
-        let finger = translation.height
-        let hasPage = finger > 0 ? canGoBack : canGoForward
-        pull = GuidePull.offset(forFinger: finger, hasPage: hasPage)
-        boxPull = pull
-        pullDirection = hasPage ? (finger > 0 ? 1 : -1) : 0
-        climb(to: climbDistance + GuidePull.climb(forOffset: hasPage ? pull : 0, step: Self.climbStep) * pullDirection, brisk: true)
-        // He is given the new places at once, in the same moment the page moves, so what he holds follows it on his own
-        // springs and nothing jumps between the two.
-        if !pullBase.isEmpty { guide.hold(moved(pullBase, by: pull)) }
-    }
-
-    /// The finger lifted, or was taken away: the page goes to the one beyond it, or comes back.
-    func endPull(translation: CGSize, predicted: CGSize) {
-        guard pullAxis == .vertical else {
-            pullAxis = nil
-            return
-        }
-        pullAxis = nil
-        isPulling = false
-        let finger = translation.height
-        let hasPage = finger > 0 ? canGoBack : canGoForward
-        // What he holds goes back to where it rests; he takes the difference into his hands first, so he lets go of it
-        // from where it is, or springs it back, and nothing pops.
-        pull = 0
-        if !pullBase.isEmpty { guide.hold(pullBase) }
-        if GuidePull.turns(finger: finger, predicted: predicted.height, hasPage: hasPage) {
-            if finger > 0 { goBack() } else { goForward() }
-            boxPull = 0
-            pullReset?.cancel()
-            pullReset = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(0.6))
-                guard !Task.isCancelled else { return }
-                self?.pullDirection = 0
-            }
-        } else {
-            climb(to: climbDistance)
-            pullDirection = 0
-            withAnimation(.spring(duration: 0.42, bounce: 0.22)) { boxPull = 0 }
-        }
-    }
-
-    /// The pull stops where it is: the tab was left, or the system took the finger.
-    func cancelPull() {
-        guard pullAxis != nil else { return }
-        endPull(translation: .zero, predicted: .zero)
-    }
-
-    private func moved(_ holds: [Guide.Hold], by offset: CGFloat) -> [Guide.Hold] {
-        holds.map { hold in
-            var moved = hold
-            moved.rest = hold.rest.offsetBy(dx: 0, dy: offset)
-            return moved
-        }
-    }
-
     /// Asks for the exchanges before the first one here, when the person is close to it.
     func loadEarlierIfNeeded() {
         guard hasEarlier, !isLoadingEarlier, let index = currentIndex, index <= Self.earlierMargin,
@@ -705,83 +465,7 @@ final class GuideStageModel {
             hasEarlier = thread.hasMore
             let earlier = thread.turns.map { GuidePage(key: makeKey(), turn: $0, spoken: true) }
             pages.insert(contentsOf: earlier, at: 0)
-            climb(to: climbDistance)
         }
-    }
-
-    // MARK: Where he holds things
-
-    /// Where his head goes: it is set to the layout, and with the keyboard on its way up or down it travels there with it.
-    func place(_ layout: GuideSceneLayout) {
-        keyboardMoved(compact: layout.isCompact)
-        headCenter = layout.head
-        headHeight = layout.headHeight
-        if let ride {
-            ride.to.head = layout.head
-            ride.to.height = layout.headHeight
-        } else {
-            guide.place(head: layout.head, height: layout.headHeight, animated: hasPlaced && !guide.reduceMotion)
-        }
-        hasPlaced = true
-    }
-
-    /// What the page with `key` has drawn and where. His hands take hold of them when it is the page on screen.
-    /// `isCompact` is the layout it was drawn in.
-    func held(_ places: [Guide.Hold], for key: Int, isCompact: Bool = false) {
-        // While a finger pulls the page the places are moving: they are given to him by `pull(by:)`.
-        guard key == currentKey, !isPulling else { return }
-        keyboardMoved(compact: isCompact)
-        if let ride {
-            ride.to.holds = places
-        } else {
-            guide.hold(places)
-        }
-        pullBase = places
-        // His reach follows the highest thing; a few points of difference is not worth a move.
-        if let top = places.map(\.rest.minY).min(), heldTop.map({ abs($0 - top) > 6 }) ?? true {
-            heldTop = top
-        }
-    }
-
-    // MARK: The keyboard's ride
-
-    /// The layout is the short one, the keyboard being up.
-    @ObservationIgnored private var isCompactNow = false
-    @ObservationIgnored private var hasPlaced = false
-    @ObservationIgnored private(set) var ride: GuideRide?
-    /// Where the spring the keyboard's things move on is: 0 with the keyboard down, 1 with it up, and between while it goes.
-    @ObservationIgnored private var spring = 0.0
-
-    /// The stage's view says where the spring is, a frame at a time.
-    func springMoved(to value: Double) {
-        spring = value
-        ride?.advance(spring: value)
-    }
-
-    /// The layout was made for the keyboard being up (`compact`) or down. The first thing to say it has changed, a place of his
-    /// or the places of what he holds (both are told in the very pass that moves the keyboard's things), starts the ride from
-    /// where they were. A layout that has come without the spring (its value is already there) has nothing to ride. Reduce Motion
-    /// changes nothing here: the system moves the keyboard then too, and what sits on it moves with it as one piece.
-    private func keyboardMoved(compact: Bool) {
-        guard compact != isCompactNow else { return }
-        isCompactNow = compact
-        let target = compact ? 1.0 : 0.0
-        let from = ride?.current ?? GuideRide.Pose(head: headCenter, height: headHeight, holds: pullBase)
-        // A spring at rest was at the other end; one on its way is where it is.
-        let start = ride == nil ? 1 - target : spring
-        endRide()
-        guard hasPlaced, spring != target else { return }
-        ride = GuideRide(guide: guide, from: from, spring: start, target: target) { [weak self] in self?.ride = nil }
-    }
-
-    private func endRide() {
-        ride?.stop()
-        ride = nil
-    }
-
-    /// A page that holds nothing leaves him with only words; a poster he kept, or a page on its way back, leaves him as he is.
-    private func refreshHeldTop() {
-        if current?.held == nil, kept == nil, !isRefreshing { heldTop = nil }
     }
 
     /// The titles he holds on the page on screen, by the names his line may use for them.
@@ -817,13 +501,8 @@ final class GuideStageModel {
 
     // MARK: Saying something
 
-    /// Their typing, pasting or deleting changed what the field holds (a change made here is not heard): he hears it, once for
-    /// each change, and his eye is at the end of the words.
+    /// Their typing, pasting or deleting changed what the field holds (a change made here is not heard).
     func heard(_ text: String) {
-        // Return is no letter: it sends.
-        if text.count != draft.count, !text.contains(where: \.isNewline) {
-            guide.hear(deleted: text.count < draft.count)
-        }
         draft = text
         refreshMood()
     }
@@ -874,7 +553,6 @@ final class GuideStageModel {
         case .load:
             pages = []
             currentKey = nil
-            heldTop = nil
             Task { await load() }
         case let .send(request):
             // Their words were put back in the field to be changed; sending them again empties it.
@@ -887,15 +565,11 @@ final class GuideStageModel {
         mediaType.isEmpty ? nil : mediaType
     }
 
-    /// Starts an exchange: a new page opens with their words, he starts thinking, and the answer streams in.
+    /// Starts an exchange: a new page opens with their words, he listens and then thinks, and the answer streams in.
     private func begin(_ request: GuideRequest, said: String, typed: Bool) {
         stream?.cancel()
         generation += 1
         sends += 1
-        // A pick keeps its poster in his hand while he works on it; anything else lets go of what he holds.
-        let keeping = keptChoice(for: request)
-        releaseKept()
-        if keeping == nil { letGo(of: currentKey) }
         resetCarousel()
         // The running exchange ends here: what has come of it stays, and a page with nothing in it goes.
         retireRunningPage()
@@ -913,20 +587,10 @@ final class GuideStageModel {
         pages.append(page)
         finishSpeaking(of: currentKey)
         currentKey = page.key
-        kept = keeping
-        refreshHeldTop()
         isSpeaking = false
         isTalking = false
-        endRide()
-        pullBase = []
-        if keeping == nil { guide.hold([]) }
-        climb(to: 0)
-        if typed, headCenter != .zero, fieldFrame != .zero {
-            flight = GuideWordsFlight(text: said, from: fieldFrame, to: headCenter)
-            GuideHaptics.sent()
-        } else {
-            guide.take(from: fieldCenter)
-        }
+        GuideHaptics.sent()
+        listeningUntil = Date().addingTimeInterval(Self.listeningDuration)
         refreshMood()
         run(request, for: page.key, giveBack: typed ? said : "")
     }
@@ -974,16 +638,12 @@ final class GuideStageModel {
             update(key) { $0.replies = replies; $0.repliesSteer = steer }
         case let .view(offer):
             update(key) { $0.offer = Self.merged(offer, into: $0.offer); if $0.phase == .thinking { $0.phase = .arriving } }
-            if let offer {
-                startLanding(for: offer)
-                markOffering()
-            }
+            if offer != nil { markPresenting() }
             // Suggestions come again with his reasons, a moment after the posters: the one in front has its own now.
             if case .suggest? = offer, key == currentKey, let front = carouselFront {
                 carousel(front: front.id, isMoving: front.isMoving)
             }
         case let .line(piece):
-            if !isHandingOver { releaseKept() }
             update(key) { $0.line += piece; $0.spoken = false; if $0.phase == .thinking { $0.phase = .arriving } }
         case let .done(turn):
             finish(key, with: turn)
@@ -1007,8 +667,6 @@ final class GuideStageModel {
 
     /// The exchange as the server saved it wins over the pieces.
     private func finish(_ key: Int, with turn: GuideTurn) {
-        // The poster he picked goes on landing in the card's: only a card that is gone lets it go.
-        if !isHandingOver || turn.view == nil { releaseKept() }
         update(key) { page in
             let streamed = page.line
             page.turnID = turn.id
@@ -1029,7 +687,6 @@ final class GuideStageModel {
 
     /// He couldn't answer: what he says instead, and their words back in the field.
     private func fail(_ key: Int, with message: String, giveBack said: String) {
-        releaseKept()
         update(key) { page in
             page.phase = .failed(message)
             page.line = message
@@ -1038,6 +695,7 @@ final class GuideStageModel {
             page.spoken = false
         }
         if draft.isEmpty, !said.isEmpty { draft = said }
+        if mood == .puzzled { beats += 1 }
         refreshMood()
     }
 
@@ -1079,7 +737,7 @@ final class GuideStageModel {
         return why
     }
 
-    /// The words in the box fade out, then the new ones are said. The page's own line (nil) shows whole: it was said before.
+    /// The words fade out, then the new ones are said. The page's own line (nil) shows whole: it was said before.
     private func swapLine(to line: String?) async {
         guard line != carouselLine else { return }
         isLineFading = true
@@ -1111,18 +769,14 @@ final class GuideStageModel {
         resolve(yes: false)
     }
 
-    /// The change that waits is saved (`yes`) or dropped. A save starts at once and the check hands its green to him; what the
-    /// answer shows waits for his light to arrive (`Guide.acceptDuration`), so a quick save is never ahead of it, and a slow one
-    /// is waited for with the light in his hands.
+    /// The change that waits is saved (`yes`) or dropped.
     private func resolve(yes: Bool) {
         guard isNewest, let page = current, page.state == .waiting, let id = page.turnID, !isChecking else { return }
         isChecking = true
         isAccepting = yes
-        if yes { guide.accept(from: sendCenter) }
         refreshMood()
         let key = page.key
         Task {
-            let arrival = yes ? Task { await pause(Guide.acceptDuration) } : nil
             var answer: GuideTurn?
             var failure: Error?
             do {
@@ -1130,20 +784,16 @@ final class GuideStageModel {
             } catch {
                 failure = error
             }
-            await arrival?.value
             isChecking = false
             isAccepting = false
-            if yes { guide.acceptEnded(saved: answer?.state == .saved) }
             if let answer {
                 settle(key, with: answer)
-                // "No": a shake of the head. (A save that did not happen has shaken his head by itself.)
-                if !yes, answer.state == .dropped { guide.shake() }
             } else if let failure {
                 if case APIError.unauthorized = failure {
                     onUnauthorized()
                 } else {
-                    update(key) { $0.line = GuideCopy.notSaved; $0.spoken = false }
-                    if !yes { guide.shake() }
+                    // The same line again is not said again, so what was said stays said and the replies stay.
+                    update(key) { if $0.line != GuideCopy.notSaved { $0.line = GuideCopy.notSaved; $0.spoken = false } }
                     GuideHaptics.failed()
                 }
             }
@@ -1154,20 +804,20 @@ final class GuideStageModel {
     /// The server answered the check with the exchange as it stands now.
     private func settle(_ key: Int, with turn: GuideTurn) {
         let before = pages.first { $0.key == key }?.state
-        // A change that is dropped is taken back under his wings, the way a page's things go: he is left with his words.
-        if before == .waiting, turn.state == .dropped { letGo(of: key) }
         update(key) { page in
             page.turnID = turn.id
+            if page.line != turn.line { page.spoken = false }
             page.line = turn.line
             page.offer = turn.view
             page.replies = turn.replies
             page.state = turn.state
-            page.spoken = false
         }
-        guard before == .waiting else { return }
+        // A message sent while the save was on its way dropped the page here, but the server saved it all the same.
+        guard before == .waiting || before == .dropped else { return }
         switch turn.state {
         case .saved:
-            pleasedUntil = Date().addingTimeInterval(1.6)
+            if mood == .pleased { beats += 1 }
+            pleasedUntil = Date().addingTimeInterval(Self.pleasedDuration)
             GuideHaptics.saved()
             for ref in Self.refs(in: turn.view) { MediaStateChange.post(ref: ref) }
             if case let .list(held)? = turn.view {
@@ -1181,12 +831,9 @@ final class GuideStageModel {
         }
     }
 
-    /// The title that lights the stage behind what he holds: the poster he kept, else the first on the page on screen.
-    var glowMedia: MediaSummary? {
-        if let kept, case let .choice(choices)? = keptPage?.offer {
-            return choices.first { $0.pick == kept.pick }?.media
-        }
-        return switch current?.held {
+    /// The title whose art is behind the page on screen: the first he holds.
+    var backgroundMedia: MediaSummary? {
+        switch current?.held {
         case let .posts(posts)?: posts.first?.item.media
         case let .title(held)?: held.media
         case let .titles(group)?: group.titles.first?.media
@@ -1209,52 +856,30 @@ final class GuideStageModel {
 
     // MARK: Him
 
-    /// His mood now, from what is happening on the screen: the one place that decides it.
-    var mood: Guide.Mood {
+    /// What he is doing now, from what is happening on the screen: the one place that decides it.
+    private func currentMood() -> GuideMood {
         let now = Date()
         if let page = current, page.isFailed { return .puzzled }
         if pleasedUntil > now { return .pleased }
-        if isChecking, !isAccepting { return .thinking }
-        // Their words are still on their way to him: he takes them in before he starts working on them.
-        if flight != nil { return .listening }
-        if let last = pages.last, last.phase == .thinking { return .thinking }
+        if isChecking, !isAccepting { return .working }
+        if let last = pages.last, last.phase == .thinking { return listeningUntil > now ? .listening : .thinking }
         if isKeyboardUp, !trimmedDraft.isEmpty { return .listening }
-        if offeringUntil > now { return .offering }
-        if isTalking { return .speaking }
-        if showsCheck { return .waiting }
+        if presentingUntil > now { return .presenting }
         return .resting
     }
 
-    /// Where he looks when it is decided here: at the type bar when a type was just chosen, at the end of what they are typing,
-    /// and at them while he speaks, which is a little below himself. Waiting is his own, glancing between his card and the check (`sendPoint`), and thinking scans inside
-    /// his opening.
-    private var gaze: CGPoint? {
-        if glanceUntil > Date(), typeBarCenter != .zero { return typeBarCenter }
-        if isKeyboardUp, !trimmedDraft.isEmpty, fieldCenter != .zero { return caret }
-        if mood == .speaking, headCenter != .zero, headHeight > 0 {
-            return CGPoint(x: headCenter.x, y: headCenter.y + 0.35 * headHeight)
-        }
-        return nil
-    }
-
-    @ObservationIgnored private var lastGaze: CGPoint?
-
     func refreshMood() {
-        guide.mood = mood
-        // Only a change is told: giving him nothing to look at again restarts his own glancing.
-        let gaze = gaze
-        if gaze != lastGaze {
-            lastGaze = gaze
-            guide.look(at: gaze)
-        }
+        let next = currentMood()
+        if next != mood { mood = next }
         scheduleMoodChange()
     }
 
-    /// A mood that lasts a moment (`.offering`, `.pleased`) ends by itself: the mood is worked out again then.
+    /// A mood that lasts a moment (`.presenting`, `.pleased`, the listening before thinking) ends by itself: the mood is
+    /// worked out again then.
     private func scheduleMoodChange() {
         moodTimer?.cancel()
         let now = Date()
-        guard let next = [pleasedUntil, offeringUntil, glanceUntil].filter({ $0 > now }).min() else { return }
+        guard let next = [pleasedUntil, presentingUntil, listeningUntil].filter({ $0 > now }).min() else { return }
         moodTimer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(next.timeIntervalSince(now) + 0.02))
             guard !Task.isCancelled else { return }
@@ -1262,22 +887,16 @@ final class GuideStageModel {
         }
     }
 
-    private func markOffering() {
-        offeringUntil = Date().addingTimeInterval(0.9)
+    private func markPresenting() {
+        // A second answer while he still presents the first plays his nod again.
+        if mood == .presenting { beats += 1 }
+        presentingUntil = Date().addingTimeInterval(Self.presentingDuration)
         refreshMood()
     }
 
-    /// Their words reached him: the light in his opening flares and the flight is over.
-    func wordsArrived() {
-        guard let flight else { return }
-        guide.take(from: CGPoint(x: flight.from.midX, y: flight.from.midY))
-        self.flight = nil
-        refreshMood()
-    }
-
-    /// A tap on him: the light looks up at them and he settles.
+    /// A tap on him: the soft tap that goes with it.
     func poke() {
-        guide.poke()
+        pokes += 1
         GuideHaptics.poked()
     }
 
@@ -1286,95 +905,6 @@ final class GuideStageModel {
     private func update(_ key: Int, _ change: (inout GuidePage) -> Void) {
         guard let index = pages.firstIndex(where: { $0.key == key }) else { return }
         change(&pages[index])
-        if key == currentKey { refreshHeldTop() }
-    }
-
-    /// Keeps the page he is leaving drawn for the moment its things take to be let go and reeled in.
-    private func letGo(of key: Int?) {
-        guard let key, let page = pages.first(where: { $0.key == key }), page.offer != nil else { return }
-        leaving = page
-        leavingPick = nil
-        leavingTask?.cancel()
-        leavingTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.leaveDuration))
-            guard !Task.isCancelled else { return }
-            self?.leaving = nil
-            self?.leavingPick = nil
-        }
-    }
-
-    /// The poster `request` picks from the choice on the page on screen, if it picks one.
-    private func keptChoice(for request: GuideRequest) -> GuideKeptChoice? {
-        guard let pick = request.pick, let page = current, page.turnID == request.turn,
-              case let .choice(choices)? = page.offer, choices.contains(where: { $0.pick == pick }) else { return nil }
-        return GuideKeptChoice(key: page.key, pick: pick)
-    }
-
-    /// The poster he kept lets go, the way the things of a page do.
-    private func releaseKept() {
-        endLanding()
-        guard let kept else { return }
-        self.kept = nil
-        letGo(of: kept.key)
-        if leaving?.key == kept.key { leavingPick = kept.pick }
-    }
-
-    // MARK: A picked poster handing over to the card
-
-    /// The card has come while the poster he picked is still in his hand: the card's own poster waits, hidden, and the picked
-    /// one slides into its place. A card with no poster of its own to land on lets the choice go as it always has.
-    private func startLanding(for offer: GuideOffer) {
-        guard kept != nil else { return }
-        switch offer {
-        case .posts, .title:
-            break
-        case .titles, .list, .choice, .suggest:
-            return releaseKept()
-        }
-        isLanding = true
-        // A card that never says where its poster is lets the choice go all the same.
-        landingTask?.cancel()
-        landingTask = Task {
-            await pause(Self.landingPatience)
-            guard !Task.isCancelled else { return }
-            releaseKept()
-        }
-    }
-
-    /// The card says where its poster is: the picked poster is carried there, then the card's own poster fades in over it, and
-    /// only then is the one he picked let go of.
-    func cardPoster(at rect: CGRect?) {
-        guard isLanding, handoff == nil, let rect else { return }
-        handoff = rect
-        landingTask?.cancel()
-        landingTask = Task {
-            await pause(GuideOfferContext.handoffDuration)
-            guard !Task.isCancelled else { return }
-            isLanding = false
-            await pause(GuideOfferContext.landingFade)
-            guard !Task.isCancelled else { return }
-            // The card's poster is on the same place: the swap is not seen, so it goes at once, not dimmed.
-            kept = nil
-            endLanding()
-        }
-    }
-
-    /// A picked poster is being handed to the card: it is let go of by the hand-over, not before.
-    private var isHandingOver: Bool {
-        isLanding || handoff != nil
-    }
-
-    /// The poster he picked has reached the card's place and the card's own poster is fading in over it: he lets go of it now,
-    /// his strand drawn back up into him, while the poster itself stays until the fade is done.
-    var hasLanded: Bool {
-        handoff != nil && !isLanding
-    }
-
-    private func endLanding() {
-        landingTask?.cancel()
-        landingTask = nil
-        isLanding = false
-        handoff = nil
     }
 
     private func finishSpeaking(of key: Int?) {

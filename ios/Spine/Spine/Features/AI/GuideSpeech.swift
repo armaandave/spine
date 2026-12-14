@@ -57,7 +57,8 @@ struct GuideSpeech: Equatable {
         breath = 0
     }
 
-    /// Moves `seconds` on. Returns how many words began in that time, one soft tick each.
+    /// Moves `seconds` on. Returns how many words began in that time.
+    @discardableResult
     mutating func advance(_ seconds: TimeInterval) -> Int {
         var remaining = seconds
         var began = 0

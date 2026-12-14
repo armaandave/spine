@@ -375,6 +375,19 @@ private final class RestingIndex {
     var value = 0
 }
 
+/// Marks a poster as what its title page opens out of, when the carousel is told where.
+private struct TilePosterZoomSource: ViewModifier {
+    let source: (id: String, namespace: Namespace.ID)?
+
+    func body(content: Content) -> some View {
+        if let source {
+            content.matchedTransitionSource(id: source.id, in: source.namespace)
+        } else {
+            content
+        }
+    }
+}
+
 /// A tile's posters in one horizontal scroll view, so they follow the finger exactly. Closed, the same posters sit in
 /// the fan and the view cannot be scrolled or touched; open, they spring into a row that snaps one poster at a time.
 /// A swipe on the closed row opens the tile and moves this row with the finger (`TileSwipeDrive`). In progress's row runs
@@ -404,6 +417,8 @@ struct TileCarousel: View {
     /// changes puts the row back on the title it last settled on itself. A swipe from the closed row moves the row without
     /// telling it (`TileSwipeDrive`), so the row would jump as the tile closes.
     var settlesClosed = true
+    /// Where a page opened from a poster zooms out of: the poster's own id in a namespace, or nil where no page opens with a zoom.
+    var zoomSource: ((TilePoster) -> (id: String, namespace: Namespace.ID)?)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var focusTicks = 0
@@ -436,6 +451,7 @@ struct TileCarousel: View {
                                 closedRow: closedRow,
                                 onTap: { tapped(poster, proxy: proxy) }
                             )
+                            .modifier(TilePosterZoomSource(source: zoomSource?(poster)))
                         } else {
                             // The same size as a poster, so the ones that are mounted keep their natural places.
                             Color.clear
