@@ -8,8 +8,9 @@ from api.services import progress_posts
 from api.services.item_metadata import fill_book_pages
 from app.models import Book, DiaryEntry, Item, MediaTypes, Sources, Status
 from app.services import create_diary_entry
+from integrations import import_runs
 from integrations.imports import helpers
-from integrations.imports.storygraph.parser import parse_export
+from integrations.imports.storygraph.parser import normalize_row, parse_export
 from integrations.imports.storygraph.resolver import StoryGraphResolver
 
 logger = logging.getLogger(__name__)
@@ -18,6 +19,18 @@ logger = logging.getLogger(__name__)
 def importer(file, user, mode):
     """Import books from a StoryGraph CSV export."""
     return StoryGraphImporter(file, user, mode).import_data()
+
+
+def replay(user, stored, item):
+    """Import a row whose book the import couldn't find onto ``item``, as Add new only would.
+
+    Returns the counts it brought in.
+    """
+    row = normalize_row(stored["index"], stored["raw"])
+    storygraph = StoryGraphImporter(None, user, "new", resolver=import_runs.NO_LOOKUPS)
+    with transaction.atomic():
+        storygraph._import_row(row, import_runs.chosen_book(item))
+    return dict(storygraph.counts)
 
 
 class StoryGraphImporter:
@@ -33,7 +46,12 @@ class StoryGraphImporter:
 
     def import_data(self):
         rows = parse_export(self.file)
+        import_runs.progress().start(sum(row.status is not None for row in rows))
+        if hasattr(self.resolver, "on_resolved"):
+            # Each book shows as it's found, with its cover.
+            self.resolver.on_resolved = self._resolved_one
         resolved = self.resolver.resolve_rows(rows)
+        self._report(rows, resolved)
 
         with transaction.atomic():
             if self.mode == "overwrite":
@@ -43,6 +61,35 @@ class StoryGraphImporter:
 
         warnings = "\n".join(dict.fromkeys(self.warnings))
         return dict(self.counts), warnings or None
+
+    def _resolved_one(self, row, result):
+        if row.status is not None:
+            import_runs.found_book(result)
+
+    def _report(self, rows, resolved):
+        """Count every book found, then keep each one that wasn't with its row from the file."""
+        progress = import_runs.progress()
+        for row in rows:
+            if row.status is None:
+                continue
+            result = resolved.get(row.index)
+            if result:
+                import_runs.found_book(result)
+            elif row.title:
+                progress.unmatched(
+                    title=row.title,
+                    media_type=MediaTypes.BOOK.value,
+                    author=row.authors,
+                    carries={
+                        MediaTypes.BOOK.value: 1,
+                        "diary": len(row.read_dates) if row.can_create_diary else 0,
+                        "ratings": int(row.rating is not None),
+                        "reviews": int(bool(row.review)),
+                    },
+                    file_data={"index": row.index, "raw": row.raw},
+                    warnings=(_not_found(row),),
+                )
+        progress.flush()
 
     def _cleanup(self):
         books = Book.objects.filter(user=self.user)
@@ -57,7 +104,7 @@ class StoryGraphImporter:
             self.warnings.append(f"{row.title or 'StoryGraph row'}: Unknown StoryGraph status {row.read_status!r}")
             return
         if not result:
-            self.warnings.append(f"{row.title or 'StoryGraph row'}: Couldn't resolve StoryGraph book")
+            self.warnings.append(_not_found(row))
             return
 
         item = self._get_or_create_item(row, result)
@@ -187,3 +234,7 @@ class StoryGraphImporter:
 
 def _date_text(value):
     return value.strftime("%Y/%m/%d") if value else ""
+
+
+def _not_found(row):
+    return f"{row.title or 'StoryGraph row'}: Couldn't resolve StoryGraph book"

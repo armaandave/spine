@@ -625,6 +625,9 @@ struct LibraryView: View {
             .onReceive(NotificationCenter.default.publisher(for: .marginsImportDidSucceed)) { _ in
                 Task { await viewModel.reload() }
             }
+            .onReceive(NotificationCenter.default.publisher(for: .goodreadsImportDidSucceed)) { _ in
+                Task { await viewModel.reload() }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .myAnimeListImportDidSucceed)) { _ in
                 Task { await viewModel.reload() }
             }

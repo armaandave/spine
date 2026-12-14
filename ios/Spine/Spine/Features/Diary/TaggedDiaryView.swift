@@ -176,6 +176,9 @@ struct TaggedDiaryView: View {
         .onReceive(NotificationCenter.default.publisher(for: .marginsImportDidSucceed)) { _ in
             Task { await viewModel.load() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .goodreadsImportDidSucceed)) { _ in
+            Task { await viewModel.load() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .myAnimeListImportDidSucceed)) { _ in
             Task { await viewModel.load() }
         }

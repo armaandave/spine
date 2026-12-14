@@ -30,10 +30,16 @@ from api.views.home_picture import HomePictureView
 from api.views.imports import (
     ExportCSVView,
     GoodreadsShelvesView,
+    ImportLiveActivityView,
+    ImportReplacePreviewView,
+    ImportRunsView,
+    ImportRunView,
     ImportScheduleView,
+    ImportSourcesView,
     ImportSourceView,
     ImportsView,
     ImportTaskView,
+    ImportUnmatchedResolveView,
 )
 from api.views.lists import (
     ListCollaboratorDetailView,
@@ -357,8 +363,27 @@ urlpatterns = [
     path("social/likes/", GenericLikeView.as_view(), name="api-social-likes"),
     path("imports/", ImportsView.as_view(), name="api-imports"),
     path("imports/goodreads/shelves/", GoodreadsShelvesView.as_view(), name="api-import-goodreads-shelves"),
+    # Before imports/<source>/, which would take these names as sources.
+    path("imports/sources/", ImportSourcesView.as_view(), name="api-import-sources"),
+    path("imports/runs/", ImportRunsView.as_view(), name="api-import-runs"),
+    path("imports/runs/<int:run_id>/", ImportRunView.as_view(), name="api-import-run"),
+    path(
+        "imports/unmatched/<int:unmatched_id>/resolve/",
+        ImportUnmatchedResolveView.as_view(),
+        name="api-import-unmatched-resolve",
+    ),
     path("imports/<str:source>/", ImportSourceView.as_view(), name="api-import-source"),
+    path(
+        "imports/<str:source>/replace-preview/",
+        ImportReplacePreviewView.as_view(),
+        name="api-import-replace-preview",
+    ),
     path("imports/tasks/<str:task_id>/", ImportTaskView.as_view(), name="api-import-task"),
+    path(
+        "imports/tasks/<str:task_id>/live-activity/",
+        ImportLiveActivityView.as_view(),
+        name="api-import-live-activity",
+    ),
     path("imports/schedules/<int:schedule_id>/", ImportScheduleView.as_view(), name="api-import-schedule"),
     path("exports/csv/", ExportCSVView.as_view(), name="api-export-csv"),
     path("users/search/", UserSearchView.as_view(), name="api-user-search"),

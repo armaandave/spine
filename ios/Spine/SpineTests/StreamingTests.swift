@@ -470,18 +470,19 @@ final class StreamingServicesViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.selectedProviderIds, [8, 15], "Changing country keeps selections")
         XCTAssertEqual(viewModel.catalog.map(\.name), ["Netflix", "BBC iPlayer"])
         XCTAssertEqual(viewModel.selectedProvidersMissingFromCatalog.map(\.name), ["Hulu"])
-        XCTAssertEqual(viewModel.services(matching: "").map(\.name), ["Hulu", "Netflix", "BBC iPlayer"])
-        XCTAssertEqual(viewModel.selectedProviders.map(\.name), ["Netflix", "Hulu"])
-        XCTAssertTrue(viewModel.hasChanges)
+        XCTAssertEqual(viewModel.chosenServices(matching: "").map(\.name), ["Netflix", "Hulu"])
+        XCTAssertEqual(viewModel.unchosenServices(matching: "").map(\.name), ["BBC iPlayer"])
+        XCTAssertEqual(
+            repository.savedRequests,
+            [StreamingPreferencesUpdateRequest(region: "GB", providerIds: [8, 15])],
+            "Changing country saves it"
+        )
+        XCTAssertFalse(viewModel.hasChanges)
 
         // Hulu can still be removed from the new country.
         viewModel.toggle(try XCTUnwrap(viewModel.selectedProvidersMissingFromCatalog.first))
         XCTAssertEqual(viewModel.selectedProviderIds, [8])
         XCTAssertTrue(viewModel.selectedProvidersMissingFromCatalog.isEmpty)
-
-        await viewModel.selectRegion("US")
-        viewModel.toggle(try XCTUnwrap(viewModel.catalog.first { $0.providerId == 15 }))
-        XCTAssertFalse(viewModel.hasChanges, "Back to the saved country and services")
     }
 
     func testChangingCountryDropsUnsavedPicksTheNewCountryDoesNotList() async throws {
@@ -496,65 +497,88 @@ final class StreamingServicesViewModelTests: XCTestCase {
         // GB lists Netflix and Disney Plus is saved, so both stay. Saving an unsaved Hulu would fail: GB doesn't list it.
         XCTAssertEqual(viewModel.selectedProviderIds, [337, 8])
         XCTAssertEqual(viewModel.selectedProvidersMissingFromCatalog.map(\.name), ["Disney Plus"])
-
-        let didSave = await viewModel.save()
-        XCTAssertTrue(didSave)
         XCTAssertEqual(repository.savedRequests, [StreamingPreferencesUpdateRequest(region: "GB", providerIds: [337, 8])])
     }
 
-    func testServiceSearchFiltersByName() async throws {
-        let viewModel = makeViewModel(StreamingRepositoryFake(preferences: try preferences(region: "US", ids: [])))
+    func testServiceSearchFiltersBothLists() async throws {
+        let viewModel = makeViewModel(StreamingRepositoryFake(preferences: try preferences(region: "US", ids: [8])))
         await viewModel.load()
 
-        XCTAssertEqual(viewModel.services(matching: "net").map(\.name), ["Netflix"])
-        XCTAssertEqual(viewModel.services(matching: "DISNEY").map(\.name), ["Disney Plus"])
-        XCTAssertEqual(viewModel.services(matching: "  ").count, 3)
-        XCTAssertTrue(viewModel.services(matching: "zzz").isEmpty)
+        XCTAssertEqual(viewModel.chosenServices(matching: "net").map(\.name), ["Netflix"])
+        XCTAssertTrue(viewModel.unchosenServices(matching: "net").isEmpty)
+        XCTAssertEqual(viewModel.unchosenServices(matching: "DISNEY").map(\.name), ["Disney Plus"])
+        XCTAssertTrue(viewModel.chosenServices(matching: "DISNEY").isEmpty)
+        XCTAssertEqual(viewModel.unchosenServices(matching: "  ").map(\.name), ["Hulu", "Disney Plus"])
+        XCTAssertTrue(viewModel.unchosenServices(matching: "zzz").isEmpty)
         XCTAssertEqual(viewModel.regions(matching: "king").map(\.code), ["GB"])
         XCTAssertEqual(viewModel.regions(matching: "us").map(\.code), ["US"])
     }
 
-    func testSaveSendsCountryAndServicesThenAnnouncesTheChange() async throws {
+    func testQuickChoicesGoAsOneSaveOfTheCountryAndServices() async throws {
         let repository = StreamingRepositoryFake(preferences: try preferences(region: "US", ids: [8]))
-        let viewModel = makeViewModel(repository)
+        let viewModel = makeViewModel(repository, saveDelay: .milliseconds(10))
         await viewModel.load()
-        await viewModel.selectRegion("GB")
-        viewModel.toggle(try XCTUnwrap(viewModel.catalog.first { $0.providerId == 38 }))
-
         let announced = expectation(forNotification: .streamingPreferencesDidChange, object: nil) { notification in
             let saved = notification.object as? StreamingPreferences
-            return saved?.region == "GB" && saved?.providerIds == [8, 38]
+            return saved?.region == "US" && saved?.providerIds == [8, 15, 337]
         }
-        let didSave = await viewModel.save()
 
-        XCTAssertTrue(didSave)
-        await fulfillment(of: [announced], timeout: 1)
-        XCTAssertEqual(repository.savedRequests, [StreamingPreferencesUpdateRequest(region: "GB", providerIds: [8, 38])])
-        XCTAssertEqual(viewModel.saved?.region, "GB")
+        viewModel.toggle(try XCTUnwrap(viewModel.catalog.first { $0.providerId == 15 }))
+        viewModel.toggle(try XCTUnwrap(viewModel.catalog.first { $0.providerId == 337 }))
+        XCTAssertTrue(repository.savedRequests.isEmpty, "Nothing goes until the taps stop")
+
+        await fulfillment(of: [announced], timeout: 2)
+        XCTAssertEqual(repository.savedRequests, [StreamingPreferencesUpdateRequest(region: "US", providerIds: [8, 15, 337])])
+        XCTAssertEqual(viewModel.saved?.providerIds, [8, 15, 337])
         XCTAssertFalse(viewModel.hasChanges)
-        XCTAssertFalse(viewModel.isSaving)
         XCTAssertNil(viewModel.errorMessage)
     }
 
-    func testSaveFailureKeepsTheDraftAndShowsWhy() async throws {
+    func testAFailedSavePutsTheChoicesBackAndSaysWhy() async throws {
         let repository = StreamingRepositoryFake(preferences: try preferences(region: "US", ids: [8]))
         repository.saveError = APIError.httpStatus(400, #"{"provider_ids": ["Choose services from this country's catalog."]}"#)
-        let viewModel = makeViewModel(repository)
+        let viewModel = makeViewModel(repository, saveDelay: .milliseconds(10))
         await viewModel.load()
+
         viewModel.toggle(try XCTUnwrap(viewModel.catalog.first { $0.providerId == 15 }))
+        viewModel.toggle(try XCTUnwrap(viewModel.catalog.first { $0.providerId == 8 }))
+        XCTAssertEqual(viewModel.selectedProviderIds, [15])
+        await waitUntil { viewModel.errorMessage != nil }
 
-        let didSave = await viewModel.save()
-
-        XCTAssertFalse(didSave)
         XCTAssertEqual(viewModel.errorMessage, "Choose services from this country's catalog.")
-        XCTAssertEqual(viewModel.selectedProviderIds, [8, 15])
-        XCTAssertEqual(viewModel.saved?.providerIds, [8])
-        XCTAssertTrue(viewModel.hasChanges)
+        XCTAssertEqual(repository.savedRequests, [StreamingPreferencesUpdateRequest(region: "US", providerIds: [15])])
+        XCTAssertEqual(viewModel.selectedProviderIds, [8], "Back to what the server has")
+        XCTAssertFalse(viewModel.hasChanges)
         XCTAssertFalse(viewModel.isSaving)
 
-        repository.saveError = APIError.httpStatus(500, nil)
-        _ = await viewModel.save()
-        XCTAssertEqual(viewModel.errorMessage, APIError.httpStatus(500, nil).localizedDescription)
+        // A country that fails to save goes back too, with its own services listed again.
+        viewModel.errorMessage = nil
+        await viewModel.selectRegion("GB")
+        XCTAssertNotNil(viewModel.errorMessage)
+        XCTAssertEqual(viewModel.selectedRegion, "US")
+        await waitUntil { viewModel.isCatalogLoaded }
+        XCTAssertEqual(viewModel.catalog.map(\.providerId), [8, 15, 337])
+    }
+
+    func testAChoiceMadeWhileASaveIsOutGoesInTheNextSave() async throws {
+        let repository = StreamingRepositoryFake(preferences: try preferences(region: "US", ids: []))
+        let viewModel = makeViewModel(repository, saveDelay: .milliseconds(10))
+        await viewModel.load()
+        repository.holdsSaves = true
+
+        viewModel.toggle(try XCTUnwrap(viewModel.catalog.first { $0.providerId == 8 }))
+        await waitUntil { repository.isHoldingSave }
+        viewModel.toggle(try XCTUnwrap(viewModel.catalog.first { $0.providerId == 15 }))
+        // Its pause ends while the first save is still out.
+        try await Task.sleep(for: .milliseconds(50))
+        repository.holdsSaves = false
+        repository.releaseSave()
+
+        await waitUntil { repository.savedRequests.count == 2 && !viewModel.isSaving }
+        XCTAssertEqual(repository.savedRequests.map(\.providerIds), [[8], [8, 15]])
+        XCTAssertEqual(viewModel.selectedProviderIds, [8, 15], "The first save's answer doesn't undo the later choice")
+        XCTAssertEqual(viewModel.saved?.providerIds, [8, 15])
+        XCTAssertFalse(viewModel.hasChanges)
     }
 
     func testUnauthorizedSaveEndsTheSession() async throws {
@@ -649,8 +673,12 @@ final class StreamingServicesViewModelTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func makeViewModel(_ repository: StreamingRepositoryFake, deviceRegion: String? = "US") -> StreamingServicesViewModel {
-        StreamingServicesViewModel(repository: repository, onUnauthorized: {}, deviceRegion: deviceRegion)
+    private func makeViewModel(
+        _ repository: StreamingRepositoryFake,
+        deviceRegion: String? = "US",
+        saveDelay: Duration = .milliseconds(600)
+    ) -> StreamingServicesViewModel {
+        StreamingServicesViewModel(repository: repository, onUnauthorized: {}, deviceRegion: deviceRegion, saveDelay: saveDelay)
     }
 
     private func preferences(region: String?, isSet: Bool = true, enabled: Bool = true, ids: [Int]) throws -> StreamingPreferences {
@@ -686,9 +714,11 @@ private final class StreamingRepositoryFake: StreamingRepository {
     var catalogError: Error?
     var saveError: Error?
     var holdsCatalogs = false
+    var holdsSaves = false
     private(set) var providerRequests: [String?] = []
     private(set) var savedRequests: [StreamingPreferencesUpdateRequest] = []
     private var heldCatalogs: [String: CheckedContinuation<[StreamingProvider], Error>] = [:]
+    private var heldSave: CheckedContinuation<Void, Never>?
 
     static let catalogs: [String: [StreamingProvider]] = [
         "US": [
@@ -730,6 +760,11 @@ private final class StreamingRepositoryFake: StreamingRepository {
 
     func savePreferences(_ request: StreamingPreferencesUpdateRequest) async throws -> StreamingPreferences {
         savedRequests.append(request)
+        if holdsSaves {
+            await withCheckedContinuation { continuation in
+                heldSave = continuation
+            }
+        }
         if let saveError { throw saveError }
         let known = Self.catalogs.values.flatMap { $0 }
         let providers = request.providerIds.compactMap { id in known.first { $0.providerId == id } }
@@ -751,6 +786,16 @@ private final class StreamingRepositoryFake: StreamingRepository {
 
     func release(_ region: String) {
         heldCatalogs.removeValue(forKey: region)?.resume(returning: Self.catalogs[region] ?? [])
+    }
+
+    var isHoldingSave: Bool {
+        heldSave != nil
+    }
+
+    func releaseSave() {
+        let save = heldSave
+        heldSave = nil
+        save?.resume()
     }
 }
 

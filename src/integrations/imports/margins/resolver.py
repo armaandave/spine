@@ -16,6 +16,8 @@ class MarginsResolver:
     """Resolve Margins rows to Spine book search results."""
 
     SOURCES = (Sources.HARDCOVER.value, Sources.OPENLIBRARY.value)
+    # Called with (row, result) as each book is found, so an import can show its progress.
+    on_resolved = None
 
     def resolve_rows(self, rows):
         resolved = {}
@@ -23,9 +25,11 @@ class MarginsResolver:
         for row in rows:
             if not row.title or not row.authors:
                 continue
-            key = (_normalize(row.title), _normalize(row.author))
+            key = book_key(row)
             if key not in by_book:
                 by_book[key] = self.resolve_one(row)
+                if by_book[key] and self.on_resolved is not None:
+                    self.on_resolved(row, by_book[key])
             if by_book[key]:
                 resolved[row.index] = by_book[key]
         return resolved
@@ -64,6 +68,11 @@ class MarginsResolver:
         except services.ProviderAPIError as error:
             logger.warning("Margins %s lookup failed for %s: %s", source, query, error)
             return []
+
+
+def book_key(row):
+    """Identify a row's book by its title and first author, as the lookups do."""
+    return (_normalize(row.title), _normalize(row.author))
 
 
 def _same_title(ours, theirs):

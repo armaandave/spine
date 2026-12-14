@@ -540,6 +540,10 @@ struct SearchViewContent: View {
     let includesUsers: Bool
     let supportedMediaTypes: [String]?
     let title: String
+    /// A line under the title, saying what the picker is picking for.
+    let subtitle: String?
+    /// The round ✕ beside the box, which leaves searching. A picker opened on one title's search turns it off.
+    let showsSearchDismiss: Bool
     let onCancel: (() -> Void)?
     /// A Remove button beside Cancel, for a picker that is changing something already picked.
     let onRemove: (() -> Void)?
@@ -564,6 +568,10 @@ struct SearchViewContent: View {
         findPeopleRequest: Int = 0,
         supportedMediaTypes: [String]? = nil,
         title: String = "Search",
+        subtitle: String? = nil,
+        /// Typed into the box when it opens, so a picker can open already searching.
+        initialQuery: String = "",
+        showsSearchDismiss: Bool = true,
         onCancel: (() -> Void)? = nil,
         onRemove: (() -> Void)? = nil,
         onDone: (() -> Void)? = nil,
@@ -590,6 +598,9 @@ struct SearchViewContent: View {
         includesUsers = socialRepository != nil && supportedMediaTypes == nil
         self.supportedMediaTypes = supportedMediaTypes
         self.title = title
+        self.subtitle = subtitle
+        _draftText = State(initialValue: initialQuery)
+        self.showsSearchDismiss = showsSearchDismiss
         self.onCancel = onCancel
         self.onRemove = onRemove
         self.onDone = onDone
@@ -608,6 +619,8 @@ struct SearchViewContent: View {
                         text: $draftText,
                         selectedMediaType: selectedMediaTypeBinding,
                         availableTypes: availableSearchTypes,
+                        // One kind leaves nothing to pick between.
+                        showsMediaLens: availableSearchTypes.count > 1,
                         onLensSelect: pickKind,
                         onSearch: { text in
                             search(text)
@@ -618,6 +631,7 @@ struct SearchViewContent: View {
                         isActive: isSearchActive,
                         isLoading: isSearchPending,
                         loadedTypes: loadedTypes,
+                        showsDismiss: showsSearchDismiss,
                         // Out of searching: Recently opened gives way to the lists again.
                         onDismiss: {
                             isSearchActive = false
@@ -677,6 +691,7 @@ struct SearchViewContent: View {
                 .background(Color.black)
                 .mediaLensAtmosphere(theme: currentTheme)
                 .navigationTitle(title)
+                .navigationSubtitle(subtitle ?? "")
                 .navigationBarTitleDisplayMode(.inline)
                 // The Search tab has no title: the box sits at the top (a picker keeps its bar and Cancel).
                 .toolbar(isSearchTab ? .hidden : .automatic, for: .navigationBar)

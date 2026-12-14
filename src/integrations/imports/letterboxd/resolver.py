@@ -27,15 +27,21 @@ USER_FILM_PATH_RE = re.compile(r"letterboxd\.com/([^/]+)/film/([^/?#]+)")
 class LetterboxdResolver:
     """Resolve Letterboxd URLs to TMDB movie IDs."""
 
-    def __init__(self, max_workers=10):
+    # Called with (uri, result) as each link is found, so an import can show its progress.
+    on_resolved = None
+
+    def __init__(self, max_workers=10, known=None):
         self.max_workers = max_workers
         self.session = LimiterSession(per_second=5)
         self.session.headers.update({"User-Agent": USER_AGENT})
+        # {uri: result} for links this import's owner put on a film themselves, after an
+        # earlier import of theirs couldn't find it. Theirs alone: never cached for anyone.
+        self.known = known or {}
 
     def resolve_rows(self, rows):
         """Resolve each film once and return uri -> result for all of its links."""
         uris = {row.get("uri") for row in rows if row.get("uri")}
-        cached = set(_exact_matches(uris).values_list("uri", flat=True))
+        cached = set(_exact_matches(uris).values_list("uri", flat=True)) | (uris & self.known.keys())
         lookups = _lookups_by_uri(rows, cached)
         resolved = self.resolve_many(sorted(set(lookups.values())), rows)
 
@@ -62,6 +68,7 @@ class LetterboxdResolver:
             }
             for cache in _exact_matches(uris)
         }
+        cached.update({uri: self.known[uri] for uri in uris if uri in self.known})
         by_uri = {row.get("uri"): row for row in rows if row.get("uri")}
         missing = [uri for uri in uris if uri not in cached]
         resolved = dict(cached)
@@ -71,6 +78,9 @@ class LetterboxdResolver:
                 executor.submit(self.resolve_one, uri, by_uri.get(uri, {})): uri
                 for uri in missing
             }
+            # Films already known are reported while the rest are looked up.
+            for uri, result in cached.items():
+                self._report(uri, result)
             for future in as_completed(futures):
                 uri = futures[future]
                 try:
@@ -80,6 +90,7 @@ class LetterboxdResolver:
                     result = None
                 if result:
                     resolved[uri] = result
+                    self._report(uri, result)
                     # A title search can be wrong, so a later import gets to try the film's page.
                     if result.get("confidence") == "search":
                         continue
@@ -94,6 +105,10 @@ class LetterboxdResolver:
                         },
                     )
         return resolved
+
+    def _report(self, uri, result):
+        if self.on_resolved is not None:
+            self.on_resolved(uri, result)
 
     def resolve_one(self, uri, row=None):
         """Resolve one URI."""

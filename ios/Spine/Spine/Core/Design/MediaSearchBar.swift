@@ -22,6 +22,8 @@ struct MediaSearchBar: View {
     var isLoading = false
     /// The types whose titles are in, while a search of all of them fills (`MediaTypeBar`).
     var loadedTypes: Set<String>?
+    /// Off for a picker that opens already searching for one title: its Cancel is the way out.
+    var showsDismiss = true
     /// The ✕ beside the field: the keyboard goes away, what was typed is cleared, and the page may leave searching.
     var onDismiss: () -> Void = {}
     var onFocusChange: (Bool) -> Void = { _ in }
@@ -67,7 +69,7 @@ struct MediaSearchBar: View {
             HStack(spacing: 8) {
                 field
 
-                if isSearching {
+                if isSearching && showsDismiss {
                     Button(action: dismiss) {
                         Image(systemName: "xmark")
                             .font(.system(size: 16, weight: .semibold))
@@ -90,7 +92,7 @@ struct MediaSearchBar: View {
                 }
             }
             .animation(.easeInOut(duration: 0.3), value: isLoading)
-            .padding(.trailing, isSearching ? 52 : 0)
+            .padding(.trailing, isSearching && showsDismiss ? 52 : 0)
         }
         .animation(.smooth(duration: 0.35), value: isSearching)
         // The pages it sits on are dark; light glass would wash out the white words.

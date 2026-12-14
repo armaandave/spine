@@ -97,6 +97,8 @@ enum PushRoute: Equatable {
     case list(id: Int, showsComments: Bool = false)
     /// A shared title's media page.
     case media(MediaRef)
+    /// The screen an import finished on, from the push that says it's done.
+    case importRun(id: Int)
 
     nonisolated init?(userInfo: [AnyHashable: Any]) {
         guard let route = userInfo["route"] as? [String: Any], let kind = route["kind"] as? String else { return nil }
@@ -120,6 +122,8 @@ enum PushRoute: Equatable {
             self = .progress(id: id)
         case let ("list", _, id?):
             self = .list(id: id, showsComments: comments == true)
+        case let ("import", _, id?):
+            self = .importRun(id: id)
         default:
             return nil
         }

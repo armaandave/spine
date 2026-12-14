@@ -29,6 +29,7 @@ from app.models import (
 )
 from app.providers import mal
 from app.services import create_diary_entry
+from integrations import import_runs
 from integrations.imports import helpers
 from integrations.imports.mal_export.parser import parse_export
 
@@ -77,8 +78,15 @@ class MALExportImporter:
         export = parse_export(self.file)
         self.warnings.extend(export.warnings)
         entries = export.entries
+        progress = import_runs.progress()
+        progress.start(len({_key(entry) for entry in entries}))
 
         items = self._existing_items(entries)
+        # Every exported title carries its MyAnimeList id: those Spine already has are found
+        # at once, the rest as their details come in.
+        for entry in entries:
+            if _key(entry) in items:
+                progress.found_item(items[_key(entry)])
         if self.mode == "new":
             tracked = self._tracked_keys(entries)
             entries = [entry for entry in entries if _key(entry) not in tracked]
@@ -86,6 +94,10 @@ class MALExportImporter:
         metadata = self._fetch_metadata(
             [_key(entry) for entry in entries if _needs_metadata(items.get(_key(entry)))],
         )
+        for entry in entries:
+            image = (metadata.get(_key(entry)) or {}).get("image")
+            progress.found(Sources.MAL.value, *_key(entry), image or "")
+        progress.flush()
 
         with transaction.atomic():
             self._ensure_items(entries, items, metadata)
@@ -156,10 +168,13 @@ class MALExportImporter:
                 return key, None
 
         results = {}
+        progress = import_runs.progress()
         with ThreadPoolExecutor(max_workers=METADATA_WORKERS) as executor:
             for key, data in executor.map(fetch, keys):
                 if isinstance(data, dict):
                     results[key] = data
+                image = data.get("image") if isinstance(data, dict) else ""
+                progress.found(Sources.MAL.value, *key, image or "")
 
         skipped = len(keys) - len(results)
         if skipped:

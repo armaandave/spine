@@ -1,3 +1,4 @@
+import ImageIO
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -361,31 +362,10 @@ final class ProfileViewModel {
     }
 }
 
-/// The rows of Settings › Logging. Quick log date is gone (TV-901): it only ever dated TV fills, which stay undated
-/// (TV-301). Its stored value is kept and saved back unchanged.
-enum LoggingSettingsRow: String, CaseIterable, Identifiable {
-    case weekStarts
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .weekStarts: "Week starts"
-        }
-    }
-
-    var systemName: String {
-        switch self {
-        case .weekStarts: "calendar"
-        }
-    }
-}
-
 @MainActor
 @Observable
 final class ProfileSettingsViewModel {
     var profile: UserProfile?
-    var settingsOptions = SettingsOptions(dateFormats: [], timeFormats: [], weekStartDays: [], quickWatchDates: [])
     var mediaTypes: [String] = []
     var displayName = ""
     var username = ""
@@ -394,25 +374,35 @@ final class ProfileSettingsViewModel {
     var location = ""
     var isPrivate = false
     var enabledMediaTypes: Set<String> = []
-    var dateFormat = "Y-m-d"
-    var timeFormat = "H:i"
-    var weekStartDay = "monday"
-    var quickWatchDate = "current_date"
-    var releaseNotificationsEnabled = true
-    var dailyDigestEnabled = true
     var aiEnabled = false
     var aiSaveError: String?
+    /// Why a media type's switch went back.
+    var mediaTypeSaveError: String?
     var oldPassword = ""
     var newPassword = ""
     var newPasswordConfirm = ""
     var isLoadingOptions = false
     var isSavingProfile = false
     var isSavingAvatar = false
-    var isSavingPreferences = false
+    /// The photo just picked, shown at once in place of the saved one and kept after it saves, so nothing reloads.
+    var pickedAvatar: UIImage?
     var isSavingPassword = false
     var errorMessage: String?
-    var successMessage: String?
     var fieldErrors: [String: String] = [:]
+    /// Why the new password didn't save: the Password page's own, so a profile save can't show there.
+    var passwordError: String?
+    /// Whether Settings › Profile is on screen. What's typed there also saves as you leave, and a save that fails
+    /// once you've left says why on Settings' root (`unsavedProfileMessage`), where you are.
+    var isProfilePageShown = false
+    var unsavedProfileMessage: String?
+    /// A save of what's typed asked for while one was on its way: it goes once that one is back.
+    private var savesTypedAgain = false
+    /// The media types' save on its way, and whether the switches moved again since it left; the same for the
+    /// private switch. One save at a time each, so answers can't arrive out of order.
+    private var isSavingMediaTypes = false
+    private var mediaTypesMovedAgain = false
+    private var isSavingPrivate = false
+    private var privateMovedAgain = false
 
     private let profileRepository: ProfileRepository
     private let mediaRepository: MediaRepository
@@ -434,12 +424,6 @@ final class ProfileSettingsViewModel {
         location = profile.location ?? ""
         isPrivate = profile.isPrivate
         enabledMediaTypes = Set(profile.preferences.enabledMediaTypes)
-        dateFormat = profile.preferences.dateFormat ?? "Y-m-d"
-        timeFormat = profile.preferences.timeFormat ?? "H:i"
-        weekStartDay = profile.preferences.weekStartDay ?? "monday"
-        quickWatchDate = profile.preferences.quickWatchDate ?? "current_date"
-        releaseNotificationsEnabled = profile.preferences.releaseNotificationsEnabled
-        dailyDigestEnabled = profile.preferences.dailyDigestEnabled
         aiEnabled = profile.preferences.aiEnabled ?? false
     }
 
@@ -459,7 +443,6 @@ final class ProfileSettingsViewModel {
             let meta = try await mediaRepository.meta()
             // Seasons and episodes follow TV, so they get no toggle of their own.
             mediaTypes = meta.mediaTypes.filter { !["episode", "season"].contains($0) }
-            settingsOptions = meta.settingsOptions ?? settingsOptions
         } catch {
             mediaTypes = Array(Set(APIConstants.fallbackMediaTypes).union(enabledMediaTypes)).sorted()
         }
@@ -472,19 +455,6 @@ final class ProfileSettingsViewModel {
             || bio != (profile.bio ?? "")
             || pronouns != (profile.pronouns ?? "")
             || location != (profile.location ?? "")
-            || isPrivate != profile.isPrivate
-    }
-
-    var hasPreferenceChanges: Bool {
-        guard let profile else { return false }
-        let preferences = profile.preferences
-        return enabledMediaTypes != Set(preferences.enabledMediaTypes)
-            || dateFormat != (preferences.dateFormat ?? "Y-m-d")
-            || timeFormat != (preferences.timeFormat ?? "H:i")
-            || weekStartDay != (preferences.weekStartDay ?? "monday")
-            || quickWatchDate != (preferences.quickWatchDate ?? "current_date")
-            || releaseNotificationsEnabled != preferences.releaseNotificationsEnabled
-            || dailyDigestEnabled != preferences.dailyDigestEnabled
     }
 
     @discardableResult
@@ -492,6 +462,7 @@ final class ProfileSettingsViewModel {
         let trimmedUsername = username.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedUsername.isEmpty else {
             fieldErrors = ["username": "Username is required."]
+            if !isProfilePageShown { unsavedProfileMessage = fieldErrors["username"] }
             return nil
         }
 
@@ -499,16 +470,69 @@ final class ProfileSettingsViewModel {
         clearMessages()
         defer { isSavingProfile = false }
 
+        let sent = (name: displayName, username: username, bio: bio, location: location)
         do {
+            // Only what's typed: the switches each save themselves as they move.
             let updated = try await profileRepository.updateProfile(ProfileUpdateRequest(
                 username: trimmedUsername,
                 displayName: displayName,
                 bio: bio,
                 pronouns: pronouns,
-                location: location,
-                isPrivate: isPrivate
+                location: location
             ))
-            apply(updated, message: "Profile updated.")
+            profile = updated
+            // What was typed while the save was on its way stays; the rest shows what the server kept. The switches
+            // stay as they are: one may be saving its own move right now.
+            displayName = displayName != sent.name ? displayName : updated.displayName
+            username = username != sent.username ? username : updated.username
+            bio = bio != sent.bio ? bio : updated.bio ?? ""
+            location = location != sent.location ? location : updated.location ?? ""
+            pronouns = updated.pronouns ?? ""
+            NotificationCenter.default.post(name: .profileDidUpdate, object: nil, userInfo: ["profile": updated])
+            return updated
+        } catch {
+            handle(error)
+            if !isProfilePageShown { unsavedProfileMessage = errorMessage }
+            return nil
+        }
+    }
+
+    /// Saves what's typed if it changed, one save at a time: asked for while one is on its way, it saves again once
+    /// that one is back, with what's typed by then.
+    @discardableResult
+    func saveTypedChanges() async -> UserProfile? {
+        guard hasProfileChanges else {
+            // What's typed is what's saved again, so a note on what couldn't save no longer applies.
+            if !fieldErrors.isEmpty { clearMessages() }
+            return nil
+        }
+        guard !isSavingProfile else {
+            savesTypedAgain = true
+            return nil
+        }
+        let updated = await saveProfile()
+        guard savesTypedAgain else { return updated }
+        savesTypedAgain = false
+        guard updated != nil else { return nil }
+        return await saveTypedChanges() ?? updated
+    }
+
+    /// Shows the picked photo as soon as it's read, then saves it; a failed save goes back to the photo you had.
+    @discardableResult
+    func saveAvatar(from item: PhotosPickerItem?) async -> UserProfile? {
+        guard let item else { return nil }
+        isSavingAvatar = true
+        defer { isSavingAvatar = false }
+        do {
+            guard let data = try await item.loadTransferable(type: Data.self) else { return nil }
+            pickedAvatar = await Self.avatarPreview(from: data)
+            let type = item.supportedContentTypes.first
+            let mimeType = type?.preferredMIMEType ?? "image/jpeg"
+            let fileExtension = type?.preferredFilenameExtension ?? "jpg"
+            let updated = await uploadAvatar(imageData: data, fileName: "avatar.\(fileExtension)", mimeType: mimeType)
+            if updated == nil {
+                pickedAvatar = nil
+            }
             return updated
         } catch {
             handle(error)
@@ -516,19 +540,19 @@ final class ProfileSettingsViewModel {
         }
     }
 
-    @discardableResult
-    func saveAvatar(from item: PhotosPickerItem?) async -> UserProfile? {
-        guard let item else { return nil }
-        do {
-            guard let data = try await item.loadTransferable(type: Data.self) else { return nil }
-            let type = item.supportedContentTypes.first
-            let mimeType = type?.preferredMIMEType ?? "image/jpeg"
-            let fileExtension = type?.preferredFilenameExtension ?? "jpg"
-            return await uploadAvatar(imageData: data, fileName: "avatar.\(fileExtension)", mimeType: mimeType)
-        } catch {
-            handle(error)
-            return nil
-        }
+    /// The photo at the size the page shows it, decoded off the main thread: a camera photo drawn whole would be
+    /// decoded at full size on it.
+    private static func avatarPreview(from data: Data) async -> UIImage? {
+        await Task.detached(priority: .userInitiated) {
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 400,
+            ]
+            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+            return UIImage(cgImage: image)
+        }.value
     }
 
     @discardableResult
@@ -540,7 +564,7 @@ final class ProfileSettingsViewModel {
         do {
             let avatarUrl = try await profileRepository.uploadAvatar(imageData: imageData, fileName: fileName, mimeType: mimeType)
             guard let updated = profile?.replacingAvatarUrl(avatarUrl) else { return nil }
-            apply(updated, message: "Photo updated.")
+            applyPicture(updated)
             return updated
         } catch {
             handle(error)
@@ -557,7 +581,8 @@ final class ProfileSettingsViewModel {
         do {
             let avatarUrl = try await profileRepository.deleteAvatar()
             guard let updated = profile?.replacingAvatarUrl(avatarUrl) else { return nil }
-            apply(updated, message: "Photo removed.")
+            pickedAvatar = nil
+            applyPicture(updated)
             return updated
         } catch {
             handle(error)
@@ -565,34 +590,54 @@ final class ProfileSettingsViewModel {
         }
     }
 
+    /// A media type's switch: saved as soon as it moves, with nothing else, so the stored preferences Settings no longer
+    /// shows (week start, quick log date) stay as they are. The last type on stays on. Switches moved while a save is on
+    /// its way go in the next one, so the server ends with what the page shows. A failed save goes back to what the
+    /// server last had.
     @discardableResult
-    func savePreferences() async -> UserProfile? {
-        guard !enabledMediaTypes.isEmpty else {
-            fieldErrors = ["enabled_media_types": "Enable at least one media type."]
+    func setMediaType(_ mediaType: String, enabled: Bool) async -> UserProfile? {
+        var after = enabledMediaTypes
+        if enabled {
+            after.insert(mediaType)
+        } else {
+            after.remove(mediaType)
+        }
+        guard !after.isEmpty, after != enabledMediaTypes else { return nil }
+        enabledMediaTypes = after
+        mediaTypeSaveError = nil
+        guard !isSavingMediaTypes else {
+            mediaTypesMovedAgain = true
             return nil
         }
 
-        isSavingPreferences = true
-        clearMessages()
-        defer { isSavingPreferences = false }
-
-        do {
-            let preferences = try await profileRepository.updatePreferences(PreferencesUpdateRequest(
-                enabledMediaTypes: enabledMediaTypes.sorted(),
-                dateFormat: dateFormat,
-                timeFormat: timeFormat,
-                weekStartDay: weekStartDay,
-                quickWatchDate: quickWatchDate,
-                releaseNotificationsEnabled: releaseNotificationsEnabled,
-                dailyDigestEnabled: dailyDigestEnabled
-            ))
-            guard let updated = profile?.replacingPreferences(preferences) else { return nil }
-            apply(updated, message: "Preferences updated.")
-            return updated
-        } catch {
-            handle(error)
-            return nil
-        }
+        isSavingMediaTypes = true
+        defer { isSavingMediaTypes = false }
+        var saved: UserProfile?
+        repeat {
+            mediaTypesMovedAgain = false
+            let sent = enabledMediaTypes
+            do {
+                let preferences = try await profileRepository.updatePreferences(
+                    PreferencesUpdateRequest(enabledMediaTypes: sent.sorted())
+                )
+                guard let updated = profile?.replacingPreferences(preferences) else { return nil }
+                // Only the switches: other pages' unsaved edits stay as they are.
+                profile = updated
+                saved = updated
+                if !mediaTypesMovedAgain { enabledMediaTypes = Set(preferences.enabledMediaTypes) }
+                NotificationCenter.default.post(name: .profileDidUpdate, object: nil, userInfo: ["profile": updated])
+            } catch {
+                mediaTypesMovedAgain = false
+                enabledMediaTypes = profile.map { Set($0.preferences.enabledMediaTypes) } ?? sent
+                if case APIError.unauthorized = error {
+                    onUnauthorized()
+                } else if !(error is CancellationError) {
+                    mediaTypeSaveError = error.localizedDescription
+                }
+                return nil
+            }
+        } while mediaTypesMovedAgain
+        return saved
     }
 
     /// Saves the AI switch as soon as it moves, on its own; a failed save puts it back.
@@ -619,18 +664,55 @@ final class ProfileSettingsViewModel {
         }
     }
 
+    /// Saves the private switch as soon as it moves, on its own, one save at a time (moves made meanwhile go in the
+    /// next); a failed save puts it back to what the server last had and says why in `errorMessage`.
+    @discardableResult
+    func setPrivate(_ value: Bool) async -> UserProfile? {
+        isPrivate = value
+        guard !isSavingPrivate else {
+            privateMovedAgain = true
+            return nil
+        }
+
+        isSavingPrivate = true
+        defer { isSavingPrivate = false }
+        var saved: UserProfile?
+        repeat {
+            privateMovedAgain = false
+            let sent = isPrivate
+            do {
+                let updated = try await profileRepository.updateProfile(ProfileUpdateRequest(isPrivate: sent))
+                // Only the switch: the name, username, location and bio being typed save when their field is left.
+                profile = updated
+                saved = updated
+                if !privateMovedAgain { isPrivate = updated.isPrivate }
+                NotificationCenter.default.post(name: .profileDidUpdate, object: nil, userInfo: ["profile": updated])
+            } catch {
+                privateMovedAgain = false
+                isPrivate = profile?.isPrivate ?? !sent
+                if case APIError.unauthorized = error {
+                    onUnauthorized()
+                } else if !(error is CancellationError) {
+                    handle(error)
+                }
+                return nil
+            }
+        } while privateMovedAgain
+        return saved
+    }
+
     func changePassword() async -> Bool {
         guard newPassword == newPasswordConfirm else {
-            fieldErrors = ["new_password_confirm": "Passwords do not match."]
+            passwordError = "Passwords do not match."
             return false
         }
         guard newPassword.count >= 8 else {
-            fieldErrors = ["new_password": "Password must be at least 8 characters."]
+            passwordError = "Password must be at least 8 characters."
             return false
         }
 
         isSavingPassword = true
-        clearMessages()
+        passwordError = nil
         defer { isSavingPassword = false }
 
         do {
@@ -642,24 +724,25 @@ final class ProfileSettingsViewModel {
             oldPassword = ""
             newPassword = ""
             newPasswordConfirm = ""
-            successMessage = "Password updated."
             return true
         } catch {
-            handle(error)
+            let fields = APIValidationMessages.fieldErrors(from: error)
+            passwordError = fields.isEmpty ? error.localizedDescription : fields.values.joined(separator: "\n")
+            if case APIError.unauthorized = error {
+                onUnauthorized()
+            }
             return false
         }
     }
 
-    private func apply(_ updated: UserProfile, message: String) {
+    /// A saved photo: the saved profile and everything showing it change, and what's being typed stays as it is.
+    private func applyPicture(_ updated: UserProfile) {
         profile = updated
-        load(profile: updated)
-        successMessage = message
         NotificationCenter.default.post(name: .profileDidUpdate, object: nil, userInfo: ["profile": updated])
     }
 
     private func clearMessages() {
         errorMessage = nil
-        successMessage = nil
         fieldErrors = [:]
     }
 
@@ -716,6 +799,8 @@ struct ProfileView: View {
     @State private var viewModel: ProfileViewModel
     @State private var selectedRef: MediaRef?
     @State private var selectedPerson: PersonRef?
+    /// A Recent activity poster's log or day of progress.
+    @State private var selectedPost: ActivityPostRef?
     @State private var isSettingsPresented = false
     @State private var isSharing = false
     @State private var isHallOfFameEditorPresented = false
@@ -738,6 +823,7 @@ struct ProfileView: View {
     private let peopleRepository: PeopleRepository
     private let streamingRepository: StreamingRepository
     private let socialRepository: SocialRepository
+    private let importRepository: ImportRepository
     private let importCoordinator: LetterboxdImportCoordinator?
     private let storygraphImportCoordinator: StoryGraphImportCoordinator?
     private let goodreadsImportCoordinator: GoodreadsImportCoordinator?
@@ -769,6 +855,7 @@ struct ProfileView: View {
         peopleRepository: PeopleRepository,
         streamingRepository: StreamingRepository = AppRepositories.current().streaming,
         socialRepository: SocialRepository = AppRepositories.current().social,
+        importRepository: ImportRepository = AppRepositories.current().imports,
         importCoordinator: LetterboxdImportCoordinator? = nil,
         storygraphImportCoordinator: StoryGraphImportCoordinator? = nil,
         goodreadsImportCoordinator: GoodreadsImportCoordinator? = nil,
@@ -803,6 +890,7 @@ struct ProfileView: View {
         self.peopleRepository = peopleRepository
         self.streamingRepository = streamingRepository
         self.socialRepository = socialRepository
+        self.importRepository = importRepository
         self.importCoordinator = importCoordinator
         self.storygraphImportCoordinator = storygraphImportCoordinator
         self.goodreadsImportCoordinator = goodreadsImportCoordinator
@@ -858,7 +946,7 @@ struct ProfileView: View {
                 Swift.Task<Void, Never> { await viewModel.reloadPinnedLists() }
             }
             .onReceive(NotificationCenter.default.publisher(for: .mediaStateDidChange)) { _ in
-                if selectedRef == nil && selectedPerson == nil {
+                if selectedRef == nil && selectedPerson == nil && selectedPost == nil {
                     // A change from another tab: nothing of the profile is open, so reload as before.
                     Swift.Task<Void, Never> { await viewModel.reload() }
                 } else {
@@ -898,6 +986,38 @@ struct ProfileView: View {
                     onUnauthorized: onUnauthorized
                 )
             }
+            .pushDestination(item: $selectedPost, onDismiss: {
+                // An edit or delete made on the post reloads here when it goes back.
+                Swift.Task<Void, Never> { await viewModel.reloadIfStale() }
+            }) { post in
+                switch post {
+                case let .log(id):
+                    DiaryLogDetailView(
+                        entryId: id,
+                        diaryRepository: diaryRepository,
+                        mediaRepository: mediaRepository,
+                        trackingRepository: trackingRepository,
+                        currentUserId: currentUserId ?? viewModel.profile?.id,
+                        selectedTab: selectedTab,
+                        onSelectTab: onSelectTab,
+                        onUnauthorized: onUnauthorized
+                    )
+                case let .progress(id):
+                    ProgressPostDetailView(
+                        progressId: id,
+                        activityRepository: activityRepository,
+                        diaryRepository: diaryRepository,
+                        mediaRepository: mediaRepository,
+                        trackingRepository: trackingRepository,
+                        currentUserId: currentUserId ?? viewModel.profile?.id,
+                        selectedTab: selectedTab,
+                        onSelectTab: onSelectTab,
+                        onUnauthorized: onUnauthorized
+                    )
+                case .list:
+                    EmptyView()
+                }
+            }
             .sheet(isPresented: $isSharing) {
                 shareSheet
             }
@@ -913,6 +1033,7 @@ struct ProfileView: View {
                         mediaRepository: mediaRepository,
                         streamingRepository: streamingRepository,
                         socialRepository: socialRepository,
+                        importRepository: importRepository,
                         onProfileUpdated: { updated in
                             viewModel.profile = updated
                             Swift.Task<Void, Never> { await viewModel.reload() }
@@ -1061,6 +1182,9 @@ struct ProfileView: View {
                     topInset: statusBarHeight > 0 ? statusBarHeight : nil
                 )
                 .modifier(ProfileCornerScrollFade(scroll: heroScroll))
+                // A full sheet leaves the screen's corner uncovered: the page's title goes while one is up.
+                .opacity(isSettingsPresented || isHallOfFameEditorPresented ? 0 : 1)
+                .animation(.easeOut(duration: 0.2), value: isSettingsPresented || isHallOfFameEditorPresented)
 
                 ProfileLockLayer(
                     avatarLock: profileLock,
@@ -1656,6 +1780,11 @@ struct ProfileView: View {
                     EmptyProfileCard(title: "No activity yet", systemName: "bolt")
                 } else {
                     RecentActivityRail(items: viewModel.recentActivityItems) { item in
+                        // A poster opens what it shows: that log or that day's progress.
+                        if let post = item.activity.post {
+                            selectedPost = post
+                            return
+                        }
                         switch item.subject {
                         case let .media(media):
                             selectedRef = media.ref
@@ -2675,10 +2804,14 @@ private struct RecentActivityPoster: View {
     }
 
     private var accessibilityHint: String {
-        switch item.subject {
-        case .media:
+        switch (item.activity.post, item.subject) {
+        case (.log?, _):
+            "Opens the log"
+        case (.progress?, _):
+            "Opens the day's progress"
+        case (_, .media):
             "Opens media details"
-        case .person:
+        case (_, .person):
             "Opens person details"
         }
     }
@@ -2703,23 +2836,14 @@ private struct EmptyProfileCard: View {
     }
 }
 
-private enum ImportStatusSource: Hashable, Identifiable {
-    case letterboxd
-    case storygraph
-    case goodreads
-    case margins
-    case myAnimeList
-
-    var id: Self { self }
-}
-
 private struct ProfileSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var viewModel: ProfileSettingsViewModel
-    @State private var importStatusSource: ImportStatusSource?
     @State private var isLogoutConfirmationPresented = false
     /// The Hall of Fame page's last save, handed to the profile once you leave the page.
     @State private var savedHallOfFame: [MediaSummary]?
+    /// Each source's newest import, by the server's key: the Imports rows' dates.
+    @State private var importSummaries: [String: ImportSourceSummary] = [:]
 
     let profile: UserProfile?
     let onProfileUpdated: (UserProfile) -> Void
@@ -2733,6 +2857,7 @@ private struct ProfileSettingsSheet: View {
     private let mediaRepository: MediaRepository
     private let streamingRepository: StreamingRepository
     private let socialRepository: SocialRepository
+    private let importRepository: ImportRepository
     private let onUnauthorized: () -> Void
 
     init(
@@ -2741,6 +2866,7 @@ private struct ProfileSettingsSheet: View {
         mediaRepository: MediaRepository,
         streamingRepository: StreamingRepository,
         socialRepository: SocialRepository,
+        importRepository: ImportRepository,
         onProfileUpdated: @escaping (UserProfile) -> Void,
         onUnauthorized: @escaping () -> Void,
         importCoordinator: LetterboxdImportCoordinator,
@@ -2762,6 +2888,7 @@ private struct ProfileSettingsSheet: View {
         self.mediaRepository = mediaRepository
         self.streamingRepository = streamingRepository
         self.socialRepository = socialRepository
+        self.importRepository = importRepository
         self.onUnauthorized = onUnauthorized
         _viewModel = State(initialValue: ProfileSettingsViewModel(
             profileRepository: profileRepository,
@@ -2772,62 +2899,59 @@ private struct ProfileSettingsSheet: View {
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                SpinePageBackground()
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 0) {
+                    if let currentProfile {
+                        SettingsShareCard(profile: currentProfile)
+                            .padding(.top, 8)
 
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 28) {
-                        if let currentProfile {
-                            settingsHero(currentProfile)
-                            accountLinks(currentProfile)
+                        accountRows(currentProfile)
+                            .padding(.top, 30)
+                    }
+
+                    SettingsMenuHeading(title: "Imports")
+                        .padding(.top, 28)
+                    importRows
+
+                    SettingsMenuGroup {
+                        NavigationLink {
+                            SettingsPasswordPage(viewModel: viewModel)
+                        } label: {
+                            SettingsMenuRow(title: "Password")
                         }
-
-                        SettingsGroup(title: "Imports") {
-                            SettingsCard {
-                                importSectionContent
-                            }
+                        NavigationLink {
+                            SettingsAboutPage()
+                        } label: {
+                            SettingsMenuRow(title: "About Spine", value: Self.appVersion, showsDivider: false)
                         }
+                    }
+                    .buttonStyle(ProfileMenuRowButtonStyle())
+                    .padding(.top, 28)
 
-                        SettingsGroup(title: "Spine") {
-                            SettingsCard {
-                                NavigationLink {
-                                    SettingsAboutView()
-                                } label: {
-                                    SettingsNavigationRow(
-                                        title: "About Spine",
-                                        detail: "Version, service, and data credits",
-                                        systemName: "info.circle.fill"
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-
-                        Button(role: .destructive) {
+                    SettingsMenuGroup {
+                        Button {
                             isLogoutConfirmationPresented = true
                         } label: {
-                            Label {
-                                Text("Sign Out")
-                            } icon: {
-                                Image(systemName: "rectangle.portrait.and.arrow.right")
-                                    .foregroundStyle(.white.opacity(0.85))
-                            }
-                                .font(.headline)
-                                .foregroundStyle(.red.opacity(0.9))
-                                .frame(maxWidth: .infinity, minHeight: 24)
+                            Text("Sign Out")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(Color(red: 1, green: 69 / 255, blue: 58 / 255))
+                                .frame(maxWidth: .infinity, minHeight: 50)
+                                .contentShape(Rectangle())
                         }
-                        .tint(.red.opacity(0.09))
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
-
-                        Text("Your library stays on your Spine account.")
-                            .font(.footnote)
-                            .foregroundStyle(.white.opacity(0.38))
-                            .frame(maxWidth: .infinity)
+                        .buttonStyle(ProfileMenuRowButtonStyle())
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 36)
+                    .padding(.top, 28)
                 }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 56)
+            }
+            // Behind the page, not beside it, so the wash (620 points) never makes the page taller than the screen.
+            .background(alignment: .top) {
+                SettingsBackdropWash(url: backdropURL)
+                    .ignoresSafeArea()
+            }
+            .background {
+                SpinePageBackground()
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
@@ -2836,41 +2960,22 @@ private struct ProfileSettingsSheet: View {
                 viewModel.loadIfNeeded(profile: profile)
                 await viewModel.loadOptions()
             }
+            // Again whenever an import starts or ends, so the rows' days follow.
+            .task(id: busyImports) { await loadImportSources() }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") {
+                    Button {
                         dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
                     }
+                    .accessibilityLabel("Close")
                 }
             }
-            .fullScreenCover(item: $importStatusSource) { source in
-                switch source {
-                case .letterboxd:
-                    LetterboxdImportUploadView(
-                        coordinator: importCoordinator,
-                        onDone: { importStatusSource = nil }
-                    )
-                case .storygraph:
-                    StoryGraphImportUploadView(
-                        coordinator: storygraphImportCoordinator,
-                        onDone: { importStatusSource = nil }
-                    )
-                case .goodreads:
-                    GoodreadsImportUploadView(
-                        coordinator: goodreadsImportCoordinator,
-                        onDone: { importStatusSource = nil }
-                    )
-                case .margins:
-                    MarginsImportUploadView(
-                        coordinator: marginsImportCoordinator,
-                        onDone: { importStatusSource = nil }
-                    )
-                case .myAnimeList:
-                    MyAnimeListImportUploadView(
-                        coordinator: myAnimeListImportCoordinator,
-                        onDone: { importStatusSource = nil }
-                    )
-                }
+            .alert("Your profile didn't save", isPresented: unsavedProfileBinding) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(viewModel.unsavedProfileMessage ?? "")
             }
             .confirmationDialog(
                 "Sign out of Spine?",
@@ -2886,6 +2991,7 @@ private struct ProfileSettingsSheet: View {
                 Text("You can sign in again at any time.")
             }
         }
+        .environment(\.settingsBackdropURL, backdropURL)
         .preferredColorScheme(.dark)
         .tint(.white)
     }
@@ -2894,66 +3000,53 @@ private struct ProfileSettingsSheet: View {
         viewModel.profile ?? profile
     }
 
-    private func settingsHero(_ profile: UserProfile) -> some View {
-        let backdropURL = profile.profileBackdropUrl?.trimmedNonEmpty ?? profile.profileBackdropItem?.displayBackdropURL
-        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+    /// The share card's picture, washed over Settings and its pages.
+    private var backdropURL: URL? {
+        currentProfile.flatMap { URL(string: ProfileFavorites.backdropURL(for: $0) ?? "") }
+    }
 
-        return GeometryReader { proxy in
-            ZStack(alignment: .bottomLeading) {
-                if let backdropURL {
-                    SpineAsyncImage(url: URL(string: backdropURL)) { phase in
-                        if case let .success(image) = phase {
-                            image.resizable().scaledToFill()
-                        } else {
-                            SettingsHeroFallback()
-                        }
-                    }
-                    .frame(width: proxy.size.width, height: proxy.size.height)
-                    .clipped()
-                } else {
-                    SettingsHeroFallback()
-                }
-
-                LinearGradient(
-                    colors: [.clear, .black.opacity(0.84)],
-                    startPoint: .top,
-                    endPoint: .bottom
+    private func accountRows(_ profile: UserProfile) -> some View {
+        SettingsMenuGroup {
+            NavigationLink {
+                SettingsProfilePage(
+                    viewModel: viewModel,
+                    fallbackProfile: profile,
+                    profileRepository: profileRepository,
+                    mediaRepository: mediaRepository,
+                    onProfileUpdated: onProfileUpdated,
+                    onUnauthorized: onUnauthorized
                 )
-
-                HStack(alignment: .bottom, spacing: 14) {
-                    SettingsAvatar(profile: profile, size: 74)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(profile.displayName)
-                            .font(.title2.bold())
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-
-                        Text("@\(profile.username)")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.58))
-
-                        Label(profile.isPrivate ? "Private" : "Public", systemImage: profile.isPrivate ? "lock.fill" : "globe")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.78))
-                    }
-
-                    Spacer(minLength: 0)
-                }
-                .padding(18)
+            } label: {
+                SettingsMenuRow(title: "Profile")
             }
-            .frame(width: proxy.size.width, height: proxy.size.height)
+
+            hallOfFameLink(profile)
+
+            NavigationLink {
+                SettingsPreferencesPage(viewModel: viewModel, onProfileUpdated: onProfileUpdated)
+            } label: {
+                SettingsMenuRow(title: "Media & preferences", value: mediaTypesValue(profile))
+            }
+
+            StreamingServicesSettingsLink(repository: streamingRepository, onUnauthorized: onUnauthorized)
+
+            NotificationSettingsLink(repository: socialRepository, onUnauthorized: onUnauthorized)
+
+            NavigationLink {
+                AISettingsView(viewModel: viewModel, onProfileUpdated: onProfileUpdated)
+            } label: {
+                SettingsMenuRow(title: "AI", value: aiEnabled(profile) ? "On" : "Off", showsDivider: false)
+            }
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: 210)
-        .clipShape(shape)
-        .overlay { shape.strokeBorder(.white.opacity(0.14), lineWidth: 1) }
-        .accessibilityElement(children: .combine)
+        .buttonStyle(ProfileMenuRowButtonStyle())
     }
 
     private func hallOfFameLink(_ profile: UserProfile) -> some View {
         let current = savedHallOfFame.map(profile.replacingHallOfFame) ?? profile
-        let count = current.hallOfFamePicks.count
+        let count = ProfileFavorites.slots(
+            from: current.hallOfFamePicks,
+            enabledMediaTypes: current.preferences.enabledMediaTypes
+        ).count
 
         return NavigationLink {
             HallOfFameEditorView(
@@ -2970,1008 +3063,98 @@ private struct ProfileSettingsSheet: View {
                 }
             }
         } label: {
-            SettingsNavigationRow(
-                title: "Hall of Fame",
-                detail: count == 0 ? "Pick the favorites on your profile" : "\(count) of \(HallOfFameOrder.limit) favorites",
-                systemName: "crown.fill"
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func accountLinks(_ profile: UserProfile) -> some View {
-        SettingsGroup(title: "Your space") {
-            SettingsCard {
-                VStack(spacing: 0) {
-                    NavigationLink {
-                        SettingsProfileView(
-                            viewModel: viewModel,
-                            fallbackProfile: profile,
-                            profileRepository: profileRepository,
-                            mediaRepository: mediaRepository,
-                            onProfileUpdated: onProfileUpdated,
-                            onUnauthorized: onUnauthorized
-                        )
-                    } label: {
-                        SettingsNavigationRow(
-                            title: "Profile",
-                            detail: "Photo, name, bio, and privacy",
-                            systemName: "person.crop.circle.fill"
-                        )
-                    }
-                    .buttonStyle(.plain)
-
-                    SettingsDivider()
-
-                    hallOfFameLink(profile)
-
-                    SettingsDivider()
-
-                    NavigationLink {
-                        SettingsPreferencesView(viewModel: viewModel, onProfileUpdated: onProfileUpdated)
-                    } label: {
-                        SettingsNavigationRow(
-                            title: "Media & preferences",
-                            detail: "Media types and logging",
-                            systemName: "slider.horizontal.3"
-                        )
-                    }
-                    .buttonStyle(.plain)
-
-                    SettingsDivider()
-
-                    StreamingServicesSettingsLink(repository: streamingRepository, onUnauthorized: onUnauthorized)
-
-                    SettingsDivider()
-
-                    NotificationSettingsLink(repository: socialRepository, onUnauthorized: onUnauthorized)
-
-                    SettingsDivider()
-
-                    NavigationLink {
-                        AISettingsView(viewModel: viewModel, onProfileUpdated: onProfileUpdated)
-                    } label: {
-                        SettingsNavigationRow(
-                            title: "AI",
-                            detail: "A chat that logs and finds things for you",
-                            systemName: "sparkles"
-                        )
-                    }
-                    .buttonStyle(.plain)
-
-                    SettingsDivider()
-
-                    NavigationLink {
-                        SettingsPasswordView(viewModel: viewModel)
-                    } label: {
-                        SettingsNavigationRow(
-                            title: "Password",
-                            detail: "Update your sign-in password",
-                            systemName: "key.fill"
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
+            SettingsMenuRow(title: "Hall of Fame", value: "\(count) of \(HallOfFameOrder.limit)")
         }
     }
 
-    @ViewBuilder
-    private var importSectionContent: some View {
-        if importCoordinator.phase == .idle &&
-            storygraphImportCoordinator.phase == .idle &&
-            goodreadsImportCoordinator.phase == .idle &&
-            marginsImportCoordinator.phase == .idle &&
-            myAnimeListImportCoordinator.phase == .idle {
-            NavigationLink {
-                LetterboxdImportView(coordinator: importCoordinator)
-            } label: {
-                SettingsNavigationRow(
-                    title: "Letterboxd",
-                    detail: "Movies, diary, lists, and likes",
-                    importSource: "Letterboxd"
-                )
-            }
-            .buttonStyle(.plain)
-
-            NavigationLink {
-                MyAnimeListImportView(coordinator: myAnimeListImportCoordinator)
-            } label: {
-                SettingsNavigationRow(
-                    title: "MyAnimeList",
-                    detail: "Anime, manga, and watch history",
-                    importSource: "MyAnimeList"
-                )
-            }
-            .buttonStyle(.plain)
-
-            NavigationLink {
-                StoryGraphImportView(coordinator: storygraphImportCoordinator)
-            } label: {
-                SettingsNavigationRow(
-                    title: "StoryGraph",
-                    detail: "Books and reading history",
-                    importSource: "StoryGraph"
-                )
-            }
-            .buttonStyle(.plain)
-
-            NavigationLink {
-                GoodreadsImportView(coordinator: goodreadsImportCoordinator)
-            } label: {
-                SettingsNavigationRow(
-                    title: "Goodreads",
-                    detail: "Books and reading history",
-                    importSource: "Goodreads"
-                )
-            }
-            .buttonStyle(.plain)
-
-            NavigationLink {
-                MarginsImportView(coordinator: marginsImportCoordinator)
-            } label: {
-                SettingsNavigationRow(
-                    title: "Margins",
-                    detail: "Books and reading history",
-                    importSource: "Margins"
-                )
-            }
-            .buttonStyle(.plain)
-        } else if importCoordinator.phase != .idle {
-            VStack(alignment: .leading, spacing: 12) {
-                letterboxdImportStatus
-            }
-            .padding(16)
-        } else if myAnimeListImportCoordinator.phase != .idle {
-            VStack(alignment: .leading, spacing: 12) {
-                myAnimeListImportStatus
-            }
-            .padding(16)
-        } else if storygraphImportCoordinator.phase != .idle {
-            VStack(alignment: .leading, spacing: 12) {
-                storygraphImportStatus
-            }
-            .padding(16)
-        } else if marginsImportCoordinator.phase != .idle {
-            VStack(alignment: .leading, spacing: 12) {
-                marginsImportStatus
-            }
-            .padding(16)
-        } else {
-            VStack(alignment: .leading, spacing: 12) {
-                goodreadsImportStatus
-            }
-            .padding(16)
-        }
+    private func mediaTypesValue(_ profile: UserProfile) -> String {
+        let count = profile.preferences.enabledMediaTypes.count
+        return count == 1 ? "1 type" : "\(count) types"
     }
 
-    @ViewBuilder
-    private var letterboxdImportStatus: some View {
-        switch importCoordinator.phase {
-        case .idle:
-            EmptyView()
-        case let .uploading(_, progress):
-            Button {
-                importStatusSource = .letterboxd
-            } label: {
-                HStack(spacing: 12) {
-                    ProgressView(value: progress)
-                        .frame(width: 44)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Uploading...")
-                        Text("Tap for details")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        case let .processing(_, statusLabel, _):
-            Button {
-                importStatusSource = .letterboxd
-            } label: {
-                HStack(spacing: 12) {
-                    ProgressView()
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(statusLabel)
-                        Text("Tap for details")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            letterboxdCheckStatusButton
-        case let .succeeded(message):
-            importResultRow(systemName: "checkmark.circle.fill", message: message)
-            Button("Dismiss") {
-                importCoordinator.clearFinishedJob()
-            }
-        case let .failed(message):
-            importResultRow(systemName: "exclamationmark.triangle.fill", message: message)
-            if importCoordinator.canCheckStatus {
-                letterboxdCheckStatusButton
-            }
-            NavigationLink {
-                LetterboxdImportView(coordinator: importCoordinator)
-            } label: {
-                Label("Try Again", systemImage: "arrow.clockwise")
-            }
-            Button("Dismiss") {
-                importCoordinator.clearFinishedJob()
-            }
-        }
+    private func aiEnabled(_ profile: UserProfile) -> Bool {
+        viewModel.profile == nil ? profile.preferences.aiEnabled ?? false : viewModel.aiEnabled
     }
 
-    @ViewBuilder
-    private var myAnimeListImportStatus: some View {
-        switch myAnimeListImportCoordinator.phase {
-        case .idle:
-            EmptyView()
-        case let .uploading(_, progress):
-            Button {
-                importStatusSource = .myAnimeList
-            } label: {
-                HStack(spacing: 12) {
-                    ProgressView(value: progress)
-                        .frame(width: 44)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Uploading...")
-                        Text("Tap for details")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        case let .processing(_, statusLabel, _):
-            Button {
-                importStatusSource = .myAnimeList
-            } label: {
-                HStack(spacing: 12) {
-                    ProgressView()
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(statusLabel)
-                        Text("Tap for details")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            myAnimeListCheckStatusButton
-        case let .succeeded(message):
-            importResultRow(systemName: "checkmark.circle.fill", message: message)
-            Button("Dismiss") {
-                myAnimeListImportCoordinator.clearFinishedJob()
-            }
-        case let .failed(message):
-            importResultRow(systemName: "exclamationmark.triangle.fill", message: message)
-            if myAnimeListImportCoordinator.canCheckStatus {
-                myAnimeListCheckStatusButton
-            }
-            NavigationLink {
-                MyAnimeListImportView(coordinator: myAnimeListImportCoordinator)
-            } label: {
-                Label("Try Again", systemImage: "arrow.clockwise")
-            }
-            Button("Dismiss") {
-                myAnimeListImportCoordinator.clearFinishedJob()
-            }
-        }
+    private var importJobs: ImportJobs {
+        ImportJobs(
+            letterboxd: importCoordinator,
+            myAnimeList: myAnimeListImportCoordinator,
+            storygraph: storygraphImportCoordinator,
+            goodreads: goodreadsImportCoordinator,
+            margins: marginsImportCoordinator
+        )
     }
 
-    @ViewBuilder
-    private var storygraphImportStatus: some View {
-        switch storygraphImportCoordinator.phase {
-        case .idle:
-            EmptyView()
-        case let .uploading(_, progress):
-            Button {
-                importStatusSource = .storygraph
-            } label: {
-                HStack(spacing: 12) {
-                    ProgressView(value: progress)
-                        .frame(width: 44)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Uploading...")
-                        Text("Tap for details")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        case let .processing(_, statusLabel, _):
-            Button {
-                importStatusSource = .storygraph
-            } label: {
-                HStack(spacing: 12) {
-                    ProgressView()
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(statusLabel)
-                        Text("Tap for details")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            storygraphCheckStatusButton
-        case let .succeeded(message):
-            importResultRow(systemName: "checkmark.circle.fill", message: message)
-            Button("Dismiss") {
-                storygraphImportCoordinator.clearFinishedJob()
-            }
-        case let .failed(message):
-            importResultRow(systemName: "exclamationmark.triangle.fill", message: message)
-            if storygraphImportCoordinator.canCheckStatus {
-                storygraphCheckStatusButton
-            }
-            NavigationLink {
-                StoryGraphImportView(coordinator: storygraphImportCoordinator)
-            } label: {
-                Label("Try Again", systemImage: "arrow.clockwise")
-            }
-            Button("Dismiss") {
-                storygraphImportCoordinator.clearFinishedJob()
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var goodreadsImportStatus: some View {
-        switch goodreadsImportCoordinator.phase {
-        // Sorting shelves never outlives its screen, whose ✕ cancels the import.
-        case .idle, .sortingShelves:
-            EmptyView()
-        case let .uploading(_, progress):
-            Button {
-                importStatusSource = .goodreads
-            } label: {
-                HStack(spacing: 12) {
-                    ProgressView(value: progress)
-                        .frame(width: 44)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Uploading...")
-                        Text("Tap for details")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        case let .processing(_, statusLabel, _):
-            Button {
-                importStatusSource = .goodreads
-            } label: {
-                HStack(spacing: 12) {
-                    ProgressView()
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(statusLabel)
-                        Text("Tap for details")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            goodreadsCheckStatusButton
-        case let .succeeded(message):
-            importResultRow(systemName: "checkmark.circle.fill", message: message)
-            if !goodreadsImportCoordinator.problems.isEmpty {
-                Button("\(goodreadsImportCoordinator.problems.count) to check") {
-                    importStatusSource = .goodreads
-                }
-            }
-            Button("Dismiss") {
-                goodreadsImportCoordinator.clearFinishedJob()
-            }
-        case let .failed(message):
-            importResultRow(systemName: "exclamationmark.triangle.fill", message: message)
-            if goodreadsImportCoordinator.canCheckStatus {
-                goodreadsCheckStatusButton
-            }
-            NavigationLink {
-                GoodreadsImportView(coordinator: goodreadsImportCoordinator)
-            } label: {
-                Label("Try Again", systemImage: "arrow.clockwise")
-            }
-            Button("Dismiss") {
-                goodreadsImportCoordinator.clearFinishedJob()
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var marginsImportStatus: some View {
-        switch marginsImportCoordinator.phase {
-        case .idle:
-            EmptyView()
-        case let .uploading(_, progress):
-            Button {
-                importStatusSource = .margins
-            } label: {
-                HStack(spacing: 12) {
-                    ProgressView(value: progress)
-                        .frame(width: 44)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Uploading...")
-                        Text("Tap for details")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        case let .processing(_, statusLabel, _):
-            Button {
-                importStatusSource = .margins
-            } label: {
-                HStack(spacing: 12) {
-                    ProgressView()
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(statusLabel)
-                        Text("Tap for details")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            marginsCheckStatusButton
-        case let .succeeded(message):
-            // The summary lists every book the import couldn't match, one per line; show all of it.
-            importResultRow(systemName: "checkmark.circle.fill", message: message, lineLimit: nil)
-            Button("Dismiss") {
-                marginsImportCoordinator.clearFinishedJob()
-            }
-        case let .failed(message):
-            importResultRow(systemName: "exclamationmark.triangle.fill", message: message)
-            if marginsImportCoordinator.canCheckStatus {
-                marginsCheckStatusButton
-            }
-            NavigationLink {
-                MarginsImportView(coordinator: marginsImportCoordinator)
-            } label: {
-                Label("Try Again", systemImage: "arrow.clockwise")
-            }
-            Button("Dismiss") {
-                marginsImportCoordinator.clearFinishedJob()
-            }
-        }
-    }
-
-    private var letterboxdCheckStatusButton: some View {
-        Button {
-            importCoordinator.checkStatusOnce()
-        } label: {
-            if importCoordinator.isCheckingStatus {
-                Label("Checking Status", systemImage: "clock.arrow.circlepath")
-            } else {
-                Label("Check Status", systemImage: "arrow.clockwise")
-            }
-        }
-        .disabled(importCoordinator.isCheckingStatus)
-    }
-
-    private var myAnimeListCheckStatusButton: some View {
-        Button {
-            myAnimeListImportCoordinator.checkStatusOnce()
-        } label: {
-            if myAnimeListImportCoordinator.isCheckingStatus {
-                Label("Checking Status", systemImage: "clock.arrow.circlepath")
-            } else {
-                Label("Check Status", systemImage: "arrow.clockwise")
-            }
-        }
-        .disabled(myAnimeListImportCoordinator.isCheckingStatus)
-    }
-
-    private var storygraphCheckStatusButton: some View {
-        Button {
-            storygraphImportCoordinator.checkStatusOnce()
-        } label: {
-            if storygraphImportCoordinator.isCheckingStatus {
-                Label("Checking Status", systemImage: "clock.arrow.circlepath")
-            } else {
-                Label("Check Status", systemImage: "arrow.clockwise")
-            }
-        }
-        .disabled(storygraphImportCoordinator.isCheckingStatus)
-    }
-
-    private var goodreadsCheckStatusButton: some View {
-        Button {
-            goodreadsImportCoordinator.checkStatusOnce()
-        } label: {
-            if goodreadsImportCoordinator.isCheckingStatus {
-                Label("Checking Status", systemImage: "clock.arrow.circlepath")
-            } else {
-                Label("Check Status", systemImage: "arrow.clockwise")
-            }
-        }
-        .disabled(goodreadsImportCoordinator.isCheckingStatus)
-    }
-
-    private var marginsCheckStatusButton: some View {
-        Button {
-            marginsImportCoordinator.checkStatusOnce()
-        } label: {
-            if marginsImportCoordinator.isCheckingStatus {
-                Label("Checking Status", systemImage: "clock.arrow.circlepath")
-            } else {
-                Label("Check Status", systemImage: "arrow.clockwise")
-            }
-        }
-        .disabled(marginsImportCoordinator.isCheckingStatus)
-    }
-
-    private func importResultRow(systemName: String, message: String, lineLimit: Int? = 2) -> some View {
-        Label {
-            Text(message)
-                .lineLimit(lineLimit)
-        } icon: {
-            Image(systemName: systemName)
-                .foregroundStyle(.white)
-        }
-    }
-}
-
-private struct SettingsProfileView: View {
-    @Environment(\.dismiss) private var dismiss
-    @Bindable var viewModel: ProfileSettingsViewModel
-    @State private var selectedPhotoItem: PhotosPickerItem?
-    @State private var isBackdropSearchPresented = false
-
-    let fallbackProfile: UserProfile
-    let profileRepository: ProfileRepository
-    let mediaRepository: MediaRepository
-    let onProfileUpdated: (UserProfile) -> Void
-    let onUnauthorized: () -> Void
-
-    private var profile: UserProfile {
-        viewModel.profile ?? fallbackProfile
-    }
-
-    var body: some View {
-        ZStack {
-            SpinePageBackground()
-
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 24) {
-                    profilePhotoSection
-                    identitySection
-                    privacySection
-                    SettingsStatusMessage(viewModel: viewModel)
-
-                    SettingsSaveButton(
-                        title: "Save Profile",
-                        isSaving: viewModel.isSavingProfile,
-                        isDisabled: !viewModel.hasProfileChanges
-                    ) {
-                        if let updated = await viewModel.saveProfile() {
-                            onProfileUpdated(updated)
-                            dismiss()
-                        }
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 18)
-                .padding(.bottom, 36)
-            }
-            .scrollDismissesKeyboard(.interactively)
-        }
-        .navigationTitle("Profile")
-        .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: selectedPhotoItem) { _, item in
-            Task {
-                if let updated = await viewModel.saveAvatar(from: item) {
-                    onProfileUpdated(updated)
-                }
-                selectedPhotoItem = nil
-            }
-        }
-        .fullScreenCover(isPresented: $isBackdropSearchPresented) {
-            ProfileBackdropSearchView(
-                mediaRepository: mediaRepository,
-                profileRepository: profileRepository,
-                currentBackdropURL: profile.profileBackdropUrl,
-                onUnauthorized: onUnauthorized
-            ) { response in
-                applyBackdrop(response)
-            }
-        }
-    }
-
-    private var profilePhotoSection: some View {
-        let isSavingAvatar = viewModel.isSavingAvatar
-
-        return SettingsGroup(title: "How you appear") {
-            SettingsCard {
-                VStack(spacing: 18) {
-                    HStack(spacing: 16) {
-                        SettingsAvatar(profile: profile, size: 82)
-
-                        VStack(alignment: .leading, spacing: 10) {
-                            PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                                Label(isSavingAvatar ? "Uploading" : "Change Photo", systemImage: "camera.fill")
-                                    .font(.subheadline.weight(.semibold))
-                            }
-                            .disabled(viewModel.isSavingAvatar)
-
-                            if profile.avatarUrl != nil {
-                                Button("Remove Photo", role: .destructive) {
-                                    Task {
-                                        if let updated = await viewModel.removeAvatar() {
-                                            onProfileUpdated(updated)
-                                        }
-                                    }
-                                }
-                                .font(.subheadline.weight(.semibold))
-                                .disabled(viewModel.isSavingAvatar)
-                            }
-                        }
-
-                        Spacer(minLength: 0)
-                    }
-
-                    SettingsDivider()
-
-                    Button {
-                        isBackdropSearchPresented = true
-                    } label: {
-                        SettingsActionRow(
-                            title: "Choose Profile Backdrop",
-                            systemName: "photo.on.rectangle.angled"
-                        )
-                    }
-                    .buttonStyle(.plain)
-
-                    if profile.profileBackdropUrl != nil {
-                        SettingsDivider()
-
-                        Button(role: .destructive) {
-                            Task { await removeBackdrop() }
-                        } label: {
-                            SettingsActionRow(
-                                title: "Remove Profile Backdrop",
-                                systemName: "trash.fill",
-                                tint: .red
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(16)
-            }
-        }
-    }
-
-    private var identitySection: some View {
-        SettingsGroup(title: "Identity") {
-            SettingsCard {
-                VStack(alignment: .leading, spacing: 18) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        SettingsTextField(title: "Display name", text: $viewModel.displayName)
-                        SettingsFieldError(viewModel: viewModel, keys: ["display_name", "displayName"])
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        SettingsTextField(title: "Username", text: $viewModel.username)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        SettingsFieldError(viewModel: viewModel, keys: ["username"])
-                    }
-                    if let email = profile.email?.trimmedNonEmpty {
-                        SettingsReadOnlyField(title: "Email", value: email)
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        SettingsTextField(title: "Location", text: $viewModel.location)
-                        SettingsFieldError(viewModel: viewModel, keys: ["location"])
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        SettingsTextField(title: "Bio", text: $viewModel.bio, axis: .vertical)
-                        SettingsFieldError(viewModel: viewModel, keys: ["bio"])
-                    }
-                }
-                .padding(16)
-            }
-        }
-    }
-
-    private var privacySection: some View {
-        SettingsGroup(title: "Privacy") {
-            SettingsCard {
-                Toggle(isOn: $viewModel.isPrivate) {
-                    SettingsControlLabel(
-                        title: "Private Account",
-                        detail: "You approve new followers.",
-                        systemName: "lock.fill"
+    private var importRows: some View {
+        let sources = ImportSourceKind.allCases
+        return SettingsMenuGroup {
+            ForEach(Array(sources.enumerated()), id: \.element) { index, source in
+                NavigationLink {
+                    ImportSourcePage(
+                        source: source,
+                        jobs: importJobs,
+                        summary: importSummaries[source.key],
+                        repository: importRepository,
+                        mediaRepository: mediaRepository,
+                        onUnauthorized: onUnauthorized,
+                        onChange: { Task { await loadImportSources() } }
+                    )
+                } label: {
+                    SettingsMenuRow(
+                        title: source.name,
+                        value: importValue(source),
+                        showsDivider: index < sources.count - 1
                     )
                 }
-                .tint(.green)
-                .padding(16)
-
-                SettingsFieldError(viewModel: viewModel, keys: ["is_private", "profile_private"])
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 12)
             }
         }
+        .buttonStyle(ProfileMenuRowButtonStyle())
     }
 
-    private func applyBackdrop(_ response: ProfileBackdropSaveResponse) {
-        let updated = profile.replacingProfileBackdrop(response)
-        viewModel.load(profile: updated)
-        onProfileUpdated(updated)
+    /// The sources importing right now.
+    private var busyImports: String {
+        ImportSourceKind.allCases
+            .filter { importJobs.job(for: $0).jobState.isBusy }
+            .map(\.key)
+            .joined(separator: ",")
     }
 
-    private func removeBackdrop() async {
+    /// What was typed on Profile and couldn't save as you left it.
+    private var unsavedProfileBinding: Binding<Bool> {
+        Binding(
+            get: { viewModel.unsavedProfileMessage != nil && !viewModel.isProfilePageShown },
+            set: { if !$0 { viewModel.unsavedProfileMessage = nil } }
+        )
+    }
+
+    /// The row's value: "Importing" while one runs, else the day of the newest import that finished.
+    private func importValue(_ source: ImportSourceKind) -> String {
+        if importJobs.job(for: source).jobState.isBusy { return "Importing" }
+        guard let summary = importSummaries[source.key] else { return "" }
+        if let run = summary.lastRun, run.hasSucceeded, let date = run.finishedDate ?? run.createdDate {
+            return ImportDates.dayLabel(date)
+        }
+        if let date = summary.earlier?.date.flatMap(ImportDates.date(from:)) {
+            return ImportDates.dayLabel(date)
+        }
+        return ""
+    }
+
+    private func loadImportSources() async {
         do {
-            applyBackdrop(try await profileRepository.clearProfileBackdrop())
+            let sources = try await importRepository.importSources()
+            importSummaries = Dictionary(sources.map { ($0.source, $0) }, uniquingKeysWith: { first, _ in first })
+        } catch is CancellationError {
+            return
         } catch {
-            viewModel.errorMessage = error.localizedDescription
-        }
-    }
-}
-
-private struct SettingsPreferencesView: View {
-    @Environment(\.dismiss) private var dismiss
-    @Bindable var viewModel: ProfileSettingsViewModel
-    let onProfileUpdated: (UserProfile) -> Void
-
-    var body: some View {
-        ZStack {
-            SpinePageBackground()
-
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 24) {
-                    mediaTypesSection
-                    loggingSection
-                    SettingsStatusMessage(viewModel: viewModel)
-
-                    SettingsSaveButton(
-                        title: "Save Preferences",
-                        isSaving: viewModel.isSavingPreferences,
-                        isDisabled: !viewModel.hasPreferenceChanges
-                    ) {
-                        if let updated = await viewModel.savePreferences() {
-                            onProfileUpdated(updated)
-                            dismiss()
-                        }
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 18)
-                .padding(.bottom, 36)
-            }
-        }
-        .navigationTitle("Media & Preferences")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private var mediaTypesSection: some View {
-        SettingsGroup(title: "Your media") {
-            SettingsCard {
-                if viewModel.isLoadingOptions {
-                    ProgressView("Loading media types")
-                        .frame(maxWidth: .infinity, minHeight: 80)
-                } else {
-                    ForEach(viewModel.mediaTypes, id: \.self) { mediaType in
-                        let theme = MediaTypeTheme.theme(for: mediaType)
-                        Toggle(isOn: Binding(
-                            get: { viewModel.enabledMediaTypes.contains(mediaType) },
-                            set: { enabled in
-                                if enabled {
-                                    viewModel.enabledMediaTypes.insert(mediaType)
-                                } else {
-                                    viewModel.enabledMediaTypes.remove(mediaType)
-                                }
-                            }
-                        )) {
-                            HStack(spacing: 12) {
-                                MediaTypeGlyph(theme: theme, size: 16)
-                                    .opacity(0.85)
-                                    .frame(width: 24, height: 28)
-                                    .accessibilityHidden(true)
-                                Text(theme.displayName)
-                                    .foregroundStyle(.white)
-                            }
-                        }
-                        .tint(.green)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-
-                        if mediaType != viewModel.mediaTypes.last {
-                            SettingsDivider()
-                        }
-                    }
-                }
-
-                SettingsFieldError(viewModel: viewModel, keys: ["enabled_media_types"])
-            }
+            // Only the rows' dates: without them the rows still open their pages.
+            if case APIError.unauthorized = error { onUnauthorized() }
         }
     }
 
-    private var loggingSection: some View {
-        SettingsGroup(title: "Logging") {
-            SettingsCard {
-                ForEach(LoggingSettingsRow.allCases) { row in
-                    switch row {
-                    case .weekStarts:
-                        SettingsChoicePicker(
-                            title: row.title,
-                            systemName: row.systemName,
-                            selection: $viewModel.weekStartDay,
-                            choices: viewModel.settingsOptions.weekStartDays
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-private struct SettingsPasswordView: View {
-    @Environment(\.dismiss) private var dismiss
-    @Bindable var viewModel: ProfileSettingsViewModel
-
-    var body: some View {
-        ZStack {
-            SpinePageBackground()
-
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 24) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Image(systemName: "key.fill")
-                            .font(.system(size: 30, weight: .semibold))
-                            .foregroundStyle(.white)
-
-                        Text("Keep your account secure.")
-                            .font(.system(size: 28, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
-
-                        Text("Use at least eight characters for your new password.")
-                            .font(.body)
-                            .foregroundStyle(.white.opacity(0.52))
-                    }
-
-                    SettingsCard {
-                        VStack(spacing: 14) {
-                            SettingsSecureField(title: "Current password", text: $viewModel.oldPassword)
-                            SettingsFieldError(viewModel: viewModel, keys: ["old_password"])
-                            SettingsSecureField(title: "New password", text: $viewModel.newPassword)
-                            SettingsFieldError(viewModel: viewModel, keys: ["new_password"])
-                            SettingsSecureField(title: "Confirm new password", text: $viewModel.newPasswordConfirm)
-                            SettingsFieldError(viewModel: viewModel, keys: ["new_password_confirm"])
-                        }
-                        .padding(16)
-                    }
-
-                    SettingsStatusMessage(viewModel: viewModel)
-
-                    SettingsSaveButton(
-                        title: "Update Password",
-                        isSaving: viewModel.isSavingPassword,
-                        isDisabled: viewModel.oldPassword.isEmpty || viewModel.newPassword.isEmpty || viewModel.newPasswordConfirm.isEmpty
-                    ) {
-                        if await viewModel.changePassword() {
-                            dismiss()
-                        }
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 18)
-                .padding(.bottom, 36)
-            }
-            .scrollDismissesKeyboard(.interactively)
-        }
-        .navigationTitle("Password")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-private struct SettingsAboutView: View {
-    private var version: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
-    }
-
-    private var build: String {
-        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—"
-    }
-
-    var body: some View {
-        ZStack {
-            SpinePageBackground()
-
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 24) {
-                    VStack(spacing: 10) {
-                        SpineWordmark()
-                            .frame(maxWidth: .infinity)
-
-                        Text("One home for everything you watch, read, play, and hear.")
-                            .font(.title3.bold())
-                            .multilineTextAlignment(.center)
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .padding(.vertical, 12)
-
-                    SettingsGroup(title: "App") {
-                        SettingsCard {
-                            VStack(spacing: 0) {
-                                SettingsValueRow(title: "Version", value: "\(version) (\(build))")
-                                SettingsDivider()
-                                SettingsValueRow(title: "API Service", value: AppConfig.apiBaseURL.host() ?? AppConfig.apiBaseURL.absoluteString)
-                                SettingsDivider()
-                                SettingsValueRow(title: "API Path", value: AppConfig.apiPrefix)
-                            }
-                        }
-                    }
-
-                    SettingsGroup(title: "Data sources") {
-                        SettingsCard {
-                            VStack(spacing: 0) {
-                                SettingsCreditLink(
-                                    title: "Apple Music",
-                                    detail: "Music metadata and album artwork",
-                                    url: URL(string: "https://music.apple.com/")!
-                                )
-                                SettingsDivider()
-                                SettingsCreditLink(
-                                    title: "MusicBrainz",
-                                    detail: "Music metadata",
-                                    url: URL(string: "https://musicbrainz.org/")!
-                                )
-                                SettingsDivider()
-                                SettingsCreditLink(
-                                    title: "Cover Art Archive",
-                                    detail: "Album artwork",
-                                    url: URL(string: "https://coverartarchive.org/")!
-                                )
-                                SettingsDivider()
-                                SettingsCreditLink(
-                                    title: "Steam",
-                                    detail: "Game review data",
-                                    url: URL(string: "https://store.steampowered.com/")!
-                                )
-                                SettingsDivider()
-                                SettingsCreditLink(
-                                    title: "TMDB",
-                                    detail: "This product uses the TMDB API but is not endorsed or certified by TMDB.",
-                                    url: URL(string: "https://www.themoviedb.org/")!
-                                )
-                                SettingsDivider()
-                                SettingsCreditLink(
-                                    title: "JustWatch",
-                                    detail: "Where to watch data",
-                                    url: URL(string: "https://www.justwatch.com")!
-                                )
-                            }
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Apple and Apple Music are trademarks of Apple Inc., registered in the U.S. and other countries.")
-                        Text("©2026 Valve Corporation. Steam and the Steam logo are trademarks or registered trademarks of Valve Corporation.")
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.38))
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 18)
-                .padding(.bottom, 36)
-            }
-        }
-        .navigationTitle("About")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-struct SettingsGroup<Content: View>: View {
-    let title: String
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            Text(title)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.white.opacity(0.46))
-                .padding(.leading, 3)
-
-            content()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+    private static var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
     }
 }
 
@@ -3986,64 +3169,6 @@ struct SettingsCard<Content: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: shape)
-    }
-}
-
-struct SettingsNavigationRow: View {
-    let title: String
-    let detail: String
-    var systemName: String = ""
-    var importSource: String?
-
-    var body: some View {
-        HStack(spacing: 12) {
-            if let importSource {
-                SettingsImportLogo(source: importSource)
-            } else {
-                SettingsIcon(systemName: systemName)
-            }
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.white)
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.46))
-                    .lineLimit(2)
-            }
-
-            Spacer(minLength: 8)
-
-            Image(systemName: "chevron.right")
-                .font(.caption.bold())
-                .foregroundStyle(.white.opacity(0.28))
-        }
-        .padding(14)
-        .contentShape(Rectangle())
-    }
-}
-
-private struct SettingsActionRow: View {
-    let title: String
-    let systemName: String
-    var tint: Color = .white
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: systemName)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.8))
-                .frame(width: 24)
-            Text(title)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(tint)
-            Spacer()
-            Image(systemName: "chevron.right")
-                .font(.caption.bold())
-                .foregroundStyle(.white.opacity(0.26))
-        }
-        .contentShape(Rectangle())
     }
 }
 
@@ -4067,7 +3192,7 @@ struct SettingsControlLabel: View {
     }
 }
 
-private struct SettingsIcon: View {
+struct SettingsIcon: View {
     let systemName: String
 
     var body: some View {
@@ -4080,305 +3205,37 @@ private struct SettingsIcon: View {
     }
 }
 
-struct SettingsDivider: View {
-    var body: some View {
-        Rectangle()
-            .fill(.white.opacity(0.075))
-            .frame(height: 1)
-            .padding(.leading, 50)
-    }
-}
-
 struct SettingsAvatar: View {
     let profile: UserProfile
     let size: CGFloat
+    /// A photo just picked, shown in place of the saved one.
+    var picked: UIImage?
 
     var body: some View {
-        SpineAsyncImage(url: URL(string: profile.avatarUrl ?? "")) { phase in
-            if case let .success(image) = phase {
-                image.resizable().scaledToFill()
-            } else {
-                Image(systemName: "person.crop.circle.fill")
+        ZStack {
+            SpineAsyncImage(url: URL(string: profile.avatarUrl ?? "")) { phase in
+                if case let .success(image) = phase {
+                    image.resizable().scaledToFill()
+                } else {
+                    Image(systemName: "person.crop.circle.fill")
+                        .resizable()
+                        .foregroundStyle(.white.opacity(0.34))
+                        .padding(size * 0.1)
+                }
+            }
+            if let picked {
+                Image(uiImage: picked)
                     .resizable()
-                    .foregroundStyle(.white.opacity(0.34))
-                    .padding(size * 0.1)
+                    .scaledToFill()
+                    .transition(.opacity)
             }
         }
+        .animation(.easeOut(duration: 0.2), value: picked)
         .frame(width: size, height: size)
         .background(.white.opacity(0.08), in: Circle())
         .clipShape(Circle())
         .overlay { Circle().strokeBorder(.white.opacity(0.24), lineWidth: 1) }
         .accessibilityLabel(profile.displayName)
-    }
-}
-
-private struct SettingsHeroFallback: View {
-    var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [
-                    Color(red: 0.33, green: 0.22, blue: 0.52),
-                    Color(red: 0.08, green: 0.23, blue: 0.27),
-                    SpinePalette.pageBackground,
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-
-            Image(systemName: "square.stack.3d.up.fill")
-                .font(.system(size: 76, weight: .bold))
-                .foregroundStyle(.white.opacity(0.09))
-                .offset(x: 100, y: -22)
-        }
-    }
-}
-
-private struct SettingsTextField: View {
-    let title: String
-    @Binding var text: String
-    var axis: Axis = .horizontal
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title.uppercased())
-                .font(.caption2.bold())
-                .tracking(0.7)
-                .foregroundStyle(.white.opacity(0.42))
-            TextField(title, text: $text, axis: axis)
-                .lineLimit(axis == .vertical ? 3...6 : 1...1)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(.white.opacity(0.09), lineWidth: 1)
-                }
-        }
-    }
-}
-
-private struct SettingsSecureField: View {
-    let title: String
-    @Binding var text: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title.uppercased())
-                .font(.caption2.bold())
-                .tracking(0.7)
-                .foregroundStyle(.white.opacity(0.42))
-            SecureField(title, text: $text)
-                .textContentType(.password)
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(.black.opacity(0.22), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(.white.opacity(0.09), lineWidth: 1)
-                }
-        }
-    }
-}
-
-private struct SettingsReadOnlyField: View {
-    let title: String
-    let value: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title.uppercased())
-                .font(.caption2.bold())
-                .tracking(0.7)
-                .foregroundStyle(.white.opacity(0.42))
-            Text(value)
-                .foregroundStyle(.white.opacity(0.55))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(.black.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }
-    }
-}
-
-private struct SettingsFieldError: View {
-    let viewModel: ProfileSettingsViewModel
-    let keys: [String]
-
-    var body: some View {
-        if let message = keys.lazy.compactMap({ viewModel.fieldErrors[$0] }).first {
-            Text(message)
-                .font(.footnote)
-                .foregroundStyle(.red)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-}
-
-private struct SettingsStatusMessage: View {
-    let viewModel: ProfileSettingsViewModel
-
-    var body: some View {
-        if let error = viewModel.errorMessage?.trimmedNonEmpty {
-            SettingsMessageCard(message: error, systemName: "exclamationmark.triangle.fill", tint: .red)
-        } else if let success = viewModel.successMessage?.trimmedNonEmpty {
-            SettingsMessageCard(message: success, systemName: "checkmark.circle.fill", tint: .green)
-        }
-    }
-}
-
-struct SettingsMessageCard: View {
-    let message: String
-    let systemName: String
-    let tint: Color
-
-    var body: some View {
-        Label {
-            Text(message)
-        } icon: {
-            Image(systemName: systemName)
-                .foregroundStyle(.white)
-        }
-        .font(.footnote.weight(.medium))
-        .foregroundStyle(tint)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .background(tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-}
-
-struct SettingsSaveButton: View {
-    let title: String
-    let isSaving: Bool
-    let isDisabled: Bool
-    let action: () async -> Void
-
-    var body: some View {
-        Button {
-            Task { await action() }
-        } label: {
-            HStack(spacing: 10) {
-                if isSaving {
-                    ProgressView()
-                        .tint(.black)
-                }
-                Text(isSaving ? "Saving" : title)
-            }
-            .font(.headline)
-            .foregroundStyle(isDisabled ? .white.opacity(0.38) : .black)
-            .frame(maxWidth: .infinity, minHeight: 24)
-        }
-        .tint(isDisabled ? .white.opacity(0.08) : .white)
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .disabled(isDisabled || isSaving)
-    }
-}
-
-private struct SettingsChoicePicker: View {
-    let title: String
-    let systemName: String
-    @Binding var selection: String
-    let choices: [PreferenceChoice]
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                label
-                Spacer(minLength: 8)
-                menu
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                label
-                menu
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-        }
-        .padding(14)
-    }
-
-    private var label: some View {
-        HStack(spacing: 12) {
-            SettingsIcon(systemName: systemName)
-            Text(title)
-                .foregroundStyle(.white)
-                .fixedSize()
-        }
-    }
-
-    private var menu: some View {
-        Menu {
-            Picker(title, selection: $selection) {
-                if choices.isEmpty {
-                    Text(selection).tag(selection)
-                } else {
-                    ForEach(choices) { choice in
-                        Text(choice.label).tag(choice.value)
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: 5) {
-                Text(choices.first(where: { $0.value == selection })?.label ?? selection)
-                    .fixedSize(horizontal: true, vertical: false)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.caption2)
-            }
-            .font(.subheadline)
-            .foregroundStyle(.white.opacity(0.62))
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .fixedSize(horizontal: true, vertical: false)
-        .accessibilityLabel(title)
-    }
-}
-
-private struct SettingsValueRow: View {
-    let title: String
-    let value: String
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(title)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.white)
-            Spacer()
-            Text(value)
-                .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.48))
-                .multilineTextAlignment(.trailing)
-        }
-        .padding(16)
-    }
-}
-
-private struct SettingsCreditLink: View {
-    let title: String
-    let detail: String
-    let url: URL
-
-    var body: some View {
-        Link(destination: url) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.white)
-                    Text(detail)
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.46))
-                }
-                Spacer()
-                Image(systemName: "arrow.up.right")
-                    .font(.caption.bold())
-                    .foregroundStyle(.white.opacity(0.38))
-            }
-            .padding(16)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 }
 

@@ -6,14 +6,21 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from api.serializers.imports import GoodreadsShelvesSerializer, ImportSerializer
+from api.serializers.imports import (
+    GoodreadsShelvesSerializer,
+    ImportResolveSerializer,
+    ImportSerializer,
+    LiveActivitySerializer,
+)
+from api.services import import_runs as run_service
 from api.services.imports import (
     TASKS_BY_SOURCE,
     goodreads_shelves,
     queue_import,
+    schedule_owner,
     task_status,
 )
-from integrations import exports
+from integrations import exports, import_runs
 from integrations.imports.helpers import MediaImportError
 
 
@@ -63,10 +70,82 @@ class ImportTaskView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, task_id):
-        result = task_status(task_id, request.user)
+        result = task_status(task_id, request.user, request)
         if result is None:
             return Response(status=status.HTTP_404_NOT_FOUND)
         return Response(result)
+
+
+class ImportLiveActivityView(APIView):
+    """Keep the Live Activity token of an import the app is following."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, task_id):
+        if not run_service.has_task(task_id, request.user):
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        serializer = LiveActivitySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        run_service.register_live_activity(task_id, request.user, serializer.validated_data)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ImportSourcesView(APIView):
+    """Each file import source, its newest run and what earlier imports brought in."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(run_service.sources(request.user, request))
+
+
+class ImportRunsView(APIView):
+    """The user's import runs, newest first."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        source = request.query_params.get("source") or None
+        return Response({"results": run_service.run_list(request.user, request, source=source)})
+
+
+class ImportRunView(APIView):
+    """One import run, with the titles it couldn't find and its notes."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, run_id):
+        detail = run_service.run_detail(run_id, request.user, request)
+        if detail is None:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        return Response(detail)
+
+
+class ImportUnmatchedResolveView(APIView):
+    """Put a title an import couldn't find on the title the user chose."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, unmatched_id):
+        if not run_service.has_unmatched(unmatched_id, request.user):
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        serializer = ImportResolveSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        result = run_service.resolve(unmatched_id, request.user, serializer.validated_data, request)
+        if result is None:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        return Response(result)
+
+
+class ImportReplacePreviewView(APIView):
+    """What replacing with a file from this source would remove."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, source):
+        if source not in import_runs.SOURCES:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        return Response(run_service.replace_preview(source, request.user, request))
 
 
 class ImportScheduleView(APIView):
@@ -75,10 +154,9 @@ class ImportScheduleView(APIView):
     permission_classes = [IsAuthenticated]
 
     def delete(self, request, schedule_id):
-        PeriodicTask.objects.filter(
-            id=schedule_id,
-            kwargs__contains=f'"user_id": {request.user.id}',
-        ).delete()
+        schedule = PeriodicTask.objects.filter(id=schedule_id).first()
+        if schedule is not None and schedule_owner(schedule) == request.user.id:
+            schedule.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

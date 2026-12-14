@@ -71,6 +71,9 @@ NAMING = {
     "app/planning_adds.py",
     "app/series_tracking.py",
     "app/tv_tracking.py",
+    # Reads only: choosing another title for one an import couldn't find keeps a title
+    # whose progress has changed since the first choice.
+    "integrations/import_resolve.py",
     "social/models.py",
 }
 # Every place a progress change is written.

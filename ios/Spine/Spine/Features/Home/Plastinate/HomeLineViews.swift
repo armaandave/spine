@@ -131,12 +131,15 @@ private struct OpenLines: View, Animatable {
         let width = glow.screenWidth
         let layout = HomeHeaderLayout(width: width, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
         let contentWidth = width - 2 * HomeDesign.Metric.pageMargin
-        let header = OpenPose.header(p: p, layout: layout)
+        let scroll: CGFloat = reduceMotion ? 0 : glow.scrollOffset
+        // The mark held at the top of the screen as the page scrolls (`MarkLock`), let go of as a tile opens.
+        let lock = MarkLock.pose(scroll: scroll, layout: layout)
+        let header = OpenPose.header(p: p, layout: layout, lock: lock)
         let leftWing = OpenPose.mapped(layout.leftWing, header: header, layout: layout)
         let rightWing = OpenPose.mapped(layout.rightWing, header: header, layout: layout)
         let inside = HomeLineGeometry.insideMark * header.scale
         // The closed row's scroll pull, let go of as the tile opens (the posters' own pull does the same, `PosterPull`).
-        let scrollProgress: CGFloat = reduceMotion ? 0 : ClosedRowPull.progress(scroll: glow.scrollOffset, layout: layout)
+        let scrollProgress = MarkLock.rowProgress(scroll: scroll, layout: layout, pose: lock)
         let pull = scrollProgress * (1 - p)
         // The tile that is open, or that is still closing: its posters and the place of the carousel.
         let active = state.open ?? state.mounted
@@ -151,10 +154,10 @@ private struct OpenLines: View, Animatable {
         }
         let drawn = strands(
             layout: layout, contentWidth: contentWidth, pull: pull, header: header, wings: (leftWing, rightWing),
-            inside: inside, active: active, position: position, follow: follow
+            inside: inside, active: active, position: position, follow: follow, lock: lock
         )
         let open = state.open != nil
-        LinesCanvas(q: open ? 1 : 0, p: p, strands: drawn, layout: layout, markColor: markColor)
+        LinesCanvas(q: open ? 1 : 0, p: p, strands: drawn, layout: layout, markColor: markColor, lock: lock)
             .animation(
                 TileMotion.spineFlight(opening: open, swiped: state.swipeOpenedTile != nil, reduceMotion: reduceMotion),
                 value: open
@@ -168,6 +171,7 @@ private struct OpenLines: View, Animatable {
         let strands: [Drawn]
         let layout: HomeHeaderLayout
         let markColor: Color
+        let lock: MarkLock.Pose?
 
         var animatableData: CGFloat {
             get { q }
@@ -175,6 +179,9 @@ private struct OpenLines: View, Animatable {
         }
 
         var body: some View {
+            // Docked over the feed, the screen draws the mark and takes in the spine (`HomeHeldMark`): the page top draws its
+            // spine as it is at rest, and only under the line where that drawing hands over to it.
+            let docked = p == 0 && (lock?.docked ?? false)
             Canvas { context, size in
                 for strand in strands {
                     HomeStrand.stroke(
@@ -183,9 +190,10 @@ private struct OpenLines: View, Animatable {
                 }
                 // The cord: the spine down one centre line from the tail to the bend and on down the left edge to the page top's
                 // bottom edge, where the feed's rows (`FeedRowLines`) take it on.
-                let spine = HomeSpineTop.Key(p: p, q: q, layout: layout, height: size.height)
+                let spine = HomeSpineTop.Key(p: p, q: q, layout: layout, height: size.height, lock: docked ? nil : lock)
                 HomeStrand.strokeSpine(HomeSpineTop.layers(spine), along: spine.track, tint: markColor, in: &context)
             }
+            .modifier(SpineCut(cut: docked ? MarkLock.dockedCut(layout: layout) : nil))
         }
     }
 
@@ -193,7 +201,8 @@ private struct OpenLines: View, Animatable {
 
     private func strands(
         layout: HomeHeaderLayout, contentWidth: CGFloat, pull: CGFloat, header: OpenPose.Header,
-        wings: (left: CGPoint, right: CGPoint), inside: CGFloat, active: HomeTileID?, position: CGFloat, follow: CGFloat
+        wings: (left: CGPoint, right: CGPoint), inside: CGFloat, active: HomeTileID?, position: CGFloat, follow: CGFloat,
+        lock: MarkLock.Pose?
     ) -> [Drawn] {
         var out: [Drawn] = []
         for tile in HomeTileID.allCases {
@@ -221,11 +230,14 @@ private struct OpenLines: View, Animatable {
                 let role = isActive ? TileGeometry.fanRole(index: slot, rest: rest, count: posters.count) : nil
                 let closedSlot = min(role?.slot ?? slot, 2)
                 let inRow = role.map { $0 != .hidden } ?? true
+                // Only a poster is caught under the held wings: what an empty tile offers goes on up with the page.
                 let ride = ClosedRowPull.poster(
                     tile: tile.index, slot: closedSlot, progress: pulled ? pull : 0, layout: layout,
-                    contentWidth: contentWidth, wings: wings, inside: inside
+                    contentWidth: contentWidth, wings: wings, inside: inside,
+                    catchLine: pulled ? lock.map { MarkLock.catchLine(pose: $0, layout: layout) } : nil, catchWeight: 1 - p
                 )
-                let closed = ride.strand
+                var closed = ride.strand
+                closed.opacity *= MarkLock.strandOpacity(poster: ride.opacity, pulled: pulled, pose: lock, layout: layout)
                 let closedOpacity = inRow ? closed.opacity : 0
                 if isActive, posters.indices.contains(slot) {
                     let carried = closed.movingEnd(by: follow)
@@ -263,8 +275,10 @@ private struct OpenLines: View, Animatable {
 enum HomeStrand {
     /// A wing's strand has turned ivory this share of the way along it.
     static let wingFadeShare: CGFloat = 0.38
-    /// The spine has turned ivory this far (in points) above the bend.
+    /// The spine has turned ivory this far (in points) above the bend, and no less far than `spineIvoryWithin` from its start:
+    /// a mark held at the top of the screen (`MarkLock`) shortens the spine down to the bend.
     static let spineIvoryAboveBend: CGFloat = 16
+    static let spineIvoryWithin: CGFloat = 56
 
     /// The gradient's stops from `tint` (nearly opaque, as the mark is) to ivory at `opacity`, eased. `restTint` is how much
     /// of the tint the far end keeps (0 to 1): the centered poster's strand ends halfway between ivory and the mark's color.
@@ -299,9 +313,22 @@ enum HomeStrand {
 
     /// The spine of the page top, down to the end of `track` (the page top's bottom edge, where the feed's rows take it on):
     /// every layer in one gradient down the page, the mark's color at the tail easing to ivory (half way by 45 % of the way) a
-    /// little above the bend.
+    /// little above the bend, or `track.ivoryWithin` under the tail once that is nearer.
     static func strokeSpine(
         _ layers: [HomeSpineTop.Layer], along track: HomeSpineTop.Track, tint: Color, in context: inout GraphicsContext
+    ) {
+        let start = track.start
+        strokeSpine(
+            layers, from: start, ivoryAt: max(track.bendStart - spineIvoryAboveBend, start.y + track.ivoryWithin),
+            clipBelow: track.endY, tint: tint, in: &context
+        )
+    }
+
+    /// The spine's layers in one gradient down the page from `start` (the mark's color) to ivory at `ivoryAt` (a y), none
+    /// of it drawn under `clipBelow`.
+    static func strokeSpine(
+        _ layers: [HomeSpineTop.Layer], from start: CGPoint, ivoryAt: CGFloat, clipBelow: CGFloat, tint: Color,
+        in context: inout GraphicsContext
     ) {
         let from = rgb(tint)
         let ivory = rgb(HomePlastinate.Ink.ivory)
@@ -309,7 +336,6 @@ enum HomeStrand {
         func color(_ rgb: (Double, Double, Double)) -> Color {
             Color(red: rgb.0, green: rgb.1, blue: rgb.2)
         }
-        let start = track.start
         let shading = GraphicsContext.Shading.linearGradient(
             Gradient(stops: [
                 Gradient.Stop(color: color(from), location: 0),
@@ -317,10 +343,10 @@ enum HomeStrand {
                 Gradient.Stop(color: color(ivory), location: 1),
             ]),
             startPoint: start,
-            endPoint: CGPoint(x: start.x, y: max(track.bendStart - spineIvoryAboveBend, start.y + 1))
+            endPoint: CGPoint(x: start.x, y: ivoryAt)
         )
         var spine = context
-        spine.clip(to: Path(CGRect(x: -10000, y: -10000, width: 20000, height: track.endY + 10000)))
+        spine.clip(to: Path(CGRect(x: -10000, y: -10000, width: 20000, height: clipBelow + 10000)))
         for layer in layers {
             var drawing = spine
             drawing.opacity = layer.opacity
@@ -355,7 +381,7 @@ enum HomeStrand {
 }
 
 /// The spine down the left edge through one feed row, and that row's post's branch to its poster: a tiny `Canvas` per row.
-/// `top` is where the row starts under the page top's bottom edge and `height` is the row's: the bones and fibres are
+/// `top` is where the row starts under the page top's bottom edge and `height` is the row's: the bones and strands are
 /// worked out from that place (`HomeSpine.row`), so they carry on from the page top and from row to row with no seam. The
 /// rows carry their own spacing, and the spine runs on to the last row (`ends`), where it ends on a whole bone.
 struct FeedRowLines: View {
@@ -371,28 +397,100 @@ struct FeedRowLines: View {
         self.branch = branch
     }
 
+    /// Where a mark docked over the feed takes the spine in: none of this row's spine is drawn above it, and its branch has
+    /// faded out by the time it gets there (`SpineBranchFade`).
+    @Environment(\.homeSpineCut) private var cut
+
     var body: some View {
         let branch = branch
         let spine = HomeSpine.row(top: top, height: height, x: HomeSectionSpec.cordX, ends: ends).layers.map {
             HomeSpineTop.Layer(path: Path($0.path), width: $0.width, opacity: Double($0.opacity))
         }
-        Canvas { context, size in
-            // Each row draws only its own stretch: the bones it shares with the rows around it are drawn whole by each, and
-            // cut at the seam.
-            var drawing = context
-            drawing.clip(to: Path(CGRect(origin: .zero, size: size)))
-            for layer in spine {
-                drawing.stroke(
-                    layer.path, with: .color(HomePlastinate.Ink.ivory.opacity(layer.opacity)),
-                    style: StrokeStyle(lineWidth: layer.width, lineCap: .round, lineJoin: .round)
-                )
+        ZStack(alignment: .topLeading) {
+            Canvas { context, size in
+                // Each row draws only its own stretch: its strands run a point past each edge, just as the rows around it
+                // draw them there, and are cut at the seam.
+                var drawing = context
+                drawing.clip(to: Path(CGRect(origin: .zero, size: size)))
+                for layer in spine {
+                    drawing.stroke(
+                        layer.path, with: .color(HomePlastinate.Ink.ivory.opacity(layer.opacity)),
+                        style: StrokeStyle(lineWidth: layer.width, lineCap: .round, lineJoin: .round)
+                    )
+                }
             }
-            for line in branch {
-                context.stroke(line.path, with: .color(HomePlastinate.Ink.ivory.opacity(line.opacity)), lineWidth: line.width)
+            .modifier(SpineCut(cut: cut))
+            Canvas { context, _ in
+                for line in branch {
+                    context.stroke(
+                        line.path, with: .color(HomePlastinate.Ink.ivory.opacity(line.opacity)), lineWidth: line.width
+                    )
+                }
             }
+            .modifier(SpineBranchFade(y: branch.first?.start.y ?? 0))
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// A branch off the spine, `y` down from the top of its view, fades out as it comes up to where a mark docked over the feed
+/// takes the spine in (`homeSpineCut`), so none of it is left hanging beside the mark.
+struct SpineBranchFade: ViewModifier {
+    let y: CGFloat
+    @Environment(\.homeSpineCut) private var cut
+
+    /// The branch fades out over this much of the way up to the cut.
+    static let distance: CGFloat = 16
+
+    func body(content: Content) -> some View {
+        let cut = cut
+        let y = y
+        let distance = Self.distance
+        content.visualEffect { effect, proxy in
+            let fade = cut.map { MarkLock.smoothstep((proxy.frame(in: .global).minY + y - $0) / distance) } ?? 1
+            return effect.opacity(Double(fade))
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// Where (a y down from the very top of the screen) a mark docked over the feed takes the spine in (`MarkLock.dockedCut`):
+    /// the page top and the feed's rows draw none of their spine above it (`SpineCut`), the held mark's own drawing does
+    /// (`HomeHeldMark`). Nil while no mark can be docked: a tile is open, or Reduce Motion is on.
+    @Entry var homeSpineCut: CGFloat? = nil
+}
+
+/// Tells the feed's rows where a mark docked over the feed takes the spine in (`homeSpineCut`). Only this reads the tiles'
+/// state and the screen's size for it, so a tile that opens runs nothing else again.
+struct HomeSpineCutScope: ViewModifier {
+    let glow: HomeGlowModel
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let layout = HomeHeaderLayout(width: glow.screenWidth, topInset: glow.contentTopInset ?? GlowSpec.estimatedTopInset)
+        content.environment(\.homeSpineCut, reduceMotion || glow.isOpen ? nil : MarkLock.dockedCut(layout: layout))
+    }
+}
+
+/// Hides what is drawn above `cut` (a y down from the very top of the screen), wherever the page has scrolled it. Worked out
+/// as the page is drawn, from where the view is on the screen, so a scroll moves the line without drawing anything again.
+struct SpineCut: ViewModifier {
+    let cut: CGFloat?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let cut {
+            content.mask(alignment: .top) {
+                Rectangle()
+                    .visualEffect { effect, proxy in
+                        effect.offset(y: max(0, cut - proxy.frame(in: .global).minY))
+                    }
+            }
+        } else {
+            content
+        }
     }
 }
 
@@ -410,8 +508,8 @@ nonisolated enum HomeSpineTop {
     }
 
     /// The line the spine runs along (`HomeSpine.line`) at open progress `p` and its own `q`, in a page top `height` tall: from
-    /// the mark's tail, where the header has taken it, to the bend, where the page has moved it and the spine is pulled off the
-    /// screen, and straight down the left edge.
+    /// the mark's tail, where the header has taken it (or where it is held as the page scrolls, `lock`), to the bend, where the
+    /// page has moved it and the spine is pulled off the screen, and straight down the left edge.
     struct Track: Equatable {
         var start: CGPoint
         var tailY: CGFloat
@@ -420,53 +518,85 @@ nonisolated enum HomeSpineTop {
         var bendEnd: CGFloat
         var endY: CGFloat
         var pull: CGVector
+        /// The mark's size, as a share of its size in the word.
+        var markScale: CGFloat
+        /// How much of the line, from `lineStart`, a mark riding the bend has taken in: the line starts there.
+        var from: CGFloat = 0
+        var lineStart: CGPoint
+        /// How far under the tail the spine has turned ivory: nearer as a mark riding the bend gets smaller, so it is ivory
+        /// where the bones are whole by the time the mark is docked (`HomeHeldMark` draws it so from there).
+        var ivoryWithin: CGFloat = HomeStrand.spineIvoryWithin
 
-        init(p: CGFloat, q: CGFloat, layout: HomeHeaderLayout, height: CGFloat) {
-            let header = OpenPose.header(p: p, layout: layout)
+        init(p: CGFloat, q: CGFloat, layout: HomeHeaderLayout, height: CGFloat, lock: MarkLock.Pose? = nil) {
+            let header = OpenPose.header(p: p, layout: layout, lock: lock)
             let tail = OpenPose.mapped(layout.tail, header: header, layout: layout)
             let shift = OpenPose.pageShift(p: p, layout: layout)
-            start = CGPoint(x: tail.x, y: tail.y - HomeLineGeometry.insideMark * header.scale)
+            let inside = HomeLineGeometry.insideMark * header.scale
+            start = CGPoint(x: tail.x, y: tail.y - inside)
+            lineStart = start
             tailY = tail.y
             centerX = layout.centerX
             bendStart = HomeSectionSpec.bendStart(rowTop: layout.rowTop) + shift
             bendEnd = HomeSectionSpec.bendEnd(rowTop: layout.rowTop) + shift
             endY = height
             pull = OpenPose.spinePull(q)
+            markScale = header.scale
+            // Riding the bend, the mark's tail is on the spine: the line is the held one's (straight down the middle to the
+            // bend), with all of it above the tail taken in.
+            if let lock, lock.ride > 0, p == 0, q == 0 {
+                lineStart = CGPoint(x: centerX, y: bendStart - 8)
+                tailY = lineStart.y
+                from = max(line.arc(atY: lock.tail.y) - inside, 0)
+                let tip = MarkLock.intake(markScale: header.scale)
+                ivoryWithin += (tip.tip + tip.zone - ivoryWithin) * lock.ride
+            }
         }
 
         var line: HomeSpine.Line {
             HomeSpine.line(
-                start: start, tailY: tailY, centerX: centerX, edgeX: HomeSectionSpec.cordX, bendStart: bendStart,
+                start: lineStart, tailY: tailY, centerX: centerX, edgeX: HomeSectionSpec.cordX, bendStart: bendStart,
                 bendEnd: bendEnd, endY: endY, pull: pull
-            )
+            ).dropping(from)
         }
     }
 
     /// What the page top's spine is drawn from: its line with the tile closed, which its bones are made for, the line that
-    /// carries them now, and how far off the screen it is.
+    /// carries them now, how far off the screen it is, and where a mark held at the top of the screen takes it in.
     struct Key: Equatable {
         var rest: Track
         var track: Track
         var q: CGFloat
+        var intake: HomeSpine.Intake?
 
-        init(p: CGFloat, q: CGFloat, layout: HomeHeaderLayout, height: CGFloat) {
+        init(p: CGFloat, q: CGFloat, layout: HomeHeaderLayout, height: CGFloat, lock: MarkLock.Pose? = nil) {
             // With a tile opened while another is still closing, SwiftUI adds the two animations up, to more than 1.
             let q = OpenPose.clamp(q)
             rest = Track(p: 0, q: 0, layout: layout, height: height - OpenPose.pageShift(p: p, layout: layout))
-            track = Track(p: p, q: q, layout: layout, height: height)
+            let track = Track(p: p, q: q, layout: layout, height: height, lock: lock)
+            self.track = track
             self.q = q
+            intake = lock == nil ? nil : MarkLock.intake(markScale: track.markScale)
         }
+    }
+
+    /// The page top's spine at rest in a page top `height` tall: its line, and the envelope its bones are made for.
+    static func rest(layout: HomeHeaderLayout, height: CGFloat) -> (line: HomeSpine.Line, envelope: HomeSpine.Envelope) {
+        envelope(of: Track(p: 0, q: 0, layout: layout, height: height).line)
+    }
+
+    private static func envelope(of rest: HomeSpine.Line) -> (line: HomeSpine.Line, envelope: HomeSpine.Envelope) {
+        let envelope = HomeSpine.Envelope(
+            tip: HomeLineGeometry.insideMark + tailLift, bendStart: rest.bendStart, bendEnd: rest.bendEnd, end: rest.end
+        )
+        return (rest, envelope)
     }
 
     static func layers(_ key: Key) -> [Layer] {
         if let kept = memo.layers(for: key) { return kept }
-        let rest = key.rest.line
-        let envelope = HomeSpine.Envelope(
-            tip: HomeLineGeometry.insideMark + tailLift, bendStart: rest.bendStart, bendEnd: rest.bendEnd, end: rest.end
-        )
+        let (rest, envelope) = envelope(of: key.rest.line)
         let drawing = HomeSpine.top(
             line: key.track.line, envelope: envelope, reel: OpenPose.spineReel(key.q) * rest.bendEnd,
-            whip: OpenPose.spineWhip(key.q)
+            whip: OpenPose.spineWhip(key.q), intake: key.intake
         )
         let layers = drawing.layers.map { Layer(path: Path($0.path), width: $0.width, opacity: Double($0.opacity)) }
         memo.keep(layers, for: key)
