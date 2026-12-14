@@ -15,17 +15,22 @@ enum ProfileLockLayout {
         TitleLockLayout.line(topInset: topInset) - HallOfFameCrownLayout.avatarDiameter / 2
     }
 
-    /// Where it's held, level with the buttons: halfway between back and the right buttons on a pushed profile, in the
-    /// screen's middle otherwise.
+    /// The room it's held in, level with the buttons: from the buttons on the left to those on the right.
     static func dock(width: CGFloat, topInset: CGFloat, leftButtonsWidth: CGFloat, rightButtonsWidth: CGFloat) -> CGRect {
-        let midX = leftButtonsWidth > 0 ? (leftButtonsWidth + width - rightButtonsWidth) / 2 : width / 2
-        let halfWidth = max(0, min(midX - leftButtonsWidth, width - rightButtonsWidth - midX) - 10)
+        let minX = leftButtonsWidth + 10
         return CGRect(
-            x: midX - halfWidth,
+            x: minX,
             y: topInset + buttonsTop + (buttonSize - height) / 2,
-            width: 2 * halfWidth,
+            width: max(0, width - rightButtonsWidth - 10 - minX),
             height: height
         )
+    }
+
+    /// Where the held row (the picture, then the @handle beside it) starts: centered on the screen, as the picture is in
+    /// the page. Someone else's profile has more buttons on the left (Back and Share) than on the right, so a row too
+    /// wide for the middle slides over only as far as it must to stay clear of them.
+    static func rowMinX(rowWidth: CGFloat, screenWidth: CGFloat, dock: CGRect) -> CGFloat {
+        min(max(screenWidth / 2 - rowWidth / 2, dock.minX), dock.maxX - rowWidth)
     }
 }
 
@@ -105,6 +110,7 @@ struct ProfileLockLayer<Handle: View>: View {
                     leftButtonsWidth: leftButtonsWidth,
                     rightButtonsWidth: rightButtonsWidth
                 ),
+                screenWidth: proxy.size.width,
                 avatarURL: avatarURL,
                 handle: handle
             )
@@ -128,6 +134,7 @@ private struct ProfileLockFlight<Handle: View>: View, Animatable {
     let avatarSlot: CGRect
     let handleSlot: CGRect
     let dock: CGRect
+    let screenWidth: CGFloat
     let avatarURL: String?
     let handle: (_ shown: CGFloat) -> Handle
 
@@ -151,9 +158,9 @@ private struct ProfileLockFlight<Handle: View>: View, Animatable {
         // A long @handle shrinks to fit between the buttons.
         let handleScale = min(1, max(0, dock.width - avatarSize - gap) / max(handleSlot.width, 1))
         let handleWidth = handleSlot.width * handleScale
-        // The picture sits alone in the middle, and moves over as the @handle comes in beside it.
+        // The picture sits alone in the screen's middle, and moves over as the @handle comes in beside it.
         let rowWidth = avatarSize + (gap + handleWidth) * handleShown
-        let rowMinX = dock.midX - rowWidth / 2
+        let rowMinX = ProfileLockLayout.rowMinX(rowWidth: rowWidth, screenWidth: screenWidth, dock: dock)
 
         ZStack(alignment: .top) {
             TitleLockGlass(height: dock.maxY + 10)
