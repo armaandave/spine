@@ -1,3 +1,4 @@
+import os
 import secrets
 
 from django.contrib.auth.models import AbstractUser
@@ -17,6 +18,17 @@ VALID_SEARCH_TYPES = [
 def generate_token():
     """Generate a user token."""
     return secrets.token_urlsafe(24)
+
+
+def profile_picture_path(instance, filename):
+    """Give every profile picture a name no picture has had, so its address always shows that one picture.
+
+    Phones (Nuke's disk cache) and Cloudflare keep an image's bytes under its address. The app names every upload
+    avatar.jpeg, so a name freed by one person's replaced picture went to the next upload, and everyone's caches
+    showed the earlier person's picture on the new person's profile.
+    """
+    extension = os.path.splitext(filename)[1].lower()
+    return f"profile_pictures/{secrets.token_hex(16)}{extension}"
 
 
 class HomeSortChoices(models.TextChoices):
@@ -480,7 +492,7 @@ class User(AbstractUser):
     )
 
     profile_picture = models.ImageField(
-        upload_to='profile_pictures/',
+        upload_to=profile_picture_path,
         blank=True,
         null=True,
         help_text="User profile picture",

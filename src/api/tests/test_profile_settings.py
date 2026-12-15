@@ -106,6 +106,25 @@ class ApiProfileSettingsTests(TestCase):
         self.assertFalse(self.user.profile_picture)
         self.assertFalse(Path(avatar_path).exists())
 
+    def test_avatar_never_takes_an_earlier_pictures_address(self):
+        """Each upload answers with its own picture's address.
+
+        Never one an earlier picture (anyone's) had: caches keep pictures by address.
+        """
+        other = get_user_model().objects.create_user(username="other", password="strong-password-123")
+        addresses = []
+        # The app names every upload avatar.jpeg.
+        # Replacing a picture deletes the old file, freeing its name.
+        for user in (self.user, self.user, other):
+            self.client.force_authenticate(user)
+            upload = SimpleUploadedFile("avatar.jpeg", b"picture", content_type="image/jpeg")
+            posted = self.client.post("/api/v1/me/avatar/", {"avatar": upload}, format="multipart")
+            self.assertEqual(posted.status_code, status.HTTP_200_OK)
+            user.refresh_from_db()
+            self.assertTrue(posted.data["avatar_url"].endswith(f"/media/{user.profile_picture.name}"))
+            self.assertNotIn(posted.data["avatar_url"], addresses)
+            addresses.append(posted.data["avatar_url"])
+
     def test_avatar_rejects_missing_bad_type_and_large_file(self):
         missing = self.client.post("/api/v1/me/avatar/", {}, format="multipart")
         bad_type = self.client.post(

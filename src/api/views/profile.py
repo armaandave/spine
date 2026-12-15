@@ -232,7 +232,9 @@ class AvatarView(APIView):
             )
         if old_avatar and old_avatar.name != request.user.profile_picture.name:
             try:
-                old_avatar.delete(save=False)
+                # Through the storage: FieldFile.delete would also clear the
+                # new picture, and the reply below would send the placeholder.
+                old_avatar.storage.delete(old_avatar.name)
             except OSError:
                 logger.warning("Failed to delete replaced avatar for user: %s", request.user.username)
         return Response({"avatar_url": image_url(request, request.user.profile_picture)})
