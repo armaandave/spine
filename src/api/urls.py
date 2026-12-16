@@ -108,6 +108,7 @@ from api.views.profile import (
     UserHOFView,
     UserSearchView,
 )
+from api.views.public_totals import PublicTotalsView
 from api.views.social import (
     BlockView,
     CommentDetailView,
@@ -185,6 +186,7 @@ from api.views.user_content import (
 urlpatterns = [
     path("health/", HealthView.as_view(), name="api-health"),
     path("meta/", MetaView.as_view(), name="api-meta"),
+    path("public-totals/", PublicTotalsView.as_view(), name="api-public-totals"),
     path("mcp/", McpView.as_view(), name="api-mcp"),
     path("ai/chat/", ChatView.as_view(), name="api-ai-chat"),
     path("ai/guide/", GuideView.as_view(), name="api-ai-guide"),

@@ -33,6 +33,16 @@ class RefreshRateThrottle(AuthRateThrottle):
     rate = "60/min"
 
 
+class PublicTotalsRateThrottle(AuthRateThrottle):
+    """Throttle for the website's totals, in a bucket of its own.
+
+    An open page asks twice a minute, and a campus or office can share one address.
+    """
+
+    scope = "public_totals"
+    rate = "120/min"
+
+
 class SearchRateThrottle(UserRateThrottle):
     """Throttle provider-backed search/detail endpoints."""
 
