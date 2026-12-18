@@ -425,15 +425,19 @@ IMG_NONE = "https://www.themoviedb.org/assets/2/v4/glyphicons/basic/glyphicons-b
 REQUEST_TIMEOUT = 120  # seconds
 PER_PAGE = 24
 
-# The AI chat's model, through any OpenAI-style chat API: OpenRouter unless set otherwise.
-AI_BASE_URL = config("AI_BASE_URL", default="https://openrouter.ai/api/v1")
-AI_MODEL = config("AI_MODEL", default="anthropic/claude-haiku-5.5")
-AI_API_KEY = config("AI_API_KEY", default=config("OPENROUTER_API_KEY", default=""))
+# Every AI model is asked through Spine's own Cloudflare AI Gateway, so its spend is on one
+# bill: https://gateway.ai.cloudflare.com/v1/<account id>/spine, and a token that can only
+# run AI through it.
+AI_GATEWAY_URL = config("AI_GATEWAY_URL", default="")
+AI_GATEWAY_TOKEN = config("AI_GATEWAY_TOKEN", default="")
+# The AI chat's model. "anthropic/<model>" is Claude through Anthropic's own API; any other
+# id goes through the gateway's OpenAI-style API ("groq/...", "workers-ai/@cf/...").
+AI_MODEL = config("AI_MODEL", default="anthropic/claude-haiku-5-5")
 # The guide's words are written by this model; AI_MODEL does its tool work.
-AI_VOICE_MODEL = config("AI_VOICE_MODEL", default="anthropic/claude-sonnet-5.5")
+AI_VOICE_MODEL = config("AI_VOICE_MODEL", default="anthropic/claude-sonnet-5-5")
 # A small fast model that writes the replies that steer a suggestion while he thinks;
-# empty means preset replies only.
-AI_FAST_MODEL = config("AI_FAST_MODEL", default="openai/gpt-oss-120b")
+# empty means preset replies only. Groq answers in time: Workers AI's copy takes 1.5 s.
+AI_FAST_MODEL = config("AI_FAST_MODEL", default="groq/openai/gpt-oss-120b")
 # Keep how each turn of the guide went (what his line was told, timings, costs) for its
 # evals. Never in production: it quotes people's diaries.
 AI_GUIDE_TRACE = DEBUG

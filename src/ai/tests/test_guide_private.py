@@ -11,20 +11,20 @@ from ai.tests.test_guide import GuideTestCase
 THEIRS = "my dad died and heat was his film"
 
 
-@override_settings(AI_API_KEY="a-key")
+@override_settings(AI_GATEWAY_URL="https://gateway.test/v1/account/spine", AI_GATEWAY_TOKEN="a-token")
 class ModelHostTests(SimpleTestCase):
-    """What is sent to a model's host is kept by nobody: not the host, not our logs."""
+    """What is sent to a model is kept by nobody: not the gateway, not our logs."""
 
-    def ask(self, status, body):
-        """Ask a model whose host answers with this; return what the host was sent."""
+    def ask(self, status, body, model=None):
+        """Ask a model whose host answers with this; return the request it was sent."""
         sent = []
 
         def host(request):
-            sent.append(json.loads(request.content))
+            sent.append(request)
             return httpx.Response(status, text=body)
 
         with httpx.Client(transport=httpx.MockTransport(host)) as client:
-            asked = model_api.stream([{"role": "user", "content": THEIRS}], None, client=client)
+            asked = model_api.stream([{"role": "user", "content": THEIRS}], None, feature="test", model=model, client=client)
             if status == 200 and "error" not in body:
                 model_api.collect(asked)
             else:
@@ -32,8 +32,12 @@ class ModelHostTests(SimpleTestCase):
                     model_api.collect(asked)
         return sent[0]
 
-    def test_only_hosts_that_keep_nothing_are_asked(self):
-        self.assertEqual(self.ask(200, "data: [DONE]\n\n")["provider"], {"zdr": True})
+    def test_only_hosts_that_keep_nothing_are_asked_and_the_gateway_logs_nothing(self):
+        for model in ("anthropic/claude-haiku-5-5", "groq/openai/gpt-oss-120b"):
+            with self.subTest(model=model):
+                headers = self.ask(200, "data: [DONE]\n\n", model).headers
+
+                self.assertEqual((headers["cf-aig-zdr"], headers["cf-aig-collect-log"]), ("true", "false"))
 
     def test_the_log_says_why_a_host_failed_and_none_of_what_it_was_sent(self):
         error = {"error": {"code": 403, "message": "Your input was flagged", "metadata": {"flagged_input": THEIRS}}}

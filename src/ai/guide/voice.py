@@ -802,12 +802,12 @@ class Writer:
         pieces = model_api.stream(
             messages,
             None,
+            feature="guide-voice",
             model=self.model,
             client=model_api.warm_client(),
             deadline=deadline,
             max_tokens=LINE_TOKENS,
             reasoning=effort,
-            usage={"include": True},
         )
         try:
             while not self.stop.is_set():

@@ -308,12 +308,12 @@ def ask(messages):
     stream = model_api.stream(
         messages,
         None,
+        feature="guide-poster-lines",
         model=settings.AI_VOICE_MODEL,
         client=model_api.warm_client(),
         deadline=started + CALL_TIME,
         max_tokens=TOKENS,
         reasoning=voice.EFFORT,
-        usage={"include": True},
     )
     try:
         reply = model_api.collect(stream)

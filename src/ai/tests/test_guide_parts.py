@@ -232,9 +232,6 @@ class SteerTests(TestCase):
         self.assertEqual([reply["text"] for reply in due], ["darker", "funnier", "newer"])
         self.assertEqual(seen["model"], FAST_MODEL)
         self.assertEqual(seen["response_format"], {"type": "json_object"})
-        self.assertEqual(seen["provider"]["order"], ["groq", "cerebras"])
-        self.assertTrue(seen["provider"]["zdr"])
-        self.assertFalse(seen["provider"]["allow_fallbacks"])
         self.assertIn("media: tv | time: night | last: what should i watch / try this | message: anything like severance", seen["messages"][1]["content"])
 
     def test_the_bucket_is_shown_when_the_small_model_is_late(self):

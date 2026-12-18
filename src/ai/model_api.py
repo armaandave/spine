@@ -1,8 +1,10 @@
-"""The chat's model, reached through an OpenAI-style chat API (OpenRouter by default).
+"""The chat's models, all reached through Spine's own Cloudflare AI Gateway.
 
-Nearly every provider speaks this API, so the model is just a setting. The reply streams
-as server-sent events: its words and tool calls arrive in pieces, and the last event has
-the usage.
+One gateway puts every model's spend on one Cloudflare bill, split by what each call
+is for. Claude goes through it to Anthropic's own Messages API, which keeps the prompt
+cache and the thinking settings; any other model goes through the gateway's
+OpenAI-style API. Either way the reply streams as server-sent events: its words and
+tool calls arrive in pieces, and are read into the same Reply.
 """
 
 import json
@@ -21,11 +23,21 @@ TIMEOUT = httpx.Timeout(90, connect=10)
 # Seconds an idle connection is kept for the next message: httpx alone keeps it for 5.
 KEPT_OPEN = 60
 MAX_TOKENS = 2000
-# Only hosts that keep nothing of what they are sent. A model that has none is refused.
-KEEPS_NOTHING = {"zdr": True}
+# What people write is kept by nobody: the gateway keeps no log of it (what each call
+# cost, and its label, are counted all the same), and Cloudflare sends it only to hosts
+# that keep nothing, where the model has one (Claude does).
+KEEPS_NOTHING = {"cf-aig-collect-log": "false", "cf-aig-zdr": "true"}
+# Added to every call's label beside its feature: the eval commands add {"run": "eval"}.
+LABEL = {}
+# A model id starting with this is Claude, asked through Anthropic's own API.
+CLAUDE = "anthropic/"
+ANTHROPIC_VERSION = "2023-06-01"
+# Claude's reasons for stopping, in the words the OpenAI-style API uses.
+FINISH = {"max_tokens": "length", "tool_use": "tool_calls"}
+THINKING = {"thinking", "redacted_thinking"}
 NO_ANSWER = "The AI didn't answer. Try again in a moment."
 NOT_SET_UP = "AI isn't set up on this server."
-# Seconds nothing is asked once the key has no credit left: a message is then one failed
+# Seconds nothing is asked once the credit has run out: a message is then one failed
 # request and one line in the log, not one for every try and every line he writes.
 OUT_FOR = 30
 
@@ -72,7 +84,7 @@ def warm_client():
     return _client
 
 
-# Until when (on the monotonic clock) the key is taken to have no credit left.
+# Until when (on the monotonic clock) the credit is taken to have run out.
 _out_until = 0.0
 _out_lock = Lock()
 
@@ -80,56 +92,138 @@ _out_lock = Lock()
 def failure(model, code, why, what):
     """Return the error for a host that failed (``code``), with its reason in the log.
 
-    With no credit left the host answers 402, or 403 once the key's own limit is used
-    up. That is one line in the log, easy to find: someone has to add credit.
+    With no credit left the gateway answers 402. That is one line in the log, easy to
+    find: someone has to add credit.
     """
     global _out_until  # noqa: PLW0603
-    if code != 402 and not (code == 403 and "limit exceeded" in str(why).lower()):
+    if code != 402:
         logger.warning("AI model %s %s: %s", model, what, why)
         return ModelError(NO_ANSWER)
     with _out_lock:
         if monotonic() >= _out_until:
-            logger.error("The AI key has no credit left: %s", why)
+            logger.error("The AI Gateway has no credit left: %s", why)
         _out_until = monotonic() + OUT_FOR
     return NoModelError(NO_ANSWER)
 
 
-def stream(messages, tools, *, model=None, client=None, deadline=None, **extra):
+def stream(messages, tools, *, feature, model=None, client=None, deadline=None, **extra):
     """Ask the model; yield its words as text events, and return the whole Reply.
 
+    ``messages`` and ``tools`` are OpenAI-style, whichever API the model is asked
+    through. ``feature`` names what the call is for, so its spend can be told apart.
     ``client`` reuses a connection; ``extra`` adds to the request, such as the reasoning
     effort or a smaller token limit. The reply has until ``deadline`` (on the monotonic
     clock), however much the host sends to keep the connection open.
     """
     model = model or settings.AI_MODEL
-    if not settings.AI_API_KEY:
+    if not (settings.AI_GATEWAY_URL and settings.AI_GATEWAY_TOKEN):
         raise NoModelError(NOT_SET_UP)
     if monotonic() < _out_until:
         raise NoModelError(NO_ANSWER)
-    body = {
-        "model": model,
-        "messages": messages,
-        "stream": True,
-        "stream_options": {"include_usage": True},
-        "max_tokens": MAX_TOKENS,
-        "provider": KEEPS_NOTHING,
-        **({"tools": tools} if tools else {}),
-        **extra,
+    headers = {
+        "cf-aig-authorization": f"Bearer {settings.AI_GATEWAY_TOKEN}",
+        "cf-aig-metadata": json.dumps({"feature": feature, **LABEL}),
+        **KEEPS_NOTHING,
     }
+    if model.startswith(CLAUDE):
+        path, body, read = "anthropic/v1/messages", claude_body(messages, tools, model.removeprefix(CLAUDE), extra), read_claude
+        headers["anthropic-version"] = ANTHROPIC_VERSION
+    else:
+        path, body, read = "compat/chat/completions", openai_body(messages, tools, model, extra), read_stream
     try:
         with (client or httpx).stream(
             "POST",
-            f"{settings.AI_BASE_URL.rstrip('/')}/chat/completions",
-            headers={"Authorization": f"Bearer {settings.AI_API_KEY}"},
+            f"{settings.AI_GATEWAY_URL.rstrip('/')}/{path}",
+            headers=headers,
             json=body,
             timeout=TIMEOUT if deadline is None else until(deadline),
         ) as response:
             if response.status_code >= 400:
                 raise failure(model, response.status_code, reason(response.read()), f"answered {response.status_code}")
-            return (yield from read_stream(in_time(response.iter_lines(), model, deadline), model))
+            return (yield from read(in_time(response.iter_lines(), model, deadline), model))
     except httpx.HTTPError as error:
         logger.warning("AI model %s failed: %s", model, error)
         raise ModelError(NO_ANSWER) from error
+
+
+def openai_body(messages, tools, model, extra):
+    """Return the OpenAI-style request; ``reasoning`` {"effort": ...} is its effort."""
+    effort = (extra.pop("reasoning", None) or {}).get("effort")
+    return {
+        "model": model,
+        "messages": messages,
+        "stream": True,
+        "stream_options": {"include_usage": True},
+        "max_tokens": MAX_TOKENS,
+        **({"tools": tools} if tools else {}),
+        **({"reasoning_effort": effort} if effort else {}),
+        **extra,
+    }
+
+
+def claude_body(messages, tools, model, extra):
+    """Return the same ask as Claude's Messages API takes it.
+
+    ``reasoning`` {"effort": ...} sets how hard Claude thinks, and {"enabled": False}
+    turns its thinking off. Claude writes JSON from the prompt alone, so
+    ``response_format`` is left out.
+    """
+    system, turns = claude_turns(messages)
+    body = {"model": model, "max_tokens": extra.get("max_tokens", MAX_TOKENS), "stream": True, "messages": turns}
+    if system:
+        body["system"] = system
+    if tools:
+        functions = (tool["function"] for tool in tools)
+        body["tools"] = [{"name": f["name"], "description": f.get("description", ""), "input_schema": f["parameters"]} for f in functions]
+    reasoning = extra.get("reasoning") or {}
+    if reasoning.get("enabled") is False:
+        body["thinking"] = {"type": "disabled"}
+    elif reasoning.get("effort"):
+        body["output_config"] = {"effort": reasoning["effort"]}
+    return body
+
+
+def claude_turns(messages):
+    """Return OpenAI-style messages as Claude takes them: system blocks, then turns.
+
+    A reply's tool calls become tool_use blocks after its words, behind the thinking it
+    did first; the tools' answers become tool_result blocks in one turn of theirs.
+    Reasoning kept from another host is left out: Claude reads back only its own.
+    """
+    system, turns = [], []
+    for message in messages:
+        role, content = message["role"], message.get("content")
+        if role == "system" and not turns:
+            system += text_blocks(content)
+        elif role == "tool":
+            result = {"type": "tool_result", "tool_use_id": message["tool_call_id"], "content": content or ""}
+            if turns and turns[-1]["role"] == "user" and turns[-1]["content"][-1].get("type") == "tool_result":
+                turns[-1]["content"].append(result)
+            else:
+                turns.append({"role": "user", "content": [result]})
+        elif role == "assistant":
+            thinking = [detail for detail in message.get("reasoning_details") or [] if detail.get("type") in THINKING]
+            uses = [tool_use(call) for call in message.get("tool_calls") or []]
+            turns.append({"role": "assistant", "content": thinking + text_blocks(content) + uses})
+        else:
+            turns.append({"role": role, "content": text_blocks(content)})
+    return system, turns
+
+
+def text_blocks(content):
+    """Return a message's content as blocks: a string is one text block, blocks stay."""
+    if isinstance(content, list):
+        return [dict(block) for block in content]
+    return [{"type": "text", "text": content}] if content else []
+
+
+def tool_use(call):
+    """Return an OpenAI-style tool call as Claude's tool_use block."""
+    try:
+        arguments = json.loads(call["function"]["arguments"] or "{}")
+    except ValueError:
+        arguments = {}
+    return {"type": "tool_use", "id": call["id"], "name": call["function"]["name"], "input": arguments}
 
 
 def reason(body):
@@ -140,6 +234,8 @@ def reason(body):
     """
     try:
         error = json.loads(body)["error"]
+        # The gateway's own errors come as a list.
+        error = error[0] if isinstance(error, list) else error
         return error["message"] if isinstance(error, dict) else error
     except (ValueError, LookupError, TypeError):
         return "no reason"
@@ -193,6 +289,58 @@ def read_stream(lines, model):
     if provider:
         reply.usage = {**(reply.usage or {}), "provider": provider}
     return reply
+
+
+def read_claude(lines, model):
+    """Read Claude's events; yield its words as they come, and return the Reply.
+
+    Its tool calls come back OpenAI-style, and its thinking blocks as they are, to be
+    sent back unchanged.
+    """
+    reply = Reply(model=model)
+    blocks, usage = {}, {}
+    for event in chunks(lines, model):
+        kind, delta = event.get("type"), event.get("delta") or {}
+        if kind == "message_start":
+            usage = event["message"].get("usage") or {}
+        elif kind == "content_block_start":
+            blocks[event["index"]] = dict(event["content_block"])
+        elif delta.get("type") == "text_delta":
+            reply.text += delta["text"]
+            yield {"type": "text", "text": delta["text"]}
+        elif kind == "content_block_delta":
+            add_claude_piece(blocks[event["index"]], delta)
+        elif kind == "message_delta":
+            reply.finish = FINISH.get(delta.get("stop_reason"), "stop")
+            usage = {**usage, **(event.get("usage") or {})}
+    for block in (blocks[index] for index in sorted(blocks)):
+        if block["type"] == "tool_use":
+            function = {"name": block["name"], "arguments": block.get("arguments") or "{}"}
+            reply.tool_calls.append({"id": block["id"], "type": "function", "function": function})
+        elif block["type"] in THINKING:
+            reply.reasoning_details.append(block)
+    reply.usage = usage_of(usage)
+    return reply
+
+
+def add_claude_piece(block, delta):
+    """Add a streamed piece of a tool call's input, or of thinking, to its block."""
+    if delta["type"] == "input_json_delta":
+        block["arguments"] = block.get("arguments", "") + delta["partial_json"]
+    elif delta["type"] == "thinking_delta":
+        block["thinking"] += delta["thinking"]
+    elif delta["type"] == "signature_delta":
+        block["signature"] = delta["signature"]
+
+
+def usage_of(usage):
+    """Return Claude's usage in the OpenAI-style words the evals read."""
+    cached, written = usage.get("cache_read_input_tokens") or 0, usage.get("cache_creation_input_tokens") or 0
+    return {
+        "prompt_tokens": (usage.get("input_tokens") or 0) + cached + written,
+        "completion_tokens": usage.get("output_tokens") or 0,
+        "prompt_tokens_details": {"cached_tokens": cached, "cache_write_tokens": written},
+    }
 
 
 def chunks(lines, model):
