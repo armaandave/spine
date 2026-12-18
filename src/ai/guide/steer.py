@@ -22,8 +22,6 @@ from ai.guide import replies
 # How long the fast model has before the bucket is shown instead.
 DEADLINE = 0.65
 FAST_TOKENS = 400
-# The fast model is asked through the hosts that don't keep what they're sent.
-PROVIDERS = {"order": ["groq", "cerebras"], "only": ["groq", "cerebras"], "allow_fallbacks": False, "zdr": True}
 # Calls that wait on a model API and nothing else, so they run beside the turn.
 POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="guide")
 
@@ -212,6 +210,7 @@ def ask_fast_model(message, media_type, hour, last):
             model_api.stream(
                 messages,
                 None,
+                feature="guide-steer",
                 model=settings.AI_FAST_MODEL,
                 client=model_api.warm_client(),
                 deadline=monotonic() + DEADLINE,
@@ -219,7 +218,6 @@ def ask_fast_model(message, media_type, hour, last):
                 temperature=0.3,
                 response_format={"type": "json_object"},
                 reasoning={"effort": "low"},
-                provider=PROVIDERS,
             ),
         )
         body = json.loads(reply.text)

@@ -73,7 +73,7 @@ def turn(chat, text=None, *, request, pick=None, model=None):
     definitions = tool_definitions()
     for _ in range(MAX_ROUNDS):
         try:
-            reply = yield from model_api.stream(messages, definitions, model=model)
+            reply = yield from model_api.stream(messages, definitions, feature="chat", model=model)
         except model_api.ModelError as error:
             yield {"type": "error", "message": str(error)}
             return

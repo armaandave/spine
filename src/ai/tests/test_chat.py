@@ -36,7 +36,7 @@ class FakeModel:
         self.replies = list(replies)
         self.sent = []
 
-    def stream(self, messages, tools, *, model=None):
+    def stream(self, messages, tools, *, feature, model=None):
         self.sent.append(list(messages))
         reply = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
         if isinstance(reply, Exception):

@@ -79,6 +79,7 @@ def ask(asked, said="", occasion=""):
         model_api.stream(
             messages,
             None,
+            feature="guide-names",
             model=settings.AI_VOICE_MODEL,
             client=model_api.warm_client(),
             deadline=monotonic() + DEADLINE,

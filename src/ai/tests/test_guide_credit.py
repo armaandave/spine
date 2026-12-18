@@ -11,13 +11,12 @@ from ai.tests.guide_support import events_of, turn_of
 from ai.tests.test_guide import URL, GuideTestCase
 from lists.models import CustomList
 
-NO_CREDIT = {"error": {"code": 402, "message": "This request requires more credits, or fewer max_tokens."}}
-LIMIT_REACHED = {"error": {"code": 403, "message": "Key limit exceeded (total limit)."}}
+NO_CREDIT = {"success": False, "error": [{"code": 2021, "message": "Insufficient unified billing credits"}]}
 
 
-@override_settings(AI_API_KEY="a-key")
+@override_settings(AI_GATEWAY_URL="https://gateway.test/v1/account/spine", AI_GATEWAY_TOKEN="a-token")
 class NoCreditTests(SimpleTestCase):
-    """A key with no credit left is told from a host that failed, and left alone."""
+    """Credit that has run out is told from a host that failed, and left alone."""
 
     def setUp(self):
         self.enterContext(patch.object(model_api, "_out_until", 0.0))
@@ -31,11 +30,12 @@ class NoCreditTests(SimpleTestCase):
             return httpx.Response(status, text=body)
 
         with httpx.Client(transport=httpx.MockTransport(host)) as client, self.assertRaises(model_api.ModelError) as raised:
-            model_api.collect(model_api.stream([], None, client=client))
+            model_api.collect(model_api.stream([], None, feature="test", client=client))
         return raised.exception
 
     def test_however_the_host_says_it_the_log_says_it_once_and_plainly(self):
-        for status, body in ((402, json.dumps(NO_CREDIT)), (403, json.dumps(LIMIT_REACHED)), (200, f"data: {json.dumps(NO_CREDIT)}\n\n")):
+        stopped = {"type": "error", "error": {"code": 402, "message": "Insufficient unified billing credits"}}
+        for status, body in ((402, json.dumps(NO_CREDIT)), (200, f"data: {json.dumps(stopped)}\n\n")):
             model_api._out_until = 0.0
             with self.subTest(status=status), self.assertLogs("ai.model_api", "INFO") as logs:
                 first, second = self.ask((status, body)), self.ask()
@@ -43,7 +43,7 @@ class NoCreditTests(SimpleTestCase):
                 self.assertIsInstance(first, model_api.NoModelError)
                 self.assertIsInstance(second, model_api.NoModelError, "and nothing was asked again")
                 self.assertEqual(str(first), model_api.NO_ANSWER, "the older chat says what it always did")
-                self.assertEqual([line.split(": ")[0] for line in logs.output], ["ERROR:ai.model_api:The AI key has no credit left"])
+                self.assertEqual([line.split(": ")[0] for line in logs.output], ["ERROR:ai.model_api:The AI Gateway has no credit left"])
 
     def test_any_other_failure_is_only_that_hosts(self):
         with self.assertLogs("ai.model_api", "WARNING"):
@@ -52,7 +52,7 @@ class NoCreditTests(SimpleTestCase):
         self.assertNotIsInstance(error, model_api.NoModelError)
 
 
-@override_settings(AI_API_KEY="a-key")
+@override_settings(AI_GATEWAY_URL="https://gateway.test/v1/account/spine", AI_GATEWAY_TOKEN="a-token")
 class NoCreditTurnTests(GuideTestCase):
     """With no credit he says so his own way, after one request and one log line."""
 
@@ -65,7 +65,7 @@ class NoCreditTurnTests(GuideTestCase):
         self.enterContext(patch.object(model_api, "warm_client", return_value=client))
 
     def host(self, request):
-        """Answer every request as a key with no credit is answered."""
+        """Answer every request as the gateway does once the credit has run out."""
         self.asked.append(json.loads(request.content)["model"])
         return httpx.Response(402, json=NO_CREDIT)
 

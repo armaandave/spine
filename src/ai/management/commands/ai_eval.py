@@ -5,11 +5,11 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 
-from ai import evals
+from ai import evals, model_api
 
 
 class Command(BaseCommand):
-    """Run the AI chat's eval on real models: a few cents a run; needs AI_API_KEY."""
+    """Run the AI chat's eval on real models: a few cents a run; needs the gateway."""
 
     help = "Run the AI chat's eval on one or more models and print what passed (ai/evals.py)."
 
@@ -22,9 +22,10 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         """Run each case on each model, then sum up."""
-        if not settings.AI_API_KEY:
-            message = "Set AI_API_KEY (or OPENROUTER_API_KEY) first."
+        if not (settings.AI_GATEWAY_URL and settings.AI_GATEWAY_TOKEN):
+            message = "Set AI_GATEWAY_URL and AI_GATEWAY_TOKEN first."
             raise CommandError(message)
+        model_api.LABEL["run"] = "eval"
         user = get_user_model().objects.filter(username=options["user"]).first()
         if user is None:
             message = f"No user named {options['user']}."

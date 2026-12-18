@@ -17,7 +17,7 @@ from ai.tests.test_guide import GuideTestCase
 LOST = {"type": "error", "message": failures.LOST}
 
 
-@override_settings(AI_API_KEY="fake")
+@override_settings(AI_GATEWAY_URL="https://gateway.test/v1/account/spine", AI_GATEWAY_TOKEN="a-token")
 class DeadlineTests(SimpleTestCase):
     """A reply has a time to come in, whatever its host does."""
 
@@ -30,7 +30,7 @@ class DeadlineTests(SimpleTestCase):
         client = SimpleNamespace(stream=lambda *_, **__: nullcontext(response))
 
         with self.assertRaisesMessage(model_api.ModelError, model_api.NO_ANSWER):
-            model_api.collect(model_api.stream([], None, client=client, deadline=monotonic() + 0.05))
+            model_api.collect(model_api.stream([], None, feature="test", client=client, deadline=monotonic() + 0.05))
 
 
 class TurnLimitTests(GuideTestCase):

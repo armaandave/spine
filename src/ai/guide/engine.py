@@ -507,9 +507,9 @@ class Exchange:
         stream = model_api.stream(
             messages,
             toolset.definitions(),
+            feature="guide-tools",
             client=model_api.warm_client(),
             deadline=self.deadline,
-            usage={"include": True},
             reasoning=TOOL_REASONING,
         )
         return model_api.collect(stream)
