@@ -12,7 +12,8 @@ Usage: scripts/trending/run.py [--to production,test-backend] [--checkout PATH]
   --checkout  import into that checkout's own dev database instead (never the main checkout's)
 
 Everything a run asked and got is kept in ~/.local/state/spine-trending/<day>/: each list's
-raw answer, payload.json (what was imported) and run.log. A long-lived login made with
+full log (<list>.jsonl: every search and what came back) and answer (<list>.json),
+payload.json (what was imported) and run.log. A long-lived login made with
 `claude setup-token` is read from ~/.config/spine-trending/claude-token when that file exists;
 otherwise `claude` uses its normal login. Runs on the system Python (3.9): standard library only.
 """
@@ -56,8 +57,9 @@ TYPES = ["movie", "tv", "game", "book", "album", "anime", "manga", "comic"]
 
 PROMPT = (
     "Today is {today}.\n\n"
-    "What are the {count} biggest {kind} in the world right now, the ones everyone is {verb} "
-    "and talking about?{rank_together} Search the web to find out. Count the hits of the moment, "
+    "What are the {count} biggest {kind} in the world this week, the ones people are {verb} "
+    "and talking about right now? Rank them{rank_together} by how big each one is this week, not by "
+    "totals built up since it came out. Search the web to find out. Count the hits of the moment, "
     "not evergreen titles that are always this big.{links}"
 )
 LINKS = {
@@ -103,7 +105,7 @@ def schema(key):
 
 def prompt(key, today):
     kind, verb, count = LISTS[key]
-    together = " Rank them against each other in one list." if key == "all" else ""
+    together = " against each other in one list," if key == "all" else ""
     return PROMPT.format(
         today=f"{today:%A}, {today:%B} {today.day}, {today.year}",
         count=count,
@@ -138,7 +140,7 @@ class Run:
             "--setting-sources", "",
             "--strict-mcp-config",
             "--no-session-persistence",
-            "--output-format", "json",
+            "--output-format", "stream-json", "--verbose",
             "--json-schema", json.dumps(schema(key)),
             "--append-system-prompt", RULES.format(searches=searches),
             prompt(key, self.day),
@@ -151,12 +153,12 @@ class Run:
             except subprocess.TimeoutExpired:
                 self.log(f"{key}: try {attempt} took over {RUN_SECONDS // 60} minutes")
                 continue
-            (self.folder / f"{key}.json").write_text(done.stdout)
-            try:
-                answer = json.loads(done.stdout)
-            except ValueError:
+            (self.folder / f"{key}.jsonl").write_text(done.stdout)
+            answer = final_answer(done.stdout)
+            if answer is None:
                 self.log(f"{key}: try {attempt} exit {done.returncode}: {done.stderr.strip()[:300]}")
                 continue
+            (self.folder / f"{key}.json").write_text(json.dumps(answer))
             picks = (answer.get("structured_output") or {}).get("picks")
             if picks and not answer.get("is_error"):
                 self.log(f"{key}: {len(picks)} picks, {answer.get('num_turns')} turns, {answer.get('duration_ms', 0) // 1000}s")
@@ -196,6 +198,18 @@ class Run:
         if done.returncode:
             self.log(done.stderr.strip()[-1500:])
         return done.returncode == 0
+
+
+def final_answer(stream):
+    """The answer at the end of a run's stream-json log (its "result" event), or None."""
+    for line in reversed(stream.splitlines()):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "result":
+            return event
+    return None
 
 
 def base_env():

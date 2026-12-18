@@ -18,7 +18,11 @@ picks them each morning on HomeMac, with Claude on Armaan's subscription.
    off, filled from their types' own lists. Home shows it, subtitled "Worldwide". Without a list (an older
    server, or before the first day), Home's Trending is what friends logged, as before.
 
-Each day's raw answers, `payload.json` and `run.log` are in `~/.local/state/spine-trending/<day>/`.
+Each day's runs are in `~/.local/state/spine-trending/<day>/`: each list's full log (`<list>.jsonl`, every
+search and what came back, about 125 KB) and answer (`<list>.json`), `payload.json` and `run.log`.
+
+The question ranks by this week, "not by totals built up since it came out": without that, on a release
+week a title four weeks in could rank on its running total above a bigger one opening that day.
 
 ## Setup (once, on HomeMac, after the ship)
 
