@@ -23,9 +23,10 @@ TIMEOUT = httpx.Timeout(90, connect=10)
 # Seconds an idle connection is kept for the next message: httpx alone keeps it for 5.
 KEPT_OPEN = 60
 MAX_TOKENS = 2000
-# The gateway keeps no log of what it is sent (people's diaries); what each call cost,
-# and its label, are counted all the same.
-KEEPS_NOTHING = {"cf-aig-collect-log": "false"}
+# What people write is kept by nobody: the gateway keeps no log of it (what each call
+# cost, and its label, are counted all the same), and Cloudflare sends it only to hosts
+# that keep nothing, where the model has one (Claude does).
+KEEPS_NOTHING = {"cf-aig-collect-log": "false", "cf-aig-zdr": "true"}
 # Added to every call's label beside its feature: the eval commands add {"run": "eval"}.
 LABEL = {}
 # A model id starting with this is Claude, asked through Anthropic's own API.

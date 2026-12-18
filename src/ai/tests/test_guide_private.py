@@ -32,10 +32,12 @@ class ModelHostTests(SimpleTestCase):
                     model_api.collect(asked)
         return sent[0]
 
-    def test_the_gateway_keeps_no_log_of_any_model(self):
+    def test_only_hosts_that_keep_nothing_are_asked_and_the_gateway_logs_nothing(self):
         for model in ("anthropic/claude-haiku-5-5", "groq/openai/gpt-oss-120b"):
             with self.subTest(model=model):
-                self.assertEqual(self.ask(200, "data: [DONE]\n\n", model).headers["cf-aig-collect-log"], "false")
+                headers = self.ask(200, "data: [DONE]\n\n", model).headers
+
+                self.assertEqual((headers["cf-aig-zdr"], headers["cf-aig-collect-log"]), ("true", "false"))
 
     def test_the_log_says_why_a_host_failed_and_none_of_what_it_was_sent(self):
         error = {"error": {"code": 403, "message": "Your input was flagged", "metadata": {"flagged_input": THEIRS}}}
