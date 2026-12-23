@@ -271,9 +271,10 @@ struct HomeTopArtView: View {
             .frame(maxHeight: .infinity)
             .padding(.bottom, -inset)
             // Two copies more than the height needs: a lazy stack's height is an estimate until its rows are built, and the
-            // end of the page must never show the black under the last copy.
+            // end of the page must never show the black under the last copy. The count only grows: near a step the estimate
+            // can go back and forth as the count is written, which laid Home out forever (a frozen Home).
             .onGeometryChange(for: Int.self) { HomeBackdropArt.meltCopies(pageHeight: $0.size.height + 2 * HomeBackdropArt.meltStep) } action: { count in
-                if copies != count { copies = count }
+                if copies < count { copies = count }
             }
             .overlay(alignment: .top) {
                 if let backdrop {

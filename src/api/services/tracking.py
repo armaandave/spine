@@ -460,6 +460,8 @@ def log_book_progress(
     value,
     notes="",
     progressed_on=None,
+    note="",
+    contains_spoilers=False,
 ):
     """Log a book reading session."""
     book = get_tracking(user, source=source, media_type=MediaTypes.BOOK.value, media_id=media_id)
@@ -480,6 +482,8 @@ def log_book_progress(
             value=value,
             notes=notes,
             progressed_on=progressed_on,
+            note=note,
+            contains_spoilers=contains_spoilers,
         )
         book.refresh_from_db()
     return book

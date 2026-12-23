@@ -20,7 +20,8 @@ enum FeedCardPresenter {
         }
 
         let (title, tag) = titleAndTag(for: item)
-        let review = ActivityFeedPresentation.reviewText(for: item)
+        let note = item.progressNote
+        let review = note?.words ?? ActivityFeedPresentation.reviewText(for: item)
         let kind: FeedCardKind
         let headline: FeedHeadline?
         var meter: ProgressMeterModel?
@@ -42,17 +43,19 @@ enum FeedCardPresenter {
         let amountPages = hasAmount(headline) ? PercentPages.count(for: item) : nil
         let seasonTag = tag == nil ? seasonTagText(for: item) : nil
 
-        // A log's bar never pushes its review line out: the card grows one line to keep it (the Check cap).
+        // A log's bar never pushes its review line out, nor a day's bar its note: the card grows one line to keep it
+        // (the Check cap).
         let isLogBar = kind == .log && meter != nil
+        let keepsWords = isLogBar || note != nil
         let details = FeedDetailPlanner.rows(
-            hasMeter: meter != nil && !isLogBar,
+            hasMeter: meter != nil && !keepsWords,
             hasHeadline: headline != nil,
-            spoilers: item.containsSpoilers == true,
+            spoilers: note?.containsSpoilers ?? (item.containsSpoilers == true),
             review: review,
             favorite: nil,
             quiet: nil
         )
-        let height = isLogBar && !details.isEmpty ? HomeDesign.Metric.logCardHeight : HomeDesign.Metric.cardHeight
+        let height = meter != nil && keepsWords && !details.isEmpty ? HomeDesign.Metric.logCardHeight : HomeDesign.Metric.cardHeight
         let engagement = item.engagement
         let hint = ActivityFeedPresentation.destinationHint(for: item)
 
@@ -84,7 +87,8 @@ enum FeedCardPresenter {
             meterCheck: isLogBar,
             holdMedia: item.media,
             amountPages: amountPages,
-            seasonTag: seasonTag
+            seasonTag: seasonTag,
+            detailsFollowMeter: note != nil
         )
     }
 
@@ -219,6 +223,14 @@ enum FeedCardPresenter {
             return ProgressDay(
                 kind: .status,
                 headline: .moves(pills: moves, tail: standing?.whereText),
+                meter: meter(from: standing, isStatus: true)
+            )
+        }
+        // A note with no new number: where the person was when they wrote it, so its spoilers have a place.
+        if item.progressNote != nil, let place = standing?.whereText {
+            return ProgressDay(
+                kind: .progress,
+                headline: .status(words: place, tail: nil),
                 meter: meter(from: standing, isStatus: true)
             )
         }

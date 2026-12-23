@@ -45,6 +45,8 @@ nonisolated enum HomeFeedSpec {
     static let detailsGap: CGFloat = 3
     static let textLine: CGFloat = 17
     static let meterTop: CGFloat = 12
+    /// From a bar to the note under it.
+    static let noteTop: CGFloat = 8
     /// The like and comment counts sit on the author line, this far after the day.
     static let countsGap: CGFloat = 10
     static let countsHeight: CGFloat = 11
@@ -79,6 +81,8 @@ nonisolated struct FeedPostLayout: Equatable {
     let details: [Detail]
     /// The meter's own height, or nil without a meter.
     let meterHeight: CGFloat?
+    /// The words go under the meter (a progress note), not over it.
+    var detailsFollowMeter = false
     /// The rail's room on each side in the width it was made for: Home's cord and page margin, or none where a rail
     /// stands alone (the AI tab's).
     var railLeft: CGFloat = HomeFeedSpec.railLeft
@@ -92,10 +96,16 @@ nonisolated struct FeedPostLayout: Equatable {
         var height = HomeFeedSpec.authorHeight + HomeFeedSpec.titleTop + CGFloat(titleLines) * HomeFeedSpec.titleLine
         if hasMarks { height += HomeFeedSpec.marksTop + HomeFeedSpec.marksHeight }
         for (index, detail) in details.enumerated() {
-            height += (index == 0 ? HomeFeedSpec.detailsTop : HomeFeedSpec.detailsGap) + detail.height
+            height += topMargin(ofDetail: index) + detail.height
         }
         if let meterHeight { height += HomeFeedSpec.meterTop + meterHeight }
         return height
+    }
+
+    /// The gap over a line of words.
+    func topMargin(ofDetail index: Int) -> CGFloat {
+        guard index == 0 else { return HomeFeedSpec.detailsGap }
+        return detailsFollowMeter && meterHeight != nil ? HomeFeedSpec.noteTop : HomeFeedSpec.detailsTop
     }
 
     /// The art's height: the text's, or `minimumArtHeight` when that is more.
@@ -121,6 +131,7 @@ nonisolated struct FeedPostLayout: Equatable {
             posterSize: .zero, textLeft: 0, textWidth: 0, titleLines: 1, hasMarks: rendersMarks(card.headline),
             details: card.details.map { Detail(row: $0, lines: 1) },
             meterHeight: card.meter.map { ProgressMeterMetrics.height(for: $0.kind) },
+            detailsFollowMeter: card.detailsFollowMeter,
             minimumArtHeight: minimumArtHeight
         )
         var artWidth = (fewest.artHeight * aspect).rounded()
@@ -143,7 +154,8 @@ nonisolated struct FeedPostLayout: Equatable {
     private func withPoster(_ size: CGSize) -> FeedPostLayout {
         FeedPostLayout(
             posterSize: size, textLeft: textLeft, textWidth: textWidth, titleLines: titleLines, hasMarks: hasMarks,
-            details: details, meterHeight: meterHeight, railLeft: railLeft, railRight: railRight,
+            details: details, meterHeight: meterHeight, detailsFollowMeter: detailsFollowMeter, railLeft: railLeft,
+            railRight: railRight,
             minimumArtHeight: minimumArtHeight
         )
     }
@@ -195,6 +207,7 @@ nonisolated struct FeedPostLayout: Equatable {
             hasMarks: rendersMarks(card.headline),
             details: details,
             meterHeight: card.meter.map { ProgressMeterMetrics.height(for: $0.kind) },
+            detailsFollowMeter: card.detailsFollowMeter,
             railLeft: railLeft,
             railRight: railRight,
             minimumArtHeight: minimumArtHeight

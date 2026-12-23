@@ -1,7 +1,7 @@
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
-from social.models import PushDevice
+from social.models import ProgressChange, PushDevice
 
 
 class LikeSerializer(serializers.Serializer):
@@ -12,12 +12,21 @@ class LikeSerializer(serializers.Serializer):
 
 
 class ProgressFixSerializer(serializers.Serializer):
-    """Validate the number an older progress row is fixed to."""
+    """Validate what a progress row is fixed to: its number, its note, or both."""
 
     # Kept as sent: the row's unit decides whole numbers and decimals.
-    value = serializers.DecimalField(max_digits=8, decimal_places=2, min_value=0)
+    value = serializers.DecimalField(max_digits=8, decimal_places=2, min_value=0, required=False)
     # Which number a game's day edits, when it saved both: its `edit.unit`.
     unit = serializers.CharField(required=False, allow_null=True)
+    # Empty takes the note away and keeps the save (AC-11).
+    note = serializers.CharField(required=False, allow_blank=True, max_length=ProgressChange.NOTE_LENGTH)
+    contains_spoilers = serializers.BooleanField(required=False)
+
+    def validate(self, attrs):
+        """Refuse a fix that changes nothing."""
+        if not attrs.keys() & {"value", "note", "contains_spoilers"}:
+            raise serializers.ValidationError({"value": "This field is required."})
+        return attrs
 
 
 class CommentWriteSerializer(serializers.Serializer):

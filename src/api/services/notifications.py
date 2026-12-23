@@ -292,7 +292,7 @@ def _targets(lines, request=None):
     targets = {}
     types = set(exposure.media_types())
     entries = list(DiaryEntry.objects.filter(id__in=ids[ContentLike.DIARY_ENTRY]).select_related("item"))
-    posts = list(ProgressPost.objects.filter(id__in=ids[ContentLike.PROGRESS_POST]))
+    posts = list(ProgressPost.objects.filter(id__in=ids[ContentLike.PROGRESS_POST]).select_related("change"))
     post_items = _post_items(posts)
     prime_curated_artwork([entry.item for entry in entries] + list(post_items.values()))
     for entry in entries:
@@ -313,7 +313,7 @@ def _targets(lines, request=None):
                 "phrase": "your progress on {title}",
                 "poster_url": artwork_from_item(item, request=request)["poster_url"],
                 "route": {"kind": "progress", "id": address},
-                "spoilers": False,
+                "spoilers": bool(post.change and post.change.contains_spoilers),
             }
     for custom_list in CustomList.objects.filter(id__in=ids[ContentLike.CUSTOM_LIST]):
         targets[(ContentLike.CUSTOM_LIST, custom_list.id)] = {
@@ -360,6 +360,8 @@ def _post_items(posts):
 
 def _post_address(post, item):
     """Return the id that opens a day's progress, as the feed's ``object.id`` does."""
+    if post.change_id:
+        return post.change_id
     # Imported here: the activity module is large and this is its only use.
     from api.services import activity
 

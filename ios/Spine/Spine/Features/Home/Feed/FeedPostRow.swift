@@ -213,17 +213,22 @@ struct FeedPostRail: View {
                 marksRow(headline)
                     .padding(.top, HomeFeedSpec.marksTop)
             }
-            ForEach(Array(layout.details.enumerated()), id: \.offset) { index, detail in
-                detailRow(detail)
-                    .padding(.top, index == 0 ? HomeFeedSpec.detailsTop : HomeFeedSpec.detailsGap)
-            }
+            if !layout.detailsFollowMeter { detailRows }
             if let meter = model.meter {
                 meterView(meter)
                     .modifier(PaleLook(look: held, delay: PaleLook.step * 2))
                     .padding(.top, HomeFeedSpec.meterTop)
             }
+            if layout.detailsFollowMeter { detailRows }
         }
         .frame(width: layout.textWidth, alignment: .topLeading)
+    }
+
+    private var detailRows: some View {
+        ForEach(Array(layout.details.enumerated()), id: \.offset) { index, detail in
+            detailRow(detail)
+                .padding(.top, layout.topMargin(ofDetail: index))
+        }
     }
 
     /// The line above the title: the author's own is drawn over the rail as its link, so this keeps its place; a caption is
@@ -371,7 +376,7 @@ struct FeedPostRail: View {
         switch detail.row {
         case let .spoilers(text, _):
             // Tapping the blurred lines shows them here; the rest of the post still opens it.
-            SpoilerCover(entryId: model.diaryEntryId, isMarked: true, fontSize: 12.5) {
+            SpoilerCover(entryId: model.spoilerId, isMarked: true, fontSize: 12.5) {
                 reviewText(text, detail: detail)
             }
         case let .review(text, _):

@@ -320,7 +320,18 @@ class DeleteTests(RowEditBase):
         row = next(row for row in self.rows(show).values())
         self.assertEqual(self.page(row, method="delete").status_code, 400)
         self.assertEqual(self.page(row, method="patch", value=1).status_code, 400)
-        self.assertEqual(self.page(row).json()["viewer"], {"can_view": True, "has_liked": False, "can_edit": False, "can_delete": False, "edit": None})
+        self.assertEqual(
+            self.page(row).json()["viewer"],
+            {
+                "can_view": True,
+                "has_liked": False,
+                "can_edit": False,
+                "can_delete": False,
+                "edit": None,
+                "can_edit_note": False,
+                "can_delete_note": False,
+            },
+        )
 
     def test_a_finished_or_stopped_read_has_no_controls(self):
         family = FAMILIES["book"]
@@ -546,6 +557,8 @@ class ViewerFieldsTests(RowEditBase):
                     "min": None,
                     "max": 400,
                 },
+                "can_edit_note": False,
+                "can_delete_note": False,
             },
         )
         older = self.page(rows["2025-12-20"]).json()["viewer"]

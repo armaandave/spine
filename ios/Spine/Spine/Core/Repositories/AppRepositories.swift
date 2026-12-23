@@ -193,6 +193,8 @@ protocol TrackingRepository {
     func updateBookProgress(source: String, mediaId: String, progressType: String, value: Decimal, notes: String) async throws -> TrackingState
     /// The same save on the day the progress sheet's date row named (`progressed_on`, "YYYY-MM-DD"); nil is today.
     func updateBookProgress(source: String, mediaId: String, progressType: String, value: Decimal, notes: String, progressedOn: String?) async throws -> TrackingState
+    /// The progress sheet's save: a place, a note (AC-11), or both.
+    func updateBookProgress(source: String, mediaId: String, request: BookProgressRequest) async throws -> TrackingState
     func completeBook(source: String, mediaId: String, completedAt: Date?) async throws -> TrackingState
     // The actions and deletes below return nil when the server answers 204 (the item is no longer tracked).
     func performBookAction(source: String, mediaId: String, action: String, request: BookActionRequest) async throws -> TrackingState?
@@ -202,6 +204,7 @@ protocol TrackingRepository {
     func completeBook(source: String, mediaId: String, request: BookCompletionWriteRequest) async throws -> BookCompletionResponse
     func updateSeriesProgress(ref: MediaRef, value: Int, mutationId: UUID) async throws -> TrackingState
     func updateSeriesProgress(ref: MediaRef, value: Int, mutationId: UUID, progressedOn: String?) async throws -> TrackingState
+    func updateSeriesProgress(ref: MediaRef, request: SeriesProgressRequest) async throws -> TrackingState
     func performSeriesAction(ref: MediaRef, action: String, request: BookActionRequest) async throws -> TrackingState?
     func updateSeriesAttempt(ref: MediaRef, attemptId: Int, request: BookJourneyWriteRequest) async throws -> TrackingState
     func deleteSeriesAttempt(ref: MediaRef, attemptId: Int) async throws -> TrackingState?
@@ -257,6 +260,18 @@ extension TrackingRepository {
     }
     func updateBookProgress(source: String, mediaId: String, progressType: String, value: Decimal, notes: String, progressedOn _: String?) async throws -> TrackingState {
         try await updateBookProgress(source: source, mediaId: mediaId, progressType: progressType, value: value, notes: notes)
+    }
+    /// A repository that doesn't take a note saves the number alone.
+    func updateBookProgress(source: String, mediaId: String, request: BookProgressRequest) async throws -> TrackingState {
+        try await updateBookProgress(
+            source: source, mediaId: mediaId, progressType: request.progressType, value: request.value ?? 0,
+            notes: request.notes, progressedOn: request.progressedOn
+        )
+    }
+    func updateSeriesProgress(ref: MediaRef, request: SeriesProgressRequest) async throws -> TrackingState {
+        try await updateSeriesProgress(
+            ref: ref, value: request.value ?? 0, mutationId: request.mutationId, progressedOn: request.progressedOn
+        )
     }
     func performSeriesAction(ref _: MediaRef, action _: String, request _: BookActionRequest) async throws -> TrackingState? { fatalError("Not implemented") }
     func updateSeriesAttempt(ref _: MediaRef, attemptId _: Int, request _: BookJourneyWriteRequest) async throws -> TrackingState { fatalError("Not implemented") }
@@ -1540,11 +1555,13 @@ struct APITrackingRepository: TrackingRepository {
     }
 
     func updateBookProgress(source: String, mediaId: String, progressType: String, value: Decimal, notes: String, progressedOn: String?) async throws -> TrackingState {
-        try await client.post(
-            "/tracking/\(source)/book/\(mediaId)/progress/",
-            body: BookProgressRequest(progressType: progressType, value: value, notes: notes, progressedOn: progressedOn),
-            authenticated: true
-        )
+        try await updateBookProgress(source: source, mediaId: mediaId, request: BookProgressRequest(
+            progressType: progressType, value: value, notes: notes, progressedOn: progressedOn
+        ))
+    }
+
+    func updateBookProgress(source: String, mediaId: String, request: BookProgressRequest) async throws -> TrackingState {
+        try await client.post("/tracking/\(source)/book/\(mediaId)/progress/", body: request, authenticated: true)
     }
 
     func completeBook(source: String, mediaId: String, completedAt: Date?) async throws -> TrackingState {
@@ -1599,10 +1616,14 @@ struct APITrackingRepository: TrackingRepository {
     }
 
     func updateSeriesProgress(ref: MediaRef, value: Int, mutationId: UUID, progressedOn: String?) async throws -> TrackingState {
+        try await updateSeriesProgress(ref: ref, request: SeriesProgressRequest(
+            value: value, mutationId: mutationId, progressedOn: progressedOn
+        ))
+    }
+
+    func updateSeriesProgress(ref: MediaRef, request: SeriesProgressRequest) async throws -> TrackingState {
         try await client.post(
-            "/tracking/\(ref.source)/\(ref.mediaType)/\(ref.mediaId)/progress/",
-            body: SeriesProgressRequest(value: value, mutationId: mutationId, progressedOn: progressedOn),
-            authenticated: true
+            "/tracking/\(ref.source)/\(ref.mediaType)/\(ref.mediaId)/progress/", body: request, authenticated: true
         )
     }
 

@@ -13,6 +13,7 @@ from datetime import UTC, date, datetime
 
 from django.apps import apps
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import (
     Case,
     Count,
@@ -431,8 +432,11 @@ def _page_items(page, request, *, list_view):
 
 
 def _post_key(row):
-    """Return what a day's likes and comments attach to: the person, title and day."""
-    return {"actor_id": row.actor_id, "title_key": row.title_key, "day": row.day}
+    """Return what a row's likes and comments attach to: the person, title and day.
+
+    A save with a note has its own, by its change (AC-11).
+    """
+    return {"actor_id": row.actor_id, "title_key": row.title_key, "day": row.day, "change_id": row.note_id}
 
 
 def _visible_logs(queryset, *, follows):
@@ -474,6 +478,7 @@ def progress_post(viewer, progress_id):
         actor_id=day["actor_id"],
         title_key=day["title_key"],
         day=day["day"],
+        change_id=day["change_id"],
     )
     return post
 
@@ -481,7 +486,8 @@ def progress_post(viewer, progress_id):
 # A row's address (plan 5.8). A book, game, manga or comic day with a change row keeps
 # the lowest change id, so every id already posted or linked still resolves. Any other
 # row is addressed by what names it: the person, the title and the day. The address sits
-# at or above 2**44, where the change ids never reach, and fits a signed 64-bit id.
+# at or above 2**44, where the change ids never reach, and fits a signed 64-bit id. A
+# save with a note is a row of its own, addressed by its change (AC-11).
 ADDRESS_BASE = 1 << 44
 ITEM_BITS, DAY_BITS = 24, 20
 # What an address can name: an Item below one and a person below the other.
@@ -497,6 +503,8 @@ CHANGE_ADDRESSED = (
 
 def row_address(row):
     """Return the id that opens a day's progress: ``object.id`` on the feed."""
+    if row.note_id:
+        return row.note_id
     if row.progress_id and row.bucket in CHANGE_ADDRESSED:
         return row.progress_id
     if row.title_id > ITEM_LIMIT or row.actor_id > USER_LIMIT:
@@ -561,10 +569,27 @@ def progress_day(viewer, progress_id):
     if bucket not in activity_rows.ADAPTERS:
         raise Http404
     rows = activity_rows.rows_for([owner], viewer, titles=[item.pk], types=[bucket], piles=False).rows
-    row = next((row for row in rows if not row.log_id and row.title_id == item.pk and row.day == day), None)
+    row = _row_at([row for row in rows if not row.log_id and row.title_id == item.pk and row.day == day], progress_id)
     if row is None:
         raise Http404
-    return {"actor_id": owner.pk, "title_key": row.title_key, "day": day, "row": row}
+    return {**_post_key(row), "row": row}
+
+
+def _row_at(rows, progress_id):
+    """Return the row of a day an address opens, or None.
+
+    A save with a note has its own. Any other address is the day's row, or, when a note
+    took the day's start (AC-11), that note's.
+    """
+    for opens in (
+        lambda row: row.note_id == progress_id,
+        lambda row: row.note_id is None,
+        lambda row: row.started,
+    ):
+        row = next(filter(opens, rows), None)
+        if row is not None:
+            return row
+    return None
 
 
 def progress_post_response(request, progress_id):
@@ -576,12 +601,12 @@ def progress_post_response(request, progress_id):
     prime_curated_artwork([title])
     payload = _row_payload(row, actor, title, request, _day_engagement([_post_key(row)], request.user))
     # Only the owner (and an admin, to delete) is told what can be done to the row.
-    payload["viewer"].update(progress_rows.viewer_fields(request.user, actor, title, row.day))
+    payload["viewer"].update(progress_rows.viewer_fields(request.user, actor, title, row.day, row.note_id))
     return Response(payload)
 
 
 def _row_target(request, progress_id):
-    """Return (owner, Item, day) of a row the person may act on, or raise a 404.
+    """Return (owner, Item, day, note id) of a row the person may act on, or a 404.
 
     The row has to exist for them: someone who can't see it gets 404 whatever they
     try. An admin acts on a row of a profile they can't see as the owner would see it.
@@ -590,25 +615,33 @@ def _row_target(request, progress_id):
     viewer = request.user
     if viewer.is_staff and not can_view_user_profile(viewer, owner):
         viewer = owner
-    progress_day(viewer, progress_id)
-    return owner, item, day
+    return owner, item, day, progress_day(viewer, progress_id)["change_id"]
 
 
-def progress_fix_response(request, progress_id, value, unit):
-    """Fix an older row's number (decision 58); only its owner may."""
-    owner, item, day = _row_target(request, progress_id)
-    if request.user.pk != owner.pk:
+def progress_fix_response(request, progress_id, data):
+    """Fix a row's number (decision 58), its note, or both; only its owner may.
+
+    An admin may take a note away, as they may a log or a comment (AC-11).
+    """
+    owner, item, day, note_id = _row_target(request, progress_id)
+    takes_note_away = data == {"note": ""} and request.user.is_staff
+    if request.user.pk != owner.pk and not takes_note_away:
         raise PermissionDenied
-    progress_rows.fix(owner, item, day, value, unit=unit)
+    words = {key: data[key] for key in ("note", "contains_spoilers") if key in data}
+    with transaction.atomic():
+        if "value" in data:
+            progress_rows.fix(owner, item, day, data["value"], unit=data.get("unit"), note_id=note_id)
+        if words:
+            progress_rows.write_note(owner, note_id, words, by=request.user)
     return _after_change(request, progress_id)
 
 
 def progress_delete_response(request, progress_id):
     """Take back the newest row (decision 52); its owner or an admin may."""
-    owner, item, day = _row_target(request, progress_id)
+    owner, item, day, note_id = _row_target(request, progress_id)
     if request.user.pk != owner.pk and not request.user.is_staff:
         raise PermissionDenied
-    progress_rows.delete(owner, item, day, by=request.user)
+    progress_rows.delete(owner, item, day, by=request.user, note_id=note_id)
     return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -628,7 +661,7 @@ def _title_key(item):
 
 
 def _day_engagement(days, viewer):
-    """Return likes and comments of progress days, by person, title, and day."""
+    """Return likes and comments of progress days, by person, title, day and note."""
     if not days:
         return {}
     posts = ProgressPost.objects.filter(
@@ -636,7 +669,7 @@ def _day_engagement(days, viewer):
         title_key__in={day["title_key"] for day in days},
         day__in={day["day"] for day in days},
     )
-    keys = {post.id: (post.actor_id, post.title_key, post.day) for post in posts}
+    keys = {post.id: (post.actor_id, post.title_key, post.day, post.change_id) for post in posts}
     likes = ContentLike.objects.filter(target_type=ContentLike.PROGRESS_POST, target_id__in=keys)
     like_counts = dict(likes.values("target_id").annotate(count=Count("id")).values_list("target_id", "count"))
     liked = (
@@ -706,7 +739,7 @@ def _media(item, request, *, list_view, entry=None):
 
 
 def _row_payload(row, actor, title, request, engagement, *, list_view=False):
-    counts = engagement.get((row.actor_id, row.title_key, row.day), {})
+    counts = engagement.get(tuple(_post_key(row).values()), {})
     summary, label = activity_list.progress_words(row)
     address = row_address(row)
     return {
@@ -724,6 +757,9 @@ def _row_payload(row, actor, title, request, engagement, *, list_view=False):
             "summary": summary,
             "label": label,
             **activity_list.progress_fields(row),
+            # As a log's review: none on a list, which has no cover for a spoiler.
+            "note": "" if list_view else row.note,
+            "contains_spoilers": row.contains_spoilers,
         },
         "viewer": {"can_view": True, "has_liked": counts.get("has_liked", False)},
         "like_count": counts.get("like_count", 0),

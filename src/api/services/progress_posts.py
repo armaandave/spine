@@ -86,7 +86,8 @@ def standing_days(actor_id, title_key):
     if bucket not in activity_rows.ADAPTERS:
         return set()
     rows = activity_rows.standing_rows([actor_id], titles=[item.pk], types=[bucket])
-    return {row.day for row in rows if row.title_key == title_key}
+    # A note has a post of its own (AC-11); one holding the day's start stands for it.
+    return {row.day for row in rows if row.title_key == title_key and (row.note_id is None or row.started)}
 
 
 def _title_item(title_key):
@@ -108,10 +109,15 @@ def drop_empty_posts(actor_id, title_key, days):
     """Delete this title's posts on these days, when no row is left on the day."""
     if not days:
         return
-    posts = ProgressPost.objects.filter(actor_id=actor_id, title_key=title_key, day__in=days)
+    posts = ProgressPost.objects.filter(actor_id=actor_id, title_key=title_key, day__in=days, change=None)
     if not posts.exists():
         return
     _delete_posts(posts.exclude(day__in=standing_days(actor_id, title_key)))
+
+
+def drop_note_posts(change_ids):
+    """Delete the posts of these saves' notes, with their likes and comments."""
+    _delete_posts(ProgressPost.objects.filter(change__in=change_ids))
 
 
 def delete_changes(actor_id, changes):
@@ -123,6 +129,7 @@ def delete_changes(actor_id, changes):
         days[_title_key(change.item)].update(_days_held(change))
     if not ids:
         return
+    drop_note_posts(ids)
     Activity.objects.filter(target_type="progress_change", target_id__in=ids).delete()
     ProgressChange.objects.filter(pk__in=ids).delete()
     for title_key, title_days in days.items():
@@ -162,9 +169,10 @@ def _forget_batch(user_id, items):
         matches |= Q(item__source=source, item__media_id=media_id, item__media_type__in=SHOW_TYPES)
     changes = ProgressChange.objects.filter(matches, actor_id=user_id)
     ids = list(changes.values_list("pk", flat=True))
+    # Before the saves, which would take their notes' posts and leave the likes.
+    _delete_posts(ProgressPost.objects.filter(actor_id=user_id, title_key__in=keys))
     Activity.objects.filter(target_type="progress_change", target_id__in=ids).delete()
     ProgressChange.objects.filter(pk__in=ids).delete()
-    _delete_posts(ProgressPost.objects.filter(actor_id=user_id, title_key__in=keys))
 
 
 # The receiver on tracking rows.

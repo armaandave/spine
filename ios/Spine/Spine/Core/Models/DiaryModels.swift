@@ -483,6 +483,9 @@ struct ActivityViewer: Codable {
     var canEdit: Bool? = nil
     var canDelete: Bool? = nil
     var edit: ProgressEdit? = nil
+    /// The same for a save's note (AC-11), which can change after its number no longer can.
+    var canEditNote: Bool? = nil
+    var canDeleteNote: Bool? = nil
 }
 
 struct ActivityPersonSnapshot: Codable, Hashable {
@@ -534,6 +537,9 @@ struct ActivityObject: Codable {
     var titles: [String]? = nil
     /// Its first titles' posters (three at most), fanned out on the row as a series card's are.
     var posters: [String]? = nil
+    /// What the person wrote with this save (AC-11), empty on a silent day; lists send none, and older servers neither.
+    var note: String? = nil
+    var containsSpoilers: Bool? = nil
 }
 
 /// A log's bar on the wire: `unit` is "pages", "percent", "chapters", "issues" or "episodes"; the log lit `from` to `to`

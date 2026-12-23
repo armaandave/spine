@@ -14,6 +14,10 @@ fixed or deleted from its own page. TV and anime rows have none: unticking fixes
   "from" with it. The number stays between the saves either side (decision 58).
 - **Edit on the newest row** has no route of its own: the app saves the number again
   with the row's date. A drop comes off the newest amounts first, which is that row.
+- **A note** (AC-11) makes its save a row of its own, so each of the above is about that
+  one save. Its newest row is fixed in place like an older one, because saving again
+  would make a second row; its words can be changed or taken away whatever became of the
+  read.
 - **Take back** is the AI's undo: what one change of its own saved, and nothing else.
   The day's other saves stay, and a read the change began goes with it.
 
@@ -70,7 +74,9 @@ WHOLE = ("pages", "count", "minutes")
 SERIES = {MediaTypes.MANGA.value: Manga, MediaTypes.COMIC.value: Comic}
 MESSAGES = {
     "unavailable": "This row can't be edited or deleted.",
+    "no_note": "This row has no note.",
     "newest": "The newest row is fixed by saving its number again with its date.",
+    "past_length": "The number can't be past the title's length.",
     "out_of_range": "The number has to stay between the saves either side of this one.",
 }
 
@@ -115,6 +121,8 @@ class Plan:
     kind: str = ""
     last: object = None
     track: list = field(default_factory=list)
+    # The save with a note this row is (AC-11), or None for the day's own.
+    note_id: int | None = None
 
     @property
     def counted(self):
@@ -132,9 +140,11 @@ class Plan:
 
     @property
     def touches_after(self):
-        """The retypes of a same number made after the day's last save."""
+        """The wordless retypes of a same number made after the day's last save."""
         newest = max(change.pk for change in self.on_day)
-        return [change for change in self.changes if _kind(change) == TOUCH and change.pk > newest]
+        return [
+            change for change in self.changes if _kind(change) == TOUCH and change.pk > newest and not change.note
+        ]
 
     @property
     def title_key(self):
@@ -145,7 +155,8 @@ class Plan:
 
         `mode` is "save" on the newest row (save the number again with `date`, from the
         normal sheet) and "number" on an older one (PATCH). A "number" is held between
-        `min` and `max`, the saves either side.
+        `min` and `max`, the saves either side. The newest row with a note is a "number"
+        too, with no save after it to stay under.
         """
         last = self.last
         if _kind(last) != self.kind or last.previous_progress.get("kind") != self.kind:
@@ -158,7 +169,8 @@ class Plan:
         }
         later = [change for change in self.track if change.pk > last.pk]
         if not later:
-            return {**base, "mode": "save", "min": None, "max": self._limit()}
+            mode = "save" if self.note_id is None else "number"
+            return {**base, "mode": mode, "min": None, "max": self._limit()}
         following = later[0]
         if _kind(following) != self.kind or following.previous_progress.get("kind") != self.kind:
             return None
@@ -182,7 +194,7 @@ class Plan:
 
     def following(self):
         """Return the next save in the number's track: its "from" moves with it."""
-        return next(change for change in self.track if change.pk > self.last.pk)
+        return next((change for change in self.track if change.pk > self.last.pk), None)
 
     def _limit(self):
         """Return the most the newest row's number can be, if the title has a length."""
@@ -223,10 +235,11 @@ def open_read(owner, item):
     return container.pk if container else None
 
 
-def inspect(owner, item, day, *, unit=None, lock=False):
+def inspect(owner, item, day, *, unit=None, lock=False, note_id=None):
     """Return the Plan for a person's day on a title, or None if it has no saves to fix.
 
-    `unit` picks which number a game's day edits when it saved both.
+    `unit` picks which number a game's day edits when it saved both. `note_id` picks one
+    save with a note, a row apart from the rest of its day.
     """
     if not supports(item):
         return None
@@ -243,8 +256,13 @@ def inspect(owner, item, day, *, unit=None, lock=False):
         if _kind(change) in kinds and "log_id" not in change.current_progress
     ]
     zone = user_calendar.calendar_tz(owner)
-    on_day = [change for change in changes if activity_rows.saved_day(change, zone) == day]
-    plan = Plan(owner, item, tracking, container, changes, day, zone, on_day)
+    noted = {change.pk for change in changes if change.note}
+    on_day = [
+        change
+        for change in changes
+        if activity_rows.saved_day(change, zone) == day and activity_rows.note_id_of(change, noted) == note_id
+    ]
+    plan = Plan(owner, item, tracking, container, changes, day, zone, on_day, note_id=note_id)
     counted = plan.counted
     if not counted:
         return None
@@ -266,21 +284,23 @@ def inspect(owner, item, day, *, unit=None, lock=False):
     return plan
 
 
-def viewer_fields(viewer, owner, item, day):
+def viewer_fields(viewer, owner, item, day, note_id=None):
     """Return what a post page tells the person who may fix or delete it, else {}.
 
     The owner can fix or delete; an admin can delete anyone's. The app holds no rule of
-    its own: it shows what these say.
+    its own: it shows what these say. A note's words are its owner's to change for good.
     """
     is_owner = viewer.pk == owner.pk
     if not (is_owner or viewer.is_staff):
         return {}
-    plan = inspect(owner, item, day)
+    plan = inspect(owner, item, day, note_id=note_id)
     edit = plan.edit() if plan and is_owner else None
     return {
         "can_edit": edit is not None,
         "can_delete": bool(plan and plan.deletable),
         "edit": edit,
+        "can_edit_note": is_owner and note_id is not None,
+        "can_delete_note": note_id is not None,
     }
 
 
@@ -288,14 +308,14 @@ def viewer_fields(viewer, owner, item, day):
 
 
 @transaction.atomic
-def delete(owner, item, day, *, by):
+def delete(owner, item, day, *, by, note_id=None):
     """Take back the newest row: its saves go and the place goes back (decision 52).
 
     Raises ProgressRowUnavailableError for a row with nothing to take back, and a 409
     when it isn't the newest any more, because another device saved since the page
     loaded.
     """
-    plan = inspect(owner, item, day, lock=True)
+    plan = inspect(owner, item, day, lock=True, note_id=note_id)
     if plan is None:
         raise ProgressRowUnavailableError
     if not plan.deletable:
@@ -444,30 +464,96 @@ def _restore_game(plan, remaining):
 
 
 @transaction.atomic
-def fix(owner, item, day, value, *, unit=None):
-    """Rewrite an older row's last save of the day, and the next one's "from"."""
-    plan = inspect(owner, item, day, unit=unit, lock=True)
+def fix(owner, item, day, value, *, unit=None, note_id=None):
+    """Rewrite an older row's last save of the day, and the next one's "from".
+
+    The newest row with a note has no next one: the read's place moves instead.
+    """
+    plan = inspect(owner, item, day, unit=unit, lock=True, note_id=note_id)
     edit = plan.edit() if plan else None
     if edit is None:
         raise ProgressRowUnavailableError
     if edit["mode"] == "save":
         raise ValidationError(MESSAGES["newest"])
     number = _parse(value, plan.kind)
-    if not Decimal(str(edit["min"])) <= number <= Decimal(str(edit["max"])):
+    low, high = (edit[end] if edit[end] is None else Decimal(str(edit[end])) for end in ("min", "max"))
+    if low is not None and high is not None and not low <= number <= high:
         message = f"{MESSAGES['out_of_range']} It can be {edit['min']} to {edit['max']}."
         raise ValidationError(message)
+    if number < 0 or (high is not None and number > high):
+        raise ValidationError(MESSAGES["past_length"])
     following = plan.following()
     written = _plain(number)
     # The fix is typed in the save's own unit, so a percent typed beside its page goes.
     saved = {key: value for key, value in plan.last.current_progress.items() if key != "percentage_exact"}
     plan.last.current_progress = {**saved, "value": written}
     plan.last.save(update_fields=["current_progress"])
-    following.previous_progress = {**following.previous_progress, "value": written}
-    following.save(update_fields=["previous_progress"])
+    days = {day}
+    if following is None:
+        _stand_at(plan, number)
+    else:
+        following.previous_progress = {**following.previous_progress, "value": written}
+        following.save(update_fields=["previous_progress"])
+        days.add(activity_rows.saved_day(following, plan.zone))
     # A fix to the number either side empties a day: its likes and comments go with it.
-    days = {day, activity_rows.saved_day(following, plan.zone)}
     progress_posts.drop_empty_posts(owner.pk, plan.title_key, days)
     stats_cache.bump_user(owner)
+
+
+def _stand_at(plan, number):
+    """Put the read at the newest save's fixed number."""
+    read, tracking, total = plan.container, plan.tracking, plan.item.total_pages
+    if plan.item.media_type == MediaTypes.BOOK.value:
+        if plan.kind == "pages":
+            read.pages_read = int(number)
+            read.percentage_read = number * 100 / Decimal(total) if total else None
+        else:
+            read.percentage_read = number
+            read.pages_read = round(float(number / 100 * total)) if total else None
+        read.save(update_fields=["pages_read", "percentage_read"])
+        book_tracking._set_book_from_session(tracking, read)
+    elif plan.item.media_type == MediaTypes.GAME.value:
+        if plan.kind == "minutes":
+            read.total_minutes = int(number)
+        else:
+            read.set_completion(number)
+        read.save()
+        game_tracking._sync_state(tracking)
+    else:
+        read.place = int(number)
+        read.save(update_fields=["place"])
+        with series_tracking._unrecorded(tracking):
+            series_tracking._set_row_from_attempt(tracking, read)
+
+
+# Notes
+
+
+@transaction.atomic
+def write_note(owner, note_id, words, *, by):
+    """Change a note's words or its spoiler mark; no words take the note away (AC-11).
+
+    The save stays, and joins its day's row again. The note's likes and comments were on
+    what it said, so they go with it.
+    """
+    change = ProgressChange.objects.select_for_update().filter(pk=note_id, actor=owner).first()
+    if change is None:
+        raise ValidationError(MESSAGES["no_note"])
+    change.note = words.get("note", change.note)
+    change.contains_spoilers = bool(change.note) and words.get("contains_spoilers", change.contains_spoilers)
+    change.save(update_fields=["note", "contains_spoilers"])
+    if change.note:
+        return
+    progress_posts.drop_note_posts([change.pk])
+    if by.pk != owner.pk:
+        SocialAuditLog.objects.create(
+            actor=by,
+            action="progress_note_delete",
+            target_user=owner,
+            target_type="progress_change",
+            target_id=change.pk,
+            metadata={"item_id": change.item_id},
+        )
 
 
 def _parse(value, kind):

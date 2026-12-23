@@ -43,6 +43,9 @@ NAMING = {
     # Reads only: the AI's undo takes back a save while it's alone on its day.
     "ai/tools.py",
     "api/serializers/common.py",
+    # Both read only how long a save's note can be.
+    "api/serializers/social.py",
+    "api/serializers/tracking.py",
     "api/services/activity.py",
     # Reads the planning rows, which ProgressChange.record_planning writes.
     "api/services/activity_planning.py",
@@ -84,7 +87,7 @@ WRITERS = {
     "app/game_tracking.py": ["ProgressChange.objects.create"],
     "app/series_tracking.py": ["ProgressChange.objects.create"],
     "app/tv_tracking.py": ["ProgressChange(", "ProgressChange.objects.bulk_create"],
-    "social/models.py": ["cls.objects.create", "cls.objects.create", "cls.objects.create"],
+    "social/models.py": ["cls.objects.create"] * 4,
 }
 CREATES = {"bulk_create", "create", "get_or_create", "update_or_create"}
 

@@ -183,6 +183,7 @@ struct ProgressPostDetailView: View {
             engagement: viewModel.engagement,
             // The day itself; older servers send only when it was saved.
             date: viewModel.activity.flatMap { $0.consumedAt ?? $0.createdAt },
+            spoilerLogId: viewModel.activity.flatMap { isSpoilerMarked($0) ? SpoilerReveals.id(progress: $0.object.id) : nil },
             showsEdit: viewModel.controls.showsEdit,
             showsDelete: viewModel.controls.showsDelete,
             isBusy: viewModel.editor?.isDeleting == true,
@@ -204,29 +205,47 @@ struct ProgressPostDetailView: View {
             }
         }
         .sheet(isPresented: $isEditing, onDismiss: leaveIfChanged) {
-            if let editor = viewModel.editor, let edit = viewModel.activity?.viewer?.edit, let media = viewModel.activity?.media {
+            if let editor = viewModel.editor, let activity = viewModel.activity, let media = activity.media {
+                let edit = activity.viewer?.edit
                 ProgressRowEditSheet(
                     title: media.displayTitle,
                     edit: edit,
                     mediaType: media.ref.mediaType,
-                    onSave: { input, date in await editor.save(input: input, date: date, edit: edit) }
+                    note: activity.viewer?.canEditNote == true ? activity.progressNote : nil,
+                    onSave: { input, date, note in
+                        await editor.save(input: input, date: date, edit: edit, note: note)
+                    }
                 )
             }
         }
         .confirmationDialog(
-            "Delete this day's progress?",
+            hasNote ? "Delete this note?" : "Delete this day's progress?",
             isPresented: $isDeleteConfirmationPresented,
             titleVisibility: .visible
         ) {
-            Button("Delete", role: .destructive) {
-                Task {
-                    await viewModel.editor?.delete()
-                    leaveIfChanged()
+            if hasNote {
+                Button("Delete Note", role: .destructive) {
+                    Task {
+                        await viewModel.editor?.deleteNote()
+                        leaveIfChanged()
+                    }
+                }
+            }
+            if viewModel.activity?.viewer?.canDelete == true {
+                Button(hasNote ? "Delete Note and Progress" : "Delete", role: .destructive) {
+                    Task {
+                        await viewModel.editor?.delete()
+                        leaveIfChanged()
+                    }
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This takes back what you saved that day and puts your place back where it was.")
+            if hasNote {
+                Text("Its likes and comments go too. Deleting only the note keeps the progress.")
+            } else {
+                Text("This takes back what you saved that day and puts your place back where it was.")
+            }
         }
         .alert(
             "Couldn't delete",
@@ -252,6 +271,13 @@ struct ProgressPostDetailView: View {
             )
         }
         .navigationPage(.post)
+    }
+
+    private var hasNote: Bool { viewModel.activity?.viewer?.canDeleteNote == true }
+
+    /// The viewer's own words are never blurred.
+    private func isSpoilerMarked(_ activity: ActivityItem) -> Bool {
+        activity.progressNote?.containsSpoilers == true && activity.actor.id != currentUserId
     }
 
     /// An edit or a delete went through: Stats, the list and Home were told, and the row may be gone, so the page closes.
@@ -290,6 +316,18 @@ struct ProgressPostDetailView: View {
         // The bar the day's card draws, once the person's place on the title is known.
         if let page, let meter = page.meter {
             PostProgressMeterView(meter: meter, art: page.art)
+        }
+
+        if let words = activity.progressNote?.words {
+            SpoilerCover(
+                entryId: SpoilerReveals.id(progress: activity.object.id),
+                isMarked: isSpoilerMarked(activity),
+                blur: 8,
+                fontSize: 15
+            ) {
+                PostReviewBody(text: words)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 

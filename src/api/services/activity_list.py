@@ -146,6 +146,9 @@ def progress_words(row):
     elif row.started:
         parts.append(f"started {start_verb(row.bucket)}")
         label = "Started"
+    elif row.note and not row.moves:
+        # Words with no number, where the app has no cover for them (AC-11).
+        parts.append("wrote a note")
     # Starting again says it all: the pick-up that went with it adds no words.
     parts.extend(move for move in row.moves if not (row.started and move == activity_rows.PICKED_BACK_UP))
     return ", ".join(parts), label

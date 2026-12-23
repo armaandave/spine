@@ -177,6 +177,11 @@ class ProgressChange(models.Model):
     PAUSED = "paused"
     STOPPED = "stopped"
     PICKED_BACK_UP = "picked back up"
+    # The snapshot key a game's second change of one save names its first one in, so
+    # both show with the note the save came with.
+    NOTED_WITH = "noted_with"
+    # As long as a comment can be.
+    NOTE_LENGTH = 2000
 
     actor = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -195,6 +200,10 @@ class ProgressChange(models.Model):
     # each writer, never in save(): fixtures create a row and then move its created_at.
     # Empty only on rows written by code from before this column.
     saved_on = models.DateField(null=True, blank=True)
+    # What the person wrote with this save. One with words is a row of its own in
+    # Activity (AC-11). Both have a db_default, so code from before them still writes.
+    note = models.TextField(blank=True, default="", db_default="")
+    contains_spoilers = models.BooleanField(default=False, db_default=False)
 
     class Meta:
         ordering = ["-created_at", "-id"]
@@ -247,6 +256,44 @@ class ProgressChange(models.Model):
         )
 
     @classmethod
+    def record_note(
+        cls,
+        actor,
+        item,
+        saved_on,
+        *,
+        note,
+        contains_spoilers=False,
+        **context,
+    ):
+        """Record words written with a number that didn't move (AC-11).
+
+        It holds value 0 in previous and current, as a retype does. The same words sent
+        again are a retry after a lost answer, and add nothing.
+        """
+        read = {f"current_progress__{key}": value for key, value in context.items()}
+        noted = cls.objects.filter(actor=actor, item=item, **read).exclude(note="")
+        last = noted.order_by("-id").first()
+        if last and last.note == note and last.saved_on == saved_on:
+            return None
+        snapshot = {
+            "kind": cls.TOUCH,
+            "value": 0,
+            "max": None,
+            "unit": cls.TOUCH,
+            **context,
+        }
+        return cls.objects.create(
+            actor=actor,
+            item=item,
+            previous_progress=snapshot,
+            current_progress=snapshot,
+            saved_on=saved_on,
+            note=note,
+            contains_spoilers=contains_spoilers,
+        )
+
+    @classmethod
     def record_planning(cls, actor, item):
         """Record the person asking for Planning on a title they weren't planning.
 
@@ -268,7 +315,8 @@ class ProgressPost(models.Model):
     """What likes and comments on a day's progress attach to.
 
     A day's progress is computed from ``ProgressChange`` (docs/activity-contract.md),
-    so it has no row of its own until someone first likes or comments on it.
+    so it has no row of its own until someone first likes or comments on it. A save with
+    a note has its own (`change`), apart from the rest of its day's (AC-11).
     """
 
     actor = models.ForeignKey(
@@ -279,13 +327,27 @@ class ProgressPost(models.Model):
     # "tv:<source>:<media_id>" for a show, "item:<id>" for anything else.
     title_key = models.CharField(max_length=120)
     day = models.DateField()
+    # The save with a note this is on, which has its own row (AC-11); empty for a day's.
+    change = models.ForeignKey(
+        ProgressChange,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="posts",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(
                 fields=["actor", "title_key", "day"],
+                condition=Q(change__isnull=True),
                 name="social_progresspost_unique_actor_title_day",
+            ),
+            models.UniqueConstraint(
+                fields=["change"],
+                condition=Q(change__isnull=False),
+                name="social_progresspost_unique_change",
             ),
         ]
 

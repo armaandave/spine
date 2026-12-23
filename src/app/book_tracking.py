@@ -610,34 +610,8 @@ def restart(user, item, *, start_date=None, end_date=None, mutation_id=None):
     return book
 
 
-@transaction.atomic
-def update_progress(
-    user,
-    item,
-    *,
-    progress_type,
-    value,
-    notes="",
-    progressed_on=None,
-):
-    """Save the current journey position without completing it."""
-    book = _locked_book(user, item)
-    if book is None:
-        book = start(user, item)
-    session = _open_session(book)
-    if session is None and book.status == Status.IN_PROGRESS.value:
-        legacy_progress = book.progress
-        book = start(user, item)
-        session = _open_session(book)
-        if session is not None and legacy_progress:
-            session.pages_read = legacy_progress
-            if item.total_pages:
-                session.percentage_read = (
-                    Decimal(legacy_progress * 100) / Decimal(item.total_pages)
-                )
-            session.save(update_fields=["pages_read", "percentage_read"])
-    if session is None or session.status != Status.IN_PROGRESS.value:
-        raise ValidationError("Progress can only be updated while Currently Reading.")
+def _sent_place(item, progress_type, value):
+    """Return the pages and percent a sent number stands for, or refuse it."""
     try:
         amount = Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError) as error:
@@ -665,6 +639,47 @@ def update_progress(
             pages = int(round(float(amount / 100 * total_pages)))
     else:
         raise ValidationError("progress_type must be pages or percentage.")
+    return pages, percentage
+
+
+@transaction.atomic
+def update_progress(
+    user,
+    item,
+    *,
+    progress_type="pages",
+    value=None,
+    notes="",
+    progressed_on=None,
+    note="",
+    contains_spoilers=False,
+):
+    """Save the current journey position without completing it.
+
+    `note` is what the person wrote with this save (AC-11); `notes` is the journey's own.
+    A note can come with no value: the place stays as it is, to the hundredth.
+    """
+    book = _locked_book(user, item)
+    if book is None:
+        book = start(user, item)
+    session = _open_session(book)
+    if session is None and book.status == Status.IN_PROGRESS.value:
+        legacy_progress = book.progress
+        book = start(user, item)
+        session = _open_session(book)
+        if session is not None and legacy_progress:
+            session.pages_read = legacy_progress
+            if item.total_pages:
+                session.percentage_read = (
+                    Decimal(legacy_progress * 100) / Decimal(item.total_pages)
+                )
+            session.save(update_fields=["pages_read", "percentage_read"])
+    if session is None or session.status != Status.IN_PROGRESS.value:
+        raise ValidationError("Progress can only be updated while Currently Reading.")
+    if value is None and note:
+        pages, percentage = session.pages_read, session.percentage_read
+    else:
+        pages, percentage = _sent_place(item, progress_type, value)
 
     today = user_calendar.today(user)
     # The save's day is the one sent (the date picker), and the row keeps it (AC-2).
@@ -696,7 +711,16 @@ def update_progress(
             # Its page is rounded, so the save keeps the percent as typed: activity
             # tells its day in percent (AC-2).
             current = {**current, "percentage_exact": float(percentage)}
-        _record_progress_change(user, item, previous, current, saved_on)
+        _record_progress_change(user, item, previous, current, saved_on, note=note, contains_spoilers=contains_spoilers)
+    elif note:
+        ProgressChange.record_note(
+            user,
+            item,
+            saved_on,
+            note=note,
+            contains_spoilers=contains_spoilers,
+            journey_id=session.pk,
+        )
     return book
 
 
@@ -1602,7 +1626,7 @@ def remove_tracking(user, item):
     return None
 
 
-def _record_progress_change(user, item, previous, current, saved_on):
+def _record_progress_change(user, item, previous, current, saved_on, *, note="", contains_spoilers=False):  # noqa: PLR0913
     from social.models import Activity
 
     change = ProgressChange.objects.create(
@@ -1617,6 +1641,8 @@ def _record_progress_change(user, item, previous, current, saved_on):
         },
         current_progress=current,
         saved_on=saved_on,
+        note=note,
+        contains_spoilers=contains_spoilers,
     )
     Activity.objects.create(
         actor=user,

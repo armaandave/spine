@@ -1,13 +1,17 @@
 import SwiftUI
 
-/// The logs whose spoilers were shown this app session, by diary entry id. Showing a log's spoilers anywhere (Home, its
-/// page, a title's friends or reviews) shows them everywhere else too, until the app quits.
+/// The logs whose spoilers were shown this app session, by diary entry id, and the progress notes (`id(progress:)`).
+/// Showing a log's spoilers anywhere (Home, its page, a title's friends or reviews) shows them everywhere else too, until
+/// the app quits.
 @MainActor
 @Observable
 final class SpoilerReveals {
     static let shared = SpoilerReveals()
 
     private var ids: Set<Int> = []
+
+    /// A progress note's id here: below zero, where no log's is.
+    nonisolated static func id(progress: Int) -> Int { -progress }
 
     func isRevealed(_ id: Int?) -> Bool {
         id.map(ids.contains) ?? false

@@ -174,33 +174,46 @@ struct GamePlaythroughEditor: View {
 }
 
 /// Sizes a sheet to its list's rows, so it opens with no empty space and has no taller
-/// height to drag into. Apply it to the List inside the sheet. A sheet that sits on the
-/// keyboard (`aboveKeyboard`) leaves out the home indicator's inset, which the keyboard covers.
+/// height to drag into. Apply it to the List inside the sheet. While the sheet sits on the
+/// keyboard (`aboveKeyboard`) it leaves out the home indicator's inset, which the keyboard covers.
 struct FitsSheetToContent: ViewModifier {
+    private struct Measure: Equatable {
+        let rows: CGFloat
+        let bar: CGFloat
+        let bottom: CGFloat
+    }
+
     var aboveKeyboard = false
-    @State private var height: CGFloat = 320
-    @State private var hasMeasured = false
+    @State private var rows: CGFloat = 0
+    @State private var bar: CGFloat = 0
+    @State private var bottom: CGFloat = 0
 
     /// A grouped list ends with about 40 pt of its own space under the last row. A sheet on the number pad leaves most
     /// of it out, so the last row sits a comfortable distance above the keys instead of a band of nothing; the form
     /// reaches under the pad, so nothing scrolls.
     static let aboveKeyboardSlack: CGFloat = 28
 
+    /// A list measured before its first layout reads zero; sizing the sheet to that would leave it no room to lay
+    /// out, so it would never measure again.
+    private var height: CGFloat {
+        guard rows > 0 else { return 320 }
+        return aboveKeyboard ? max(rows + bar - Self.aboveKeyboardSlack, 1) : rows + bar + bottom
+    }
+
     func body(content: Content) -> some View {
         content
             .listSectionSpacing(.compact)
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                geometry.contentSize.height + geometry.contentInsets.top
-                    + (aboveKeyboard ? 0 : geometry.contentInsets.bottom)
-            } action: { _, newHeight in
-                // A list measured before its first layout reads zero; sizing the sheet to that would leave it no
-                // room to lay out, so it would never measure again.
-                guard newHeight > 0 else { return }
-                // While the keyboard rises the bar's inset reads zero for a moment; a sheet on the keyboard only
-                // grows, so that reading can't leave its last row under the keyboard.
-                let fitted = aboveKeyboard ? max(newHeight - Self.aboveKeyboardSlack, 1) : newHeight
-                height = aboveKeyboard && hasMeasured ? max(height, fitted) : fitted
-                hasMeasured = true
+            .onScrollGeometryChange(for: Measure.self) { geometry in
+                Measure(
+                    rows: geometry.contentSize.height,
+                    bar: geometry.contentInsets.top,
+                    bottom: geometry.contentInsets.bottom
+                )
+            } action: { _, measure in
+                rows = measure.rows
+                // While the keyboard rises the bar's inset reads zero for a moment, and the bar never shrinks.
+                bar = max(bar, measure.bar)
+                bottom = measure.bottom
             }
             .presentationDetents([.height(height)])
     }
@@ -342,6 +355,8 @@ struct GameProgressSheet: View {
     /// What the game had today before the save that is on its way, in the unit it is counted in. Home's tile moves with
     /// the write, so the lit part keeps this until the sheet has gone.
     @State private var todayBeforeSave: Decimal?
+    /// What's written with this save, and whether it spoils.
+    @State private var note = ProgressNote()
     /// Counts taps on −1h and +1h, for their haptic.
     @State private var hourSteps = 0
     @Environment(\.progressSheetTodayPart) private var todayPart
@@ -447,9 +462,10 @@ struct GameProgressSheet: View {
             footer: warning ?? lastSaved,
             footerIsWarning: warning != nil,
             finishTitle: playthrough.isUnfinished ? "Finished Playing" : nil,
-            canSave: (newHours != nil || newPercent != nil) && validation == nil && !isClosing,
+            canSave: (newHours != nil || newPercent != nil || note.words != nil) && validation == nil && !isClosing,
             isSaving: saving,
             date: $date,
+            note: $note,
             onSave: save,
             onFinish: { finish() }
         ) {
@@ -502,13 +518,15 @@ struct GameProgressSheet: View {
     private func save() {
         guard validation == nil else { return }
         var request = GamePlaythroughWriteRequest(progressedOn: CalendarDateCodec.string(from: date))
+        request.note = note.words
+        request.containsSpoilers = note.spoilerMark
         if let newHours {
             request.totalMinutes = newHours * 60
             request.includesMinutes = true
         } else if let newPercent {
             request.percentage = newPercent
             request.includesPercentage = true
-        } else {
+        } else if note.words == nil {
             return
         }
         let savedMode = mode
