@@ -34,6 +34,14 @@ final class MarkLockTests: XCTestCase {
         return (pose.markRect(layout: layout).offsetBy(dx: 0, dy: -scroll), CGPoint(x: pose.tail.x, y: pose.tail.y - scroll))
     }
 
+    func testItHasDockedAndSettledBeforeThePageStopsCountingItsScroll() {
+        for layout in layouts {
+            let pose = MarkLock.pose(scroll: HomeTopArtSpec.scrollCap, layout: layout)
+            XCTAssertEqual(pose?.docked, true, "\(layout.width) pt wide")
+            XCTAssertEqual(pose?.tilt, 0, "\(layout.width) pt wide")
+        }
+    }
+
     func testItScrollsAwayWithTheWordUntilItNearsTheTopOfTheScreen() {
         for layout in layouts {
             let lands = layout.markRect.minY - MarkLock.topGap - MarkLock.settle
