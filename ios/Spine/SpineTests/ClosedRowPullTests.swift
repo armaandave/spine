@@ -30,7 +30,7 @@ final class ClosedRowPullTests: XCTestCase {
         XCTAssertEqual(ClosedRowPull.progress(scroll: 5000, layout: layout), 1)
         // It follows the layout, not a constant.
         XCTAssertNotEqual(
-            ClosedRowPull.span(layout: HomeHeaderLayout(width: 430, topInset: 47)), ClosedRowPull.span(layout: layout)
+            ClosedRowPull.span(layout: HomeHeaderLayout(width: 375, topInset: 62)), ClosedRowPull.span(layout: layout)
         )
     }
 

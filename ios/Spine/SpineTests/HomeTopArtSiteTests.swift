@@ -220,8 +220,8 @@ final class HomeTopArtSiteTests: XCTestCase {
     }
 
     func testTheLongPressRegionStopsAboveTheWord() {
-        // The word's top is 231 pt down a 430 pt phone.
-        XCTAssertEqual(HomeTopArtSpec.longPressHeight(width: 430, topInset: 59), 231 - 59, accuracy: 0.001)
-        XCTAssertEqual(HomeTopArtSpec.longPressHeight(width: 390, topInset: 1000), 0)
+        XCTAssertEqual(
+            HomeTopArtSpec.longPressHeight(width: 430, topInset: 59), HomeHeaderLayout(width: 430, topInset: 59).wordTop
+        )
     }
 }

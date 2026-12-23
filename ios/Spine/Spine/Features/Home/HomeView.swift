@@ -681,9 +681,6 @@ final class HomeViewModel {
 }
 
 struct HomeView: View {
-    /// The glow is off screen, and the status bar's fade full, long before this: past it the offset stops changing.
-    private static let scrollCap = HomeTopArtSpec.referenceHeight * 1.2 + 60
-
     @State private var viewModel: HomeViewModel
     /// How far the page is pulled and whether it is reloading; only the pull modifier and the spinner read it.
     @State private var refresh = HomeRefreshModel()
@@ -812,7 +809,7 @@ struct HomeView: View {
                 .modifier(HomePullToRefresh(model: refresh) { await viewModel.reload() })
                 .onScrollGeometryChange(for: CGFloat.self) { geometry in
                     // How far the page has moved, without the inset that holds it below the status bar.
-                    min(max(0, geometry.contentOffset.y + geometry.contentInsets.top), Self.scrollCap)
+                    min(max(0, geometry.contentOffset.y + geometry.contentInsets.top), HomeTopArtSpec.scrollCap)
                 } action: { _, offset in
                     glow.scrollOffset = offset
                 }
