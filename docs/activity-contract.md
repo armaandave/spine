@@ -306,7 +306,8 @@ the shape installed apps read. `consumed_at` is the item's calendar day
   page (its bar shows where they are); a show's card names the season by its title
   ("S2"). It is null on a day with no number saved (a start or a status move alone).
 - A day's `object` also has `note` and `contains_spoilers` (AC-11): `""` and false on a row
-  with none. A list (`view=list`, or a number's) sends `note` as `""`, as it sends no review.
+  with none. A list (`view=list`, or a number's) sends `note` as `""`, as it sends no review;
+  `has_note` says a row has one, for the mark beside it.
 - A log's `object` also has `amount`, `unit`, `time_label` and `label`, what the log
   added in the units it was told in with no plus sign ("200 pages", "3 episodes", "2h");
   movie and album logs send no `label`. It also has `bar` (AC-10):

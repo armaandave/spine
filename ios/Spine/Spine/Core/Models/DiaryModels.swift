@@ -539,6 +539,8 @@ struct ActivityObject: Codable {
     var posters: [String]? = nil
     /// What the person wrote with this save (AC-11), empty on a silent day; lists send none, and older servers neither.
     var note: String? = nil
+    /// Whether the row has a note: a list says so and leaves the words out.
+    var hasNote: Bool? = nil
     var containsSpoilers: Bool? = nil
 }
 
