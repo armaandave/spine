@@ -337,6 +337,8 @@ struct GameProgressSheet: View {
     @Environment(\.dismiss) private var dismiss
     let title: String
     let ref: MediaRef
+    /// The poster whose primary color marks today's part.
+    let poster: ProgressSheetPoster
     let playthrough: GamePlaythroughState
     let onSave: (GamePlaythroughWriteRequest) async -> Bool
     let onAction: (String) -> Void
@@ -359,14 +361,18 @@ struct GameProgressSheet: View {
     @State private var note = ProgressNote()
     /// Counts taps on −1h and +1h, for their haptic.
     @State private var hourSteps = 0
+    /// The poster's colors when the server sent none, counted on this phone.
+    @State private var countedColors: [PosterSwatch]?
     @Environment(\.progressSheetTodayPart) private var todayPart
+    @Environment(\.colorSchemeContrast) private var contrast
 
-    init(title: String, ref: MediaRef, playthrough: GamePlaythroughState,
+    init(title: String, ref: MediaRef, poster: ProgressSheetPoster, playthrough: GamePlaythroughState,
          onSave: @escaping (GamePlaythroughWriteRequest) async -> Bool, onAction: @escaping (String) -> Void,
          onDelete: @escaping () -> Void, onFinish: @escaping () -> Void, onEditDates: @escaping () -> Void,
          errorMessage: @escaping () -> String?) {
         self.title = title
         self.ref = ref
+        self.poster = poster
         self.playthrough = playthrough
         self.onSave = onSave
         self.onAction = onAction
@@ -400,7 +406,9 @@ struct GameProgressSheet: View {
 
     private var meterUnit: MeterUnit { mode == .hours ? .minutes : .percent }
 
-    private var accent: Color { HomeDesign.Palette.starGold }
+    private var accent: Color {
+        ProgressSheetAccent.color(for: poster, counted: countedColors, highContrast: contrast == .increased)
+    }
 
     /// Hours are saved as whole hours: the minutes on record, the minutes typed.
     private var lastMinutes: Decimal? { playthrough.totalMinutes.map { Decimal($0) } }
@@ -494,6 +502,7 @@ struct GameProgressSheet: View {
         .environment(\.progressSheetBar, bar)
         .environment(\.progressSheetTodayLine, todayLine(bar: bar))
         .environment(\.progressSheetSetNumber, { input = ProgressPercent.text($0) })
+        .countsPosterColors(of: poster, into: $countedColors)
         .onChange(of: mode) { input = "" }
         .onChange(of: input) { _, value in
             let text = mode == .hours ? String(value.filter(\.isNumber).prefix(5)) : ProgressPercent.sanitized(value)

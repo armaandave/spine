@@ -131,16 +131,11 @@ final class ProgressSheetBarTests: XCTestCase {
         XCTAssertNil(try XCTUnwrap(bar(.percent, last: viewModel.lastValue, typed: viewModel.currentValue, total: viewModel.totalPages)).text)
     }
 
-    func testThePosterAccentReachesTheTitle() {
-        XCTAssertEqual(ProgressSheetTitle(item: Self.bookItem(accent: "#3366AA")).posterAccentHex, "#3366AA")
-        XCTAssertNil(ProgressSheetTitle(item: Self.bookItem()).posterAccentHex)
-    }
-
-    private static func bookItem(accent: String? = nil) -> Spine.LibraryItem {
+    private static func bookItem() -> Spine.LibraryItem {
         let ref = MediaRef(itemId: nil, source: "hardcover", mediaType: "book", mediaId: "sheet-bar",
                            seasonNumber: nil, episodeNumber: nil)
         return Spine.LibraryItem(
-            media: MediaSummary(ref: ref, title: "Book", posterUrl: nil, posterOrientation: .portrait, posterAccentColor: accent),
+            media: MediaSummary(ref: ref, title: "Book", posterUrl: nil, posterOrientation: .portrait, posterAccentColor: nil),
             tracking: TrackingState(trackingId: 1, status: "In progress", rating: nil, progress: nil, repeats: nil,
                                     startDate: nil, endDate: nil, notes: nil, updatedAt: nil, book: nil, game: nil, tv: nil)
         )

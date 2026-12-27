@@ -104,7 +104,8 @@ nonisolated struct ProgressSheetBar: Equatable {
     let thumbFraction: Double
 
     var palette: MeterPalette {
-        MeterPalette(before: Color(white: 1, opacity: 0.55), rest: Color(white: 1, opacity: 0.14), accent: accent)
+        // The earlier part stays dimmer than any accent (`ProgressSheetAccent`), so today's part is what stands out.
+        MeterPalette(before: Color(white: 1, opacity: 0.36), rest: Color(white: 1, opacity: 0.12), accent: accent)
     }
 
     /// The caption's words: "+20 pages today", or "moved back".
@@ -300,21 +301,21 @@ struct ProgressSheetTitle: Identifiable, Equatable {
     /// A book's page count: from its page, or from a card's page progress. A manga's chapters or a comic's issues so
     /// far, when the provider lists them (MC-002, MC-003).
     let totalPages: Int?
-    /// The poster's accent color, "#RRGGBB", which colors the before/today bar.
-    let posterAccentHex: String?
+    /// The poster whose primary color marks today's part.
+    let poster: ProgressSheetPoster
 
     var id: String { ref.id }
 
     init(detail: MediaDetail) {
         ref = detail.ref
-        posterAccentHex = detail.posterAccentColor
+        poster = ProgressSheetPoster(detail: detail)
         title = detail.displayTitle
         totalPages = detail.ref.isSeries ? detail.userState?.book?.total : detail.progressTotalPages
     }
 
     init(item: LibraryItem) {
         ref = item.media.ref
-        posterAccentHex = item.media.posterAccentColor
+        poster = ProgressSheetPoster(media: item.media)
         title = item.media.displayTitle
         // Percentage progress's max is 100, not a page count.
         totalPages = item.tracking.progress.flatMap { progress in
@@ -550,7 +551,10 @@ struct ProgressUpdateSheet: View {
     /// What the title had today before the save that is on its way. Home's tile moves with the write, so the bar
     /// keeps this until the sheet has gone, and counts the saved number once.
     @State private var todayBeforeSave: Decimal?
+    /// The poster's colors when the server sent none, counted on this phone.
+    @State private var countedColors: [PosterSwatch]?
     @Environment(\.progressSheetTodayPart) private var todayPart
+    @Environment(\.colorSchemeContrast) private var contrast
 
     let title: ProgressSheetTitle
     let isSaving: Bool
@@ -608,7 +612,7 @@ struct ProgressUpdateSheet: View {
     }
 
     private var accent: Color {
-        ArtAccent.pastel(fromHexOrNil: title.posterAccentHex) ?? HomeDesign.Palette.starGold
+        ProgressSheetAccent.color(for: title.poster, counted: countedColors, highContrast: contrast == .increased)
     }
 
     /// What the title already had today, in this sheet's unit, before the number typed here.
@@ -691,6 +695,7 @@ struct ProgressUpdateSheet: View {
         .environment(\.progressSheetBar, bar)
         .environment(\.progressSheetTodayLine, todayLine(bar: bar))
         .environment(\.progressSheetSetNumber, { viewModel.setNumber($0) })
+        .countsPosterColors(of: title.poster, into: $countedColors)
         // The page's copy, once it has loaded behind a sheet opened from Home, knows the book's page count.
         .onChange(of: title) { _, title in viewModel.title = title }
         .confirmationDialog(
