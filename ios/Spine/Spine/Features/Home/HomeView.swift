@@ -930,7 +930,10 @@ struct HomeView: View {
             // The book's and the game's progress sheets light all of today's part, as the tile does.
             .environment(\.progressSheetTodayPart, { [viewModel] ref in viewModel.todayPart(for: ref) })
             .fullScreenCover(isPresented: $isHomePicturePickerPresented) {
-                HomePictureSearchView(
+                BackdropSearchView(
+                    title: "Home Picture",
+                    canPick: HomeTopArtPick.canBePicture,
+                    unsupportedNote: "can’t be Home’s picture. Pick a movie, show, anime or game.",
                     mediaRepository: mediaRepository,
                     trackingRepository: trackingRepository,
                     diaryRepository: diaryRepository,
@@ -939,6 +942,7 @@ struct HomeView: View {
                     socialRepository: socialRepository,
                     currentUserId: currentUserId,
                     enabledMediaTypes: enabledMediaTypes,
+                    selectedTab: .home,
                     currentBackdropURL: viewModel.topArt.art?.backdrop.absoluteString,
                     onUnauthorized: onUnauthorized
                 ) { ref, url in

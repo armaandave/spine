@@ -412,56 +412,53 @@ private struct MediaDetailCover: View {
     }
 }
 
+/// Your profile's backdrop, from holding it or from Settings › Profile: chosen in the Search tab, as Home's picture is.
 struct ProfileBackdropSearchView: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var selectedMedia: MediaSummary?
-    @State private var mediaLensStore = MediaLensStore(
-        defaults: UserDefaults(suiteName: "ProfileBackdropSearch") ?? .standard
-    )
-
+    let profile: UserProfile?
     let mediaRepository: MediaRepository
     let profileRepository: ProfileRepository
-    let currentBackdropURL: String?
     let onUnauthorized: () -> Void
     let onSaved: (ProfileBackdropSaveResponse) -> Void
 
     var body: some View {
-        SearchViewContent(
-            mediaRepository: mediaRepository,
-            mediaLensStore: mediaLensStore,
-            supportedMediaTypes: ["movie", "tv", "game"],
+        let repositories = AppRepositories.current()
+        BackdropSearchView(
             title: "Profile Backdrop",
-            onCancel: { dismiss() },
-            onUnauthorized: onUnauthorized,
-            onSelect: { selectedMedia = $0 }
-        )
-        .fullScreenCover(item: $selectedMedia, onDismiss: { selectedMedia = nil }) { media in
-            BackdropPickerView(
-                ref: media.ref,
-                currentBackdropURL: currentBackdropURL,
-                mediaRepository: mediaRepository,
-                profileRepository: profileRepository,
-                onUnauthorized: onUnauthorized
-            ) { response in
-                onSaved(response)
-                dismiss()
-            }
+            canPick: ProfileFavorites.canBeBackdrop,
+            unsupportedNote: "can’t be your backdrop. Pick a movie, show or game.",
+            mediaRepository: mediaRepository,
+            trackingRepository: repositories.tracking,
+            diaryRepository: repositories.diary,
+            listRepository: repositories.lists,
+            peopleRepository: repositories.people,
+            socialRepository: repositories.social,
+            currentUserId: profile?.id,
+            enabledMediaTypes: profile?.preferences.enabledMediaTypes,
+            selectedTab: .profile,
+            currentBackdropURL: profile?.profileBackdropUrl,
+            onUnauthorized: onUnauthorized
+        ) { ref, url in
+            onSaved(try await profileRepository.saveProfileBackdrop(ref: ref, backdropURL: url))
         }
     }
 }
 
-/// Holding Home's picture: the Search tab itself, featured lists first, to choose the title whose backdrop everyone's
-/// Home shows.
-struct HomePictureSearchView: View {
+/// Holding Home's picture or your profile's: the Search tab itself, featured lists first, to choose the title whose
+/// backdrop it shows.
+struct BackdropSearchView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selectedMedia: MediaSummary?
     /// The kind of a picked title that has no backdrops to offer, for the message saying so.
     @State private var unsupportedMediaType: String?
     /// Its own, so choosing a kind here doesn't change Library's.
     @State private var mediaLensStore = MediaLensStore(
-        defaults: UserDefaults(suiteName: "HomePictureSearch") ?? .standard
+        defaults: UserDefaults(suiteName: "BackdropSearch") ?? .standard
     )
 
+    let title: String
+    let canPick: (MediaRef) -> Bool
+    /// What the message says after the kind's name when `canPick` turns a title down.
+    let unsupportedNote: String
     let mediaRepository: MediaRepository
     let trackingRepository: TrackingRepository
     let diaryRepository: DiaryRepository
@@ -470,6 +467,7 @@ struct HomePictureSearchView: View {
     let socialRepository: SocialRepository
     let currentUserId: Int?
     let enabledMediaTypes: [String]?
+    let selectedTab: AppTab
     let currentBackdropURL: String?
     let onUnauthorized: () -> Void
     let save: (MediaRef, String) async throws -> Void
@@ -485,9 +483,9 @@ struct HomePictureSearchView: View {
             mediaLensStore: mediaLensStore,
             currentUserId: currentUserId,
             enabledMediaTypes: enabledMediaTypes,
-            selectedTab: .home,
+            selectedTab: selectedTab,
             onUnauthorized: onUnauthorized,
-            picker: SearchPicker(title: "Home Picture", onCancel: { dismiss() }, onPick: pick)
+            picker: SearchPicker(title: title, onCancel: { dismiss() }, onPick: pick)
         )
         .fullScreenCover(item: $selectedMedia) { media in
             BackdropPickerView(
@@ -507,12 +505,12 @@ struct HomePictureSearchView: View {
         ) { _ in
             Button("OK", role: .cancel) {}
         } message: { mediaType in
-            Text("\(MediaTypeTheme.theme(for: mediaType).displayName) can’t be Home’s picture. Pick a movie, show, anime or game.")
+            Text("\(MediaTypeTheme.theme(for: mediaType).displayName) \(unsupportedNote)")
         }
     }
 
     private func pick(_ media: MediaSummary) {
-        if HomeTopArtPick.canBePicture(media.ref) {
+        if canPick(media.ref) {
             selectedMedia = media
         } else {
             unsupportedMediaType = media.ref.mediaType
@@ -812,7 +810,7 @@ struct SearchViewContent: View {
         mediaLensStore.theme(for: selectedSearchType)
     }
 
-    /// The Search tab itself, or a picker that is all of it (Home's picture): only they have the lists to show.
+    /// The Search tab itself, or a picker that is all of it (a backdrop's): only they have the lists to show.
     private var isSearchTab: Bool {
         featuredStore != nil
     }

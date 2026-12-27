@@ -90,4 +90,16 @@ final class CornerLetteringTests: XCTestCase {
         )
         XCTAssertNil(ProfileFavorites.backdropTitle(for: unknown))
     }
+
+    /// Search, where a backdrop is chosen, shows every kind; the server takes only these.
+    @MainActor
+    func testOnlyMoviesShowsAndGamesCanBeAProfilesBackdrop() {
+        let kinds = ["movie", "tv", "season", "anime", "manga", "game", "book", "comic", "music"]
+        let taken = kinds.filter {
+            ProfileFavorites.canBeBackdrop(
+                MediaRef(itemId: nil, source: "tmdb", mediaType: $0, mediaId: "1", seasonNumber: nil, episodeNumber: nil)
+            )
+        }
+        XCTAssertEqual(taken, ["movie", "tv", "game"])
+    }
 }

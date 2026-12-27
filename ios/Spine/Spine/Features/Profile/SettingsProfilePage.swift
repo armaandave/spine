@@ -116,9 +116,9 @@ struct SettingsProfilePage: View {
         }
         .fullScreenCover(isPresented: $isBackdropSearchPresented) {
             ProfileBackdropSearchView(
+                profile: profile,
                 mediaRepository: mediaRepository,
                 profileRepository: profileRepository,
-                currentBackdropURL: profile.profileBackdropUrl,
                 onUnauthorized: onUnauthorized
             ) { response in
                 applyBackdrop(response)
