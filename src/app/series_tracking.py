@@ -651,6 +651,8 @@ def _save_place(user, item, place, progressed_on, *, mutation_id=None, note="", 
             contains_spoilers=contains_spoilers,
             journey_id=attempt.pk,
         )
+    if note:
+        progress_posts.give_start_to_note(user, item, saved_on)
     row.opens_log = opens_log
     return row
 

@@ -500,6 +500,7 @@ def update_progress(
     )
     if note:
         _record_note(user, item, session, saved_on, last_change, note=note, contains_spoilers=contains_spoilers)
+        progress_posts.give_start_to_note(user, item, saved_on)
     elif SAME in sent and MOVED not in sent:
         # Only the game sheet resends a number (GameTrackingViews.swift).
         _record_touch(user, item, session, saved_on)

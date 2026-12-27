@@ -269,12 +269,24 @@ class ProgressChange(models.Model):
         """Record words written with a number that didn't move (AC-11).
 
         It holds value 0 in previous and current, as a retype does. The same words sent
-        again are a retry after a lost answer, and add nothing.
+        again with nothing saved in between are a retry after a lost answer, and add
+        nothing but a spoiler mark the first one lacked.
         """
         read = {f"current_progress__{key}": value for key, value in context.items()}
-        noted = cls.objects.filter(actor=actor, item=item, **read).exclude(note="")
-        last = noted.order_by("-id").first()
-        if last and last.note == note and last.saved_on == saved_on:
+        saves = cls.objects.filter(actor=actor, item=item, **read).order_by("-id")
+        last = saves.exclude(note="").first()
+        if (
+            last
+            and (last.note, last.saved_on) == (note, saved_on)
+            # A game's second number names the note it was saved with.
+            and all(
+                save.current_progress.get(cls.NOTED_WITH) == last.pk
+                for save in saves.filter(pk__gt=last.pk)
+            )
+        ):
+            if contains_spoilers and not last.contains_spoilers:
+                last.contains_spoilers = True
+                last.save(update_fields=["contains_spoilers"])
             return None
         snapshot = {
             "kind": cls.TOUCH,

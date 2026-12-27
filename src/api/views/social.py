@@ -152,6 +152,8 @@ class ProgressPostCommentsView(PostCommentsView):
             "progress_post__actor_id": day["actor_id"],
             "progress_post__title_key": day["title_key"],
             "progress_post__day": day["day"],
+            # A note's comments are its own (AC-11): on the day's page they would spoil.
+            "progress_post__change_id": day["change_id"],
         }
 
     def write_target(self, request, progress_id):

@@ -253,9 +253,11 @@ to 2,000 characters, and whether it has spoilers. TV and anime ticks have none.
   added, so no Stats number moves.
 - **No new number.** A note can be saved where the person already stands. The row adds
   nothing and has no `label`; `summary` is "wrote a note" and `place` is where they were.
-  The same words sent again on the same day are a retry, and add nothing.
+  The same words sent again that day with nothing saved in between are a retry, and add
+  nothing but a spoiler mark the first one lacked.
 - **A start** that day is told by the day's first note when nothing else happened that day
-  (AC-2). A game saving hours and percent at once is one row.
+  (AC-2), and the start's likes and comments go to that note. A game saving hours and
+  percent at once is one row.
 - **Where it's stored:** `ProgressChange.note` and `contains_spoilers`. The likes and
   comments are on a `ProgressPost` naming the save (`change`), apart from the day's.
 - **Saving:** `note` and `contains_spoilers` go with the number, on

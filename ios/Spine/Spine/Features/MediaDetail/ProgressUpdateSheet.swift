@@ -776,8 +776,8 @@ struct ProgressSheetForm<CountOptions: View, MoreActions: View>: View {
     @State private var focusRequest = 0
     /// The date row's calendar is open.
     @State private var isPickingDate = false
-    /// Whether the sheet sits on a keyboard. It opens on one: its number, or its note, has the focus.
-    @State private var isKeyboardUp = true
+    /// Whether the sheet sits on a keyboard. It opens on one when it has a number or a note to focus.
+    @State private var isKeyboardUp: Bool
     @State private var isNoteChanged = false
     @FocusState private var isNoteFocused: Bool
     @Environment(\.progressSheetBar) private var progressBar
@@ -851,6 +851,7 @@ struct ProgressSheetForm<CountOptions: View, MoreActions: View>: View {
         self.date = date
         self.dateFloor = dateFloor
         self.note = note
+        _isKeyboardUp = State(initialValue: showsNumber || note != nil)
         self.showsMore = showsMore
         self.onSave = onSave
         self.onFinish = onFinish

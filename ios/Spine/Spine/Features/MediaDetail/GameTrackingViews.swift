@@ -529,11 +529,16 @@ struct GameProgressSheet: View {
         } else if note.words == nil {
             return
         }
-        let savedMode = mode
+        // Words alone say nothing about how the game is counted.
+        let savedMode = newHours != nil || newPercent != nil ? mode : nil
         todayBeforeSave = todayBefore
         run {
             let saved = await onSave(request)
-            if saved { ProgressDisplayPreferences.setGameMode(savedMode, for: ref) } else { todayBeforeSave = nil }
+            if saved {
+                if let savedMode { ProgressDisplayPreferences.setGameMode(savedMode, for: ref) }
+            } else {
+                todayBeforeSave = nil
+            }
             return saved
         }
     }

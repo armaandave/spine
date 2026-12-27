@@ -175,11 +175,13 @@ class Plan:
         if _kind(following) != self.kind or following.previous_progress.get("kind") != self.kind:
             return None
         # The next save made must also be the next day in date order, or the fix would
-        # move pages onto a row the owner never edited.
+        # move pages onto a row the owner never edited. A note and the day's silent
+        # saves are rows of one day (AC-11), so the next save can be on this day too.
+        next_day = activity_rows.saved_day(following, self.zone)
         later_days = [
             day for day in (activity_rows.saved_day(change, self.zone) for change in self.track) if day > self.day
         ]
-        if not later_days or activity_rows.saved_day(following, self.zone) != min(later_days):
+        if next_day != self.day and (not later_days or next_day != min(later_days)):
             return None
         same = [change for change in self.counted if _kind(change) == self.kind]
         positions = [self.track.index(change) for change in same]

@@ -120,6 +120,23 @@ def drop_note_posts(change_ids):
     _delete_posts(ProgressPost.objects.filter(change__in=change_ids))
 
 
+def give_start_to_note(actor, item, day):
+    """Move a start's likes and comments to the note that now tells it (AC-2, AC-7).
+
+    The day's first note takes over a bare start's row, so what was said on that row
+    goes along, as it stays put when the progress has no note.
+    """
+    posts = ProgressPost.objects.filter(actor=actor, title_key=_title_key(item), day=day, change=None)
+    if not posts.exists():
+        return
+    from api.services import activity_rows
+
+    rows = activity_rows.standing_rows([actor.pk], titles=[item.pk], types=[item.media_type])
+    teller = next((row.note_id for row in rows if row.day == day and row.started and row.note_id), None)
+    if teller and not ProgressPost.objects.filter(change=teller).exists():
+        posts.update(change=teller)
+
+
 def delete_changes(actor_id, changes):
     """Delete one person's change rows; a post they leave with no row goes too."""
     days = defaultdict(set)

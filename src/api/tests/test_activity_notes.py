@@ -130,6 +130,23 @@ class GroupingTests(NoteBase):
                 self.write(family, item, 60, "Sent twice")
                 self.assertEqual(len(self.feed(item)), 1)
 
+    def test_the_same_words_sent_again_can_add_the_spoiler_mark(self):
+        for name, family in FAMILIES.items():
+            with self.subTest(name):
+                item = self.begun(family)
+                self.write(family, item, 60, "He dies")
+                self.write(family, item, 60, "He dies", contains_spoilers=True)
+                [row] = self.feed(item)
+                self.assertTrue(row["object"]["contains_spoilers"])
+
+    def test_the_same_words_further_on_are_a_new_note(self):
+        item = self.begun(BOOK)
+        self.write(BOOK, item, 60, "Wow")
+        self.save(BOOK, item, 90, DAY)
+        self.write(BOOK, item, 90, "Wow")
+        places = [(row["object"]["note"], row["object"]["place"]["pages"]) for row in self.feed(item)]
+        self.assertCountEqual(places, [("Wow", 60), ("", 90), ("Wow", 90)])
+
     def test_a_start_that_day_is_told_by_its_first_note(self):
         item = self.title(BOOK)
         self.begin(item, TODAY)
@@ -181,6 +198,36 @@ class EngagementTests(NoteBase):
         likes = {row["object"]["note"]: row["like_count"] for row in self.feed(item)}
         self.assertEqual(likes, {"": 0, "Liked": 1})
         self.assertTrue(self.noted(item, "Liked")["viewer"]["has_liked"])
+
+    def test_a_notes_comments_stay_on_its_own_page(self):
+        item = self.begun(BOOK)
+        self.save(BOOK, item, 60, DAY)
+        self.write(BOOK, item, 90, "He dies", contains_spoilers=True)
+        rows = {row["object"]["note"]: f"/api/v1/progress/{row['object']['id']}/comments/" for row in self.feed(item)}
+        for note, body in (("", "Nice pace"), ("He dies", "Not him!")):
+            self.api(self.friend).post(rows[note], {"body": body}, format="json")
+        read = {note: [row["body"] for row in self.get(path)["results"]] for note, path in rows.items()}
+        self.assertEqual(read, {"": ["Nice pace"], "He dies": ["Not him!"]})
+
+    def test_a_starts_likes_and_comments_go_to_the_note_that_tells_it(self):
+        for name, family in FAMILIES.items():
+            with self.subTest(name):
+                item = self.title(family)
+                self.begin(item, TODAY)
+                [start] = [
+                    row
+                    for row in self.get("/api/v1/feed/", user=self.friend)["results"]
+                    if row["media"]["ref"]["media_id"] == item.media_id
+                ]
+                self.like(start)
+                path = f"/api/v1/progress/{start['object']['id']}/comments/"
+                self.api(self.friend).post(path, {"body": "Enjoy"}, format="json")
+                self.write(family, item, 20, "Good opening", TODAY)
+                [row] = self.feed(item)
+                self.assertEqual((row["like_count"], row["comment_count"]), (1, 1))
+                # What comes later that day is another row, and takes none of them.
+                self.save(family, item, 30, TODAY)
+                self.assertEqual(self.noted(item, "Good opening")["like_count"], 1)
 
     def test_a_comment_on_a_spoiler_is_told_without_its_words(self):
         item = self.begun(BOOK)
@@ -242,6 +289,19 @@ class EditTests(NoteBase):
                 # The next save counts from the fixed number.
                 self.save(family, item, 150, LATER)
                 self.assertEqual(self.told(item), {str(NOV_2): 60, str(DAY): 40, str(LATER): 50})
+
+    def test_a_number_can_be_fixed_with_a_later_row_that_day(self):
+        for name, family in FAMILIES.items():
+            with self.subTest(name):
+                item = self.begun(family)
+                self.save(family, item, 210, DAY)
+                self.write(family, item, 220, "After")
+                [silent] = [row for row in self.feed(item) if not row["object"]["note"]]
+                edit = self.page(silent).json()["viewer"]["edit"]
+                self.assertEqual((edit["mode"], edit["min"], edit["max"]), ("number", 0, 220))
+                self.assertEqual(self.patch(silent, value=120).status_code, 200)
+                amounts = {row["object"]["note"]: row["object"]["amount"] for row in self.feed(item)}
+                self.assertEqual((amounts, family.place(item)), ({"": 120, "After": 100}, 220))
 
     def test_a_bad_number_changes_no_words(self):
         item = self.begun(BOOK)

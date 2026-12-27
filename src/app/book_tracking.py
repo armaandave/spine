@@ -721,6 +721,8 @@ def update_progress(
             contains_spoilers=contains_spoilers,
             journey_id=session.pk,
         )
+    if note:
+        progress_posts.give_start_to_note(user, item, saved_on)
     return book
 
 
