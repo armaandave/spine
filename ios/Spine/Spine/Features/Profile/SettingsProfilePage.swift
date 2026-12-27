@@ -8,6 +8,8 @@ import SwiftUI
 struct SettingsProfilePage: View {
     @Bindable var viewModel: ProfileSettingsViewModel
     @State private var selectedPhotoItem: PhotosPickerItem?
+    /// The photo in the crop editor.
+    @State private var pickedPhoto: PickedAvatarPhoto?
     @State private var isPhotoPickerPresented = false
     @State private var isPhotoOptionsPresented = false
     @State private var isBackdropSearchPresented = false
@@ -92,15 +94,26 @@ struct SettingsProfilePage: View {
         }
         .onChange(of: selectedPhotoItem) { _, item in
             guard let item else { return }
-            Task {
-                if let updated = await viewModel.saveAvatar(from: item) {
-                    savedCount += 1
-                    onProfileUpdated(updated)
-                }
-                selectedPhotoItem = nil
+            pickedPhoto = PickedAvatarPhoto(item: item)
+            selectedPhotoItem = nil
+        }
+        .photosPicker(
+            isPresented: $isPhotoPickerPresented,
+            selection: $selectedPhotoItem,
+            matching: .images,
+            preferredItemEncoding: .current
+        )
+        .fullScreenCover(item: $pickedPhoto) { picked in
+            AvatarCropEditor(
+                picked: picked,
+                viewModel: viewModel,
+                name: previewName,
+                username: previewUsername
+            ) { updated in
+                savedCount += 1
+                onProfileUpdated(updated)
             }
         }
-        .photosPicker(isPresented: $isPhotoPickerPresented, selection: $selectedPhotoItem, matching: .images)
         .fullScreenCover(isPresented: $isBackdropSearchPresented) {
             ProfileBackdropSearchView(
                 mediaRepository: mediaRepository,
@@ -391,9 +404,10 @@ struct SettingsProfilePage: View {
         }
     }
 
-    /// A save that failed for a reason no field's note gives: offline, the server, the switch, a picture.
+    /// A save that failed for a reason no field's note gives: offline, the server, the switch, a picture. The crop
+    /// editor says its own while it's open.
     private var alertMessage: String? {
-        guard let message = viewModel.errorMessage, !message.isEmpty,
+        guard pickedPhoto == nil, let message = viewModel.errorMessage, !message.isEmpty,
               !Self.typedErrorKeys.contains(where: { viewModel.fieldErrors[$0] != nil }) else {
             return nil
         }

@@ -2624,7 +2624,7 @@ final class SpineTests: XCTestCase {
     }
 
     @MainActor
-    func testProfileSettingsAvatarUploadRecordsMime() async {
+    func testProfileSettingsSavesTheCroppedAvatarAndKeepsTheOldOneWhenItFails() async throws {
         let profile = profileFixture(enabledMediaTypes: ["movie"])
         let repository = RecordingProfileRepository(profile: profile)
         let viewModel = ProfileSettingsViewModel(
@@ -2633,16 +2633,30 @@ final class SpineTests: XCTestCase {
             onUnauthorized: {}
         )
         viewModel.load(profile: profile)
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = true
+        let picture = try XCTUnwrap(AvatarPicture(image: UIGraphicsImageRenderer(
+            size: CGSize(width: 8, height: 8),
+            format: format
+        ).image { $0.fill(CGRect(x: 0, y: 0, width: 8, height: 8)) }))
 
-        let updated = await viewModel.uploadAvatar(
-            imageData: Data("avatar".utf8),
-            fileName: "avatar.webp",
-            mimeType: "image/webp"
-        )
+        repository.avatarFailure = URLError(.notConnectedToInternet)
+        let failed = await viewModel.saveAvatar(picture)
 
-        XCTAssertEqual(repository.avatarUploads.first?.fileName, "avatar.webp")
-        XCTAssertEqual(repository.avatarUploads.first?.mimeType, "image/webp")
-        XCTAssertEqual(updated?.avatarUrl, "https://example.com/avatar.webp")
+        XCTAssertNil(failed)
+        XCTAssertNil(viewModel.pickedAvatar)
+        XCTAssertNotNil(viewModel.errorMessage)
+        XCTAssertEqual(viewModel.profile?.avatarUrl, profile.avatarUrl)
+
+        repository.avatarFailure = nil
+        let updated = await viewModel.saveAvatar(picture)
+
+        XCTAssertEqual(repository.avatarUploads.map(\.fileName), ["avatar.jpg"])
+        XCTAssertEqual(repository.avatarUploads.first?.mimeType, "image/jpeg")
+        XCTAssertEqual(repository.avatarUploads.first?.data, picture.data)
+        XCTAssertEqual(updated?.avatarUrl, "https://example.com/avatar.jpg")
+        XCTAssertIdentical(viewModel.pickedAvatar, picture.image)
+        XCTAssertNil(viewModel.errorMessage)
     }
 
     func testImportModeRawValuesMatchAPI() {
@@ -8885,6 +8899,8 @@ private final class RecordingProfileRepository: ProfileRepository {
     var holdsProfileUpdates = false
     /// Profile saves fail with this, once recorded.
     var profileFailure: Error?
+    /// Picture saves fail with this, and aren't recorded.
+    var avatarFailure: Error?
     private var heldProfileUpdates: [CheckedContinuation<Void, Never>] = []
 
     init(profile: UserProfile) {
@@ -8928,6 +8944,7 @@ private final class RecordingProfileRepository: ProfileRepository {
     }
 
     func uploadAvatar(imageData: Data, fileName: String, mimeType: String) async throws -> String? {
+        if let avatarFailure { throw avatarFailure }
         avatarUploads.append((imageData, fileName, mimeType))
         return "https://example.com/\(fileName)"
     }
