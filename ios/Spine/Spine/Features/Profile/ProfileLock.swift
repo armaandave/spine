@@ -114,7 +114,8 @@ struct ProfileLockLayer<Handle: View>: View {
                 ),
                 screenWidth: proxy.size.width,
                 avatarURL: avatarURL,
-                onTapAvatar: onTapAvatar,
+                // Only while it's held: in the page and on its way back, the picture there answers.
+                onTapAvatar: avatarLock.isLocked ? onTapAvatar : nil,
                 handle: handle
             )
         }
@@ -122,6 +123,9 @@ struct ProfileLockLayer<Handle: View>: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("@\(username)")
         .accessibilityAddTraits(.isHeader)
+        .accessibilityActions {
+            if let onTapAvatar { Button("Edit your profile", action: onTapAvatar) }
+        }
         .accessibilityHidden(!avatarLock.isLocked)
         .sensoryFeedback(.impact(weight: .light), trigger: avatarLock.isLocked) { _, isLocked in isLocked }
         .sensoryFeedback(.impact(weight: .light), trigger: handleLock.isLocked) { _, isLocked in isLocked }
@@ -187,8 +191,7 @@ private struct ProfileLockFlight<Handle: View>: View, Animatable {
             )
             .contentShape(Circle().inset(by: -7))
             .onTapGesture { onTapAvatar?() }
-            // Only once it's held: in the page and on its way, the picture there answers.
-            .allowsHitTesting(onTapAvatar != nil && avatarShown >= 1)
+            .allowsHitTesting(onTapAvatar != nil)
             .opacity(Self.isInPlace(avatarShown) ? 0 : 1)
             .position(
                 x: between(avatarSlot.midX, rowMinX + avatarSize / 2, avatarShown),

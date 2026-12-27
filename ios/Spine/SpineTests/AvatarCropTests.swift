@@ -58,6 +58,15 @@ final class AvatarCropTests: XCTestCase {
         XCTAssertEqual(try color(of: picture, at: CGPoint(x: 75, y: 75)), .green)
     }
 
+    func testTurnedCornersPastThePhotoMirrorIt() throws {
+        // Turned an eighth, the square's top right and bottom left corners are off the photo, above and below it.
+        let crop = AvatarCrop(center: CGPoint(x: 100, y: 100), diameter: 200, angle: .degrees(45))
+        let picture = crop.image(from: quarters())
+
+        XCTAssertEqual(try color(of: picture, at: CGPoint(x: 199, y: 0)), .red)
+        XCTAssertEqual(try color(of: picture, at: CGPoint(x: 0, y: 199)), .blue)
+    }
+
     func testThePictureIsSharpButNeverEnlarged() {
         let large = CGSize(width: 3000, height: 2400)
         let photo = drawn(large, opaque: true) { $0.fill(CGRect(origin: .zero, size: large)) }
@@ -106,21 +115,33 @@ final class AvatarCropTests: XCTestCase {
         canvas.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
 
         canvas.place(CGRect(x: 20, y: 200, width: 360, height: 360))
-        let whole = try XCTUnwrap(live.settled)
+        let whole = try XCTUnwrap(live.settle())
         XCTAssertTrue(whole.isClose(to: .fitting(photo.size)))
 
         let scrollView = try XCTUnwrap(canvas.subviews.first as? UIScrollView)
         scrollView.zoomScale = scrollView.minimumZoomScale * 2
         scrollView.contentOffset = CGPoint(x: 40, y: 60)
-        let before = try XCTUnwrap(live.settled)
+        let before = try XCTUnwrap(live.settle())
         XCTAssertEqual(before.diameter, 100, accuracy: 0.5)
 
         canvas.angle = .degrees(-37)
         canvas.place(CGRect(x: 30, y: 100, width: 300, height: 300))
 
-        let after = try XCTUnwrap(live.settled)
+        let after = try XCTUnwrap(live.settle())
         XCTAssertEqual(after.angle.degrees, -37, accuracy: 0.001)
         XCTAssertTrue(after.isClose(to: AvatarCrop(center: before.center, diameter: before.diameter, angle: .degrees(-37))))
+    }
+
+    @MainActor
+    func testAPhotoAsWideAsTheCircleCanBeMoved() throws {
+        let tall = CGSize(width: 300, height: 500)
+        let photo = try XCTUnwrap(AvatarPhoto(data: jpeg(drawn(tall, opaque: true) { $0.fill(CGRect(origin: .zero, size: tall)) })))
+        let canvas = AvatarCropCanvasView(photo: photo, live: AvatarCropLive())
+        canvas.frame = CGRect(x: 0, y: 0, width: 400, height: 800)
+
+        canvas.place(CGRect(x: 50, y: 200, width: 300, height: 300))
+
+        XCTAssertEqual(try XCTUnwrap(canvas.subviews.first as? UIScrollView).contentSize, tall)
     }
 
     func testTheDialHoldsLevelAndStopsAtItsEnds() {

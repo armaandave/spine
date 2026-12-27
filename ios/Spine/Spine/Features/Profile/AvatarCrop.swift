@@ -62,7 +62,8 @@ nonisolated struct AvatarCrop: Equatable, Sendable {
             && abs(angle.degrees - other.angle.degrees) < 0.1
     }
 
-    /// The square around the circle, as the screen showed it, never drawn larger than the photo's own pixels.
+    /// The square around the circle, as the screen showed it, never drawn larger than the photo's own pixels. Turned, the
+    /// square's corners can reach past the photo; they show it mirrored, for the places that use the square whole.
     func image(from photo: UIImage) -> UIImage {
         let crop = clamped(to: photo.size)
         let side = max(1, min(Self.pictureSide, crop.diameter.rounded()))
@@ -75,7 +76,28 @@ nonisolated struct AvatarCrop: Equatable, Sendable {
             context.cgContext.translateBy(x: side / 2, y: side / 2)
             context.cgContext.rotate(by: angle.radians)
             context.cgContext.scaleBy(x: side / crop.diameter, y: side / crop.diameter)
-            photo.draw(at: CGPoint(x: -crop.center.x, y: -crop.center.y))
+            context.cgContext.translateBy(x: -crop.center.x, y: -crop.center.y)
+            if format.opaque { Self.drawMirrored(photo, around: context.cgContext) }
+            photo.draw(at: .zero)
+        }
+    }
+
+    /// The photo's mirror image past each edge and corner that shows, a pixel under the photo so no seam does.
+    private static func drawMirrored(_ photo: UIImage, around context: CGContext) {
+        let size = photo.size
+        for column in -1...1 {
+            for row in -1...1 where column != 0 || row != 0 {
+                let place = CGRect(
+                    origin: CGPoint(x: CGFloat(column) * (size.width - 1), y: CGFloat(row) * (size.height - 1)),
+                    size: size
+                )
+                guard context.boundingBoxOfClipPath.intersects(place) else { continue }
+                context.saveGState()
+                context.translateBy(x: place.midX, y: place.midY)
+                context.scaleBy(x: column == 0 ? 1 : -1, y: row == 0 ? 1 : -1)
+                photo.draw(at: CGPoint(x: -size.width / 2, y: -size.height / 2))
+                context.restoreGState()
+            }
         }
     }
 

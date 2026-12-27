@@ -18,8 +18,8 @@ final class AvatarCropLive {
 
     @ObservationIgnored fileprivate weak var view: AvatarCropCanvasView?
 
-    /// The crop to save: where the photo is, or is settling.
-    var settled: AvatarCrop? { view?.settledCrop }
+    /// The crop to save: a photo still gliding stops where it is, and one on its way back gets there.
+    func settle() -> AvatarCrop? { view?.settle() }
 
     /// Back to the whole photo, centered.
     func fit() { view?.fit() }
@@ -90,6 +90,8 @@ final class AvatarCropCanvasView: UIView, UIScrollViewDelegate {
         // A large photo drawn small stays smooth as it moves.
         photoView.layer.minificationFilter = .trilinear
         scrollView.addSubview(photoView)
+        // It only sets its own as the zoom changes, and a photo as wide as the circle opens at the zoom it has.
+        scrollView.contentSize = photo.size
         addSubview(scrollView)
 
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTapped))
@@ -150,8 +152,17 @@ final class AvatarCropCanvasView: UIView, UIScrollViewDelegate {
         .clamped(to: photo.size)
     }
 
+    func settle() -> AvatarCrop? {
+        stopGliding()
+        return settledCrop
+    }
+
     func fit() {
         animate { self.show(.fitting(self.photo.size)) }
+    }
+
+    private func stopGliding() {
+        scrollView.setContentOffset(scrollView.contentOffset, animated: false)
     }
 
     private func show(_ crop: AvatarCrop) {
@@ -165,7 +176,7 @@ final class AvatarCropCanvasView: UIView, UIScrollViewDelegate {
 
     private func animate(_ changes: @escaping () -> Void) {
         // A glide still running would carry on over the new place.
-        scrollView.setContentOffset(scrollView.contentOffset, animated: false)
+        stopGliding()
         guard !UIAccessibility.isReduceMotionEnabled else { return changes() }
         UIView.animate(springDuration: 0.42, bounce: 0.08, options: .allowUserInteraction, animations: changes)
     }

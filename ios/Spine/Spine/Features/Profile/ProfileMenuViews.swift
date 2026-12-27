@@ -2301,7 +2301,6 @@ struct ProfileListDetailView: View {
     /// The plate: who made the list, its name, its description and date, its tags, then its count beside the completion
     /// bar. With `scroll` it is the live plate that condenses as the page scrolls.
     private func listPlate(_ list: CustomListDetail, scroll: ProfileListScroll?) -> some View {
-        let isOwnerCurrentUser = list.owner.id == currentUserId
         let description = descriptionText(list)
 
         return ProfileListPlate(
@@ -2316,29 +2315,7 @@ struct ProfileListDetailView: View {
             // "Spine & Netflix": a featured list's source sits beside its owner, as a co-author would.
             HStack(spacing: 8) {
                 NavigationLink {
-                    ProfileView(
-                        profileRepository: profileRepository,
-                        diaryRepository: diaryRepository,
-                        mediaRepository: mediaRepository,
-                        trackingRepository: trackingRepository,
-                        activityRepository: activityRepository,
-                        listRepository: listRepository,
-                        peopleRepository: peopleRepository,
-                        importCoordinator: importCoordinator,
-                        storygraphImportCoordinator: storygraphImportCoordinator,
-                        goodreadsImportCoordinator: goodreadsImportCoordinator,
-                        marginsImportCoordinator: marginsImportCoordinator,
-                        myAnimeListImportCoordinator: myAnimeListImportCoordinator,
-                        currentUserId: currentUserId,
-                        onLogout: onLogout,
-                        onOpenDiary: onOpenDiary,
-                        onOpenLibrary: onOpenLibrary,
-                        selectedTab: selectedTab,
-                        onSelectTab: onSelectTab,
-                        username: isOwnerCurrentUser ? nil : list.owner.username,
-                        isPushedProfile: true,
-                        onUnauthorized: onUnauthorized
-                    )
+                    UserProfileDestination(username: list.owner.username)
                 } label: {
                     HStack(spacing: 9) {
                         SpineAsyncImage(

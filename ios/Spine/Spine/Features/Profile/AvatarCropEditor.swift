@@ -9,7 +9,7 @@ struct PickedAvatarPhoto: Identifiable {
 
 /// Frames a picked photo as your profile picture: drag and pinch it under the circle, straighten it on the dial, turn it
 /// a quarter at a time, and see it small beside your name as everyone else will. ✓ saves exactly what the circle holds
-/// and closes; a save that fails says why and leaves your crop as it was.
+/// and closes; a save that fails says why and leaves your crop as it was, as does another photo that won't open.
 struct AvatarCropEditor: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -19,25 +19,33 @@ struct AvatarCropEditor: View {
     let username: String
     let onSaved: (UserProfile) -> Void
 
-    @State private var item: PhotosPickerItem
+    @State private var picked: PickedAvatarPhoto
     @State private var photo: AvatarPhoto?
+    /// The picked photo is being read: a while, when it's only in iCloud.
+    @State private var isLoading = true
     @State private var live = AvatarCropLive()
     /// The dial's degrees, clockwise.
     @State private var straighten: Double = 0
     @State private var quarterTurns = 0
     @State private var isStraightening = false
-    @State private var hasFailedToLoad = false
     @State private var isSaving = false
-    /// Why the last save failed.
-    @State private var saveError: String?
+    /// What went wrong last, over the crop it left alone.
+    @State private var failure: Failure?
     @State private var isPickerPresented = false
     @State private var repicked: PhotosPickerItem?
     /// The room left for the circle, on screen.
     @State private var stage = CGRect.zero
     @State private var resets = 0
 
+    private struct Failure {
+        let title: String
+        let message: String
+    }
+
     private static let space = "avatar-crop"
     private static let margin: CGFloat = 20
+    private static let unopened = "Couldn't open this photo"
+    private static let tryAnother = "Try another one."
 
     init(
         picked: PickedAvatarPhoto,
@@ -46,7 +54,7 @@ struct AvatarCropEditor: View {
         username: String,
         onSaved: @escaping (UserProfile) -> Void
     ) {
-        _item = State(initialValue: picked.item)
+        _picked = State(initialValue: picked)
         self.viewModel = viewModel
         self.name = name
         self.username = username
@@ -67,6 +75,7 @@ struct AvatarCropEditor: View {
                         .allowsHitTesting(false)
                     AvatarStraightenDial(degrees: $straighten, isDragging: $isStraightening)
                         .opacity(photo == nil ? 0 : 1)
+                        .disabled(isLoading)
                     actions
                         .padding(.top, 18)
                         .padding(.bottom, 12)
@@ -85,29 +94,29 @@ struct AvatarCropEditor: View {
                     }
                     .disabled(isSaving)
                 }
-                SettingsConfirmToolbar(isSaving: isSaving, canSave: photo != nil) {
+                SettingsConfirmToolbar(isSaving: isSaving, canSave: photo != nil && !isLoading) {
                     await save()
                 }
             }
         }
         .preferredColorScheme(.dark)
         .tint(.white)
-        .task(id: item) { await load() }
+        .task(id: picked.id) { await load() }
         .photosPicker(
             isPresented: $isPickerPresented,
             selection: $repicked,
             matching: .images,
             preferredItemEncoding: .current
         )
-        .onChange(of: repicked) { _, picked in
-            guard let picked else { return }
-            item = picked
+        .onChange(of: repicked) { _, item in
+            guard let item else { return }
+            picked = PickedAvatarPhoto(item: item)
             repicked = nil
         }
-        .alert("Couldn't save", isPresented: errorBinding) {
+        .alert(failure?.title ?? "", isPresented: failureBinding, presenting: failure) { _ in
             Button("OK", role: .cancel) {}
-        } message: {
-            Text(saveError ?? "")
+        } message: { failure in
+            Text(failure.message)
         }
         .sensoryFeedback(.selection, trigger: Int(straighten.rounded())) { _, _ in isStraightening }
         .sensoryFeedback(.impact(weight: .medium), trigger: straighten == 0) { _, isLevel in isLevel && isStraightening }
@@ -137,17 +146,27 @@ struct AvatarCropEditor: View {
             ZStack {
                 if let photo {
                     AvatarCropCanvas(photo: photo, circle: circle, angle: angle, live: live)
-                        .allowsHitTesting(!isSaving)
+                        .allowsHitTesting(!isSaving && !isLoading)
                         // A new photo is a new canvas, starting whole and centered.
                         .id(photo.id)
                         .transition(.opacity)
                     AvatarCropShade(circle: circle, isLifted: live.isMoving || isStraightening, showsGrid: isStraightening)
                         .transition(.opacity)
-                } else if hasFailedToLoad {
+                    // Another photo on its way. Most are here at once, so it waits a moment before saying so.
+                    ZStack {
+                        Circle().fill(SpinePalette.pageBackground.opacity(0.6))
+                        ProgressView().tint(.white)
+                    }
+                    .frame(width: circle.width, height: circle.height)
+                    .position(x: circle.midX, y: circle.midY)
+                    .opacity(isLoading ? 1 : 0)
+                    .animation(.easeOut(duration: 0.2).delay(isLoading ? 0.35 : 0), value: isLoading)
+                    .allowsHitTesting(false)
+                } else if !isLoading {
                     ContentUnavailableView(
-                        "Couldn't open this photo",
+                        Self.unopened,
                         systemImage: "photo",
-                        description: Text("Try another one.")
+                        description: Text(Self.tryAnother)
                     )
                     .foregroundStyle(.white)
                     .frame(width: circle.width, height: circle.height)
@@ -211,6 +230,7 @@ struct AvatarCropEditor: View {
                 .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel("Rotate left")
                 .opacity(photo == nil ? 0 : 1)
+                .disabled(isLoading)
 
                 Spacer()
 
@@ -221,7 +241,7 @@ struct AvatarCropEditor: View {
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
                     .opacity(isChanged ? 1 : 0)
-                    .disabled(!isChanged)
+                    .disabled(!isChanged || isLoading)
                     .animation(.easeOut(duration: 0.18), value: isChanged)
             }
         }
@@ -249,28 +269,35 @@ struct AvatarCropEditor: View {
     // MARK: Loading and saving
 
     private func load() async {
-        hasFailedToLoad = false
-        let data = try? await item.loadTransferable(type: Data.self)
+        isLoading = true
+        let data = try? await picked.item.loadTransferable(type: Data.self)
         var loaded: AvatarPhoto?
         if let data { loaded = await AvatarPhoto.load(from: data) }
+        // A newer pick has taken over.
         guard !Task.isCancelled else { return }
+        guard let loaded else {
+            withAnimation(.easeOut(duration: 0.25)) { isLoading = false }
+            // With no photo open yet, the page itself says so.
+            if photo != nil { failure = Failure(title: Self.unopened, message: Self.tryAnother) }
+            return
+        }
         live.clear()
         straighten = 0
         quarterTurns = 0
         withAnimation(.easeOut(duration: 0.25)) {
             photo = loaded
-            hasFailedToLoad = loaded == nil
+            isLoading = false
         }
     }
 
     private func save() async {
-        guard !isSaving, let photo, let crop = live.settled else { return }
+        guard !isSaving, !isLoading, let photo, let crop = live.settle() else { return }
         isSaving = true
         defer { isSaving = false }
         guard let picture = await crop.picture(from: photo) else { return }
         guard let updated = await viewModel.saveAvatar(picture) else {
             // Said here, where the crop still is, and not again on the page under it.
-            saveError = viewModel.errorMessage
+            failure = viewModel.errorMessage.map { Failure(title: "Couldn't save", message: $0) }
             viewModel.errorMessage = nil
             return
         }
@@ -278,10 +305,10 @@ struct AvatarCropEditor: View {
         dismiss()
     }
 
-    private var errorBinding: Binding<Bool> {
+    private var failureBinding: Binding<Bool> {
         Binding(
-            get: { saveError != nil },
-            set: { if !$0 { saveError = nil } }
+            get: { failure != nil },
+            set: { if !$0 { failure = nil } }
         )
     }
 }

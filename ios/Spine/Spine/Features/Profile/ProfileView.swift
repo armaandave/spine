@@ -2898,11 +2898,14 @@ private struct ProfileSettingsSheet: View {
         self.socialRepository = socialRepository
         self.importRepository = importRepository
         self.onUnauthorized = onUnauthorized
-        _viewModel = State(initialValue: ProfileSettingsViewModel(
+        let viewModel = ProfileSettingsViewModel(
             profileRepository: profileRepository,
             mediaRepository: mediaRepository,
             onUnauthorized: onUnauthorized
-        ))
+        )
+        // Filled before Settings opens on the Profile page, so nothing on it changes, and taps, as it appears.
+        viewModel.loadIfNeeded(profile: profile)
+        _viewModel = State(initialValue: viewModel)
     }
 
     var body: some View {
