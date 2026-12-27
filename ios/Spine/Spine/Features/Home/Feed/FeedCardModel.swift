@@ -86,7 +86,7 @@ struct FeedCardModel: Identifiable, Equatable {
     var accessibilityLabel: String
     var accessibilityHint: String
     let destination: ActivityDestination
-    /// The card's height: 115, or one review line taller for a log that draws its bar and has a line to show.
+    /// The card's height: 115, or one line taller for a bar with words beside it (a log's review, a day's note).
     var height: CGFloat = HomeDesign.Metric.cardHeight
     /// Whether the meter is a log's: it ends in the log's check (the Check cap).
     var meterCheck: Bool = false
@@ -98,9 +98,15 @@ struct FeedCardModel: Identifiable, Equatable {
     /// A show's day names the season it ended in by the title ("S2", "Specials") when the row has no tag of its own:
     /// the card leaves where they are to its bar and its post page, so this keeps which season it was.
     var seasonTag: String? = nil
+    /// A progress note reads after the progress it's about, so its lines go under the bar; a log's review goes over it.
+    var detailsFollowMeter: Bool = false
 
-    /// The log the card shows, if it shows one.
-    var diaryEntryId: Int? {
-        if case let .diary(id) = destination { id } else { nil }
+    /// What the card's spoilers are shown by (`SpoilerReveals`): its log, or its progress note.
+    var spoilerId: Int? {
+        switch destination {
+        case let .diary(id): id
+        case let .progress(id): SpoilerReveals.id(progress: id)
+        default: nil
+        }
     }
 }

@@ -4,8 +4,7 @@ import Foundation
 /// Where everything in Home's header and closed row goes, as pure functions of the page's width and the status bar's
 /// height, so the lines that grow out of the mark can land exactly on the posters at every width. Coordinates are the
 /// page's: x across the whole screen, y down from the top of Home's content (the status bar's height below the screen's
-/// top). The design is drawn at 430 pt (`HomePlastinate.referenceWidth`); only the word's height scales with the width,
-/// the way the picture does.
+/// top). Only the word's place scales with the width, since it sits on the picture's foot.
 nonisolated struct HomeHeaderLayout: Equatable {
     let width: CGFloat
     let topInset: CGFloat
@@ -53,11 +52,10 @@ nonisolated struct HomeHeaderLayout: Equatable {
 
     // MARK: The word
 
-    /// The design's vertical places scale with the width, like the picture.
-    var scale: CGFloat { width / HomePlastinate.referenceWidth }
-    /// Where the word's top is on screen at rest (231 at 430 pt).
-    var wordTopOnScreen: CGFloat { 231 * scale }
-    var wordTop: CGFloat { wordTopOnScreen - topInset }
+    /// The word's middle is on the picture's foot, the line where the picture has faded out into the page, so the picture
+    /// is clear above it. The picture starts at the top of the content (under the status bar), so this is the same on
+    /// every phone.
+    var wordTop: CGFloat { HomeTopArtSpec.stripHeight(width: width) - HomePlastinate.Text.wordSize / 2 }
     var baseline: CGFloat { wordTop + Self.baselineShare * HomePlastinate.Text.wordSize }
 
     var unit: CGFloat { Self.unit }

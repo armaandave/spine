@@ -251,6 +251,14 @@ final class ActivityPhase5Tests: XCTestCase {
         XCTAssertFalse(ProgressRowControls(activity: noEdit).showsEdit, "Edit needs what it changes")
     }
 
+    func testANoteOffersItsControlsAfterItsNumberIsSettled() throws {
+        let page = try progressPage(viewer: """
+        {"can_view": true, "has_liked": false, "can_edit": false, "can_delete": false, "edit": null,
+         "can_edit_note": true, "can_delete_note": true}
+        """)
+        XCTAssertEqual(ProgressRowControls(activity: page), ProgressRowControls(showsEdit: true, showsDelete: true))
+    }
+
     func testALikeKeepsThePagesControls() throws {
         var page = try progressPage(viewer: """
         {"can_view": true, "has_liked": false, "can_edit": true, "can_delete": true,
@@ -491,6 +499,40 @@ final class ActivityPhase5Tests: XCTestCase {
         XCTAssertEqual(body["progress_type"] as? String, "pages")
         XCTAssertEqual(body["value"] as? Int, 150)
         XCTAssertEqual(body["progressed_on"] as? String, "2025-12-27")
+    }
+
+    func testANotesEditSendsOnlyWhatChanged() async throws {
+        respond(status: 204, "")
+        let both = try edit("""
+        {"mode": "number", "value": 120, "unit": "page", "kind": "pages", "date": "2025-12-20", "min": null, "max": 400}
+        """)
+        let changed = ProgressNote(text: " Better words ", containsSpoilers: true)
+        let failures = [
+            await editor().save(input: "120", date: Date(), edit: both, note: changed),
+            await editor().save(input: "130", date: Date(), edit: both, note: nil),
+            await editor().save(input: "", date: Date(), edit: nil, note: changed),
+        ]
+        XCTAssertEqual(failures, [nil, nil, nil])
+
+        let bodies = Phase5RequestProtocol.requests.map { Phase5RequestProtocol.body(of: $0) }
+        XCTAssertEqual(bodies.map { Set($0.keys) }, [
+            ["note", "contains_spoilers"], ["value", "unit"], ["note", "contains_spoilers"],
+        ])
+        XCTAssertEqual(bodies[0]["note"] as? String, "Better words")
+        XCTAssertEqual(bodies[0]["contains_spoilers"] as? Bool, true)
+    }
+
+    func testDeletingANoteKeepsItsProgress() async throws {
+        respond(status: 204, "")
+        let editor = editor()
+        await editor.deleteNote()
+
+        let request = try XCTUnwrap(Phase5RequestProtocol.requests.first)
+        XCTAssertEqual(request.httpMethod, "PATCH", "A DELETE would take the progress back too")
+        let body = Phase5RequestProtocol.body(of: request)
+        XCTAssertEqual(Set(body.keys), ["note"])
+        XCTAssertEqual(body["note"] as? String, "")
+        XCTAssertTrue(editor.didChange)
     }
 
     func testTheNewestMangaRowSavesAWholeNumberOnItsDay() async throws {

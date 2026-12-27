@@ -105,6 +105,9 @@ class DailyProgressTests(TestCase):
                 "moves": [],
                 "percent": None,
                 "place": {"season": 2, "episodes": 1},
+                "note": "",
+                "has_note": False,
+                "contains_spoilers": False,
             },
         )
 

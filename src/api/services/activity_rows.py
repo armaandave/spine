@@ -126,6 +126,10 @@ class Row:
     approximate: bool = False
     # Where a progress day ended, by unit (Note.place; a show's furthest tick).
     place: dict | None = None
+    # A save with a note is a row of its own (AC-11): that save's id, and what it says.
+    note_id: int | None = None
+    note: str = ""
+    contains_spoilers: bool = False
     # A log's bar: {"unit", "to", "total"}, and "from" when the log's told number
     # doesn't say where it began. None when the log has no length to draw (AC-10).
     bar: dict | None = None
@@ -184,6 +188,8 @@ class Amount:
     value: Decimal
     at: datetime | None
     log_id: int | None = None
+    # The save with a note it belongs to, whose row it lands on (AC-11).
+    note_id: int | None = None
 
 
 @dataclass
@@ -193,11 +199,11 @@ class Position:
     value: Decimal = ZERO
     amounts: list = field(default_factory=list)
 
-    def move_to(self, value, day, at):
+    def move_to(self, value, day, at, note_id=None):
         """Add a rise on this day, or take a drop off the newest amounts first."""
         change = value - self.value
         if change > 0:
-            self.amounts.append(Amount(day, change, at))
+            self.amounts.append(Amount(day, change, at, note_id=note_id))
         elif change < 0:
             taking = -change
             for amount in reversed(self.amounts):
@@ -209,7 +215,7 @@ class Position:
 
 @dataclass
 class Note:
-    """What a read did on one day, apart from any amount."""
+    """What a read did on one day, or in one save with a note, apart from any amount."""
 
     at: datetime
     started: bool = False
@@ -222,6 +228,8 @@ class Note:
     # Whether the day's last numbered save was typed in percent, so the day is told in
     # percent (AC-2).
     in_percent: bool = False
+    text: str = ""
+    contains_spoilers: bool = False
 
 
 @dataclass
@@ -241,11 +249,21 @@ class Reading:
     # then tells what it added in percent too.
     in_percent: bool = False
     percent_logs: set = field(default_factory=set)
+    # The saves with a note so far, which note_id_of asks about.
+    noted: set = field(default_factory=set)
 
     def touch(self, day, change, *, started=False, move=None):
-        """Note a save on its day. Any save, a start included, can be first activity."""
+        """Note a save on its day. Any save, a start included, can be first activity.
+
+        Return the Note it's on: its day's, or its own when it has words (AC-11).
+        """
         self.first_day = day if self.first_day is None else min(self.first_day, day)
-        note = self.notes.setdefault(day, Note(at=change.created_at))
+        if change.note:
+            self.noted.add(change.pk)
+        note = self.notes.setdefault((day, note_id_of(change, self.noted)), Note(at=change.created_at))
+        if change.note:
+            note.text = change.note
+            note.contains_spoilers = change.contains_spoilers
         note.at = max(note.at, change.created_at)
         note.started = note.started or started
         if move:
@@ -253,19 +271,22 @@ class Reading:
             note.status_ids.append(change.pk)
         else:
             note.change_ids.append(change.pk)
+        return note
 
-    def stood_at(self, day, place):
-        """Note where the read stood after a numbered save on its (touched) day."""
-        self.notes[day].place = place
+    def note_only(self, day, change, place):
+        """Read a save that moved no number: words written where the read stands."""
+        note = self.touch(day, change)
+        if change.note:
+            note.place = place
 
     def finish(self, log_id, day, at, target):
         """Add what's left on a log's date (decision 10).
 
         Dated before the read's first activity, everything the read dated moves there
-        too, and the days it was read show nothing.
+        too, and the days it was read show nothing but the notes written on them.
         """
         if self.first_day is not None and day < self.first_day:
-            self.notes.clear()
+            self.notes = {slot: note for slot, note in self.notes.items() if note.text}
             for amount in (*self.counted.amounts, *self.percents.amounts, *self.exact.amounts):
                 if amount.day is not None:
                     amount.log_id = log_id
@@ -307,10 +328,12 @@ class Title:
     def _row(self, kind, day):
         return Row(kind, self.actor_id, day, self.title_key, self.item_id, self.item_id, self.bucket)
 
-    def _day(self, day):
-        if day not in self.days:
-            self.days[day] = self._row(PROGRESS, day)
-        return self.days[day]
+    def _day(self, slot):
+        """Return the row of a (day, noted save) slot; a day's own has no save."""
+        if slot not in self.days:
+            self.days[slot] = self._row(PROGRESS, slot[0])
+            self.days[slot].note_id = slot[1]
+        return self.days[slot]
 
     def add_log(self, entry, day, *, known=True):
         """Give a log its row, before any read's amounts land on it."""
@@ -336,14 +359,17 @@ class Title:
             self._take_amount(amount, self.unit)
         for amount in reading.percents.amounts:
             self._take_amount(amount, PERCENT)
-        for day, note in reading.notes.items():
-            row = self._day(day)
+        for slot, note in reading.notes.items():
+            row = self._day(slot)
             row.started = row.started or note.started
             row.moves.extend(note.moves)
             row.last_at = max(filter(None, (row.last_at, note.at)))
             row.progress_id = min(filter(None, (row.progress_id, *(note.change_ids or note.status_ids))), default=None)
             if note.place:
                 row.place = note.place
+            if note.text:
+                row.note = note.text
+                row.contains_spoilers = note.contains_spoilers
         self._tell_in_percent(reading)
 
     def _tell_in_percent(self, reading):
@@ -357,8 +383,8 @@ class Title:
             if amount.log_id is not None:
                 if amount.log_id in reading.percent_logs:
                     percents[LOG, amount.log_id] += amount.value
-            elif amount.day is not None and amount.day in reading.notes and reading.notes[amount.day].in_percent:
-                percents[PROGRESS, amount.day] += amount.value
+            elif (slot := (amount.day, amount.note_id)) in reading.notes and reading.notes[slot].in_percent:
+                percents[PROGRESS, slot] += amount.value
         for (kind, key), value in percents.items():
             row = self.logs[key] if kind == LOG else self.days[key]
             if value > 0:
@@ -375,7 +401,7 @@ class Title:
             else:
                 self.add_to_pile(amount.value)
             return None
-        row = self._day(amount.day)
+        row = self._day((amount.day, amount.note_id))
         row.last_at = max(filter(None, (row.last_at, amount.at)), default=None)
         return row
 
@@ -409,12 +435,35 @@ class Title:
 
     def rows(self):
         """Return the rows with something to say, and every log."""
-        shown = []
         for row in self.days.values():
             row.moves = net_moves(row.moves)
-            if row.told or row.started or row.moves:
-                shown.append(row)
+        self._give_starts_to_notes()
+        shown = [row for row in self.days.values() if row.told or row.started or row.moves or row.note]
         return [*shown, *self.logs.values()]
+
+    def _give_starts_to_notes(self):
+        """Give a day's bare start to its first note: progress replaces it (AC-2)."""
+        noted = {}
+        for (day, note_id), row in self.days.items():
+            if note_id is not None and (day not in noted or note_id < noted[day].note_id):
+                noted[day] = row
+        for day, row in noted.items():
+            start = self.days.get((day, None))
+            if start and start.started and not (start.told or start.moves):
+                row.started, start.started = True, False
+
+
+def note_id_of(change, noted):
+    """Return the save whose note this one shows with, or None for its day's row.
+
+    A save with words is a row of its own (AC-11). A game saving hours and percent at
+    once writes a second change that names the first, and goes with it while the note
+    lasts. `noted` holds the ids of the saves with words.
+    """
+    if change.note:
+        return change.pk
+    beside = change.current_progress.get(ProgressChange.NOTED_WITH)
+    return beside if beside in noted else None
 
 
 def net_moves(moves):
@@ -461,6 +510,8 @@ class _Save:
     saved_on: date | None
     previous_progress: dict
     current_progress: dict
+    note: str = ""
+    contains_spoilers: bool = False
 
 
 def saved_number(value):
@@ -568,7 +619,7 @@ def _first_move_picks_up(saves):
     return following.get("kind") == ProgressChange.STATUS and following.get("move") == ProgressChange.PICKED_BACK_UP
 
 
-def _walk_journey(reading, session, saves, length, zone, *, continues, finished):
+def _walk_journey(reading, session, saves, length, zone, *, continues, finished):  # noqa: C901
     opening = _opening(session, saves, length, finished=finished)
     if opening and opening > reading.counted.value:
         reading.counted.move_to(opening, None, None)
@@ -589,20 +640,32 @@ def _walk_journey(reading, session, saves, length, zone, *, continues, finished)
             if value is None:
                 # As the feed's SQL reads it: a save with no number moved nothing.
                 continue
-            reading.touch(day, change)
+            note = reading.touch(day, change)
+            own = note_id_of(change, reading.noted)
             pages = _pages_of(saved, length)
             exact = None if pages is None else _percent_of(saved, length)
             # Typed in percent beside its page: the day says percent (AC-2).
             typed = exact is not None and typed_percent(saved) is not None
-            reading.in_percent = reading.notes[day].in_percent = typed
+            reading.in_percent = note.in_percent = typed
             if pages is None:
-                reading.percents.move_to(value, day, change.created_at)
-                reading.stood_at(day, {PERCENT: value})
+                reading.percents.move_to(value, day, change.created_at, own)
+                note.place = {PERCENT: value}
             else:
-                reading.counted.move_to(pages, day, change.created_at)
+                reading.counted.move_to(pages, day, change.created_at, own)
                 if exact is not None:
-                    reading.exact.move_to(exact, day, change.created_at)
-                reading.stood_at(day, {PERCENT: exact} if typed else {PAGE: pages})
+                    reading.exact.move_to(exact, day, change.created_at, own)
+                note.place = {PERCENT: exact} if typed else {PAGE: pages}
+        elif kind == ProgressChange.TOUCH:
+            reading.note_only(day, change, _book_place(reading))
+
+
+def _book_place(reading):
+    """Return where a book stands now, in the unit its last save was typed in."""
+    if reading.in_percent:
+        return {PERCENT: reading.exact.value}
+    if reading.counted.value or not reading.percents.value:
+        return {PAGE: reading.counted.value}
+    return {PERCENT: reading.percents.value}
 
 
 def marked_between(prior, later, marked_at):
@@ -759,15 +822,15 @@ def _book_rows(result, owners, _viewer, titles, piles):
     # most of this walk, and every Stats miss runs it. Sessions don't load their book
     # for the same reason. A plain save reads like a ProgressChange to all that's below.
     changes = defaultdict(list)
-    for pk, created_at, saved_on, previous, current in (
+    for pk, created_at, saved_on, previous, current, note, spoilers in (
         ProgressChange.objects.filter(actor__in=owners, item__media_type=MediaTypes.BOOK.value, **only)
         .order_by("id")
-        .values_list("pk", "created_at", "saved_on", "previous_progress", "current_progress")
+        .values_list("pk", "created_at", "saved_on", "previous_progress", "current_progress", "note", "contains_spoilers")
     ):
         # A row whose journey is gone never gets read.
         journey_id = current.get("journey_id")
         if journey_id is not None:
-            changes[journey_id].append(_Save(pk, created_at, saved_on, previous, current))
+            changes[journey_id].append(_Save(pk, created_at, saved_on, previous, current, note, spoilers))
     sessions = defaultdict(list)
     for session in (
         BookSession.objects.filter(
@@ -906,7 +969,8 @@ def _walk_playthrough(title, session, saves, zone):  # noqa: C901, PLR0912
         elif kind == ProgressChange.STATUS:
             reading.touch(day, change, move=saved["move"])
         elif kind == ProgressChange.TOUCH:
-            reading.touch(day, change)
+            values = {MINUTE: reading.counted.value, PERCENT: reading.percents.value}
+            reading.note_only(day, change, {unit: values[unit] for unit in held} or None)
         elif kind in ("minutes", "percentage"):
             position = reading.counted if kind == "minutes" else reading.percents
             unit = MINUTE if kind == "minutes" else PERCENT
@@ -920,10 +984,10 @@ def _walk_playthrough(title, session, saves, zone):  # noqa: C901, PLR0912
                 for amount in position.amounts[before:]:
                     amount.log_id = entry.pk
             else:
-                reading.touch(day, change)
-                position.move_to(Decimal(str(saved["value"])), day, change.created_at)
+                note = reading.touch(day, change)
+                position.move_to(Decimal(str(saved["value"])), day, change.created_at, note_id_of(change, reading.noted))
                 values = {MINUTE: reading.counted.value, PERCENT: reading.percents.value}
-                reading.stood_at(day, {unit: values[unit] for unit in held})
+                note.place = {unit: values[unit] for unit in held}
     if not logged:
         reading.finish(entry.pk, day_of_log, entry.created_at, None)
         if before_log is None:
@@ -986,14 +1050,14 @@ def _game_rows(result, owners, _viewer, titles, piles):
     # Plain values and no Game rows, as books read: a Game's FieldTracker was most of
     # this walk, and every Stats miss runs it.
     changes = defaultdict(list)
-    for pk, created_at, saved_on, current in (
+    for pk, created_at, saved_on, current, note, spoilers in (
         ProgressChange.objects.filter(actor__in=owners, item__media_type=MediaTypes.GAME.value, **only)
         .order_by("id")
-        .values_list("pk", "created_at", "saved_on", "current_progress")
+        .values_list("pk", "created_at", "saved_on", "current_progress", "note", "contains_spoilers")
     ):
         playthrough_id = current.get("playthrough_id")
         if playthrough_id is not None:
-            changes[playthrough_id].append(_Save(pk, created_at, saved_on, {}, current))
+            changes[playthrough_id].append(_Save(pk, created_at, saved_on, {}, current, note, spoilers))
     sessions = defaultdict(list)
     for session in (
         GameSession.objects.filter(
@@ -1073,9 +1137,11 @@ def _walk_attempt_saves(reading, saves, zone, unit, *, carried):
             reading.touch(day, change, move=saved["move"])
         elif kind == "count":
             # Only a count holds a number: a status row's 0 would wipe the read.
-            reading.touch(day, change)
-            reading.counted.move_to(Decimal(saved["value"]), day, change.created_at)
-            reading.stood_at(day, {unit: reading.counted.value})
+            note = reading.touch(day, change)
+            reading.counted.move_to(Decimal(saved["value"]), day, change.created_at, note_id_of(change, reading.noted))
+            note.place = {unit: reading.counted.value}
+        elif kind == ProgressChange.TOUCH:
+            reading.note_only(day, change, {unit: reading.counted.value})
 
 
 def _log_on_read(title, reading, entry, total, zone, sees):

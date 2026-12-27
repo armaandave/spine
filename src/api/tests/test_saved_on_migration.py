@@ -31,6 +31,12 @@ def migrate(target):
     executor.migrate([target])
 
 
+def migrate_to_latest():
+    """Put the schema back as every other test expects it."""
+    executor = MigrationExecutor(connection)
+    executor.migrate(executor.loader.graph.leaf_nodes("social"))
+
+
 def insert_old_row(user, item, created_at):
     """Write a row as code from before the column does: naming only the old columns."""
     snapshot = json.dumps({"kind": "pages", "value": 10, "max": 100, "unit": "page"})
@@ -47,7 +53,8 @@ class SavedOnMigrationTests(TransactionTestCase):
     """The fill, and the command for rows a rollback leaves empty."""
 
     def setUp(self):
-        self.addCleanup(migrate, AFTER)
+        migrate(AFTER)
+        self.addCleanup(migrate_to_latest)
         users = get_user_model().objects
         self.tokyo = users.create_user(username="fill-tokyo", calendar_timezone="Asia/Tokyo")
         self.los_angeles = users.create_user(username="fill-la", calendar_timezone="America/Los_Angeles")

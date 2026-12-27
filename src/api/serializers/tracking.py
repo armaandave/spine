@@ -6,6 +6,7 @@ from rest_framework import serializers
 from app import single_weight
 from app.anime_tracking import MAX_EPISODE
 from app.models import Status
+from social.models import ProgressChange
 
 
 class GameIntegerField(serializers.IntegerField):
@@ -182,11 +183,36 @@ class EpisodeWatchSerializer(serializers.Serializer):
     watched_at = serializers.DateTimeField(required=False, allow_null=True)
 
 
-class BookProgressSerializer(serializers.Serializer):
+class ProgressNoteFields(serializers.Serializer):
+    """What a person writes with a progress save, and whether it spoils (AC-11)."""
+
+    note = serializers.CharField(required=False, allow_blank=True, default="", max_length=ProgressChange.NOTE_LENGTH)
+    contains_spoilers = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attrs):
+        """Drop a spoiler mark with nothing written to hide."""
+        attrs = super().validate(attrs)
+        if "note" in attrs and not attrs["note"]:
+            attrs["contains_spoilers"] = False
+        return attrs
+
+
+class PlaceOrNoteFields(ProgressNoteFields):
+    """A save of a book's, manga's or comic's place, a note, or both."""
+
+    def validate(self, attrs):
+        """Refuse a save with neither. A note alone leaves the place as it is."""
+        attrs = super().validate(attrs)
+        if attrs.get("value") is None and not attrs["note"]:
+            raise serializers.ValidationError({"value": "This field is required."})
+        return attrs
+
+
+class BookProgressSerializer(PlaceOrNoteFields):
     """Validate book progress payloads."""
 
     progress_type = serializers.ChoiceField(choices=["pages", "percentage"])
-    value = serializers.DecimalField(max_digits=8, decimal_places=2, min_value=Decimal(0))
+    value = serializers.DecimalField(max_digits=8, decimal_places=2, min_value=Decimal(0), required=False)
     notes = serializers.CharField(required=False, allow_blank=True)
     progressed_on = serializers.DateField(required=False)
 
@@ -242,10 +268,10 @@ class BookCompletionSerializer(serializers.Serializer):
 
 
 
-class SeriesProgressSerializer(serializers.Serializer):
+class SeriesProgressSerializer(PlaceOrNoteFields):
     """Validate a manga's or comic's number: a whole count (MC-001, MC-002)."""
 
-    value = GameIntegerField(min_value=0, max_value=2147483647)
+    value = GameIntegerField(min_value=0, max_value=2147483647, required=False)
     progressed_on = serializers.DateField(required=False)
     mutation_id = serializers.UUIDField(required=False)
 
@@ -264,7 +290,7 @@ class SeriesCompletionSerializer(BookCompletionSerializer):
     is_rewatch = serializers.BooleanField(required=False)
 
 
-class GameProgressSerializer(serializers.Serializer):
+class GameProgressSerializer(ProgressNoteFields):
     """Validate and expose canonical game playthrough state."""
 
     playthrough_id = serializers.IntegerField(required=False, min_value=1)
@@ -284,6 +310,8 @@ class GameCompletionSerializer(GameProgressSerializer):
     """Validate and expose canonical game playthrough state."""
 
     progressed_on = None
+    # A log has a review, not a note.
+    note = None
     completion_date = serializers.DateField()
     start_date = serializers.DateField(required=False, allow_null=True)
     rating = serializers.DecimalField(max_digits=2, decimal_places=1, min_value=Decimal("0.5"), max_value=Decimal("5.0"), required=False, allow_null=True)

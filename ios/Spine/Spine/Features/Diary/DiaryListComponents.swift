@@ -714,8 +714,7 @@ struct LogRatingMarks: View {
                     .foregroundStyle(ArtInk.dark.rewatch)
             }
             if summary.hasReview {
-                Image(systemName: "text.alignleft")
-                    .foregroundStyle(.white.opacity(0.5))
+                ReviewMark()
             }
         }
         .font(.system(size: 12, weight: .bold))
@@ -725,6 +724,15 @@ struct LogRatingMarks: View {
                 .compactMap { $0 }
                 .joined(separator: ", ")
         )
+    }
+}
+
+/// The lines that say a row has words behind it: a log's review, or a progress note.
+struct ReviewMark: View {
+    var body: some View {
+        Image(systemName: "text.alignleft")
+            .font(.system(size: 12, weight: .bold))
+            .foregroundStyle(.white.opacity(0.5))
     }
 }
 

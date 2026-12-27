@@ -722,9 +722,11 @@ class BookProgressView(APIView):
             source=source,
             media_id=media_id,
             progress_type=serializer.validated_data["progress_type"],
-            value=serializer.validated_data["value"],
+            value=serializer.validated_data.get("value"),
             notes=serializer.validated_data.get("notes", ""),
             progressed_on=serializer.validated_data.get("progressed_on"),
+            note=serializer.validated_data["note"],
+            contains_spoilers=serializer.validated_data["contains_spoilers"],
         )
         return Response(tracking_service.serialize_tracking(book))
 

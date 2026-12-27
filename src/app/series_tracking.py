@@ -569,11 +569,25 @@ def _reread_comic_total(item, place):
         logger.warning("Could not re-read Comic Vine's issue count for %s", item, exc_info=True)
 
 
-def update_progress(user, item, *, value, progressed_on=None, mutation_id=None):
-    """Save the current attempt's place: a number, never a finish (MC-100, MC-101)."""
-    place = _whole_number(value)
-    _reread_comic_total(item, place)
-    return _save_place(user, item, place, progressed_on, mutation_id=mutation_id)
+def update_progress(user, item, *, value=None, progressed_on=None, mutation_id=None, note="", contains_spoilers=False):  # noqa: PLR0913
+    """Save the current attempt's place: a number, never a finish (MC-100, MC-101).
+
+    `note` is what the person wrote with this save (AC-11). It can come with no value:
+    the place stays as it is.
+    """
+    place = None
+    if value is not None or not note:
+        place = _whole_number(value)
+        _reread_comic_total(item, place)
+    return _save_place(
+        user,
+        item,
+        place,
+        progressed_on,
+        mutation_id=mutation_id,
+        note=note,
+        contains_spoilers=contains_spoilers,
+    )
 
 
 def _refuse_past_total(place, item):
@@ -585,7 +599,7 @@ def _refuse_past_total(place, item):
 
 
 @transaction.atomic
-def _save_place(user, item, place, progressed_on, *, mutation_id=None):
+def _save_place(user, item, place, progressed_on, *, mutation_id=None, note="", contains_spoilers=False):  # noqa: PLR0913
     row = _locked_row(user, item)
     if row is None:
         row = start(user, item)
@@ -596,7 +610,10 @@ def _save_place(user, item, place, progressed_on, *, mutation_id=None):
         attempt = _open_attempt(row)
     if attempt is None or attempt.status != Status.IN_PROGRESS.value:
         raise ValidationError("Progress can only be updated while Currently Reading.")
-    _refuse_past_total(place, row.item)
+    if place is None:
+        place = attempt.place
+    else:
+        _refuse_past_total(place, row.item)
     mutation_id = _mutation(mutation_id)
     if mutation_id and mutation_id == attempt.log_offer_mutation_id and place == attempt.place:
         # A retry after a lost answer: that save's log screen still opens (MC-100).
@@ -624,7 +641,18 @@ def _save_place(user, item, place, progressed_on, *, mutation_id=None):
     _set_row_from_attempt(row, attempt)
     current = _attempt_progress(attempt, row.item)
     if previous != current:
-        _record_progress_change(user, item, previous, current, saved_on)
+        _record_progress_change(user, item, previous, current, saved_on, note=note, contains_spoilers=contains_spoilers)
+    elif note:
+        ProgressChange.record_note(
+            user,
+            item,
+            saved_on,
+            note=note,
+            contains_spoilers=contains_spoilers,
+            journey_id=attempt.pk,
+        )
+    if note:
+        progress_posts.give_start_to_note(user, item, saved_on)
     row.opens_log = opens_log
     return row
 
@@ -1704,7 +1732,7 @@ def new_issue_out(item, *, start_date=None, previous_total=None):
 # Activity
 
 
-def _record_progress_change(user, item, previous, current, saved_on):
+def _record_progress_change(user, item, previous, current, saved_on, *, note="", contains_spoilers=False):  # noqa: PLR0913
     from social.models import Activity
 
     change = ProgressChange.objects.create(
@@ -1713,6 +1741,8 @@ def _record_progress_change(user, item, previous, current, saved_on):
         previous_progress=previous,
         current_progress=current,
         saved_on=saved_on,
+        note=note,
+        contains_spoilers=contains_spoilers,
     )
     Activity.objects.create(
         actor=user,

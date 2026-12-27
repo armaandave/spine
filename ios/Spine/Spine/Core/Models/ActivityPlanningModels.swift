@@ -97,11 +97,13 @@ struct ProgressEdit: Codable, Equatable {
     var isNumber: Bool { mode == "number" }
 }
 
-/// `PATCH /progress/<id>/`: the number an older row's day should read. `unit` picks which number a game's day edits
-/// when it saved both.
+/// `PATCH /progress/<id>/`: the number an older row's day should read, its note, or both; what isn't sent stays.
+/// `unit` picks which number a game's day edits when it saved both. An empty `note` takes the note away.
 struct ProgressEditRequest: Encodable, Equatable {
-    let value: Decimal
-    let unit: String?
+    var value: Decimal? = nil
+    var unit: String? = nil
+    var note: String? = nil
+    var containsSpoilers: Bool? = nil
 }
 
 /// Which controls a progress page shows its viewer. The server decides (AC-9); the page holds no rule of its own.
@@ -118,8 +120,8 @@ struct ProgressRowControls: Equatable {
 
     init(activity: ActivityItem?) {
         let viewer = activity?.viewer
-        showsEdit = viewer?.canEdit == true && viewer?.edit?.mode != nil
-        showsDelete = viewer?.canDelete == true
+        showsEdit = (viewer?.canEdit == true && viewer?.edit?.mode != nil) || viewer?.canEditNote == true
+        showsDelete = viewer?.canDelete == true || viewer?.canDeleteNote == true
     }
 }
 

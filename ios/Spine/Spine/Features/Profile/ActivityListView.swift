@@ -276,7 +276,8 @@ struct ActivityListContent: View {
 }
 
 /// A day's row in the Activity list, the Diary row's layout: the day, the poster at its real size, the title ("T9 ·
-/// S1 E2 · Title" for an episode), then the marks of a log and what the row said. No review, no edit control.
+/// S1 E2 · Title" for an episode), then the marks of a log and what the row said, with the
+/// Diary's review mark when a progress update has a note. No review or note text, no edit control.
 struct ActivityListRow: View {
     let activity: ActivityItem
     var showsSeparator = false
@@ -365,6 +366,10 @@ struct ActivityListRow: View {
                         .foregroundStyle(.white.opacity(0.62))
                         .lineLimit(2)
                         .accessibilityLabel(ActivityListPresentation.spokenCaption(for: activity) ?? caption)
+                }
+                if activity.object.hasNote == true {
+                    ReviewMark()
+                        .accessibilityLabel("Has note")
                 }
             }
         }

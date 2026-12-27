@@ -1327,23 +1327,32 @@ final class MediaDetailViewModel {
             defer { isSavingProgress = false }
             if ref.isSeries {
                 // A whole number, and the server's answer says whether the log screen follows (MC-001, MC-100).
-                return .state(try await trackingRepository.updateSeriesProgress(
-                    ref: ref,
-                    value: NSDecimalNumber(decimal: request.value).intValue,
+                return .state(try await trackingRepository.updateSeriesProgress(ref: ref, request: SeriesProgressRequest(
+                    value: request.value.map { NSDecimalNumber(decimal: $0).intValue },
                     mutationId: mutationId(for: "series.progress"),
-                    progressedOn: request.progressedOn
-                ))
+                    progressedOn: request.progressedOn,
+                    note: request.note.words,
+                    containsSpoilers: request.note.spoilerMark
+                )))
             }
             var state = try await trackingRepository.updateBookProgress(
                 source: ref.source,
                 mediaId: ref.mediaId,
-                progressType: request.mode.apiValue,
-                value: request.value,
-                notes: "",
-                progressedOn: request.progressedOn
+                request: BookProgressRequest(
+                    progressType: request.mode.apiValue,
+                    value: request.value,
+                    notes: "",
+                    progressedOn: request.progressedOn,
+                    note: request.note.words,
+                    containsSpoilers: request.note.spoilerMark
+                )
             )
-            state = state.replacingProgress(progressState(for: request, detail: detail, fallback: state.progress))
-            ProgressDisplayPreferences.setMode(request.mode, for: ref)
+            // A note alone moved nothing, so the server's place stands, in the unit the title is already shown in.
+            if let value = request.value {
+                let saved = progressState(value: value, mode: request.mode, detail: detail, fallback: state.progress)
+                state = state.replacingProgress(saved)
+                ProgressDisplayPreferences.setMode(request.mode, for: ref)
+            }
             return .state(state)
         }
     }
@@ -1532,22 +1541,23 @@ final class MediaDetailViewModel {
     }
 
     private func progressState(
-        for request: ProgressUpdateSaveRequest,
+        value: Decimal,
+        mode: ProgressUpdateMode,
         detail: MediaDetail,
         fallback: ProgressState?
     ) -> ProgressState {
         let max: Decimal?
-        switch request.mode {
+        switch mode {
         case .percentage:
             max = Decimal(100)
         case .pages:
             max = detail.progressTotalPages.map { Decimal($0) } ?? fallback?.max
         }
         return ProgressState(
-            kind: request.mode.apiValue,
-            value: request.value,
+            kind: mode.apiValue,
+            value: value,
             max: max,
-            unit: request.mode.unit
+            unit: mode.unit
         )
     }
 

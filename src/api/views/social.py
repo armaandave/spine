@@ -52,15 +52,10 @@ class ProgressPostView(APIView):
         return activity_service.progress_post_response(request, progress_id)
 
     def patch(self, request, progress_id):
-        """Fix an older row's number: its owner only (decision 58)."""
+        """Fix a row's number (decision 58) or its note (AC-11): its owner only."""
         serializer = ProgressFixSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        return activity_service.progress_fix_response(
-            request,
-            progress_id,
-            serializer.validated_data["value"],
-            serializer.validated_data.get("unit"),
-        )
+        return activity_service.progress_fix_response(request, progress_id, dict(serializer.validated_data))
 
     def delete(self, request, progress_id):
         """Take back the newest row: its owner, or an admin (decision 52)."""
@@ -157,6 +152,8 @@ class ProgressPostCommentsView(PostCommentsView):
             "progress_post__actor_id": day["actor_id"],
             "progress_post__title_key": day["title_key"],
             "progress_post__day": day["day"],
+            # A note's comments are its own (AC-11): on the day's page they would spoil.
+            "progress_post__change_id": day["change_id"],
         }
 
     def write_target(self, request, progress_id):

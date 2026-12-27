@@ -13,7 +13,8 @@ These are activity:
 - **A day's progress on a title.** All of a person's progress on one title in one
   day is one item: "watched 4 episodes", "read 15%", "played 2h 30m". A show's
   episodes across seasons count toward the show. Each later change that day updates
-  the same item rather than adding another.
+  the same item rather than adding another. A save with a note is an item of its own
+  (AC-11).
 - **A status move** the person chose: paused, stopped (Did Not Finish or Dropped) or
   picked back up (decision 21). It is a row of its own with no amount, so "read 40 pages,
   paused" on a day with progress and "stopped" on a day without. It adds nothing to any
@@ -241,6 +242,42 @@ cap), so a log and a day's progress on the same title read apart.
   progress day never ends in a check. The log's page shows the card's amount and bar when
   opened from Home.
 
+## AC-11: Notes on progress
+
+A save of a book's, manga's, comic's or game's progress can carry a note: plain text, up
+to 2,000 characters, and whether it has spoilers. TV and anime ticks have none.
+
+- **Its own row.** A save with a note is a row by itself, told by what that save added, so
+  two thoughts in one day are two cards. Saves with no note share the day's row as before
+  (AC-1), whatever was written between them. The rows of a day add up to what the day
+  added, so no Stats number moves.
+- **No new number.** A note can be saved where the person already stands. The row adds
+  nothing and has no `label`; `summary` is "wrote a note" and `place` is where they were.
+  The same words sent again that day with nothing saved in between are a retry, and add
+  nothing but a spoiler mark the first one lacked.
+- **A start** that day is told by the day's first note when nothing else happened that day
+  (AC-2), and the start's likes and comments go to that note. A game saving hours and
+  percent at once is one row.
+- **Where it's stored:** `ProgressChange.note` and `contains_spoilers`. The likes and
+  comments are on a `ProgressPost` naming the save (`change`), apart from the day's.
+- **Saving:** `note` and `contains_spoilers` go with the number, on
+  `POST .../progress/` (book, manga, comic, game) and a game's
+  `PATCH .../playthroughs/<id>/`. With a note the number can be left out, and the place
+  stays exactly where it is. A blank note is no note.
+- **Editing:** `PATCH /api/v1/progress/<id>/` takes `note` and `contains_spoilers`, with or
+  without `value`; what isn't sent stays. Only the owner may, for good: also after the read
+  has ended. The newest row with a note is fixed by `value` too (`edit.mode` is `number`,
+  with `min` null), since saving again would make a second row; the place moves with it.
+- **Taking a note away:** `note` set to `""`. The save stays and joins its day's row, and
+  the note's likes and comments go. 204 when no row is left. An admin may do this and
+  nothing else to someone's note (`SocialAuditLog`, `progress_note_delete`). `DELETE`
+  takes the save back with its note, on the newest row (AC-9).
+- **Spoilers** cover the note and the comments on it, never the progress: the amount, the
+  place and the bar stay, so a reader knows where the spoiler is from. The person's own
+  notes are never covered on their phone. A comment on a spoiler note is told in
+  notifications and pushes without its words, as on a spoiler log.
+- **The card** shows the note under its bar, up to two lines, and grows to fit it.
+
 ## Wire shape
 
 `/api/v1/users/<username>/activity/` and `/api/v1/feed/` return cursor pages in
@@ -270,6 +307,9 @@ the shape installed apps read. `consumed_at` is the item's calendar day
   day's own bar from it, not only the newest's. A card leaves the words to its post
   page (its bar shows where they are); a show's card names the season by its title
   ("S2"). It is null on a day with no number saved (a start or a status move alone).
+- A day's `object` also has `note` and `contains_spoilers` (AC-11): `""` and false on a row
+  with none. A list (`view=list`, or a number's) sends `note` as `""`, as it sends no review;
+  `has_note` says a row has one, for the mark beside it.
 - A log's `object` also has `amount`, `unit`, `time_label` and `label`, what the log
   added in the units it was told in with no plus sign ("200 pages", "3 episodes", "2h");
   movie and album logs send no `label`. It also has `bar` (AC-10):
@@ -283,7 +323,8 @@ the shape installed apps read. `consumed_at` is the item's calendar day
   `(person << 44) | day ordinal`, at or above 2^44, an address with no Item (no Item has
   id 0), so it can't be a progress day's. `like_count` and `comment_count` are 0.
 - On a progress day's own page (`GET /api/v1/progress/<id>/`) the owner's `viewer` also
-  has `can_edit`, `can_delete` and `edit` (AC-9), and an admin's `can_delete`.
+  has `can_edit`, `can_delete` and `edit` (AC-9), and an admin's `can_delete`. Both also
+  have `can_edit_note` and `can_delete_note` (AC-11).
 - Both have `like_count`, `comment_count`, and `viewer.has_liked`. `object.liked` is
   the person's own heart on the title, which is not a like of the post.
 
@@ -329,7 +370,7 @@ no date"). Never `undated` for `days`, `weeks` or `multi_title_days`. A logged-o
 gets public rows and none of the three. Rows plus the line are the number.
 
 A row's `id` and `object.id` address its day: a book, game, manga or comic day with a
-saved change keeps the lowest change id; any other day (TV, anime, or no change) is
+saved change keeps the lowest change id, and a save with a note its own; any other day (TV, anime, or no change) is
 `(person << 44) | (Item << 20) | day ordinal`, at or above 2^44, a signed 63-bit number.
 
 ## AC-7: Likes and comments
@@ -339,7 +380,8 @@ saved change keeps the lowest change id; any other day (TV, anime, or no change)
   a block from you shows up in the comments you see.
 - Likes and comments on a log belong to the log. Those on a day's progress belong to
   that person, title, and day, in a `social.ProgressPost` saved at the first like or
-  comment, so later progress that day keeps them.
+  comment, so later progress that day keeps them. Those on a save with a note belong to
+  that save (AC-11).
 - `object.id` of a day's progress addresses it: `/api/v1/progress/<id>/` is its page,
   with `like/` and `comments/` under it. A log uses `/api/v1/diary/<id>/like/` and
   `comments/`. `DELETE /api/v1/comments/<id>/` removes a comment.
@@ -359,7 +401,7 @@ saved change keeps the lowest change id; any other day (TV, anime, or no change)
 
 ## Review status
 
-AC-10 is provisional until its phone test accepts it.
+AC-10 and AC-11 are provisional until their phone tests accept them.
 
 AC-8, AC-9 and AC-1's Planning adds are provisional until the phone test of Activity's
 fifth phase accepts them.

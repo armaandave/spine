@@ -57,6 +57,10 @@ PROGRESS_OBJECT = {
     "moves": list,
     "percent": (*NUMBER, NONE),
     "place": (dict, NONE),
+    # AC-11 adds a save's note; installed builds ignore it.
+    "note": str,
+    "has_note": bool,
+    "contains_spoilers": bool,
 }
 LOG_OBJECT = {
     "type": str,

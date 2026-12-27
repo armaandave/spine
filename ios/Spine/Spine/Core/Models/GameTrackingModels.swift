@@ -139,8 +139,13 @@ struct GamePlaythroughWriteRequest: Encodable {
     var includesPercentage = false
     var includesStartDate = false
     var progressedOn: String? = nil
+    /// What the person wrote with this save (AC-11). It can go with no number.
+    var note: String? = nil
+    var containsSpoilers: Bool? = nil
 
-    enum CodingKeys: String, CodingKey { case startDate, endDate, totalMinutes, percentage, progressedOn }
+    enum CodingKeys: String, CodingKey {
+        case startDate, endDate, totalMinutes, percentage, progressedOn, note, containsSpoilers
+    }
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         if includesStartDate { try container.encode(startDate, forKey: .startDate) }
@@ -149,6 +154,8 @@ struct GamePlaythroughWriteRequest: Encodable {
         try container.encodeIfPresent(progressedOn, forKey: .progressedOn)
         if includesMinutes { try container.encode(totalMinutes, forKey: .totalMinutes) }
         if includesPercentage { try container.encode(percentage, forKey: .percentage) }
+        try container.encodeIfPresent(note, forKey: .note)
+        try container.encodeIfPresent(containsSpoilers, forKey: .containsSpoilers)
     }
 }
 

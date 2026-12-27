@@ -51,16 +51,46 @@ final class ProgressRowEditor {
         }
     }
 
-    /// Saves the sheet's number and returns what to tell the person, or nil when it went through.
-    func save(input: String, date: Date, edit: ProgressEdit) async -> String? {
-        let presentation = ProgressRowEditPresentation(edit: edit, mediaType: media.ref.mediaType)
-        guard let value = presentation.value(from: input) else { return "Enter a number." }
+    /// Takes the note away and keeps its progress, which joins the rest of its day.
+    func deleteNote() async {
+        guard !isDeleting else { return }
+        isDeleting = true
+        deleteErrorMessage = nil
+        defer { isDeleting = false }
         do {
-            if edit.isNumber {
-                guard let request = presentation.patch(for: input) else { return "Enter a different number." }
-                _ = try await activityRepository.fixProgress(id: progressId, request: request)
-            } else {
+            _ = try await activityRepository.fixProgress(id: progressId, request: ProgressEditRequest(note: ""))
+            changed()
+        } catch is CancellationError {
+            return
+        } catch {
+            deleteErrorMessage = error.localizedDescription
+            handleUnauthorized(error)
+        }
+    }
+
+    /// Saves the sheet's number and returns what to tell the person, or nil when it went through. `edit` is nil when
+    /// only the note can change, and `note` is nil when it didn't.
+    func save(input: String, date: Date, edit: ProgressEdit?, note: ProgressNote? = nil) async -> String? {
+        do {
+            if let edit, !edit.isNumber {
+                let presentation = ProgressRowEditPresentation(edit: edit, mediaType: media.ref.mediaType)
+                guard let value = presentation.value(from: input) else { return "Enter a number." }
                 try await saveAgain(value: value, on: CalendarDateCodec.string(from: date), edit: edit)
+            } else {
+                var request = ProgressEditRequest()
+                if let edit {
+                    let presentation = ProgressRowEditPresentation(edit: edit, mediaType: media.ref.mediaType)
+                    if let number = presentation.patch(for: input) {
+                        request = number
+                    } else if note == nil {
+                        return presentation.value(from: input) == nil ? "Enter a number." : "Enter a different number."
+                    }
+                }
+                if let note {
+                    request.note = note.words ?? ""
+                    request.containsSpoilers = note.spoilerMark
+                }
+                _ = try await activityRepository.fixProgress(id: progressId, request: request)
             }
             changed()
             return nil
@@ -130,36 +160,51 @@ enum ProgressRowEditError: LocalizedError {
 }
 
 /// Edit on a progress page: the shared progress form with the row's number in it. The row keeps its own day, since a
-/// different date would be a new save, not a fix; an older row is held between the saves either side of it. No ⋯: the
-/// read's own actions (pause, restart, delete) belong to the title's page.
+/// different date would be a new save, not a fix; an older row is held between the saves either side of it. A row with a
+/// note has its words here too, on their own once the number can't change. No ⋯: the read's own actions (pause, restart,
+/// delete) belong to the title's page.
 struct ProgressRowEditSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var input: String
     @State private var date: Date
     @State private var isSaving = false
     @State private var errorMessage: String?
+    @State private var note: ProgressNote
 
     let title: String
-    let edit: ProgressEdit
+    /// Nil when only the note can change.
+    let edit: ProgressEdit?
     let mediaType: String
-    let onSave: (String, Date) async -> String?
+    /// The row's note as it was; nil on a row without one.
+    let savedNote: ProgressNote?
+    /// The number, its day, and the note when it changed.
+    let onSave: (String, Date, ProgressNote?) async -> String?
 
     init(
         title: String,
-        edit: ProgressEdit,
+        edit: ProgressEdit?,
         mediaType: String,
-        onSave: @escaping (String, Date) async -> String?
+        note: ProgressNote? = nil,
+        onSave: @escaping (String, Date, ProgressNote?) async -> String?
     ) {
         self.title = title
         self.edit = edit
         self.mediaType = mediaType
+        savedNote = note
         self.onSave = onSave
-        _input = State(initialValue: ProgressRowEditPresentation(edit: edit, mediaType: mediaType).initialText)
-        _date = State(initialValue: CalendarDateCodec.date(from: edit.date) ?? Date())
+        let presentation = ProgressRowEditPresentation(edit: edit ?? ProgressEdit(), mediaType: mediaType)
+        _input = State(initialValue: presentation.initialText)
+        _date = State(initialValue: CalendarDateCodec.date(from: edit?.date) ?? Date())
+        _note = State(initialValue: note ?? ProgressNote())
     }
 
     private var presentation: ProgressRowEditPresentation {
-        ProgressRowEditPresentation(edit: edit, mediaType: mediaType)
+        ProgressRowEditPresentation(edit: edit ?? ProgressEdit(), mediaType: mediaType)
+    }
+
+    private var changedNote: ProgressNote? {
+        guard let savedNote, note.words != savedNote.words || note.spoilerMark != savedNote.spoilerMark else { return nil }
+        return note
     }
 
     var body: some View {
@@ -168,6 +213,7 @@ struct ProgressRowEditSheet: View {
         ProgressSheetForm(
             title: title,
             subtitle: "Edit",
+            showsNumber: edit != nil,
             numberLabel: presentation.numberLabel,
             number: $input,
             placeholder: presentation.initialText,
@@ -176,9 +222,10 @@ struct ProgressRowEditSheet: View {
             footer: warning ?? presentation.footer,
             footerIsWarning: warning != nil,
             finishTitle: nil,
-            canSave: presentation.canSave(input: input),
+            canSave: validation == nil && (presentation.canSave(input: input) || changedNote != nil),
             isSaving: isSaving,
             date: nil,
+            note: savedNote == nil ? nil : $note,
             showsMore: false,
             onSave: save,
             onFinish: {}
@@ -197,7 +244,7 @@ struct ProgressRowEditSheet: View {
         isSaving = true
         errorMessage = nil
         Task {
-            let failure = await onSave(input, date)
+            let failure = await onSave(input, date, changedNote)
             isSaving = false
             if let failure {
                 errorMessage = failure

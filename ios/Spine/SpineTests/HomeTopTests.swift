@@ -343,11 +343,11 @@ final class HomeTopTests: XCTestCase {
 
     func testTheHeaderIsCenteredOnThePageAndHangsItsLinesFromTheMark() {
         let layout = HomeHeaderLayout(width: 430, topInset: 0)
-        XCTAssertEqual(layout.wordTop, 231, accuracy: 0.001)
-        XCTAssertEqual(layout.baseline, 299.8, accuracy: 0.001)
+        XCTAssertEqual(layout.wordTop, 246.67, accuracy: 0.01)
+        XCTAssertEqual(layout.baseline, 315.47, accuracy: 0.01)
         XCTAssertEqual(layout.unit, 43.2 / 528, accuracy: 0.00001)
         XCTAssertEqual(layout.rowTop, layout.tail.y + 72, accuracy: 0.001, "the posters sit 72 pt under the prongs")
-        XCTAssertEqual(layout.rowTop, 391.3, accuracy: 0.1)
+        XCTAssertEqual(layout.rowTop, 406.9, accuracy: 0.1)
         // The word's ink, from the "H"'s left edge to the "e"'s right edge, is centered on the page.
         let inkLeft = layout.hLeft + HomeHeaderLayout.hInk.minX
         let inkRight = layout.meLeft + HomeHeaderLayout.meInk.maxX
@@ -361,17 +361,20 @@ final class HomeTopTests: XCTestCase {
         XCTAssertEqual(layout.leftWing.x, layout.markRect.midX - 318 * layout.unit, accuracy: 0.001)
         XCTAssertEqual(layout.rightWing.x, layout.markRect.midX + 318 * layout.unit, accuracy: 0.001)
         XCTAssertEqual(layout.tail.x, layout.markRect.midX, accuracy: 0.001)
-        XCTAssertEqual(layout.leftWing.y, 301, accuracy: 0.1)
-        XCTAssertEqual(layout.tail.y, 319.3, accuracy: 0.1)
+        XCTAssertEqual(layout.leftWing.y, 316.7, accuracy: 0.1)
+        XCTAssertEqual(layout.tail.y, 334.9, accuracy: 0.1)
     }
 
-    func testTheWordStaysCenteredAndTheHeaderMovesWithTheStatusBarAtEveryWidth() {
+    func testTheWordStaysCenteredOnThePicturesFootAtEveryWidth() {
         for width in [375.0, 393, 402, 430, 440] {
             let layout = HomeHeaderLayout(width: width, topInset: 59)
             let inkLeft = layout.hLeft + HomeHeaderLayout.hInk.minX
             let inkRight = layout.meLeft + HomeHeaderLayout.meInk.maxX
             XCTAssertEqual((inkLeft + inkRight) / 2, width / 2, accuracy: 0.01, "\(width)")
-            XCTAssertEqual(layout.wordTop + 59, 231 * width / 430, accuracy: 0.001, "\(width)")
+            XCTAssertEqual(
+                layout.wordTop + HomePlastinate.Text.wordSize / 2, HomeTopArtSpec.stripHeight(width: width), accuracy: 0.001,
+                "\(width)"
+            )
             XCTAssertEqual(layout.restHeight, layout.rowTop)
         }
     }

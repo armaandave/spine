@@ -462,7 +462,10 @@ def update_progress(
     total_minutes=UNSET,
     percentage=UNSET,
     progressed_on=None,
+    note="",
+    contains_spoilers=False,
 ):
+    """Save a playthrough's numbers, and what the person wrote with them (AC-11)."""
     game = _locked_game(user, item)
     if not game:
         raise ValidationError("Start a playthrough before updating progress.")
@@ -484,6 +487,7 @@ def update_progress(
         day = max(filter(None, (today, session.start_date, session.minutes_updated_on, session.percentage_updated_on)))
     elif session.start_date and day < session.start_date:
         raise ValidationError("Progress cannot predate the start date.")
+    last_change = ProgressChange.objects.filter(actor=user, item=item).order_by("-id").values_list("id", flat=True).first()
     sent = (
         _record_progress_change(user, item, session, "minute", session.total_minutes, minutes, saved_on),
         _record_progress_change(user, item, session, "percent", session.completion, percent, saved_on),
@@ -494,7 +498,10 @@ def update_progress(
     minutes_moved, percent_moved = (
         result == MOVED or value is None for result, value in zip(sent, (minutes, percent), strict=True)
     )
-    if SAME in sent and MOVED not in sent:
+    if note:
+        _record_note(user, item, session, saved_on, last_change, note=note, contains_spoilers=contains_spoilers)
+        progress_posts.give_start_to_note(user, item, saved_on)
+    elif SAME in sent and MOVED not in sent:
         # Only the game sheet resends a number (GameTrackingViews.swift).
         _record_touch(user, item, session, saved_on)
     if minutes is not UNSET:
@@ -560,6 +567,32 @@ def _record_progress_change(user, item, session, unit, previous, current, saved_
     return MOVED
 
 
+def _record_note(user, item, session, saved_on, last_change, *, note, contains_spoilers):  # noqa: PLR0913
+    """Keep what the person wrote with this save (AC-11).
+
+    Hours and percent moving at once are two changes: the note is on the first, and the
+    second names it, so both show with it.
+    """
+    changes = list(ProgressChange.objects.filter(actor=user, item=item, pk__gt=last_change or 0).order_by("id"))
+    if not changes:
+        ProgressChange.record_note(
+            user,
+            item,
+            saved_on,
+            note=note,
+            contains_spoilers=contains_spoilers,
+            playthrough_id=session.pk,
+        )
+        return
+    first, *rest = changes
+    first.note = note
+    first.contains_spoilers = contains_spoilers
+    first.save(update_fields=["note", "contains_spoilers"])
+    for change in rest:
+        change.current_progress = {**change.current_progress, ProgressChange.NOTED_WITH: first.pk}
+        change.save(update_fields=["current_progress"])
+
+
 def _record_touch(user, item, session, saved_on):
     """Record a retype: it moves its day up and adds nothing (plan 5.3).
 
@@ -623,6 +656,8 @@ def update_playthrough(
     total_minutes=UNSET,
     percentage=UNSET,
     progressed_on=None,
+    note="",
+    contains_spoilers=False,
 ):
     game = _locked_game(user, item)
     session = (
@@ -644,7 +679,7 @@ def update_playthrough(
     session.save()
     if start_date is not UNSET and session.start_date:
         _start_set_by_hand(user, item, session)
-    if total_minutes is not UNSET or percentage is not UNSET:
+    if total_minutes is not UNSET or percentage is not UNSET or note:
         return update_progress(
             user,
             item,
@@ -652,6 +687,8 @@ def update_playthrough(
             total_minutes=total_minutes,
             percentage=percentage,
             progressed_on=progressed_on,
+            note=note,
+            contains_spoilers=contains_spoilers,
         )
     return _sync_state(game)
 

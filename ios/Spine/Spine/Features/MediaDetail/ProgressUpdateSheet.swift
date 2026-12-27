@@ -8,9 +8,11 @@ enum ProgressSaveFollowUp: Equatable {
 
 struct ProgressUpdateSaveRequest: Equatable {
     let mode: ProgressUpdateMode
-    let value: Decimal
+    /// Nil when only a note is saved: the place stays exactly where it is.
+    let value: Decimal?
     /// The day the sheet's date row named, "YYYY-MM-DD"; the sheet sets it, a save from elsewhere sends none.
     var progressedOn: String? = nil
+    var note = ProgressNote()
 }
 
 /// Today's part of a title's progress as a progress sheet counts it: everything done on the title today, not only
@@ -330,6 +332,8 @@ final class ProgressUpdateViewModel {
     var input = ""
     /// The number the server last refused.
     var refusedValue: Decimal?
+    /// What's written with this save, and whether it spoils.
+    var note = ProgressNote()
     private var hasEditedInput = false
 
     convenience init(detail: MediaDetail, progress: ProgressState?) {
@@ -438,10 +442,12 @@ final class ProgressUpdateViewModel {
         return currentValue == refusedValue ? serverMessage : nil
     }
 
+    /// A new number, or words about where the title already stands.
     var canSave: Bool {
-        guard currentValue != nil, validationMessage == nil else { return false }
-        return currentValue != lastValue
+        validationMessage == nil && (movesPlace || note.words != nil)
     }
+
+    private var movesPlace: Bool { currentValue != nil && currentValue != lastValue }
 
     var isFullProgress: Bool {
         guard let currentValue else { return false }
@@ -452,8 +458,8 @@ final class ProgressUpdateViewModel {
     }
 
     var saveRequest: ProgressUpdateSaveRequest? {
-        guard canSave, let currentValue else { return nil }
-        return ProgressUpdateSaveRequest(mode: mode, value: currentValue)
+        guard canSave else { return nil }
+        return ProgressUpdateSaveRequest(mode: mode, value: movesPlace ? currentValue : nil, note: note)
     }
 
     func selectMode(_ newMode: ProgressUpdateMode) {
@@ -666,6 +672,7 @@ struct ProgressUpdateSheet: View {
             isSaving: isSaving || isSubmitting,
             date: $date,
             dateFloor: dateFloor,
+            note: viewModel.showsNumber(journeyStatus: journeyStatus) ? $viewModel.note : nil,
             onSave: save,
             onFinish: { perform(.finish) }
         ) {
@@ -718,7 +725,7 @@ struct ProgressUpdateSheet: View {
     private func save() {
         guard let undated = viewModel.saveRequest, !isSubmitting, !isClosing else { return }
         let request = undated.dated(date)
-        let finishes = viewModel.isFullProgress
+        let finishes = request.value != nil && viewModel.isFullProgress
         isSubmitting = true
         todayBeforeSave = todayBefore
         Task {
@@ -726,7 +733,7 @@ struct ProgressUpdateSheet: View {
             isSubmitting = false
             guard saved else {
                 todayBeforeSave = nil
-                viewModel.refusedValue = request.value
+                viewModel.refusedValue = viewModel.currentValue
                 return
             }
             isClosing = true
@@ -762,13 +769,17 @@ struct ProgressUpdateSheet: View {
 }
 
 /// A progress sheet's layout, for a book or a game, in the look of the TV episode sheet and the log sheet: the title
-/// in the bar with Close, ⋯ and Save; one number against the last saved one, and how it's counted; and Finished. The
-/// number pad rises with the sheet.
+/// in the bar with Close, ⋯ and Save; one number against the last saved one, and how it's counted; a note; and
+/// Finished. The number pad rises with the sheet, and lowering it leaves the sheet open.
 struct ProgressSheetForm<CountOptions: View, MoreActions: View>: View {
     @Environment(\.dismiss) private var dismiss
     @State private var focusRequest = 0
-    /// The date row's calendar is open. The number pad is down then, which must not close the sheet.
+    /// The date row's calendar is open.
     @State private var isPickingDate = false
+    /// Whether the sheet sits on a keyboard. It opens on one when it has a number or a note to focus.
+    @State private var isKeyboardUp: Bool
+    @State private var isNoteChanged = false
+    @FocusState private var isNoteFocused: Bool
     @Environment(\.progressSheetBar) private var progressBar
     @Environment(\.progressSheetTodayLine) private var todayLine
 
@@ -792,6 +803,8 @@ struct ProgressSheetForm<CountOptions: View, MoreActions: View>: View {
     let date: Binding<Date>?
     /// The earliest day the calendar offers; nil leaves it open.
     let dateFloor: Date?
+    /// What's written with the save (AC-11); nil leaves the note out.
+    let note: Binding<ProgressNote>?
     /// False leaves out ⋯, for a sheet whose only choice is its number.
     let showsMore: Bool
     let onSave: () -> Void
@@ -815,6 +828,7 @@ struct ProgressSheetForm<CountOptions: View, MoreActions: View>: View {
         isSaving: Bool,
         date: Binding<Date>? = nil,
         dateFloor: Date? = nil,
+        note: Binding<ProgressNote>? = nil,
         showsMore: Bool = true,
         onSave: @escaping () -> Void,
         onFinish: @escaping () -> Void,
@@ -836,6 +850,8 @@ struct ProgressSheetForm<CountOptions: View, MoreActions: View>: View {
         self.isSaving = isSaving
         self.date = date
         self.dateFloor = dateFloor
+        self.note = note
+        _isKeyboardUp = State(initialValue: showsNumber || note != nil)
         self.showsMore = showsMore
         self.onSave = onSave
         self.onFinish = onFinish
@@ -889,6 +905,10 @@ struct ProgressSheetForm<CountOptions: View, MoreActions: View>: View {
                     .logRowBackground()
                 }
 
+                if let note {
+                    noteSection(note)
+                }
+
                 if let finishTitle {
                     Section {
                         Button(finishTitle, systemImage: "checkmark.circle", action: onFinish)
@@ -897,12 +917,11 @@ struct ProgressSheetForm<CountOptions: View, MoreActions: View>: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            // A slow drag down starts as a scroll of the rows, which would lower the number pad and leave the sheet
-            // with nothing to type into; the drag moves the sheet instead.
-            .scrollDismissesKeyboard(.never)
-            // The sheet rides on the number pad, so the keyboard takes no room inside it.
-            .ignoresSafeArea(.keyboard)
-            .fitsSheetToContent(aboveKeyboard: showsNumber)
+            .scrollDismissesKeyboard(.interactively)
+            // The sheet rides on the number pad, so the keyboard takes no room inside it. A note's keyboard is taller
+            // and can leave the rows less room than they need, so there they scroll above it.
+            .ignoresSafeArea(.keyboard, edges: isNoteFocused ? [] : .bottom)
+            .fitsSheetToContent(aboveKeyboard: isKeyboardUp)
             .disabled(isSaving)
             // Saving takes the number pad away. After a refusal the number still needs fixing, so it comes back.
             .onChange(of: isSaving) { _, saving in
@@ -933,7 +952,7 @@ struct ProgressSheetForm<CountOptions: View, MoreActions: View>: View {
                 ToolbarItem(placement: .confirmationAction) {
                     if isSaving {
                         ProgressView()
-                    } else if showsNumber {
+                    } else if showsNumber || note != nil {
                         Button(role: .confirm, action: onSave) {
                             Label("Save", systemImage: "checkmark")
                         }
@@ -945,14 +964,42 @@ struct ProgressSheetForm<CountOptions: View, MoreActions: View>: View {
         }
         .presentationDragIndicator(.visible)
         .preferredColorScheme(.dark)
-        .interactiveDismissDisabled(isSaving)
-        // Dragging the sheet down lowers the number pad even when the sheet springs back. Without it the sheet has
-        // nothing to do, so it closes all the way. Not while a save is out (its failure shows here), nor when the app
-        // leaves the screen.
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            guard !isSaving, !isPickingDate, UIApplication.shared.applicationState == .active else { return }
-            dismiss()
+        // A swipe down takes the keyboard away first, and never a note being written: Close does.
+        .interactiveDismissDisabled(isSaving || isKeyboardUp || isNoteChanged)
+        // The sheet only sizes itself to the keyboard: hiding it never closes the sheet.
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            isKeyboardUp = true
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            isKeyboardUp = false
+        }
+    }
+
+    /// "Add a note", and once it's being written, whether it spoils.
+    private func noteSection(_ note: Binding<ProgressNote>) -> some View {
+        Section {
+            TextField("Add a note", text: note.text, axis: .vertical)
+                .lineLimit(1 ... 5)
+                .focused($isNoteFocused)
+                .onChange(of: note.wrappedValue.text) { _, text in
+                    let limited = ProgressNote.limited(text)
+                    if limited != text { note.wrappedValue.text = limited }
+                    isNoteChanged = true
+                }
+                .onChange(of: isNoteFocused) { _, focused in
+                    if focused { isPickingDate = false }
+                }
+                .onAppear {
+                    if !showsNumber { isNoteFocused = true }
+                }
+            if isNoteFocused || note.wrappedValue.words != nil {
+                Toggle("Contains spoilers", isOn: note.containsSpoilers)
+                    .tint(.red)
+            }
+        } footer: {
+            if !showsNumber { caption }
+        }
+        .logRowBackground()
     }
 
     /// Under the section: the last save or what's wrong with this one, and, at the trailing end in the accent, today's
@@ -997,7 +1044,6 @@ struct ProgressSheetForm<CountOptions: View, MoreActions: View>: View {
                 isPickingDate = false
                 focusRequest += 1
             } else {
-                // Before the pad goes down, so its hiding doesn't close the sheet.
                 isPickingDate = true
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             }

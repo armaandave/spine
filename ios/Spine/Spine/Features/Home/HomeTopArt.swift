@@ -215,10 +215,13 @@ final class HomeTopArtModel {
 }
 
 /// The numbers of the top of Home that the picture and the page's scroll depend on.
-enum HomeTopArtSpec {
+nonisolated enum HomeTopArtSpec {
     static let referenceWidth: CGFloat = 390
     /// How tall the old picture was on a 390 pt phone: the glow and the status bar's fade are timed to scroll this far.
     static let referenceHeight: CGFloat = 470
+    /// The page's scroll is counted this far. By then the glow is off screen, the status bar's fade is full, and the mark
+    /// has docked over the feed and stopped swinging (`MarkLock`): past it nothing at the top changes.
+    static let scrollCap: CGFloat = referenceHeight * 1.2 + 140
 
     /// The sharp strip: 2:3 of the page's width tall.
     static func stripHeight(width: CGFloat) -> CGFloat {
@@ -229,15 +232,15 @@ enum HomeTopArtSpec {
     /// 40 %, clear by 60 %. (opacity, location)
     static let topShade: [(opacity: Double, location: CGFloat)] = [(0.35, 0), (0, 0.16), (0.1, 0.4), (0, 0.6)]
     static let topShadeHeight: CGFloat = 520
-    /// The soft band behind the header, so the word reads: from 160 to 460 pt (at 430 pt wide), black 30 % in the
-    /// middle. (opacity, location)
+    /// The soft band behind the header, so the word reads: from 71 pt above the word, 300 pt tall (at 430 pt wide), black
+    /// 30 % in the middle. (opacity, location)
     static let bandShade: [(opacity: Double, location: CGFloat)] = [(0, 0), (0.3, 0.45), (0, 1)]
-    static let bandTop: CGFloat = 160
+    static let bandAboveWord: CGFloat = 71
     static let bandHeight: CGFloat = 300
 
     /// How tall the owner's long-press region is in the scrolling content: from its top to the word.
     static func longPressHeight(width: CGFloat, topInset: CGFloat) -> CGFloat {
-        max(0, HomeHeaderLayout(width: width, topInset: topInset).wordTop)
+        HomeHeaderLayout(width: width, topInset: topInset).wordTop
     }
 }
 
@@ -271,9 +274,10 @@ struct HomeTopArtView: View {
             .frame(maxHeight: .infinity)
             .padding(.bottom, -inset)
             // Two copies more than the height needs: a lazy stack's height is an estimate until its rows are built, and the
-            // end of the page must never show the black under the last copy.
+            // end of the page must never show the black under the last copy. The count only grows: near a step the estimate
+            // can go back and forth as the count is written, which laid Home out forever (a frozen Home).
             .onGeometryChange(for: Int.self) { HomeBackdropArt.meltCopies(pageHeight: $0.size.height + 2 * HomeBackdropArt.meltStep) } action: { count in
-                if copies != count { copies = count }
+                if copies < count { copies = count }
             }
             .overlay(alignment: .top) {
                 if let backdrop {
@@ -342,7 +346,7 @@ struct HomeBackdropLayers: View {
                 endPoint: .bottom
             )
             .frame(height: HomeTopArtSpec.bandHeight * scale)
-            .padding(.top, HomeTopArtSpec.bandTop * scale)
+            .padding(.top, topInset + HomeHeaderLayout(width: width, topInset: topInset).wordTop - HomeTopArtSpec.bandAboveWord * scale)
             .frame(maxHeight: .infinity, alignment: .top)
         }
         // Only while it fades: at full strength there is nothing to flatten, so scrolling pays nothing for it.
