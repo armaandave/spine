@@ -1044,9 +1044,9 @@ struct ProfileView: View {
             }
             .fullScreenCover(isPresented: $isProfileBackdropSearchPresented) {
                 ProfileBackdropSearchView(
+                    profile: viewModel.profile,
                     mediaRepository: mediaRepository,
                     profileRepository: profileRepository,
-                    currentBackdropURL: viewModel.profile?.profileBackdropUrl,
                     onUnauthorized: onUnauthorized
                 ) { response in
                     applyProfileBackdrop(response)
@@ -2090,6 +2090,11 @@ enum ProfileFavorites {
         }
         guard let movie = profile.hallOfFamePicks.first(where: { $0.ref.mediaType == "movie" }) else { return nil }
         return movie.displayBackdropURL
+    }
+
+    /// The kinds the server takes as a profile's backdrop.
+    static func canBeBackdrop(_ ref: MediaRef) -> Bool {
+        ["movie", "tv", "game"].contains(ref.mediaType)
     }
 
     /// The name of the title the profile's picture is from, for the screen's corner: nil when there's no picture, or a

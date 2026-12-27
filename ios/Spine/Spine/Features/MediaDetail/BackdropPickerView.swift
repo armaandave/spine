@@ -161,27 +161,7 @@ struct BackdropPickerView: View {
         ))
     }
 
-    init(
-        ref: MediaRef,
-        currentBackdropURL: String?,
-        mediaRepository: MediaRepository,
-        profileRepository: ProfileRepository,
-        onUnauthorized: @escaping () -> Void,
-        onSaved: @escaping (ProfileBackdropSaveResponse) -> Void
-    ) {
-        _viewModel = State(initialValue: BackdropPickerViewModel(
-            ref: ref,
-            mediaRepository: mediaRepository,
-            currentBackdropURL: currentBackdropURL,
-            onUnauthorized: onUnauthorized,
-            saveAction: { ref, backdropURL in
-                let response = try await profileRepository.saveProfileBackdrop(ref: ref, backdropURL: backdropURL)
-                onSaved(response)
-            }
-        ))
-    }
-
-    /// For a pick that is saved by something other than a title or a profile (Home's site-wide picture).
+    /// For a pick that isn't the title's own backdrop (Home's site-wide picture, your profile's).
     init(
         ref: MediaRef,
         currentBackdropURL: String?,
