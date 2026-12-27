@@ -21,10 +21,14 @@ nonisolated enum HomeTopArtPick {
     /// The kinds with a backdrop. Books have none.
     static let eligibleTypes: Set<String> = ["movie", "tv", "anime", "game"]
 
+    static func canBePicture(_ ref: MediaRef) -> Bool {
+        eligibleTypes.contains(ref.mediaType)
+    }
+
     /// The eligible titles of `media`, in the list's order, each once.
     static func candidates(_ media: [MediaSummary]) -> [MediaSummary] {
         var seen = Set<String>()
-        return media.filter { eligibleTypes.contains($0.ref.mediaType) && seen.insert($0.ref.id).inserted }
+        return media.filter { canBePicture($0.ref) && seen.insert($0.ref.id).inserted }
     }
 
     /// A number that is the same all day and one higher tomorrow.

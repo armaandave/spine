@@ -58,6 +58,8 @@ final class HomeTopArtTests: XCTestCase {
         ]
         XCTAssertEqual(HomeTopArtPick.candidates(list).map(\.ref.mediaId), ["2", "4", "6", "7"])
         XCTAssertTrue(HomeTopArtPick.candidates([summary("book", "1")]).isEmpty)
+        // The same rule when you choose the picture from Search, which shows every kind.
+        XCTAssertEqual(list.filter { HomeTopArtPick.canBePicture($0.ref) }.map(\.ref.mediaId), ["2", "4", "2", "6", "7"])
     }
 
     func testTheDayPicksAPlaceInTheListAndWrapsAround() {

@@ -708,6 +708,7 @@ struct HomeView: View {
     @StableInput private var peopleRepository: PeopleRepository
     @StableInput private var socialRepository: SocialRepository
     private let currentUserId: Int?
+    private let enabledMediaTypes: [String]?
     private let selectedTab: AppTab
     @StableInput private var onSelectTab: (AppTab) -> Void
     @StableInput private var onFindPeople: () -> Void
@@ -723,6 +724,7 @@ struct HomeView: View {
         peopleRepository: PeopleRepository = AppRepositories.current().people,
         socialRepository: SocialRepository = AppRepositories.current().social,
         currentUserId: Int? = nil,
+        enabledMediaTypes: [String]? = nil,
         selectedTab: AppTab = .home,
         todayStore: HomeTodayStore? = nil,
         onSelectTab: @escaping (AppTab) -> Void = { _ in },
@@ -737,6 +739,7 @@ struct HomeView: View {
         self.peopleRepository = peopleRepository
         self.socialRepository = socialRepository
         self.currentUserId = currentUserId
+        self.enabledMediaTypes = enabledMediaTypes
         self.selectedTab = selectedTab
         self.onSelectTab = onSelectTab
         self.onFindPeople = onFindPeople
@@ -927,10 +930,15 @@ struct HomeView: View {
             // The book's and the game's progress sheets light all of today's part, as the tile does.
             .environment(\.progressSheetTodayPart, { [viewModel] ref in viewModel.todayPart(for: ref) })
             .fullScreenCover(isPresented: $isHomePicturePickerPresented) {
-                ProfileBackdropSearchView(
-                    title: "Home Picture",
-                    supportedMediaTypes: Array(HomeTopArtPick.eligibleTypes).sorted(),
+                HomePictureSearchView(
                     mediaRepository: mediaRepository,
+                    trackingRepository: trackingRepository,
+                    diaryRepository: diaryRepository,
+                    listRepository: listRepository,
+                    peopleRepository: peopleRepository,
+                    socialRepository: socialRepository,
+                    currentUserId: currentUserId,
+                    enabledMediaTypes: enabledMediaTypes,
                     currentBackdropURL: viewModel.topArt.art?.backdrop.absoluteString,
                     onUnauthorized: onUnauthorized
                 ) { ref, url in
