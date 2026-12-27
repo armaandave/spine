@@ -1,7 +1,4 @@
-import ImageIO
-import PhotosUI
 import SwiftUI
-import UniformTypeIdentifiers
 
 @MainActor
 @Observable
@@ -384,7 +381,7 @@ final class ProfileSettingsViewModel {
     var isLoadingOptions = false
     var isSavingProfile = false
     var isSavingAvatar = false
-    /// The photo just picked, shown at once in place of the saved one and kept after it saves, so nothing reloads.
+    /// The photo just cropped and saved, shown in place of the one it replaced, so nothing reloads.
     var pickedAvatar: UIImage?
     var isSavingPassword = false
     var errorMessage: String?
@@ -517,53 +514,21 @@ final class ProfileSettingsViewModel {
         return await saveTypedChanges() ?? updated
     }
 
-    /// Shows the picked photo as soon as it's read, then saves it; a failed save goes back to the photo you had.
+    /// Saves a cropped photo; it shows in place of the old one once the server has it.
     @discardableResult
-    func saveAvatar(from item: PhotosPickerItem?) async -> UserProfile? {
-        guard let item else { return nil }
-        isSavingAvatar = true
-        defer { isSavingAvatar = false }
-        do {
-            guard let data = try await item.loadTransferable(type: Data.self) else { return nil }
-            pickedAvatar = await Self.avatarPreview(from: data)
-            let type = item.supportedContentTypes.first
-            let mimeType = type?.preferredMIMEType ?? "image/jpeg"
-            let fileExtension = type?.preferredFilenameExtension ?? "jpg"
-            let updated = await uploadAvatar(imageData: data, fileName: "avatar.\(fileExtension)", mimeType: mimeType)
-            if updated == nil {
-                pickedAvatar = nil
-            }
-            return updated
-        } catch {
-            handle(error)
-            return nil
-        }
-    }
-
-    /// The photo at the size the page shows it, decoded off the main thread: a camera photo drawn whole would be
-    /// decoded at full size on it.
-    private static func avatarPreview(from data: Data) async -> UIImage? {
-        await Task.detached(priority: .userInitiated) {
-            guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 400,
-            ]
-            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-            return UIImage(cgImage: image)
-        }.value
-    }
-
-    @discardableResult
-    func uploadAvatar(imageData: Data, fileName: String, mimeType: String) async -> UserProfile? {
+    func saveAvatar(_ picture: AvatarPicture) async -> UserProfile? {
         isSavingAvatar = true
         clearMessages()
         defer { isSavingAvatar = false }
 
         do {
-            let avatarUrl = try await profileRepository.uploadAvatar(imageData: imageData, fileName: fileName, mimeType: mimeType)
+            let avatarUrl = try await profileRepository.uploadAvatar(
+                imageData: picture.data,
+                fileName: picture.fileName,
+                mimeType: picture.mimeType
+            )
             guard let updated = profile?.replacingAvatarUrl(avatarUrl) else { return nil }
+            pickedAvatar = picture.image
             applyPicture(updated)
             return updated
         } catch {
@@ -801,7 +766,7 @@ struct ProfileView: View {
     @State private var selectedPerson: PersonRef?
     /// A Recent activity poster's log or day of progress.
     @State private var selectedPost: ActivityPostRef?
-    @State private var isSettingsPresented = false
+    @State private var settingsEntry: ProfileSettingsEntry?
     @State private var isSharing = false
     @State private var isHallOfFameEditorPresented = false
     /// Only the hero reads it, so scrolling redraws the header, not the whole page.
@@ -1027,13 +992,14 @@ struct ProfileView: View {
             .sheet(isPresented: $isSharing) {
                 shareSheet
             }
-            .sheet(isPresented: $isSettingsPresented) {
+            .sheet(item: $settingsEntry) { entry in
                 if let importCoordinator,
                    let storygraphImportCoordinator,
                    let goodreadsImportCoordinator,
                    let marginsImportCoordinator,
                    let myAnimeListImportCoordinator {
                     ProfileSettingsSheet(
+                        entry: entry,
                         profile: viewModel.profile,
                         profileRepository: profileRepository,
                         mediaRepository: mediaRepository,
@@ -1189,8 +1155,8 @@ struct ProfileView: View {
                 )
                 .modifier(ProfileCornerScrollFade(scroll: heroScroll))
                 // A full sheet leaves the screen's corner uncovered: the page's title goes while one is up.
-                .opacity(isSettingsPresented || isHallOfFameEditorPresented ? 0 : 1)
-                .animation(.easeOut(duration: 0.2), value: isSettingsPresented || isHallOfFameEditorPresented)
+                .opacity(settingsEntry != nil || isHallOfFameEditorPresented ? 0 : 1)
+                .animation(.easeOut(duration: 0.2), value: settingsEntry != nil || isHallOfFameEditorPresented)
 
                 ProfileLockLayer(
                     avatarLock: profileLock,
@@ -1199,7 +1165,8 @@ struct ProfileView: View {
                     avatarURL: profile.avatarUrl,
                     topInset: topSafeAreaInset,
                     leftButtonsWidth: (isPushedProfile ? 16 + 42 : 0) + (canShare ? (isPushedProfile ? 8 : 16) + 38 : 0),
-                    rightButtonsWidth: 16 + 38
+                    rightButtonsWidth: 16 + 38,
+                    onTapAvatar: isOwnProfile ? { settingsEntry = .profile } : nil
                 ) { shown in
                     // Gray in the page, white in the bar.
                     handleLine(
@@ -1306,7 +1273,7 @@ struct ProfileView: View {
 
     private var settingsButton: some View {
         Button {
-            isSettingsPresented = true
+            settingsEntry = .root
         } label: {
             Image(systemName: "gearshape.fill")
                 .font(.system(size: 16, weight: .bold))
@@ -1579,9 +1546,22 @@ struct ProfileView: View {
         viewModel.profile = updated
     }
 
+    /// Your own picture opens Settings on its Profile page; anyone else's is only a picture.
+    @ViewBuilder
     private func avatar(_ profile: UserProfile) -> some View {
-        ProfileAvatarCircle(url: profile.avatarUrl, diameter: HallOfFameCrownLayout.avatarDiameter)
-            .accessibilityLabel(profile.displayName)
+        let circle = ProfileAvatarCircle(url: profile.avatarUrl, diameter: HallOfFameCrownLayout.avatarDiameter)
+        if isOwnProfile {
+            Button {
+                settingsEntry = .profile
+            } label: {
+                circle.contentShape(Circle())
+            }
+            .buttonStyle(ProfileAvatarButtonStyle())
+            .accessibilityLabel("Your profile photo")
+            .accessibilityHint("Edits your profile")
+        } else {
+            circle.accessibilityLabel(profile.displayName)
+        }
     }
 
     /// The profile's backdrop. With a strip grown from its own top (`TopStripLoader`), the picture starts `pictureTop`
@@ -2842,6 +2822,24 @@ private struct EmptyProfileCard: View {
     }
 }
 
+/// Where Settings opens: on its first page from the gear, on Profile from your picture.
+private enum ProfileSettingsEntry: Identifiable {
+    case root, profile
+
+    var id: Self { self }
+}
+
+/// Your picture sinks a little while pressed.
+private struct ProfileAvatarButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
+            .animation(.easeOut(duration: 0.16), value: configuration.isPressed)
+    }
+}
+
 private struct ProfileSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var viewModel: ProfileSettingsViewModel
@@ -2850,6 +2848,8 @@ private struct ProfileSettingsSheet: View {
     @State private var savedHallOfFame: [MediaSummary]?
     /// Each source's newest import, by the server's key: the Imports rows' dates.
     @State private var importSummaries: [String: ImportSourceSummary] = [:]
+    /// The Profile page, when it's open: Settings can open right on it.
+    @State private var path: [ProfileSettingsEntry]
 
     let profile: UserProfile?
     let onProfileUpdated: (UserProfile) -> Void
@@ -2867,6 +2867,7 @@ private struct ProfileSettingsSheet: View {
     private let onUnauthorized: () -> Void
 
     init(
+        entry: ProfileSettingsEntry,
         profile: UserProfile?,
         profileRepository: ProfileRepository,
         mediaRepository: MediaRepository,
@@ -2882,6 +2883,7 @@ private struct ProfileSettingsSheet: View {
         myAnimeListImportCoordinator: MyAnimeListImportCoordinator,
         onLogout: @escaping () -> Void
     ) {
+        _path = State(initialValue: entry == .profile ? [.profile] : [])
         self.profile = profile
         self.onProfileUpdated = onProfileUpdated
         self.importCoordinator = importCoordinator
@@ -2904,7 +2906,7 @@ private struct ProfileSettingsSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 0) {
                     if let currentProfile {
@@ -2961,6 +2963,18 @@ private struct ProfileSettingsSheet: View {
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: ProfileSettingsEntry.self) { _ in
+                if let currentProfile {
+                    SettingsProfilePage(
+                        viewModel: viewModel,
+                        fallbackProfile: currentProfile,
+                        profileRepository: profileRepository,
+                        mediaRepository: mediaRepository,
+                        onProfileUpdated: onProfileUpdated,
+                        onUnauthorized: onUnauthorized
+                    )
+                }
+            }
             // Keyed on the profile so a form opened before the profile loaded fills in when it arrives.
             .task(id: profile?.id) {
                 viewModel.loadIfNeeded(profile: profile)
@@ -3013,16 +3027,7 @@ private struct ProfileSettingsSheet: View {
 
     private func accountRows(_ profile: UserProfile) -> some View {
         SettingsMenuGroup {
-            NavigationLink {
-                SettingsProfilePage(
-                    viewModel: viewModel,
-                    fallbackProfile: profile,
-                    profileRepository: profileRepository,
-                    mediaRepository: mediaRepository,
-                    onProfileUpdated: onProfileUpdated,
-                    onUnauthorized: onUnauthorized
-                )
-            } label: {
+            NavigationLink(value: ProfileSettingsEntry.profile) {
                 SettingsMenuRow(title: "Profile")
             }
 

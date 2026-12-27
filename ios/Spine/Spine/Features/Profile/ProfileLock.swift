@@ -90,6 +90,8 @@ struct ProfileLockLayer<Handle: View>: View {
     let topInset: CGFloat
     let leftButtonsWidth: CGFloat
     let rightButtonsWidth: CGFloat
+    /// What tapping the held picture does; nil leaves it a picture.
+    let onTapAvatar: (() -> Void)?
     /// The @handle line, given how far it is from its place (0) to the bar (1), where its words turn white.
     @ViewBuilder let handle: (_ shown: CGFloat) -> Handle
 
@@ -112,11 +114,11 @@ struct ProfileLockLayer<Handle: View>: View {
                 ),
                 screenWidth: proxy.size.width,
                 avatarURL: avatarURL,
+                onTapAvatar: onTapAvatar,
                 handle: handle
             )
         }
         .ignoresSafeArea(edges: .top)
-        .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("@\(username)")
         .accessibilityAddTraits(.isHeader)
@@ -136,6 +138,7 @@ private struct ProfileLockFlight<Handle: View>: View, Animatable {
     let dock: CGRect
     let screenWidth: CGFloat
     let avatarURL: String?
+    let onTapAvatar: (() -> Void)?
     let handle: (_ shown: CGFloat) -> Handle
 
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
@@ -165,6 +168,7 @@ private struct ProfileLockFlight<Handle: View>: View, Animatable {
         ZStack(alignment: .top) {
             TitleLockGlass(height: dock.maxY + 10)
                 .opacity(avatarShown)
+                .allowsHitTesting(false)
 
             handle(handleShown)
                 .frame(width: handleSlot.width, height: handleSlot.height)
@@ -174,12 +178,17 @@ private struct ProfileLockFlight<Handle: View>: View, Animatable {
                     x: between(handleSlot.midX, rowMinX + avatarSize + gap + handleWidth / 2, handleShown),
                     y: between(handleSlot.midY, dock.midY, handleShown)
                 )
+                .allowsHitTesting(false)
 
             ProfileAvatarCircle(
                 url: avatarURL,
                 diameter: between(avatarSlot.width, avatarSize, avatarShown),
                 shadowAmount: 1 - avatarShown
             )
+            .contentShape(Circle().inset(by: -7))
+            .onTapGesture { onTapAvatar?() }
+            // Only once it's held: in the page and on its way, the picture there answers.
+            .allowsHitTesting(onTapAvatar != nil && avatarShown >= 1)
             .opacity(Self.isInPlace(avatarShown) ? 0 : 1)
             .position(
                 x: between(avatarSlot.midX, rowMinX + avatarSize / 2, avatarShown),

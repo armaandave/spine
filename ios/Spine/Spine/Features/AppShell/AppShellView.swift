@@ -410,6 +410,12 @@ struct AppShellView: View {
                 peopleRepository: session.repositories.people,
                 streamingRepository: session.repositories.streaming,
                 socialRepository: session.repositories.social,
+                importRepository: session.repositories.imports,
+                importCoordinator: session.letterboxdImportCoordinator,
+                storygraphImportCoordinator: session.storygraphImportCoordinator,
+                goodreadsImportCoordinator: session.goodreadsImportCoordinator,
+                marginsImportCoordinator: session.marginsImportCoordinator,
+                myAnimeListImportCoordinator: session.myAnimeListImportCoordinator,
                 currentUserId: currentUserId,
                 onLogout: logout,
                 onOpenDiary: {
