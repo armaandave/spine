@@ -2706,7 +2706,8 @@ private struct MediaDetailPageView: View {
         }
         .sheet(item: $progressGamePlaythrough, onDismiss: presentPendingSheet) { playthrough in
             if let detail = viewModel.detail {
-                GameProgressSheet(title: detail.displayTitle, ref: detail.ref, playthrough: playthrough,
+                GameProgressSheet(title: detail.displayTitle, ref: detail.ref,
+                    poster: ProgressSheetPoster(detail: detail), playthrough: playthrough,
                     onSave: { await viewModel.updateGamePlaythrough(playthrough, request: $0, for: detail).value },
                     onAction: { isClosingPresentation = true; viewModel.performGameAction($0, for: detail) },
                     onDelete: { isClosingPresentation = true; viewModel.deleteGamePlaythrough(playthrough, for: detail) },

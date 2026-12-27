@@ -638,6 +638,7 @@ private struct InProgressUpdateSheets: ViewModifier {
                 GameProgressSheet(
                     title: update.item.media.displayTitle,
                     ref: update.item.media.ref,
+                    poster: ProgressSheetPoster(media: update.item.media),
                     playthrough: playthrough,
                     onSave: { await update.saveGame(playthrough, $0) },
                     onAction: { update.performGameAction($0) },
