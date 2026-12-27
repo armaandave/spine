@@ -1787,6 +1787,8 @@ private extension CustomListDetail {
 
 struct ProfileListDetailView: View {
     @Environment(\.dismiss) private var dismiss
+    /// Set while Search is choosing a title: a tap on one picks it.
+    @Environment(\.pickSearchTitle) private var pickTitle
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var viewModel: ProfileListDetailViewModel
     @State private var presentedForm: ListComposerMode?
@@ -2521,7 +2523,11 @@ struct ProfileListDetailView: View {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                 let marks = LibraryPosterMarks.marks(ifLogged: item.userState)
                 Button {
-                    selectedMedia = MediaBrowsingSelection(ref: item.ref, within: items.map(\.ref))
+                    if let pickTitle {
+                        pickTitle(item)
+                    } else {
+                        selectedMedia = MediaBrowsingSelection(ref: item.ref, within: items.map(\.ref))
+                    }
                 } label: {
                     VStack(spacing: 5) {
                         MediaArtwork(
