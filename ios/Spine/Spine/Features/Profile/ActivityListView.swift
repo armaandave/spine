@@ -367,7 +367,7 @@ struct ActivityListRow: View {
                         .lineLimit(2)
                         .accessibilityLabel(ActivityListPresentation.spokenCaption(for: activity) ?? caption)
                 }
-                if activity.progressNote != nil {
+                if activity.object.hasNote == true {
                     ReviewMark()
                         .accessibilityLabel("Has note")
                 }

@@ -160,11 +160,14 @@ class GroupingTests(NoteBase):
         [row] = self.feed(item)
         self.assertEqual((row["object"]["amount"], row["object"]["contains_spoilers"]), (90, False))
 
-    def test_the_profile_list_sends_no_words(self):
+    def test_the_profile_list_sends_no_words_but_says_which_rows_have_a_note(self):
         item = self.begun(BOOK)
+        self.save(BOOK, item, 20, DAY)
         self.write(BOOK, item, 60, "Not on the list")
         page = self.get("/api/v1/users/reader/activity/", {"view": "list"})
         self.assertEqual({row["object"]["note"] for row in page["results"]}, {""})
+        told = {row["object"]["amount"]: row["object"]["has_note"] for row in page["results"]}
+        self.assertEqual((told[20], told[40]), (False, True))
 
 
 class EngagementTests(NoteBase):

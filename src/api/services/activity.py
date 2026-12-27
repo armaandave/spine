@@ -759,6 +759,7 @@ def _row_payload(row, actor, title, request, engagement, *, list_view=False):
             **activity_list.progress_fields(row),
             # As a log's review: none on a list, which has no cover for a spoiler.
             "note": "" if list_view else row.note,
+            "has_note": bool(row.note),
             "contains_spoilers": row.contains_spoilers,
         },
         "viewer": {"can_view": True, "has_liked": counts.get("has_liked", False)},
