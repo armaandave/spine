@@ -211,6 +211,7 @@ struct SearchView: View {
     private let findPeopleRequest: Int
     private let onSelectTab: (AppTab) -> Void
     private let onUnauthorized: () -> Void
+    private let picker: SearchPicker?
 
     @MainActor
     init(
@@ -227,7 +228,8 @@ struct SearchView: View {
         focusRequest: Int = 0,
         findPeopleRequest: Int = 0,
         onSelectTab: @escaping (AppTab) -> Void = { _ in },
-        onUnauthorized: @escaping () -> Void = {}
+        onUnauthorized: @escaping () -> Void = {},
+        picker: SearchPicker? = nil
     ) {
         self.mediaRepository = mediaRepository
         self.trackingRepository = trackingRepository
@@ -243,6 +245,7 @@ struct SearchView: View {
         self.findPeopleRequest = findPeopleRequest
         self.onSelectTab = onSelectTab
         self.onUnauthorized = onUnauthorized
+        self.picker = picker
     }
 
     var body: some View {
@@ -260,9 +263,23 @@ struct SearchView: View {
             focusRequest: focusRequest,
             findPeopleRequest: findPeopleRequest,
             onSelectTab: onSelectTab,
-            onUnauthorized: onUnauthorized
+            onUnauthorized: onUnauthorized,
+            picker: picker
         )
     }
+}
+
+/// The Search tab opened to choose a title: the same screen under a bar with Cancel, where a tap on a title, in the
+/// results or in a list, chooses it instead of opening its page.
+struct SearchPicker {
+    let title: String
+    let onCancel: () -> Void
+    let onPick: (MediaSummary) -> Void
+}
+
+extension EnvironmentValues {
+    /// Set while Search is choosing a title: what a tap on a title in a list's page does instead of opening it.
+    @Entry var pickSearchTitle: ((MediaSummary) -> Void)?
 }
 
 /// Owns detail presentation so neither search typing nor results updates touch `MediaDetailView`.
@@ -288,6 +305,7 @@ private struct SearchViewContainer: View {
     let findPeopleRequest: Int
     let onSelectTab: (AppTab) -> Void
     let onUnauthorized: () -> Void
+    let picker: SearchPicker?
 
     var body: some View {
         SearchViewContent(
@@ -298,13 +316,22 @@ private struct SearchViewContainer: View {
             enabledMediaTypes: enabledMediaTypes,
             focusRequest: focusRequest + returnFocusRequest,
             findPeopleRequest: findPeopleRequest,
+            title: picker?.title ?? "Search",
+            onCancel: picker?.onCancel,
             onUnauthorized: onUnauthorized,
             onFeaturedList: { selectedFeaturedList = $0 },
-            onSelect: { selectedRef = $0.ref },
+            onSelect: { media in
+                if let picker {
+                    picker.onPick(media)
+                } else {
+                    selectedRef = media.ref
+                }
+            },
             isShowingPage: selectedRef != nil || selectedFeaturedList != nil,
             rootDestinations: { root in AnyView(destinations(root)) }
         )
         .environment(\.featuredZoomNamespace, featuredZoom)
+        .environment(\.pickSearchTitle, picker?.onPick)
         .onChange(of: appNavigationState?.returnToSearchRequest) {
             focusesSearchOnDismiss = true
         }
@@ -388,93 +415,107 @@ private struct MediaDetailCover: View {
 struct ProfileBackdropSearchView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selectedMedia: MediaSummary?
-    @State private var mediaLensStore: MediaLensStore
+    @State private var mediaLensStore = MediaLensStore(
+        defaults: UserDefaults(suiteName: "ProfileBackdropSearch") ?? .standard
+    )
 
-    private let mediaRepository: MediaRepository
-    private let profileRepository: ProfileRepository?
-    private let currentBackdropURL: String?
-    private let onUnauthorized: () -> Void
-    private let onSaved: ((ProfileBackdropSaveResponse) -> Void)?
-    /// Set for a pick that is not the profile's (Home's site-wide picture): it saves the choice itself.
-    private let save: ((MediaRef, String) async throws -> Void)?
-    private let title: String
-    private let supportedTypes: [String]
-
-    init(
-        mediaRepository: MediaRepository,
-        profileRepository: ProfileRepository,
-        currentBackdropURL: String?,
-        onUnauthorized: @escaping () -> Void,
-        onSaved: @escaping (ProfileBackdropSaveResponse) -> Void
-    ) {
-        self.mediaRepository = mediaRepository
-        self.profileRepository = profileRepository
-        self.currentBackdropURL = currentBackdropURL
-        self.onUnauthorized = onUnauthorized
-        self.onSaved = onSaved
-        save = nil
-        title = "Profile Backdrop"
-        supportedTypes = ["movie", "tv", "game"]
-        _mediaLensStore = State(initialValue: MediaLensStore(
-            defaults: UserDefaults(suiteName: "ProfileBackdropSearch") ?? .standard
-        ))
-    }
-
-    /// Home's site-wide picture: the given kinds of title, saved by `save`.
-    init(
-        title: String,
-        supportedMediaTypes: [String],
-        mediaRepository: MediaRepository,
-        currentBackdropURL: String?,
-        onUnauthorized: @escaping () -> Void,
-        save: @escaping (MediaRef, String) async throws -> Void
-    ) {
-        self.mediaRepository = mediaRepository
-        profileRepository = nil
-        self.currentBackdropURL = currentBackdropURL
-        self.onUnauthorized = onUnauthorized
-        onSaved = nil
-        self.save = save
-        self.title = title
-        supportedTypes = supportedMediaTypes
-        _mediaLensStore = State(initialValue: MediaLensStore(
-            defaults: UserDefaults(suiteName: "HomePictureSearch") ?? .standard
-        ))
-    }
+    let mediaRepository: MediaRepository
+    let profileRepository: ProfileRepository
+    let currentBackdropURL: String?
+    let onUnauthorized: () -> Void
+    let onSaved: (ProfileBackdropSaveResponse) -> Void
 
     var body: some View {
         SearchViewContent(
             mediaRepository: mediaRepository,
             mediaLensStore: mediaLensStore,
-            supportedMediaTypes: supportedTypes,
-            title: title,
+            supportedMediaTypes: ["movie", "tv", "game"],
+            title: "Profile Backdrop",
             onCancel: { dismiss() },
             onUnauthorized: onUnauthorized,
             onSelect: { selectedMedia = $0 }
         )
         .fullScreenCover(item: $selectedMedia, onDismiss: { selectedMedia = nil }) { media in
-            if let save {
-                BackdropPickerView(
-                    ref: media.ref,
-                    currentBackdropURL: currentBackdropURL,
-                    mediaRepository: mediaRepository,
-                    onUnauthorized: onUnauthorized,
-                    saveAction: save
-                ) {
-                    dismiss()
-                }
-            } else if let profileRepository, let onSaved {
-                BackdropPickerView(
-                    ref: media.ref,
-                    currentBackdropURL: currentBackdropURL,
-                    mediaRepository: mediaRepository,
-                    profileRepository: profileRepository,
-                    onUnauthorized: onUnauthorized
-                ) { response in
-                    onSaved(response)
-                    dismiss()
-                }
+            BackdropPickerView(
+                ref: media.ref,
+                currentBackdropURL: currentBackdropURL,
+                mediaRepository: mediaRepository,
+                profileRepository: profileRepository,
+                onUnauthorized: onUnauthorized
+            ) { response in
+                onSaved(response)
+                dismiss()
             }
+        }
+    }
+}
+
+/// Holding Home's picture: the Search tab itself, featured lists first, to choose the title whose backdrop everyone's
+/// Home shows.
+struct HomePictureSearchView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedMedia: MediaSummary?
+    /// The kind of a picked title that has no backdrops to offer, for the message saying so.
+    @State private var unsupportedMediaType: String?
+    /// Its own, so choosing a kind here doesn't change Library's.
+    @State private var mediaLensStore = MediaLensStore(
+        defaults: UserDefaults(suiteName: "HomePictureSearch") ?? .standard
+    )
+
+    let mediaRepository: MediaRepository
+    let trackingRepository: TrackingRepository
+    let diaryRepository: DiaryRepository
+    let listRepository: ListRepository
+    let peopleRepository: PeopleRepository
+    let socialRepository: SocialRepository
+    let currentUserId: Int?
+    let enabledMediaTypes: [String]?
+    let currentBackdropURL: String?
+    let onUnauthorized: () -> Void
+    let save: (MediaRef, String) async throws -> Void
+
+    var body: some View {
+        SearchView(
+            mediaRepository: mediaRepository,
+            trackingRepository: trackingRepository,
+            diaryRepository: diaryRepository,
+            listRepository: listRepository,
+            peopleRepository: peopleRepository,
+            socialRepository: socialRepository,
+            mediaLensStore: mediaLensStore,
+            currentUserId: currentUserId,
+            enabledMediaTypes: enabledMediaTypes,
+            selectedTab: .home,
+            onUnauthorized: onUnauthorized,
+            picker: SearchPicker(title: "Home Picture", onCancel: { dismiss() }, onPick: pick)
+        )
+        .fullScreenCover(item: $selectedMedia) { media in
+            BackdropPickerView(
+                ref: media.ref,
+                currentBackdropURL: currentBackdropURL,
+                mediaRepository: mediaRepository,
+                onUnauthorized: onUnauthorized,
+                saveAction: save
+            ) {
+                dismiss()
+            }
+        }
+        .alert(
+            "No Backdrops",
+            isPresented: Binding(get: { unsupportedMediaType != nil }, set: { if !$0 { unsupportedMediaType = nil } }),
+            presenting: unsupportedMediaType
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { mediaType in
+            Text("\(MediaTypeTheme.theme(for: mediaType).displayName) can’t be Home’s picture. Pick a movie, show, anime or game.")
+        }
+    }
+
+    private func pick(_ media: MediaSummary) {
+        if HomeTopArtPick.canBePicture(media.ref) {
+            selectedMedia = media
+        } else {
+            unsupportedMediaType = media.ref.mediaType
         }
     }
 }
@@ -694,7 +735,7 @@ struct SearchViewContent: View {
                 .navigationSubtitle(subtitle ?? "")
                 .navigationBarTitleDisplayMode(.inline)
                 // The Search tab has no title: the box sits at the top (a picker keeps its bar and Cancel).
-                .toolbar(isSearchTab ? .hidden : .automatic, for: .navigationBar)
+                .toolbar(isSearchTab && onCancel == nil ? .hidden : .automatic, for: .navigationBar)
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .toolbarColorScheme(.dark, for: .navigationBar)
                 .toolbar {
@@ -771,7 +812,7 @@ struct SearchViewContent: View {
         mediaLensStore.theme(for: selectedSearchType)
     }
 
-    /// The Search tab itself, not a picker built on this screen: only it has the lists to show.
+    /// The Search tab itself, or a picker that is all of it (Home's picture): only they have the lists to show.
     private var isSearchTab: Bool {
         featuredStore != nil
     }

@@ -107,6 +107,7 @@ struct AppShellView: View {
                 listRepository: session.repositories.lists,
                 peopleRepository: session.repositories.people,
                 currentUserId: currentUserId,
+                enabledMediaTypes: currentUserMediaTypes,
                 selectedTab: selectedTab,
                 todayStore: todayStore,
                 onSelectTab: { selectedTab = $0 },
