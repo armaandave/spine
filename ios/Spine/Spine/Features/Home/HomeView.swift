@@ -708,7 +708,6 @@ struct HomeView: View {
     @StableInput private var peopleRepository: PeopleRepository
     @StableInput private var socialRepository: SocialRepository
     private let currentUserId: Int?
-    private let enabledMediaTypes: [String]?
     private let selectedTab: AppTab
     @StableInput private var onSelectTab: (AppTab) -> Void
     @StableInput private var onFindPeople: () -> Void
@@ -724,7 +723,6 @@ struct HomeView: View {
         peopleRepository: PeopleRepository = AppRepositories.current().people,
         socialRepository: SocialRepository = AppRepositories.current().social,
         currentUserId: Int? = nil,
-        enabledMediaTypes: [String]? = nil,
         selectedTab: AppTab = .home,
         todayStore: HomeTodayStore? = nil,
         onSelectTab: @escaping (AppTab) -> Void = { _ in },
@@ -739,7 +737,6 @@ struct HomeView: View {
         self.peopleRepository = peopleRepository
         self.socialRepository = socialRepository
         self.currentUserId = currentUserId
-        self.enabledMediaTypes = enabledMediaTypes
         self.selectedTab = selectedTab
         self.onSelectTab = onSelectTab
         self.onFindPeople = onFindPeople
@@ -932,7 +929,7 @@ struct HomeView: View {
             .fullScreenCover(isPresented: $isHomePicturePickerPresented) {
                 BackdropSearchView(
                     title: "Home Picture",
-                    canPick: HomeTopArtPick.canBePicture,
+                    mediaTypes: HomeTopArtPick.eligibleTypes,
                     unsupportedNote: "can’t be Home’s picture. Pick a movie, show, anime or game.",
                     mediaRepository: mediaRepository,
                     trackingRepository: trackingRepository,
@@ -941,7 +938,6 @@ struct HomeView: View {
                     peopleRepository: peopleRepository,
                     socialRepository: socialRepository,
                     currentUserId: currentUserId,
-                    enabledMediaTypes: enabledMediaTypes,
                     selectedTab: .home,
                     currentBackdropURL: viewModel.topArt.art?.backdrop.absoluteString,
                     onUnauthorized: onUnauthorized

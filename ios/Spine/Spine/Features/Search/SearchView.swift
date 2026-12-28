@@ -77,6 +77,19 @@ final class SearchViewModel {
         [APIConstants.allMedia] + enabledMediaTypes(from: mediaTypes)
     }
 
+    /// The tabs under the field: only the kinds a picker takes when it takes some, else All, the kinds you have on,
+    /// and People where the search has them.
+    static func tabs(for mediaTypes: [String], supportedMediaTypes: [String]?, includesUsers: Bool) -> [String] {
+        supportedMediaTypes ?? allSearchScopes(from: mediaTypes) + (includesUsers ? [usersScope] : [])
+    }
+
+    /// The tab a search opens on: All, or for a picker that takes only some kinds the last one used if it's one of them,
+    /// else its first.
+    static func openingTab(supportedMediaTypes: [String]?, lastUsed: String) -> String {
+        guard let supportedMediaTypes else { return APIConstants.allMedia }
+        return supportedMediaTypes.contains(lastUsed) ? lastUsed : supportedMediaTypes.first ?? lastUsed
+    }
+
     func loadMeta() async {
         do {
             let meta = try await mediaRepository.meta()
@@ -273,6 +286,8 @@ struct SearchView: View {
 /// results or in a list, chooses it instead of opening its page.
 struct SearchPicker {
     let title: String
+    /// The kinds it takes: the only tabs, lists and results it shows.
+    let mediaTypes: [String]
     let onCancel: () -> Void
     let onPick: (MediaSummary) -> Void
 }
@@ -316,6 +331,7 @@ private struct SearchViewContainer: View {
             enabledMediaTypes: enabledMediaTypes,
             focusRequest: focusRequest + returnFocusRequest,
             findPeopleRequest: findPeopleRequest,
+            supportedMediaTypes: picker?.mediaTypes,
             title: picker?.title ?? "Search",
             onCancel: picker?.onCancel,
             onUnauthorized: onUnauthorized,
@@ -424,7 +440,7 @@ struct ProfileBackdropSearchView: View {
         let repositories = AppRepositories.current()
         BackdropSearchView(
             title: "Profile Backdrop",
-            canPick: ProfileFavorites.canBeBackdrop,
+            mediaTypes: ProfileFavorites.backdropTypes,
             unsupportedNote: "can’t be your backdrop. Pick a movie, show or game.",
             mediaRepository: mediaRepository,
             trackingRepository: repositories.tracking,
@@ -433,7 +449,6 @@ struct ProfileBackdropSearchView: View {
             peopleRepository: repositories.people,
             socialRepository: repositories.social,
             currentUserId: profile?.id,
-            enabledMediaTypes: profile?.preferences.enabledMediaTypes,
             selectedTab: .profile,
             currentBackdropURL: profile?.profileBackdropUrl,
             onUnauthorized: onUnauthorized
@@ -443,12 +458,13 @@ struct ProfileBackdropSearchView: View {
     }
 }
 
-/// Holding Home's picture or your profile's: the Search tab itself, featured lists first, to choose the title whose
-/// backdrop it shows.
+/// Holding Home's picture or your profile's: the Search tab itself, featured lists first, with only the kinds whose
+/// backdrops it can show, to choose the title whose backdrop it does.
 struct BackdropSearchView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selectedMedia: MediaSummary?
-    /// The kind of a picked title that has no backdrops to offer, for the message saying so.
+    /// The kind of a picked title that has no backdrops to offer, for the message saying so: a list can hold other kinds
+    /// beside the tab's own.
     @State private var unsupportedMediaType: String?
     /// Its own, so choosing a kind here doesn't change Library's.
     @State private var mediaLensStore = MediaLensStore(
@@ -456,8 +472,8 @@ struct BackdropSearchView: View {
     )
 
     let title: String
-    let canPick: (MediaRef) -> Bool
-    /// What the message says after the kind's name when `canPick` turns a title down.
+    let mediaTypes: [String]
+    /// What the message says after the kind's name when a title isn't one of `mediaTypes`.
     let unsupportedNote: String
     let mediaRepository: MediaRepository
     let trackingRepository: TrackingRepository
@@ -466,7 +482,6 @@ struct BackdropSearchView: View {
     let peopleRepository: PeopleRepository
     let socialRepository: SocialRepository
     let currentUserId: Int?
-    let enabledMediaTypes: [String]?
     let selectedTab: AppTab
     let currentBackdropURL: String?
     let onUnauthorized: () -> Void
@@ -482,10 +497,9 @@ struct BackdropSearchView: View {
             socialRepository: socialRepository,
             mediaLensStore: mediaLensStore,
             currentUserId: currentUserId,
-            enabledMediaTypes: enabledMediaTypes,
             selectedTab: selectedTab,
             onUnauthorized: onUnauthorized,
-            picker: SearchPicker(title: title, onCancel: { dismiss() }, onPick: pick)
+            picker: SearchPicker(title: title, mediaTypes: mediaTypes, onCancel: { dismiss() }, onPick: pick)
         )
         .fullScreenCover(item: $selectedMedia) { media in
             BackdropPickerView(
@@ -510,7 +524,7 @@ struct BackdropSearchView: View {
     }
 
     private func pick(_ media: MediaSummary) {
-        if canPick(media.ref) {
+        if mediaTypes.contains(media.ref.mediaType) {
             selectedMedia = media
         } else {
             unsupportedMediaType = media.ref.mediaType
@@ -627,7 +641,9 @@ struct SearchViewContent: View {
             rememberedMediaTypes: enabledMediaTypes,
             onUnauthorized: onUnauthorized
         ))
-        _selectedSearchType = State(initialValue: supportedMediaTypes == nil ? APIConstants.allMedia : mediaLensStore.selectedMediaType)
+        _selectedSearchType = State(initialValue: SearchViewModel.openingTab(
+            supportedMediaTypes: supportedMediaTypes, lastUsed: mediaLensStore.selectedMediaType
+        ))
         _featuredStore = State(initialValue: listRepository.map {
             FeaturedListsStore(repository: $0, onUnauthorized: onUnauthorized)
         })
@@ -843,9 +859,9 @@ struct SearchViewContent: View {
     }
 
     private var availableSearchTypes: [String] {
-        let concrete = viewModel.mediaTypes
-        guard allowsAllMediaSearch else { return concrete }
-        return SearchViewModel.allSearchScopes(from: concrete) + (includesUsers ? [SearchViewModel.usersScope] : [])
+        SearchViewModel.tabs(
+            for: viewModel.mediaTypes, supportedMediaTypes: supportedMediaTypes, includesUsers: includesUsers
+        )
     }
 
     private var selectedMediaTypeBinding: Binding<String> {

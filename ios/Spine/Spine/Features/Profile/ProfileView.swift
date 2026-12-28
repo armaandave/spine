@@ -2092,10 +2092,8 @@ enum ProfileFavorites {
         return movie.displayBackdropURL
     }
 
-    /// The kinds the server takes as a profile's backdrop.
-    static func canBeBackdrop(_ ref: MediaRef) -> Bool {
-        ["movie", "tv", "game"].contains(ref.mediaType)
-    }
+    /// The kinds the server takes as a profile's backdrop, in the order the picker's tabs show them.
+    static let backdropTypes = ["movie", "tv", "game"]
 
     /// The name of the title the profile's picture is from, for the screen's corner: nil when there's no picture, or a
     /// chosen one saved before the app kept which title it was from.
