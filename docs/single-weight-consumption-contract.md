@@ -496,6 +496,10 @@ An imported undated title-level rating or liked state:
 
 It creates no synthetic diary entry or consumption date.
 
+Letterboxd's `ratings.csv` has two exceptions. A rating equal to the one the title
+already has changes nothing, so a rating linked to its log stays linked. And an
+"Add new only" import never replaces a rating the title had before the import.
+
 ### SW-502: Independent current state survives diary imports
 
 Importing diary history does not overwrite an independent current rating or

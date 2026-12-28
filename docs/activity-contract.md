@@ -333,10 +333,14 @@ not read by these endpoints.
 
 `/api/v1/media/<source>/<media_type>/<media_id>/friends/` takes `season_number` and
 `episode_number`, and returns `{"count", "results"}`, each result
-`{"user", "diary_entry_id", "consumed_at", "rating", "liked", "is_rewatch",
+`{"user", "diary_entry_id", "consumed_at", "rating", "title_rating", "liked", "is_rewatch",
 "review_title", "review", "contains_spoilers", "status", "progress_label"}`.
 `status` is the tracking status, and `progress_label` says how far they got, for
 example `"212 of 476 pages"`, `"45%"`, or `"2h 30m"`, only when they have no log.
+`rating` is what their card shows: the shown log's rating. `title_rating` is where the
+ratings curve counts them, so it places their dot: their current rating, or for an
+episode their newest rated log. Someone whose title rating is hidden by a private log
+has the same value in both.
 
 ## The Activity list
 

@@ -96,7 +96,7 @@ enum FriendRailCard: Equatable {
 extension [MediaFriend] {
     /// Their ratings in the shape the ratings chart reads, or nil when none of them rated.
     var ratingStats: CommunityStats? {
-        let ratings = compactMap(\.rating)
+        let ratings = compactMap(\.titleRating)
         let values = ratings.compactMap(Double.init)
         guard !values.isEmpty else { return nil }
         return CommunityStats(

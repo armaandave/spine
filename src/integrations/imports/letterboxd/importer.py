@@ -111,8 +111,14 @@ class LetterboxdImporter:
 
     def _write(self, export, resolved):
         with transaction.atomic():
+            # "Add new only" never replaces a rating that was in Spine before it.
+            self.rated_before = set()
             if self.mode == "overwrite":
                 self._cleanup()
+            else:
+                self.rated_before = set(
+                    Movie.objects.filter(user=self.user, score__isnull=False).values_list("item_id", flat=True),
+                )
             liked_ids = self._liked_item_ids(export.likes, resolved)
             already_liked = set(
                 MediaLike.objects.filter(user=self.user, item_id__in=liked_ids).values_list("item_id", flat=True),
@@ -287,12 +293,15 @@ class LetterboxdImporter:
             item = self._item_for(row, resolved)
             if not item:
                 continue
-            single_weight.import_title_state(
-                self.user,
-                item,
-                rating=row["rating"],
-            )
-            self.counts["ratings"] += 1
+            movie = Movie.objects.filter(user=self.user, item=item).first()
+            # A rating the title already has is left as it is, so it stays linked to its
+            # log and editing that log still moves it.
+            matches = movie is not None and movie.score == row["rating"]
+            if matches or item.id in self.rated_before:
+                single_weight.import_title_state(self.user, item)
+            else:
+                single_weight.import_title_state(self.user, item, rating=row["rating"])
+            self.counts["ratings"] += int(matches or item.id not in self.rated_before)
 
     def _import_watchlist(self, rows, resolved):
         for row in rows:

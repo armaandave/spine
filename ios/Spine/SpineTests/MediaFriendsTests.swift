@@ -164,7 +164,8 @@ final class MediaFriendsTests: XCTestCase {
             review: review,
             containsSpoilers: containsSpoilers,
             status: status,
-            progressLabel: nil
+            progressLabel: nil,
+            titleRating: rating
         )
     }
 }

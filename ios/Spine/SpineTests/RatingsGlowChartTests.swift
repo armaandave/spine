@@ -240,6 +240,13 @@ final class RatingsGlowChartTests: XCTestCase {
         XCTAssertEqual(friend(status: "Paused", progressLabel: "5 of 10 episodes").railCard(for: tv), .slim(note: "Paused"))
     }
 
+    func testFriendDotTakesTheTitleRatingWhileTheCardKeepsTheLogs() {
+        let maya = friend(diaryEntryId: 1, rating: "1.0", titleRating: "0.5")
+        XCTAssertEqual(RatingChartPerson.people(viewerRating: nil, viewerAvatarURL: nil, friends: [maya]).map(\.halfSteps), [1])
+        XCTAssertEqual([maya].ratingStats?.ratingDistribution.map(\.rating), ["0.5"])
+        XCTAssertEqual(maya.cardMarks, friend(diaryEntryId: 1, rating: "1.0").cardMarks)
+    }
+
     // MARK: Builders
 
     private func ref(_ mediaType: String) -> MediaRef {
@@ -257,7 +264,8 @@ final class RatingsGlowChartTests: XCTestCase {
         review: String = "",
         containsSpoilers: Bool = false,
         status: String? = nil,
-        progressLabel: String? = nil
+        progressLabel: String? = nil,
+        titleRating: String? = nil
     ) -> MediaFriend {
         MediaFriend(
             user: UserSummary(id: id, username: "u\(id)", displayName: "User \(id)", avatarUrl: nil),
@@ -270,7 +278,8 @@ final class RatingsGlowChartTests: XCTestCase {
             review: review,
             containsSpoilers: containsSpoilers,
             status: status,
-            progressLabel: progressLabel
+            progressLabel: progressLabel,
+            titleRating: titleRating ?? rating
         )
     }
 }

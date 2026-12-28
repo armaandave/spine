@@ -2018,6 +2018,8 @@ struct MediaFriend: Codable, Identifiable, Hashable {
     let containsSpoilers: Bool
     let status: String?
     let progressLabel: String?
+    /// Their current rating, which is what the ratings curve counts. `rating` is their log's.
+    var titleRating: String?
 
     var id: Int { user.id }
 }
