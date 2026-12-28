@@ -18,17 +18,13 @@ nonisolated struct HomeTopArt: Equatable, Codable {
 
 /// Which of a list's titles may be the picture, and which one a given day starts at. Pure, so the choice is testable.
 nonisolated enum HomeTopArtPick {
-    /// The kinds with a backdrop. Books have none.
-    static let eligibleTypes: Set<String> = ["movie", "tv", "anime", "game"]
-
-    static func canBePicture(_ ref: MediaRef) -> Bool {
-        eligibleTypes.contains(ref.mediaType)
-    }
+    /// The kinds with a backdrop, in the order the picker's tabs show them. Books have none.
+    static let eligibleTypes = ["movie", "tv", "anime", "game"]
 
     /// The eligible titles of `media`, in the list's order, each once.
     static func candidates(_ media: [MediaSummary]) -> [MediaSummary] {
         var seen = Set<String>()
-        return media.filter { canBePicture($0.ref) && seen.insert($0.ref.id).inserted }
+        return media.filter { eligibleTypes.contains($0.ref.mediaType) && seen.insert($0.ref.id).inserted }
     }
 
     /// A number that is the same all day and one higher tomorrow.
