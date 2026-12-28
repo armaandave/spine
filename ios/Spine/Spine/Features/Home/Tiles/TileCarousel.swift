@@ -4,8 +4,8 @@ import SwiftUI
 /// What a tile poster asks the image pipeline for. The fan and the carousel are the same views, so the request is
 /// the same: one decode at 120 x 180 (a square album at 120 x 120), shared by both.
 enum TilePosterArt {
-    /// The progress pill against the one on Profile's In progress posters: the same share of the poster.
-    static let badgeScale = PosterSlot.homeCarousel.size.width / PosterSlot.profileRail.size.width
+    /// The closed row's progress pill against the one on Profile's In progress posters, as the posters are: 84 to 70.
+    static let badgeScale = HomeDesign.Metric.stripPoster.width / PosterSlot.profileRail.size.width
 
     static func size(for media: MediaSummary) -> CGSize {
         PosterSlot.homeCarousel.artworkSize(mediaType: media.ref.mediaType, orientation: media.posterOrientation)
@@ -284,6 +284,22 @@ struct PosterOpenFold: ViewModifier, Animatable {
     }
 }
 
+/// The closed row's progress pills leave as its headings do when a tile opens, where the panel under the posters says the
+/// same, and come back as it closes. The row's outermost poster runs off the screen, where a wide pill would leave a sliver
+/// at the edge, so it has none. Its animated data is the open progress.
+private struct ClosedRowFade: ViewModifier, Animatable {
+    var p: CGFloat
+
+    var animatableData: CGFloat {
+        get { p }
+        set { p = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.opacity(OpenPose.headingOpacity(p))
+    }
+}
+
 /// A button that adds no highlight of its own: a poster dims by pose, never by being pressed.
 private struct PosterButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -342,14 +358,14 @@ private struct TilePosterCell: View {
             )
             // Only the middle poster of an open tile: tapping a side poster slides it to the middle.
             .posterHoldMenu(media, viewer: hold ?? nil, isEnabled: hold != nil)
-            // Part of the poster, so it flies, shrinks and dims with it. The closed row's outermost poster runs off the
-            // screen, where a wide pill would leave a sliver at the edge: its pill comes in as the tile opens.
             .overlay(alignment: .bottom) {
                 if let badge = poster.badge {
+                    // Laid out at its size on screen in the closed row, so its text is drawn at that size too.
                     PosterBadgeLabel(text: badge, scale: TilePosterArt.badgeScale)
                         .lineLimit(1)
                         .padding(5 * TilePosterArt.badgeScale)
-                        .opacity(anyOpen || role != .third ? 1 : 0)
+                        .scaleEffect(1 / closed.scale, anchor: .bottom)
+                        .modifier(ClosedRowFade(p: anyOpen || !(role == .front || role == .second) ? 1 : 0))
                         .allowsHitTesting(false)
                 }
             }
@@ -585,7 +601,7 @@ struct TileCarousel: View {
     /// "Poster 2 of 5, Severance": what VoiceOver reads for the carousel as it adjusts.
     private var accessibilityValue: String {
         guard let index = state.focusIndex, posters.indices.contains(index) else { return "" }
-        return "Poster \(index + 1) of \(posters.count), \(posters[index].spokenTitle)"
+        return "Poster \(index + 1) of \(posters.count), \(posters[index].media.displayTitle)"
     }
 
     /// A reload moved the focused title to another place, or moved the focus to a neighbor: put the carousel on it

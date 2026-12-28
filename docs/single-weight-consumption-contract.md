@@ -603,8 +603,9 @@ Recent Activity, which says what a day added.
   count, a manga or comic still coming out, a game with only hours) shows its
   Library grid badge instead.
 - A title whose Library grid poster has no progress badge has no pill.
-- The outermost poster of Home's closed row, which runs off the screen, shows its
-  pill once the row opens.
+- On Home, only the closed row's posters show the pill, except the outermost,
+  which runs off the screen. It fades out as the row opens, where the panel under
+  the posters says how far through the title you are, and back in as it closes.
 
 ## Contract change policy
 
