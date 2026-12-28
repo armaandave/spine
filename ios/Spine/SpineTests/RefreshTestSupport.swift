@@ -663,6 +663,7 @@ struct OfflineImportRepository: ImportRepository {
         fileData _: Data,
         fileName _: String,
         mode _: ImportMode,
+        uploadId _: UUID,
         progressHandler _: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         throw URLError(.notConnectedToInternet)
@@ -672,6 +673,7 @@ struct OfflineImportRepository: ImportRepository {
         fileData _: Data,
         fileName _: String,
         mode _: ImportMode,
+        uploadId _: UUID,
         progressHandler _: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         throw URLError(.notConnectedToInternet)
@@ -686,6 +688,7 @@ struct OfflineImportRepository: ImportRepository {
         fileName _: String,
         mode _: ImportMode,
         shelfStatuses _: [String: String],
+        uploadId _: UUID,
         progressHandler _: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         throw URLError(.notConnectedToInternet)
@@ -695,6 +698,7 @@ struct OfflineImportRepository: ImportRepository {
         fileData _: Data,
         fileName _: String,
         mode _: ImportMode,
+        uploadId _: UUID,
         progressHandler _: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         throw URLError(.notConnectedToInternet)
@@ -704,6 +708,7 @@ struct OfflineImportRepository: ImportRepository {
         fileData _: Data,
         fileName _: String,
         mode _: ImportMode,
+        uploadId _: UUID,
         progressHandler _: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         throw URLError(.notConnectedToInternet)
@@ -720,6 +725,7 @@ struct ParkedImportRepository: ImportRepository {
         fileData _: Data,
         fileName _: String,
         mode _: ImportMode,
+        uploadId _: UUID,
         progressHandler _: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         throw URLError(.notConnectedToInternet)
@@ -729,6 +735,7 @@ struct ParkedImportRepository: ImportRepository {
         fileData _: Data,
         fileName _: String,
         mode _: ImportMode,
+        uploadId _: UUID,
         progressHandler _: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         throw URLError(.notConnectedToInternet)
@@ -743,6 +750,7 @@ struct ParkedImportRepository: ImportRepository {
         fileName _: String,
         mode _: ImportMode,
         shelfStatuses _: [String: String],
+        uploadId _: UUID,
         progressHandler _: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         throw URLError(.notConnectedToInternet)
@@ -752,6 +760,7 @@ struct ParkedImportRepository: ImportRepository {
         fileData _: Data,
         fileName _: String,
         mode _: ImportMode,
+        uploadId _: UUID,
         progressHandler _: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         throw URLError(.notConnectedToInternet)
@@ -761,6 +770,7 @@ struct ParkedImportRepository: ImportRepository {
         fileData _: Data,
         fileName _: String,
         mode _: ImportMode,
+        uploadId _: UUID,
         progressHandler _: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         throw URLError(.notConnectedToInternet)
@@ -801,6 +811,7 @@ struct StubImportRepository: ImportRepository {
         fileData _: Data,
         fileName _: String,
         mode _: ImportMode,
+        uploadId _: UUID,
         progressHandler _: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         uploadCalls.increment()
@@ -811,6 +822,7 @@ struct StubImportRepository: ImportRepository {
         fileData _: Data,
         fileName _: String,
         mode _: ImportMode,
+        uploadId _: UUID,
         progressHandler _: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         uploadCalls.increment()
@@ -826,6 +838,7 @@ struct StubImportRepository: ImportRepository {
         fileName _: String,
         mode _: ImportMode,
         shelfStatuses _: [String: String],
+        uploadId _: UUID,
         progressHandler _: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         uploadCalls.increment()
@@ -836,6 +849,7 @@ struct StubImportRepository: ImportRepository {
         fileData _: Data,
         fileName _: String,
         mode _: ImportMode,
+        uploadId _: UUID,
         progressHandler _: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         uploadCalls.increment()
@@ -846,6 +860,7 @@ struct StubImportRepository: ImportRepository {
         fileData _: Data,
         fileName _: String,
         mode _: ImportMode,
+        uploadId _: UUID,
         progressHandler _: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         uploadCalls.increment()

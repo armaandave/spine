@@ -569,6 +569,53 @@ final class SpineTests: XCTestCase {
     }
 
     @MainActor
+    func testListComposerRetryKeepsWhatAnotherEditorAdded() async {
+        let first = composerMedia("1", itemID: 11)
+        let second = composerMedia("2", itemID: 12)
+        let repository = ScriptedListComposerRepository(failingMediaIDs: ["3"], serverItems: [first, second])
+        let viewModel = ListComposerViewModel(
+            mode: .edit(composerList(items: [first, second])),
+            listRepository: repository,
+            onUnauthorized: {}
+        )
+        viewModel.removeItem(id: first.id)
+        viewModel.toggleSelection(composerMedia("3"))
+        let firstSave = await viewModel.save()
+        XCTAssertNil(firstSave)
+        repository.failingMediaIDs = []
+        repository.serverItems.append(composerMedia("4", itemID: 14))
+
+        let retry = await viewModel.save()
+
+        XCTAssertEqual(retry, 77)
+        XCTAssertEqual(repository.removedItemIDs, [11], "Only the title removed here is removed")
+        XCTAssertEqual(repository.reorderedItemIDs, [12, 101, 14])
+        XCTAssertEqual(viewModel.draft.items.map(\.ref.mediaId), ["2", "3", "4"])
+    }
+
+    @MainActor
+    func testListComposerUndoOrAddingBackTakesBackARemoval() async {
+        let first = composerMedia("1", itemID: 11)
+        let second = composerMedia("2", itemID: 12)
+        let repository = ScriptedListComposerRepository(serverItems: [first, second])
+        let viewModel = ListComposerViewModel(
+            mode: .edit(composerList(items: [first, second])),
+            listRepository: repository,
+            onUnauthorized: {}
+        )
+        viewModel.removeItem(id: first.id)
+        viewModel.undoRemoval()
+        viewModel.toggleSelection(second)
+        viewModel.toggleSelection(second)
+
+        let listID = await viewModel.save()
+
+        XCTAssertEqual(listID, 77)
+        XCTAssertEqual(repository.removedItemIDs, [])
+        XCTAssertEqual(repository.reorderedItemIDs, [11, 12])
+    }
+
+    @MainActor
     func testSearchLensMediaTypesExcludeEpisodesAndSeasons() {
         let types = SearchViewModel.lensMediaTypes(from: ["movie", "episode", "season", "book"])
         let fallback = SearchViewModel.lensMediaTypes(from: ["episode", "season"])
@@ -2744,6 +2791,68 @@ final class SpineTests: XCTestCase {
         XCTAssertEqual(repository.queuedMode, .new)
         XCTAssertEqual(repository.statusRequests, ["task-1"])
         XCTAssertEqual(notifiedTaskId, "task-1")
+    }
+
+    /// The first upload may have reached the server, so its retry has to be recognizable as the same import.
+    @MainActor
+    func testLetterboxdImportRetriesAnUnansweredUploadUnderTheSameID() async throws {
+        let defaults = isolatedDefaults("LetterboxdImportUploadID")
+        let repository = ScriptedLetterboxdImportRepository(statuses: [
+            ImportTaskStatus(taskId: "task-1", taskName: nil, status: "SUCCESS", dateCreated: nil, dateDone: nil, result: "Imported 1 movie.")
+        ])
+        repository.lostAnswers = 2
+        let coordinator = LetterboxdImportCoordinator(
+            importRepository: repository,
+            defaults: defaults,
+            pollInterval: .milliseconds(10),
+            timeout: 5
+        )
+        let fileURL = try makeTemporaryZip()
+        func hasFailed(_ coordinator: LetterboxdImportCoordinator) -> Bool {
+            if case .failed = coordinator.phase { return true }
+            return false
+        }
+
+        coordinator.startImport(fileURL: fileURL, mode: .new)
+        try await waitUntil { hasFailed(coordinator) }
+
+        // The same file picked again after a relaunch is the same import.
+        let relaunched = LetterboxdImportCoordinator(
+            importRepository: repository,
+            defaults: defaults,
+            pollInterval: .milliseconds(10),
+            timeout: 5
+        )
+        relaunched.startImport(fileURL: fileURL, mode: .new)
+        try await waitUntil { hasFailed(relaunched) }
+        relaunched.retryLastImport()
+        try await waitUntil { relaunched.phase == .succeeded(message: "Imported 1 movie.") }
+
+        XCTAssertEqual(repository.uploadIds.count, 3)
+        XCTAssertEqual(Set(repository.uploadIds).count, 1)
+
+        // It's done: importing the file again is a new import, on purpose.
+        relaunched.startImport(fileURL: fileURL, mode: .new)
+        try await waitUntil { repository.uploadIds.count == 4 }
+        XCTAssertEqual(Set(repository.uploadIds).count, 2)
+    }
+
+    @MainActor
+    func testAnImportUploadKeepsItsIDOnlyWhileItIsTheSameRequest() {
+        let key = ImportUploadKey(source: "goodreads", defaults: isolatedDefaults("ImportUploadKey"))
+        let file = Data("books".utf8)
+        let first = key.id(fileData: file, mode: .new, answers: ["owned": "Completed", "lent": "Paused"])
+
+        XCTAssertEqual(key.id(fileData: file, mode: .new, answers: ["lent": "Paused", "owned": "Completed"]), first)
+        XCTAssertNotEqual(key.id(fileData: file, mode: .new, answers: ["lent": "Paused", "owned": "Planning"]), first)
+
+        let plain = key.id(fileData: file, mode: .new)
+        XCTAssertNotEqual(key.id(fileData: file, mode: .overwrite), plain)
+        XCTAssertNotEqual(key.id(fileData: Data("other books".utf8), mode: .new), plain)
+
+        let last = key.id(fileData: file, mode: .new)
+        key.forget()
+        XCTAssertNotEqual(key.id(fileData: file, mode: .new), last)
     }
 
     @MainActor
@@ -9274,6 +9383,7 @@ private struct FakeImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse { fatalError("Not used") }
 
@@ -9281,6 +9391,7 @@ private struct FakeImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse { fatalError("Not used") }
 
@@ -9293,6 +9404,7 @@ private struct FakeImportRepository: ImportRepository {
         fileName: String,
         mode: ImportMode,
         shelfStatuses _: [String: String],
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse { fatalError("Not used") }
 
@@ -9300,6 +9412,7 @@ private struct FakeImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse { fatalError("Not used") }
 
@@ -9307,6 +9420,7 @@ private struct FakeImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse { fatalError("Not used") }
 
@@ -9316,6 +9430,9 @@ private struct FakeImportRepository: ImportRepository {
 private final class ScriptedLetterboxdImportRepository: ImportRepository {
     private(set) var queuedFileName: String?
     private(set) var queuedMode: ImportMode?
+    private(set) var uploadIds: [UUID] = []
+    /// How many uploads reach the server without their answer reaching the app.
+    var lostAnswers = 0
     private(set) var statusRequests: [String] = []
     private var statuses: [ImportTaskStatus]
 
@@ -9327,10 +9444,16 @@ private final class ScriptedLetterboxdImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         queuedFileName = fileName
         queuedMode = mode
+        uploadIds.append(uploadId)
+        if lostAnswers > 0 {
+            lostAnswers -= 1
+            throw APIError.network(URLError(.networkConnectionLost))
+        }
         progressHandler?(1)
         try await Task.sleep(for: .milliseconds(40))
         return ImportQueueResponse(taskId: statuses.first?.taskId ?? "task-2", status: "queued")
@@ -9340,6 +9463,7 @@ private final class ScriptedLetterboxdImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9354,6 +9478,7 @@ private final class ScriptedLetterboxdImportRepository: ImportRepository {
         fileName: String,
         mode: ImportMode,
         shelfStatuses _: [String: String],
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9363,6 +9488,7 @@ private final class ScriptedLetterboxdImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9372,6 +9498,7 @@ private final class ScriptedLetterboxdImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9401,6 +9528,7 @@ private final class ScriptedStoryGraphImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9410,6 +9538,7 @@ private final class ScriptedStoryGraphImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         queuedFileName = fileName
@@ -9428,6 +9557,7 @@ private final class ScriptedStoryGraphImportRepository: ImportRepository {
         fileName: String,
         mode: ImportMode,
         shelfStatuses _: [String: String],
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9437,6 +9567,7 @@ private final class ScriptedStoryGraphImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9446,6 +9577,7 @@ private final class ScriptedStoryGraphImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9479,6 +9611,7 @@ private final class ScriptedGoodreadsImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9488,6 +9621,7 @@ private final class ScriptedGoodreadsImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9503,6 +9637,7 @@ private final class ScriptedGoodreadsImportRepository: ImportRepository {
         fileName: String,
         mode: ImportMode,
         shelfStatuses: [String: String],
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         queuedFileName = fileName
@@ -9521,6 +9656,7 @@ private final class ScriptedGoodreadsImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9530,6 +9666,7 @@ private final class ScriptedGoodreadsImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9559,6 +9696,7 @@ private final class ScriptedMarginsImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9568,6 +9706,7 @@ private final class ScriptedMarginsImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9582,6 +9721,7 @@ private final class ScriptedMarginsImportRepository: ImportRepository {
         fileName: String,
         mode: ImportMode,
         shelfStatuses _: [String: String],
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9591,6 +9731,7 @@ private final class ScriptedMarginsImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         queuedFileName = fileName
@@ -9604,6 +9745,7 @@ private final class ScriptedMarginsImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9634,6 +9776,7 @@ private final class ScriptedMyAnimeListImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9643,6 +9786,7 @@ private final class ScriptedMyAnimeListImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9657,6 +9801,7 @@ private final class ScriptedMyAnimeListImportRepository: ImportRepository {
         fileName: String,
         mode: ImportMode,
         shelfStatuses _: [String: String],
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9666,6 +9811,7 @@ private final class ScriptedMyAnimeListImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         fatalError("Not used")
@@ -9675,6 +9821,7 @@ private final class ScriptedMyAnimeListImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId _: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse {
         queuedFileName = fileName

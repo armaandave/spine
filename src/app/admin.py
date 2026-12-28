@@ -285,6 +285,7 @@ SpecialModels = [
     "UserMessage",
     "TVListing",
     "TVMutation",
+    "DiaryMutation",
     "AnimeListing",
     "AnimeMark",
     "AnimeViewing",

@@ -3,8 +3,8 @@
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 import requests
 from django.contrib.auth import get_user_model
@@ -82,7 +82,6 @@ class QueuedImportTests(ImportRunApiTestCase):
 
     def test_a_queued_file_import_keeps_a_run_its_poll_shows(self):
         task = Mock()
-        task.delay.return_value = SimpleNamespace(id="letterboxd-task")
         upload = SimpleUploadedFile("letterboxd.zip", b"PK", content_type="application/zip")
 
         with (
@@ -91,22 +90,23 @@ class QueuedImportTests(ImportRunApiTestCase):
         ):
             response = self.client.post("/api/v1/imports/letterboxd/", {"mode": "new", "file": upload}, format="multipart")
 
-        self.assertEqual(response.data, {"task_id": "letterboxd-task", "status": "queued"})
+        task_id = task.apply_async.call_args.kwargs["task_id"]
+        self.assertEqual(response.data, {"task_id": task_id, "status": "queued"})
         run = ImportRun.objects.get(user=self.me)
-        self.assertEqual((run.source, run.mode, run.status, run.task_id), ("letterboxd", "new", "queued", "letterboxd-task"))
-        kwargs = task.delay.call_args.kwargs
+        self.assertEqual((run.source, run.mode, run.status, run.task_id), ("letterboxd", "new", "queued", task_id))
+        kwargs = task.apply_async.call_args.kwargs["kwargs"]
         self.addCleanup(Path(kwargs["file_path"]).unlink, missing_ok=True)
         # The import history finds a task's owner by "'user_id': N,": run_id goes last.
         self.assertEqual(list(kwargs), ["file_path", "user_id", "mode", "run_id"])
         self.assertEqual(kwargs["run_id"], run.pk)
 
         TaskResult.objects.create(
-            task_id="letterboxd-task",
+            task_id=task_id,
             task_name="Import from Letterboxd",
             task_kwargs=f"{{'file_path': '/tmp/x.zip', 'user_id': {self.me.id}, 'mode': 'new', 'run_id': {run.pk}}}",
             status="STARTED",
         )
-        poll = self.client.get("/api/v1/imports/tasks/letterboxd-task/")
+        poll = self.client.get(f"/api/v1/imports/tasks/{task_id}/")
 
         self.assertEqual(poll.status_code, status.HTTP_200_OK)
         summary = poll.data["run"]
@@ -129,6 +129,104 @@ class QueuedImportTests(ImportRunApiTestCase):
             (run.live_activity_token, run.live_activity_environment, run.live_activity_bundle_id),
             (TOKEN, "production", "com.armaan.Spine"),
         )
+
+
+
+class ImportOnceTests(ImportRunApiTestCase):
+    """The same file sent again, because its answer never arrived."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.raise_request_exception = False
+        self.task = Mock()
+        self.task.name = "Import from GoodReads"
+        for target in ("api.views.imports.TASKS_BY_SOURCE", "api.services.imports.TASKS_BY_SOURCE"):
+            patcher = patch.dict(target, {"goodreads": self.task})
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def send(self, upload_id=None, payload=b"Title\nBook", mode="new", **extra):
+        data = {"mode": mode, "file": SimpleUploadedFile("export.csv", payload, content_type="text/csv"), **extra}
+        if upload_id is not None:
+            data["upload_id"] = str(upload_id)
+        response = self.client.post("/api/v1/imports/goodreads/", data, format="multipart")
+        for path in ImportRun.objects.values_list("file_path", flat=True):
+            self.addCleanup(Path(path).unlink, missing_ok=True)
+        return response
+
+    def test_a_replay_returns_the_first_import_and_queues_nothing(self):
+        upload_id = uuid4()
+        first = self.send(upload_id)
+        again = self.send(upload_id)
+
+        self.assertEqual(first.status_code, status.HTTP_202_ACCEPTED, first.data)
+        self.assertEqual((again.status_code, again.data), (first.status_code, first.data))
+        self.assertEqual(ImportRun.objects.count(), 1)
+        self.task.apply_async.assert_called_once()
+
+        # Nor once it has ended.
+        ImportRun.objects.update(status=ImportRun.Status.SUCCEEDED, finished_at=timezone.now())
+        self.assertEqual(self.send(upload_id).data, first.data)
+        self.task.apply_async.assert_called_once()
+
+    def test_a_new_id_or_none_is_a_new_import(self):
+        for upload_id in (uuid4(), uuid4(), None, None):
+            self.send(upload_id)
+
+        self.assertEqual(ImportRun.objects.count(), 4)
+        self.assertEqual(self.task.apply_async.call_count, 4)
+
+    def test_a_changed_file_mode_or_answer_is_refused(self):
+        upload_id = uuid4()
+        self.send(upload_id)
+
+        for change in (
+            {"payload": b"Title\nOther"},
+            {"mode": "overwrite"},
+            {"shelf_statuses": json.dumps({"owned": "Completed"})},
+        ):
+            with self.subTest(change=change):
+                response = self.send(upload_id, **change)
+                self.assertEqual(response.status_code, status.HTTP_409_CONFLICT, response.data)
+                self.assertEqual(response.data["error"]["code"], "mutation_reused")
+        self.task.apply_async.assert_called_once()
+
+    def test_an_import_the_queue_never_confirmed_is_handed_over_again_as_the_same_task(self):
+        upload_id = uuid4()
+        self.task.apply_async.side_effect = ConnectionError("queue down")
+        self.assertEqual(self.send(upload_id).status_code, status.HTTP_500_INTERNAL_SERVER_ERROR)
+        run = ImportRun.objects.get()
+        self.assertEqual((run.status, run.dispatched_at), (ImportRun.Status.QUEUED, None))
+        self.assertEqual(Path(run.file_path).read_bytes(), b"Title\nBook")
+
+        self.task.apply_async.side_effect = None
+        retried = self.send(upload_id)
+
+        self.assertEqual(retried.data, {"task_id": run.task_id, "status": "queued"})
+        first, second = self.task.apply_async.call_args_list
+        self.assertEqual(first, second)
+        run.refresh_from_db()
+        self.assertIsNotNone(run.dispatched_at)
+
+    def test_an_import_without_an_id_leaves_nothing_when_the_queue_is_down(self):
+        self.task.apply_async.side_effect = ConnectionError("queue down")
+
+        self.send()
+
+        self.assertFalse(ImportRun.objects.exists())
+        self.assertFalse(Path(self.task.apply_async.call_args.kwargs["kwargs"]["file_path"]).exists())
+
+    def test_a_finished_run_reads_as_finished_whatever_its_task_says(self):
+        self.send(uuid4())
+        run = ImportRun.objects.get()
+        path = f"/api/v1/imports/tasks/{run.task_id}/"
+        self.assertEqual(self.client.get(path).data["status"], "PENDING")
+
+        ImportRun.objects.update(status=ImportRun.Status.SUCCEEDED, message="Imported 1 Book.", finished_at=timezone.now())
+        TaskResult.objects.create(task_id=run.task_id, status="FAILURE", result='{"exc_type": "OSError"}')
+
+        poll = self.client.get(path).data
+        self.assertEqual((poll["status"], poll["result"]), ("SUCCESS", "Imported 1 Book."))
 
 
 class UnmatchedTests(ImportRunApiTestCase):

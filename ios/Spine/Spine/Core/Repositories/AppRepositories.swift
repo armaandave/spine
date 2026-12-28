@@ -387,7 +387,8 @@ protocol ActivityRepository {
     /// All of a post's comments, oldest first.
     func comments(post: ActivityPostRef) async throws -> [PostComment]
     /// Comments on the post, or replies to `parentId`, a comment on it.
-    func addComment(post: ActivityPostRef, body: String, parentId: Int?) async throws -> PostComment
+    /// Sending again under the same mutation ID returns the comment it already posted.
+    func addComment(post: ActivityPostRef, body: String, parentId: Int?, mutationId: UUID) async throws -> PostComment
     func deleteComment(id: Int) async throws
 }
 
@@ -425,7 +426,7 @@ extension ActivityRepository {
         []
     }
 
-    func addComment(post _: ActivityPostRef, body _: String, parentId _: Int?) async throws -> PostComment {
+    func addComment(post _: ActivityPostRef, body _: String, parentId _: Int?, mutationId _: UUID) async throws -> PostComment {
         fatalError("Not implemented")
     }
 
@@ -828,16 +829,19 @@ protocol StreamingRepository {
 }
 
 protocol ImportRepository {
+    /// Each file goes with an upload ID: sending it again under the same one returns the import it already started.
     func queueLetterboxdImport(
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse
     func queueStoryGraphImport(
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse
     /// The export's shelves that need their owner to say what they are.
@@ -847,18 +851,21 @@ protocol ImportRepository {
         fileName: String,
         mode: ImportMode,
         shelfStatuses: [String: String],
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse
     func queueMarginsImport(
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse
     func queueMyAnimeListImport(
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse
     func importTaskStatus(taskId: String) async throws -> ImportTaskStatus
@@ -1943,10 +1950,10 @@ struct APIActivityRepository: ActivityRepository {
         }
     }
 
-    func addComment(post: ActivityPostRef, body: String, parentId: Int?) async throws -> PostComment {
+    func addComment(post: ActivityPostRef, body: String, parentId: Int?, mutationId: UUID) async throws -> PostComment {
         try await client.post(
             "\(Self.path(for: post))comments/",
-            body: PostCommentRequest(body: body, parentId: parentId),
+            body: PostCommentRequest(body: body, parentId: parentId, mutationId: mutationId),
             authenticated: true
         )
     }
@@ -2480,11 +2487,12 @@ struct APIImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)? = nil
     ) async throws -> ImportQueueResponse {
         try await client.uploadMultipart(
             "/imports/letterboxd/",
-            formFields: ["mode": mode.rawValue],
+            formFields: ["mode": mode.rawValue, "upload_id": uploadId.uuidString],
             fileFieldName: "file",
             fileName: fileName,
             fileData: fileData,
@@ -2498,11 +2506,12 @@ struct APIImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)? = nil
     ) async throws -> ImportQueueResponse {
         try await client.uploadMultipart(
             "/imports/storygraph/",
-            formFields: ["mode": mode.rawValue],
+            formFields: ["mode": mode.rawValue, "upload_id": uploadId.uuidString],
             fileFieldName: "file",
             fileName: fileName,
             fileData: fileData,
@@ -2531,9 +2540,10 @@ struct APIImportRepository: ImportRepository {
         fileName: String,
         mode: ImportMode,
         shelfStatuses: [String: String],
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)? = nil
     ) async throws -> ImportQueueResponse {
-        var formFields = ["mode": mode.rawValue]
+        var formFields = ["mode": mode.rawValue, "upload_id": uploadId.uuidString]
         if !shelfStatuses.isEmpty {
             formFields["shelf_statuses"] = String(decoding: try JSONEncoder().encode(shelfStatuses), as: UTF8.self)
         }
@@ -2553,11 +2563,12 @@ struct APIImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)? = nil
     ) async throws -> ImportQueueResponse {
         try await client.uploadMultipart(
             "/imports/margins/",
-            formFields: ["mode": mode.rawValue],
+            formFields: ["mode": mode.rawValue, "upload_id": uploadId.uuidString],
             fileFieldName: "file",
             fileName: fileName,
             fileData: fileData,
@@ -2571,11 +2582,12 @@ struct APIImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)? = nil
     ) async throws -> ImportQueueResponse {
         try await client.uploadMultipart(
             "/imports/mal_export/",
-            formFields: ["mode": mode.rawValue],
+            formFields: ["mode": mode.rawValue, "upload_id": uploadId.uuidString],
             fileFieldName: "file",
             fileName: fileName,
             fileData: fileData,

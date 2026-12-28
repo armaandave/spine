@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, connection, transaction
@@ -23,6 +24,7 @@ from social.models import (
     ContentLike,
     Follow,
     FollowStatus,
+    Notification,
     ProgressChange,
     ProgressPost,
     SocialAuditLog,
@@ -263,6 +265,87 @@ class CommentTests(PostTestCase):
         ):
             with self.assertRaises(IntegrityError), transaction.atomic():
                 Comment.objects.create(user=self.friend, body="Nowhere", **targets)
+
+
+class CommentOnceTests(PostTestCase):
+    """The same comment sent again, because its answer never arrived."""
+
+    def paths(self):
+        custom_list = CustomList.objects.create(owner=self.owner, name="Favorites", visibility="public")
+        return (
+            f"/api/v1/diary/{self.log().id}/comments/",
+            f"/api/v1/progress/{self.progress().id}/comments/",
+            f"/api/v1/lists/{custom_list.id}/comments/",
+        )
+
+    def test_a_replay_returns_the_first_comment_and_tells_no_one_twice(self):
+        self.as_user(self.friend)
+        for path in self.paths():
+            with self.subTest(path=path):
+                body = {"body": "Finally!", "mutation_id": str(uuid4())}
+                first = self.client.post(path, body, format="json")
+                again = self.client.post(path, body, format="json")
+
+                self.assertEqual(first.status_code, status.HTTP_201_CREATED, first.data)
+                self.assertEqual(again.status_code, status.HTTP_201_CREATED, again.data)
+                self.assertEqual(again.data["id"], first.data["id"])
+                self.assertEqual(Notification.objects.filter(comment_id=first.data["id"]).count(), 1)
+        self.assertEqual(Comment.objects.count(), 3)
+        self.assertEqual(SocialAuditLog.objects.filter(action="comment").count(), 3)
+
+    def test_saying_the_same_thing_again_on_purpose_is_another_comment(self):
+        path = f"/api/v1/diary/{self.log().id}/comments/"
+        self.as_user(self.friend)
+        for extra in ({"mutation_id": str(uuid4())}, {"mutation_id": str(uuid4())}, {}, {}):
+            self.client.post(path, {"body": "Ha", **extra}, format="json")
+
+        self.assertEqual(Comment.objects.count(), 4)
+
+    def test_a_changed_draft_is_refused_and_not_answered_with_the_old_comment(self):
+        path, other_post, _ = self.paths()
+        parent = Comment.objects.create(user=self.owner, diary_entry=DiaryEntry.objects.get(), body="Parent")
+        sent = {"body": "Finally!", "mutation_id": str(uuid4())}
+        self.as_user(self.friend).post(path, sent, format="json")
+
+        for url, change in ((path, {"body": "Finally?"}), (path, {"parent_id": parent.id}), (other_post, {})):
+            with self.subTest(url=url, change=change):
+                response = self.client.post(url, {**sent, **change}, format="json")
+                self.assertEqual(response.status_code, status.HTTP_409_CONFLICT, response.data)
+                self.assertEqual(response.data["error"]["code"], "mutation_reused")
+        self.assertEqual(Comment.objects.filter(user=self.friend).count(), 1)
+
+    def test_a_replayed_reply_to_a_reply_finds_the_reply_in_its_thread(self):
+        entry = self.log()
+        parent = Comment.objects.create(user=self.owner, diary_entry=entry, body="Parent")
+        reply = Comment.objects.create(user=self.stranger, diary_entry=entry, body="Reply", parent=parent)
+        body = {"body": "Same", "parent_id": reply.id, "mutation_id": str(uuid4())}
+        path = f"/api/v1/diary/{entry.id}/comments/"
+
+        first = self.as_user(self.friend).post(path, body, format="json")
+        again = self.client.post(path, body, format="json")
+
+        self.assertEqual((again.status_code, again.data["id"]), (status.HTTP_201_CREATED, first.data["id"]))
+
+    def test_a_comment_whose_notification_fails_isnt_posted(self):
+        path = f"/api/v1/diary/{self.log().id}/comments/"
+        body = {"body": "Finally!", "mutation_id": str(uuid4())}
+        self.as_user(self.friend)
+        failure = patch("api.services.notifications._comment_line", side_effect=RuntimeError("database went away"))
+        with failure, self.assertRaises(RuntimeError):
+            self.client.post(path, body, format="json")
+        self.assertFalse(Comment.objects.exists())
+
+        self.client.post(path, body, format="json")
+
+        self.assertEqual((Comment.objects.count(), Notification.objects.filter(kind="comment").count()), (1, 1))
+
+    def test_the_database_keeps_one_comment_per_send(self):
+        entry, mutation_id = self.log(), uuid4()
+        Comment.objects.create(user=self.friend, diary_entry=entry, body="One", mutation_id=mutation_id)
+        Comment.objects.create(user=self.stranger, diary_entry=entry, body="Theirs", mutation_id=mutation_id)
+
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Comment.objects.create(user=self.friend, diary_entry=entry, body="Two", mutation_id=mutation_id)
 
 
 class ListEngagementTests(PostTestCase):

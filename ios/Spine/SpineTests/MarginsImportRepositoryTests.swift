@@ -13,10 +13,12 @@ final class MarginsImportRepositoryTests: RefreshTestCase {
         replyQueued(taskId: "margins-task-1")
         let csv = Data("Title,Author\nPiranesi,Susanna Clarke\n".utf8)
 
+        let uploadId = UUID()
         let response = try await APIImportRepository(client: makeClient()).queueMarginsImport(
             fileData: csv,
             fileName: "margins-reading-2026-10-28.csv",
             mode: .overwrite,
+            uploadId: uploadId,
             progressHandler: nil
         )
 
@@ -29,6 +31,7 @@ final class MarginsImportRepositoryTests: RefreshTestCase {
 
         let body = request.body
         XCTAssertTrue(body.contains(text: "Content-Disposition: form-data; name=\"mode\"\r\n\r\noverwrite\r\n"))
+        XCTAssertTrue(body.contains(text: "name=\"upload_id\"\r\n\r\n\(uploadId.uuidString)\r\n"))
         XCTAssertTrue(body.contains(text: "Content-Disposition: form-data; name=\"file\"; filename=\"margins-reading-2026-10-28.csv\""))
         XCTAssertTrue(body.contains(text: "Content-Type: text/csv\r\n\r\n"))
         XCTAssertNotNil(body.range(of: csv), "the CSV bytes go up untouched")

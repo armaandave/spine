@@ -11,6 +11,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from app.models import Book, DiaryEntry, Item, MediaTypes, Movie, Sources, Status
+from integrations.imports.helpers import MediaImportError
 from integrations.imports.storygraph.importer import StoryGraphImporter
 from integrations.imports.storygraph.parser import parse_export
 from integrations.imports.storygraph.resolver import StoryGraphResolver
@@ -164,6 +165,18 @@ class ImportStoryGraphTests(TestCase):
         self.assertEqual(book.notes, "keep me")
         self.assertEqual(DiaryEntry.objects.filter(item=item).count(), 2)
 
+    def test_replacing_with_a_file_that_matches_nothing_keeps_everything(self):
+        self._import()
+        books, entries = Book.objects.count(), DiaryEntry.objects.count()
+        payload = FIXTURE.read_bytes()
+        nothing_found = SimpleNamespace(resolve_rows=lambda rows: {})
+
+        for case in (payload, payload.splitlines(keepends=True)[0], b"Name,Year\nFilm,1999\n"):
+            with self.subTest(case=case[:20]), self.assertRaises(MediaImportError):
+                StoryGraphImporter(case, self.user, "overwrite", resolver=nothing_found).import_data()
+
+        self.assertEqual((Book.objects.count(), DiaryEntry.objects.count()), (books, entries))
+
     def test_unresolved_warns_and_skips(self):
         with FIXTURE.open("rb") as file:
             with patch("app.services.update_daily_statistics.delay"):
@@ -212,7 +225,6 @@ class StoryGraphApiTests(TestCase):
 
     def test_post_returns_task_and_poll_returns_status(self):
         task = Mock()
-        task.delay.return_value = SimpleNamespace(id="storygraph-task")
         task_map = {"storygraph": task}
 
         with FIXTURE.open("rb") as file:
@@ -227,18 +239,19 @@ class StoryGraphApiTests(TestCase):
                 )
 
         self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
-        self.assertEqual(response.data["task_id"], "storygraph-task")
-        self.assertTrue(task.delay.call_args.kwargs["file_path"].endswith(".csv"))
+        task_id = response.data["task_id"]
+        self.assertEqual(task.apply_async.call_args.kwargs["task_id"], task_id)
+        self.assertTrue(task.apply_async.call_args.kwargs["kwargs"]["file_path"].endswith(".csv"))
 
         TaskResult.objects.create(
-            task_id="storygraph-task",
+            task_id=task_id,
             task_name="Import from StoryGraph",
             task_kwargs=f"{{'file_path': '/tmp/storygraph.csv', 'user_id': {self.user.id}, 'mode': 'new'}}",
             status="SUCCESS",
             result="Imported 1 Book.",
         )
 
-        poll = self.client.get("/api/v1/imports/tasks/storygraph-task/")
+        poll = self.client.get(f"/api/v1/imports/tasks/{task_id}/")
 
         self.assertEqual(poll.status_code, status.HTTP_200_OK)
         self.assertEqual(poll.data["status"], "SUCCESS")

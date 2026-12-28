@@ -2542,6 +2542,41 @@ class TVMutation(models.Model):
         return f"{self.action} {self.mutation_id}"
 
 
+class DiaryMutation(models.Model):
+    """At-most-once record of a film, album or book log that carried a mutation ID.
+
+    The unique row is claimed in the log's own transaction (api.services.log_once), and
+    the fingerprint ties the ID to the request it saved.
+    """
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    operation = models.CharField(max_length=32)
+    mutation_id = models.UUIDField()
+    fingerprint = models.CharField(max_length=64)
+    diary_entry = models.ForeignKey(
+        "DiaryEntry",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        """Meta options for the model."""
+
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "operation", "mutation_id"],
+                name="app_diarymutation_unique_user_operation_mutation",
+            ),
+        ]
+
+    def __str__(self):
+        """Return the operation and mutation ID."""
+        return f"{self.operation} {self.mutation_id}"
+
+
 class SeriesMedia(Media):
     """A manga or comic: a book counted in chapters or issues (app.series_tracking).
 

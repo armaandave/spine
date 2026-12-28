@@ -1,7 +1,6 @@
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
@@ -330,7 +329,6 @@ class MarginsApiTests(TestCase):
 
     def test_post_queues_task_with_csv(self):
         task = Mock()
-        task.delay.return_value = SimpleNamespace(id="margins-task")
         task_map = {"margins": task}
 
         with FIXTURE.open("rb") as file:
@@ -345,9 +343,10 @@ class MarginsApiTests(TestCase):
                 )
 
         self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
-        self.assertEqual(response.data["task_id"], "margins-task")
-        self.assertTrue(task.delay.call_args.kwargs["file_path"].endswith(".csv"))
-        self.assertEqual(task.delay.call_args.kwargs["mode"], "overwrite")
+        task_id = response.data["task_id"]
+        self.assertEqual(task.apply_async.call_args.kwargs["task_id"], task_id)
+        self.assertTrue(task.apply_async.call_args.kwargs["kwargs"]["file_path"].endswith(".csv"))
+        self.assertEqual(task.apply_async.call_args.kwargs["kwargs"]["mode"], "overwrite")
 
     def test_post_requires_file(self):
         response = self.client.post("/api/v1/imports/margins/", {"mode": "new"}, format="multipart")

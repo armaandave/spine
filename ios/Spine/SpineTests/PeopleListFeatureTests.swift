@@ -105,6 +105,53 @@ final class PeopleListFeatureTests: XCTestCase {
         XCTAssertEqual(repository.itemCalls, 0)
     }
 
+    func testARetriedSaveKeepsThePersonAnotherEditorAdded() async {
+        let first = person(entryId: 1, name: "First", position: 1)
+        let second = person(entryId: 2, name: "Second", position: 2)
+        let repository = PeopleListFeatureRepository(
+            people: [first, second],
+            nextPageResults: [],
+            removalFailures: 1
+        )
+        let viewModel = ListComposerViewModel(
+            mode: .edit(peopleList(people: [first, second])),
+            listRepository: repository,
+            onUnauthorized: {}
+        )
+        viewModel.removePerson(entryId: first.entryId)
+        let firstSave = await viewModel.save()
+        XCTAssertNil(firstSave)
+        repository.serverPeople.append(person(entryId: 3, name: "Theirs", position: 3))
+
+        let listID = await viewModel.save()
+
+        XCTAssertEqual(listID, 77)
+        XCTAssertEqual(repository.removedPeople, [1, 1], "Only the person removed here is removed")
+        XCTAssertEqual(repository.reorderedPeople, [[2, 3]])
+        XCTAssertEqual(viewModel.draft.people.map(\.entryId), [2, 3])
+    }
+
+    func testUndoingOrAddingBackAPersonTakesBackTheirRemoval() async {
+        let first = person(entryId: 1, name: "First", position: 1)
+        let second = person(entryId: 2, name: "Second", position: 2)
+        let repository = PeopleListFeatureRepository(people: [first, second], nextPageResults: [])
+        let viewModel = ListComposerViewModel(
+            mode: .edit(peopleList(people: [first, second])),
+            listRepository: repository,
+            onUnauthorized: {}
+        )
+        viewModel.removePerson(entryId: first.entryId)
+        viewModel.undoPersonRemoval()
+        let result = PersonSearchResult(ref: second.ref, name: "Second", profileUrl: nil, knownForDepartment: "Acting")
+        viewModel.toggleSelection(result)
+        viewModel.toggleSelection(result)
+
+        let listID = await viewModel.save()
+
+        XCTAssertEqual(listID, 77)
+        XCTAssertEqual(repository.removedPeople, [])
+    }
+
     private func person(
         entryId: Int,
         name: String,

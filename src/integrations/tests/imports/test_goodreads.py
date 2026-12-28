@@ -31,6 +31,7 @@ from integrations.imports import (
     goodreads,
 )
 from integrations import tasks
+from integrations.imports.helpers import MediaImportError
 
 fixture_path = (
     Path(__file__).resolve().parent.parent / "fixtures" / "goodreads" / "minimal.csv"
@@ -453,6 +454,19 @@ class GoodreadsModernImportTests(TestCase):
         self.assertTrue(Movie.objects.filter(user=self.user, item=movie_item).exists())
         self.assertTrue(DiaryEntry.objects.filter(id=movie_diary.id).exists())
 
+    def test_replacing_with_a_file_that_matches_nothing_keeps_everything(self):
+        self._import()
+        books, entries = Book.objects.count(), DiaryEntry.objects.count()
+        self.assertGreater(books, 0)
+        header = fixture_path.read_text(encoding="utf-8-sig").splitlines()[0]
+
+        no_matches = {"resolver": SimpleNamespace(resolve_rows=lambda rows: {})}
+        for case in (no_matches, {"payload": f"{header}\n".encode()}, {"payload": b"Name,Year\nFilm,1999\n"}):
+            with self.subTest(case=case), self.assertRaises(MediaImportError):
+                self._import(mode="overwrite", **case)
+
+        self.assertEqual((Book.objects.count(), DiaryEntry.objects.count()), (books, entries))
+
     def test_unresolved_rows_warn_with_title_and_author(self):
         resolver = SimpleNamespace(resolve_rows=lambda rows: {})
 
@@ -733,7 +747,6 @@ class GoodreadsApiTests(TestCase):
 
     def test_csv_file_is_required(self):
         task = Mock()
-        task.delay.return_value = SimpleNamespace(id="should-not-queue")
         task_map = {"goodreads": task}
         with patch.dict("api.views.imports.TASKS_BY_SOURCE", task_map, clear=True):
             with patch.dict("api.services.imports.TASKS_BY_SOURCE", task_map, clear=True):
@@ -745,11 +758,10 @@ class GoodreadsApiTests(TestCase):
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("file", response.data["error"]["fields"])
-        task.delay.assert_not_called()
+        task.apply_async.assert_not_called()
 
     def test_post_queues_temporary_csv_path_and_poll_is_owner_scoped(self):
         task = Mock()
-        task.delay.return_value = SimpleNamespace(id="goodreads-task")
         task_map = {"goodreads": task}
         payload = fixture_path.read_bytes()
         upload = SimpleUploadedFile(
@@ -767,14 +779,15 @@ class GoodreadsApiTests(TestCase):
                 )
 
         self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
-        self.assertEqual(response.data["task_id"], "goodreads-task")
-        queued_path = Path(task.delay.call_args.kwargs["file_path"])
+        task_id = response.data["task_id"]
+        self.assertEqual(task.apply_async.call_args.kwargs["task_id"], task_id)
+        queued_path = Path(task.apply_async.call_args.kwargs["kwargs"]["file_path"])
         self.addCleanup(queued_path.unlink, missing_ok=True)
         self.assertEqual(queued_path.suffix, ".csv")
         self.assertEqual(queued_path.read_bytes(), payload)
 
         TaskResult.objects.create(
-            task_id="goodreads-task",
+            task_id=task_id,
             task_name="Import from Goodreads",
             task_kwargs=(
                 f"{{'file_path': '{queued_path}', 'user_id': {self.user.id}, "
@@ -784,14 +797,14 @@ class GoodreadsApiTests(TestCase):
             result=json.dumps(tasks.format_import_message({"book": 1}, "One by A: Not found\nTwo by B: Not found")),
         )
 
-        own_poll = self.client.get("/api/v1/imports/tasks/goodreads-task/")
+        own_poll = self.client.get(f"/api/v1/imports/tasks/{task_id}/")
         self.assertEqual(own_poll.status_code, status.HTTP_200_OK)
         self.assertEqual(own_poll.data["status"], "SUCCESS")
         self.assertEqual(own_poll.data["summary"], "Imported 1 Book.")
         self.assertEqual(own_poll.data["problems"], ["One by A: Not found", "Two by B: Not found"])
 
         self.client.force_authenticate(self.other_user)
-        foreign_poll = self.client.get("/api/v1/imports/tasks/goodreads-task/")
+        foreign_poll = self.client.get(f"/api/v1/imports/tasks/{task_id}/")
         self.assertEqual(foreign_poll.status_code, status.HTTP_404_NOT_FOUND)
 
 
@@ -823,7 +836,6 @@ class GoodreadsApiTests(TestCase):
 
     def test_shelf_answers_reach_the_task_and_must_be_library_statuses(self):
         task = Mock()
-        task.delay.return_value = SimpleNamespace(id="goodreads-task")
         for answer, expected in (("Completed", status.HTTP_202_ACCEPTED), ("Finished", status.HTTP_400_BAD_REQUEST)):
             with self.subTest(answer=answer), patch.dict("api.services.imports.TASKS_BY_SOURCE", {"goodreads": task}):
                 response = self.client.post(
@@ -837,9 +849,9 @@ class GoodreadsApiTests(TestCase):
                 )
                 self.assertEqual(response.status_code, expected)
 
-        task.delay.assert_called_once()
-        self.addCleanup(Path(task.delay.call_args.kwargs["file_path"]).unlink, missing_ok=True)
-        self.assertEqual(task.delay.call_args.kwargs["shelf_statuses"], {"owned-only": "Completed"})
+        task.apply_async.assert_called_once()
+        self.addCleanup(Path(task.apply_async.call_args.kwargs["kwargs"]["file_path"]).unlink, missing_ok=True)
+        self.assertEqual(task.apply_async.call_args.kwargs["kwargs"]["shelf_statuses"], {"owned-only": "Completed"})
 
 
 class GoodreadsTaskTests(TestCase):
