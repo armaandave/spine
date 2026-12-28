@@ -1115,13 +1115,15 @@ struct PushedLibraryView: View {
 /// through less. The text keeps the default style, so it stays readable however light the poster is.
 struct PosterBadgeLabel: View {
     let text: String
+    /// Home's larger In progress posters draw it larger by the same amount.
+    var scale: CGFloat = 1
 
     var body: some View {
         Text(text)
-            .font(.system(size: 9, weight: .black))
+            .font(.system(size: 9 * scale, weight: .black))
             .multilineTextAlignment(.center)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 6 * scale)
+            .padding(.vertical, 4 * scale)
             .glassEffect(.regular.tint(.black.opacity(0.3)), in: .capsule)
     }
 }

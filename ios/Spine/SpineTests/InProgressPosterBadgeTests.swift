@@ -1,7 +1,7 @@
 import XCTest
 @testable import Spine
 
-/// SW-703: the pill on a profile's In progress poster.
+/// SW-703: the pill on an In progress poster, on a profile and on Home.
 @MainActor
 final class InProgressPosterBadgeTests: XCTestCase {
     func testAPlaceWithATotalIsAWholePercentRoundedDown() {
@@ -50,6 +50,31 @@ final class InProgressPosterBadgeTests: XCTestCase {
         XCTAssertNil(text(show(watched: 0, aired: 20)), "Watching with nothing watched (TV-700)")
         XCTAssertNil(text(game(minutes: nil, completion: nil)))
         XCTAssertNil(text(item("movie")))
+    }
+
+    func testHomesInProgressPostersCarryTheSamePillAndTrendingsNone() {
+        let items = [
+            show(watched: 13, aired: 20),
+            anime(watched: 7, aired: 24),
+            book(pages: 212, of: 448),
+            series("manga", value: 120, max: nil),
+            game(minutes: 750, completion: Decimal(string: "40.25")),
+            show(watched: 0, aired: 20),
+        ]
+        let model = HomeTilesModel()
+        model.inProgress = items
+        XCTAssertEqual(model.inProgressPosters.map(\.badge), items.map(InProgressPosterBadge.text(for:)))
+        XCTAssertEqual(model.inProgressPosters.map(\.spokenTitle), [
+            "Title, 65%", "Title, 29%", "Title, 47%", "Title, Ch. 120", "Title, 40.25%", "Title",
+        ])
+
+        model.inProgress[0] = show(watched: 14, aired: 20)
+        XCTAssertEqual(model.inProgressPosters[0].badge, "70%", "A tick on Home moves its pill")
+
+        model.trending = [TrendingTitle(
+            key: "t", media: items[0].media, people: [], includesYou: false, averageRating: nil, lastDay: nil
+        )]
+        XCTAssertEqual(model.trendingPosters.map(\.badge), [nil])
     }
 
     private func percent(_ item: Spine.LibraryItem) -> Decimal? {

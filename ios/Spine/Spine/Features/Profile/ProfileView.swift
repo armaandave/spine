@@ -2555,9 +2555,9 @@ enum RecentActivityBadge {
     }
 }
 
-/// The pill on an In progress poster: how far through the title its owner is, as a percent (SW-703). A title with no
-/// total to count toward (a book read by pages with no page count, a manga or comic still coming out, a game with only
-/// hours) keeps Library's grid badge, and a title Library gives no badge has no pill.
+/// The pill on an In progress poster, on a profile and on Home: how far through the title its owner is, as a percent
+/// (SW-703). A title with no total to count toward (a book read by pages with no page count, a manga or comic still
+/// coming out, a game with only hours) keeps Library's grid badge, and a title Library gives no badge has no pill.
 enum InProgressPosterBadge {
     static func text(for item: LibraryItem) -> String? {
         guard let place = LibraryPosterBadge.gridText(for: item) else { return nil }

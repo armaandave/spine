@@ -301,7 +301,7 @@ private struct HomeTile: View {
                 .accessibilityLabel(
                     role == 0
                         ? model.openLabel(for: tile)
-                        : "Open \(tile.title) at \(posters[title].media.displayTitle)"
+                        : "Open \(tile.title) at \(posters[title].spokenTitle)"
                 )
                 // The one beside the middle keeps the tile's own identifier, which the perf harness taps.
                 .accessibilityIdentifier(role == 0 ? tile.identifier : "\(tile.identifier).\(role + 1)")

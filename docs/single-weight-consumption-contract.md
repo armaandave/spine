@@ -589,11 +589,12 @@ stars and its like as a heart, in SW-701's pill, sized to the rail's poster.
 - A day of progress keeps its own pill ("+40 p."); a start or a status move has
   none.
 
-### SW-703: An In progress poster on a profile shows how far through it is
+### SW-703: An In progress poster on a profile and on Home shows how far through it is
 
-On a profile's In progress rail, a title's poster shows how far through it the
-profile's owner is, as a percent, in the Library grid's progress pill. The same
-title can show a different pill on Recent Activity, which says what a day added.
+On a profile's In progress rail and in Home's In progress, a title's poster
+shows how far through it its owner is, as a percent, in the Library grid's
+progress pill, sized to the poster. The same title can show a different pill on
+Recent Activity, which says what a day added.
 
 - A book read by percent and a game's completion show the percent as saved.
 - Pages, chapters, issues and episodes show their share of the total as a whole
@@ -602,6 +603,8 @@ title can show a different pill on Recent Activity, which says what a day added.
   count, a manga or comic still coming out, a game with only hours) shows its
   Library grid badge instead.
 - A title whose Library grid poster has no progress badge has no pill.
+- The outermost poster of Home's closed row, which runs off the screen, shows its
+  pill once the row opens.
 
 ## Contract change policy
 
