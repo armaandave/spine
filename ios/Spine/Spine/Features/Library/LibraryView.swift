@@ -1115,14 +1115,28 @@ struct PushedLibraryView: View {
 /// through less. The text keeps the default style, so it stays readable however light the poster is.
 struct PosterBadgeLabel: View {
     let text: String
+    /// Home's larger In progress posters draw it larger by the same amount: every measure, the space between the letters
+    /// and the height included.
+    var scale: CGFloat = 1
 
     var body: some View {
         Text(text)
-            .font(.system(size: 9, weight: .black))
+            .font(.system(size: 9 * scale, weight: .black))
+            .kerning(Self.kerning(scale: scale))
             .multilineTextAlignment(.center)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 6 * scale)
+            .padding(.vertical, 4 * scale)
+            .frame(minHeight: PosterMarksPill.progressPillHeight * scale)
             .glassEffect(.regular.tint(.black.opacity(0.3)), in: .capsule)
+    }
+
+    /// The system font sets its letters closer as it grows. This puts the space of the 9 pt text back, scaled.
+    static func kerning(scale: CGFloat) -> CGFloat {
+        guard scale != 1 else { return 0 }
+        func advance(_ size: CGFloat) -> CGFloat {
+            ("0" as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: .black)]).width
+        }
+        return advance(9) * scale - advance(9 * scale)
     }
 }
 

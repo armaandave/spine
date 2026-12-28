@@ -877,7 +877,7 @@ On Home, each card shows the show's poster and title, then one line, "Update pro
 Profile's In progress row shows posters only, with no title and no line: tapping a poster opens the title's page, and nothing opens over Profile. Progress is updated from Home.
 Every card in the In progress row reads the same, whatever its media type, and its line shows no counts (see "Update progress on other media" below).
 On Home, a thin bar along each poster's bottom fills, in the app's tint, to how far along the title is (a show's watched over aired regular episodes, TV-104), moves where it is after a save, and doesn't show without a known total or before any progress; VoiceOver skips it and Profile's posters have none.
-On Home, the poster also carries the Library grid's badge just above the bar, by the same rule (TV-700, BK-001, GM-002), or where the bar would be when there's no bar. It moves where it is after a save, a poster with no badge text shows only its bar, and Profile's posters have no badge.
+On Home and on Profile, the poster also carries a pill with how far through the title is, as a percent (SW-703). On Home it moves where it is after a save.
 The card has no tick of its own and no touch-and-hold menu.
 
 On Home, a show's poster is the poster of the season the viewer is on (up next's season), not the show's.

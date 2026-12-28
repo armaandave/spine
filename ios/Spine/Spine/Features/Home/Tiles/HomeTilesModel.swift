@@ -6,6 +6,14 @@ import Observation
 struct TilePoster: Identifiable, Equatable {
     let id: String
     let media: MediaSummary
+    /// How far through it you are, in the pill at its foot, as on Profile's In progress posters (SW-703). A Trending
+    /// poster has none.
+    var badge: String?
+
+    /// What VoiceOver calls it: "Severance, 47%".
+    var spokenTitle: String {
+        [media.displayTitle, badge].compactMap { $0 }.joined(separator: ", ")
+    }
 }
 
 extension LibraryItem {
@@ -106,7 +114,9 @@ final class HomeTilesModel {
     // MARK: Posters
 
     var inProgressPosters: [TilePoster] {
-        inProgress.prefix(TileGeometry.maxPosters).map { TilePoster(id: $0.id, media: $0.inProgressMedia) }
+        inProgress.prefix(TileGeometry.maxPosters).map {
+            TilePoster(id: $0.id, media: $0.inProgressMedia, badge: InProgressPosterBadge.text(for: $0))
+        }
     }
 
     var trendingPosters: [TilePoster] {

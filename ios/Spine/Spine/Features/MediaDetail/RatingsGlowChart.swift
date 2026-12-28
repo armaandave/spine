@@ -218,7 +218,7 @@ struct RatingChartPerson: Identifiable, Equatable {
             )
         }
         for friend in friends {
-            guard let rating = friend.rating, rating.ratingHalfSteps > 0 else { continue }
+            guard let rating = friend.titleRating, rating.ratingHalfSteps > 0 else { continue }
             people.append(
                 RatingChartPerson(
                     id: "friend-\(friend.user.id)",

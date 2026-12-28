@@ -16,6 +16,7 @@ from django_celery_results.models import TaskResult
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from app import single_weight
 from app.models import DiaryEntry, Item, MediaLike, MediaTypes, Movie, Sources, Status
 from app.providers.services import ProviderAPIError
 from integrations.imports.helpers import MediaImportError
@@ -482,6 +483,41 @@ class ImportLetterboxdTests(TestCase):
         tracking = Movie.objects.get(item__media_id="101")
         self.assertEqual(tracking.score, 8)
         self.assertIsNone(tracking.rating_source_id)
+
+    def _rated_export(self, log_rating, title_rating):
+        return export_zip(
+            {
+                "watched.csv": (
+                    "Date,Name,Year,Letterboxd URI\n"
+                    "2024-01-03,Film One,1999,https://boxd.it/film-one-watched\n"
+                ),
+                "diary.csv": (
+                    "Date,Name,Year,Letterboxd URI,Rating,Rewatch,Tags,Watched Date\n"
+                    f"2024-01-02,Film One,1999,https://boxd.it/film-one-diary,{log_rating},No,,2024-01-01\n"
+                ),
+                "ratings.csv": (
+                    "Date,Name,Year,Letterboxd URI,Rating\n"
+                    f"2024-02-02,Film One,1999,https://boxd.it/film-one-diary,{title_rating}\n"
+                ),
+            },
+        )
+
+    def test_matching_rating_stays_linked_to_its_log(self):
+        self._import_bytes(self._rated_export("4", "4"))
+
+        entry = DiaryEntry.objects.get(item__media_id="101")
+        self.assertEqual(Movie.objects.get(item__media_id="101").rating_source_id, entry.id)
+        single_weight.update_log(entry, {"rating": 6})
+        self.assertEqual(Movie.objects.get(item__media_id="101").score, 6)
+
+    def test_add_new_only_keeps_an_existing_rating(self):
+        self._import_bytes(self._rated_export("4", "4"))
+        item = Item.objects.get(media_id="101")
+        single_weight.set_rating(self.user, item, 3)
+
+        self._import_bytes(self._rated_export("4", "5"))
+
+        self.assertEqual(Movie.objects.get(item=item).score, 3)
 
     def test_api_surfaces_imported_letterboxd_data(self):
         self._import()

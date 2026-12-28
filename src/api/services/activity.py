@@ -127,6 +127,7 @@ def media_friends(viewer, item, request=None):
         shown = logged.get(entry.user_id)
         if shown is None or (entry.review and not shown.review):
             logged[entry.user_id] = entry
+    episode_ratings = _newest_ratings(visible_logs) if item.media_type == MediaTypes.EPISODE.value else {}
     # A private log can set the title's rating and heart, so someone with one shows
     # only what their visible logs say.
     private_loggers = set(
@@ -154,6 +155,7 @@ def media_friends(viewer, item, request=None):
         if stored_rating is None and shows_title_taste:
             stored_rating = getattr(row, "score", None)
         rating = single_weight.rating_to_api(stored_rating, item)
+        title_rating = _curve_rating(item, row, episode_ratings.get(user_id), shows_title_taste, rating)
         is_liked = bool(entry and entry.liked) or (shows_title_taste and user_id in liked)
         if not (entry or standing or rating or is_liked):
             continue
@@ -162,6 +164,7 @@ def media_friends(viewer, item, request=None):
             "diary_entry_id": entry.id if entry else None,
             "consumed_at": entry.log_day.isoformat() if entry else None,
             "rating": rating,
+            "title_rating": title_rating,
             "liked": is_liked,
             "is_rewatch": bool(entry and entry.is_rewatch),
             "review_title": entry.review_title if entry else "",
@@ -173,6 +176,27 @@ def media_friends(viewer, item, request=None):
         friends.append((_friend_sort_key(newest_log.get(user_id), row, liked.get(user_id)), user_id, payload))
     friends.sort(key=lambda friend: friend[:2], reverse=True)
     return [payload for _, _, payload in friends]
+
+
+def _newest_ratings(logs):
+    """Return each person's newest rating in ``logs``, by log date, then save time."""
+    rated = logs.filter(rating__isnull=False).order_by("consumed_at", "created_at", "id")
+    return dict(rated.values_list("user_id", "rating"))
+
+
+def _curve_rating(item, row, newest_rated_log, shows_title_taste, card_rating):
+    """Return what the ratings curve counts someone at, on the API scale, or None.
+
+    Their current rating, or for an episode their newest rated log. Someone whose
+    taste is hidden stays at what their visible log says.
+    """
+    if not shows_title_taste:
+        return card_rating
+    if item.media_type == MediaTypes.EPISODE.value:
+        stored = newest_rated_log
+    else:
+        stored = getattr(row, "score", None)
+    return single_weight.rating_to_api(stored, item)
 
 
 def friends_on_results(viewer, results, request=None, shown=3):

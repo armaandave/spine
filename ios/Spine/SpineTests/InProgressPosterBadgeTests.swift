@@ -1,7 +1,8 @@
+import SwiftUI
 import XCTest
 @testable import Spine
 
-/// SW-703: the pill on a profile's In progress poster.
+/// SW-703: the pill on an In progress poster, on a profile and on Home.
 @MainActor
 final class InProgressPosterBadgeTests: XCTestCase {
     func testAPlaceWithATotalIsAWholePercentRoundedDown() {
@@ -50,6 +51,45 @@ final class InProgressPosterBadgeTests: XCTestCase {
         XCTAssertNil(text(show(watched: 0, aired: 20)), "Watching with nothing watched (TV-700)")
         XCTAssertNil(text(game(minutes: nil, completion: nil)))
         XCTAssertNil(text(item("movie")))
+    }
+
+    func testHomesInProgressPostersCarryTheSamePillAndTrendingsNone() {
+        let items = [
+            show(watched: 13, aired: 20),
+            anime(watched: 7, aired: 24),
+            book(pages: 212, of: 448),
+            series("manga", value: 120, max: nil),
+            game(minutes: 750, completion: Decimal(string: "40.25")),
+            show(watched: 0, aired: 20),
+        ]
+        let model = HomeTilesModel()
+        model.inProgress = items
+        XCTAssertEqual(model.inProgressPosters.map(\.badge), items.map(InProgressPosterBadge.text(for:)))
+        XCTAssertEqual(model.inProgressPosters.map(\.spokenTitle), [
+            "Title, 65%", "Title, 29%", "Title, 47%", "Title, Ch. 120", "Title, 40.25%", "Title",
+        ])
+
+        model.inProgress[0] = show(watched: 14, aired: 20)
+        XCTAssertEqual(model.inProgressPosters[0].badge, "70%", "A tick on Home moves its pill")
+
+        model.trending = [TrendingTitle(
+            key: "t", media: items[0].media, people: [], includesYou: false, averageRating: nil, lastDay: nil
+        )]
+        XCTAssertEqual(model.trendingPosters.map(\.badge), [nil])
+    }
+
+    func testHomesPillIsProfilesScaledAsThePostersAre() {
+        let scale = TilePosterArt.badgeScale
+        XCTAssertEqual(scale, 1.2, accuracy: 0.0001)
+        XCTAssertEqual(HomeDesign.Metric.stripPoster.height, PosterSlot.profileRail.size.height * scale, accuracy: 0.0001)
+        for text in ["6%", "47%", "42.5%", "Ch. 120", "12h"] {
+            let profile = SizeProbe.size(of: PosterBadgeLabel(text: text).lineLimit(1))
+            let home = SizeProbe.size(of: PosterBadgeLabel(text: text, scale: scale).lineLimit(1))
+            XCTAssertEqual(profile.height, PosterMarksPill.progressPillHeight, accuracy: 0.01, text)
+            XCTAssertEqual(home.height, profile.height * scale, accuracy: 0.01, text)
+            // A text's width is rounded up to the pixel, a third of a point.
+            XCTAssertEqual(home.width, profile.width * scale, accuracy: 0.4, text)
+        }
     }
 
     private func percent(_ item: Spine.LibraryItem) -> Decimal? {
@@ -143,5 +183,28 @@ final class InProgressPosterBadgeTests: XCTestCase {
                 anime: anime
             )
         )
+    }
+}
+
+/// Asks a view for its size as SwiftUI lays it out, before a hosting view rounds it to the pixel.
+struct SizeProbe: Layout {
+    let report: (CGSize) -> Void
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let size = subviews[0].sizeThatFits(.unspecified)
+        report(size)
+        return size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: .unspecified)
+    }
+
+    @MainActor
+    static func size(of view: some View) -> CGSize {
+        var size = CGSize.zero
+        _ = UIHostingController(rootView: SizeProbe { size = $0 }.callAsFunction { view })
+            .sizeThatFits(in: CGSize(width: 1000, height: 1000))
+        return size
     }
 }
