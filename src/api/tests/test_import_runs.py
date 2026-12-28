@@ -230,7 +230,9 @@ class UnmatchedTests(ImportRunApiTestCase):
         film = self.film("909")
         single_weight.set_rating(self.me, film, 8)
         self.choose("909")
-        self.assertEqual(Movie.objects.get(user=self.me, item=film).score, 7)
+        # Add new only: the log takes the file's rating, the title keeps yours.
+        self.assertEqual(DiaryEntry.objects.get(user=self.me, item=film).rating, 7)
+        self.assertEqual(Movie.objects.get(user=self.me, item=film).score, 8)
 
         self.choose("910")
 
