@@ -129,6 +129,24 @@ class MediaFriendsTests(TestCase):
         self.log(item, maya)
         self.assertEqual(self.only_friend(item)["rating"], "3.5")
 
+    def test_dot_takes_the_title_rating_and_the_card_the_log_rating(self):
+        item = self.item()
+        maya = self.friend("maya")
+        Movie.objects.create(user=maya, item=item, status=Status.COMPLETED.value, score=Decimal(1))
+        self.log(item, maya, rating=Decimal(2))
+        friend = self.only_friend(item)
+        self.assertEqual(friend["rating"], "1.0")
+        self.assertEqual(friend["title_rating"], "0.5")
+
+    def test_episode_dot_takes_the_newest_rated_log(self):
+        item = self.item(MediaTypes.EPISODE.value, season_number=1, episode_number=1)
+        maya = self.friend("maya")
+        self.log(item, maya, datetime(2024, 1, 1, tzinfo=UTC), rating=Decimal(4), review="First.")
+        self.log(item, maya, datetime(2026, 1, 1, tzinfo=UTC), rating=Decimal(8))
+        friend = self.only_friend(item, season_number=1, episode_number=1)
+        self.assertEqual(friend["rating"], "4.0")
+        self.assertEqual(friend["title_rating"], "8.0")
+
     def test_book_without_a_log_shows_where_they_stand(self):
         item = self.item(MediaTypes.BOOK.value, total_pages=476)
         theo = self.friend("theo")
