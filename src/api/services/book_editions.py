@@ -120,7 +120,6 @@ def state(preference, *, item=None, metadata=None):
     """
     details = (metadata or {}).get("details") or {}
     default_pages = (item.total_pages if item else None) or details.get("number_of_pages") or None
-    # Open Library's pages say physical_format.
     default_format = details.get("format") or details.get("physical_format")
     return {
         "is_default": preference is None,
@@ -151,9 +150,9 @@ def details_with_edition(details, edition):
     details = {**details, "number_of_pages": edition["total_pages"]}
     isbns = [isbn for isbn in (edition["isbn_13"], edition["isbn_10"]) if isbn]
     if edition["id"]:
+        # Open Library's pages say physical_format.
+        details["physical_format" if "physical_format" in details else "format"] = edition["edition_format"]
         details.update(
-            format=edition["edition_format"],
-            physical_format=edition["edition_format"],
             publishers=[edition["publisher"]] if edition["publisher"] else None,
             publish_date=edition["release_date"],
         )

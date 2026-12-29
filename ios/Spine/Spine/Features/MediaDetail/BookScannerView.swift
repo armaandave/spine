@@ -169,8 +169,8 @@ struct BookScannerView: View {
         if typed == 13 || (typed == 10 && !typedISBN.hasPrefix("97")), BookISBN.normalized(typedISBN) == nil {
             return "That number isn't an ISBN. Check its digits."
         }
-        let place = "It's above the barcode, or on the copyright page."
-        return camera == .unavailable ? "The camera isn't available here. \(place)" : place
+        let place = "Type the ISBN from above the barcode, or from the copyright page."
+        return camera == .unavailable ? "No camera here. \(place)" : place
     }
 
     // MARK: Looking it up

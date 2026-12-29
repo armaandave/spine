@@ -283,7 +283,7 @@ struct BookEditionSheet: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .disabled(viewModel.current.isDefault && viewModel.draft == nil)
+            .allowsHitTesting(!viewModel.current.isDefault || viewModel.draft != nil)
 
             HStack {
                 Text("Custom pages")
