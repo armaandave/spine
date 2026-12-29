@@ -1044,8 +1044,9 @@ class MediaManager(models.Manager):
             return
 
         if media_type == MediaTypes.BOOK.value:
+            prime_edition_pages(media_list)
             for media in media_list:
-                media.max_progress = media.item.total_pages
+                media.max_progress = media.total_pages
             return
 
         if media_type in (MediaTypes.MANGA.value, MediaTypes.COMIC.value):
@@ -3143,9 +3144,37 @@ class Book(Media):
             notes=notes,
         ).current_session
 
+    @property
+    def edition_pages(self):
+        """The length this reader gave their own copy, or None (BE-001)."""
+        if "_edition_pages" not in self.__dict__:
+            prime_edition_pages([self])
+        return self._edition_pages
+
+    @property
+    def total_pages(self):
+        """The length this reader's pages are out of: their own copy's, else the book's."""
+        return self.edition_pages or self.item.total_pages
+
+    def session_pages(self, session):
+        """Return the length a journey's pages are out of.
+
+        A finished read keeps the length on its log (STAT-201), and a stopped one that
+        went past the end of the copy held now ends at its own last page (BE-003).
+        """
+        total = self.total_pages
+        if session.pages_read is None or session.pages_read == total:
+            return total
+        if session.status == Status.COMPLETED.value and session.completion_diary_entry_id:
+            snapshot = session.completion_diary_entry.progress_snapshot or {}
+            return (snapshot.get("max") if snapshot.get("kind") == "pages" else None) or total
+        if session.status == Status.DROPPED.value and total:
+            return max(total, session.pages_read)
+        return total
+
     def get_max_progress(self):
         """Return total pages for the book."""
-        return self.item.total_pages
+        return self.total_pages
 
     def _get_progress_snapshot(self):
         """Return the latest reading progress snapshot."""
@@ -3161,7 +3190,7 @@ class Book(Media):
         if session is None:
             snapshot = None
         else:
-            total_pages = self.item.total_pages or None
+            total_pages = self.session_pages(session) or None
             pages = session.pages_read
             percentage = session.percentage_read
 
@@ -3498,6 +3527,9 @@ class CustomPosterPreference(models.Model):
     custom_image_url = models.URLField()
     # Tints the picker's own detail page; the Item's color follows the default poster.
     accent_color = models.CharField(max_length=8, blank=True, default="")
+    # The cover of the edition its reader picked, not a pick of artwork: it goes with the
+    # edition, a real pick replaces it, and it's never anyone else's default (BE-004).
+    from_edition = models.BooleanField(default=False, db_default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -3514,6 +3546,72 @@ class CustomPosterPreference(models.Model):
     def __str__(self):
         """Return string representation."""
         return f"{self.user.username}'s custom poster for {self.item.title}"
+
+
+class BookEditionPreference(models.Model):
+    """The copy of a book one reader holds: its edition, and its length if they typed one.
+
+    docs/book-editions-contract.md. The Item stays everyone's, so nothing here changes it.
+    """
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    item = models.ForeignKey(Item, on_delete=models.CASCADE)
+    # Where the edition comes from and its id there; both blank with only a typed length.
+    source = models.CharField(max_length=20, choices=Sources, blank=True, default="")
+    edition_id = models.CharField(max_length=36, blank=True, default="")
+    isbn_13 = models.CharField(max_length=13, blank=True, default="")
+    isbn_10 = models.CharField(max_length=10, blank=True, default="")
+    edition_format = models.CharField(max_length=100, blank=True, default="")
+    publisher = models.CharField(max_length=255, blank=True, default="")
+    # As the provider prints it: "1987-06-01", "1987" or Open Library's "June 1987".
+    release_date = models.CharField(max_length=50, blank=True, default="")
+    cover_url = models.URLField(max_length=500, blank=True, default="")
+    edition_pages = models.PositiveIntegerField(null=True, blank=True)
+    custom_pages = models.PositiveIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        """Meta options for the model."""
+
+        constraints = [
+            UniqueConstraint(
+                fields=["user", "item"],
+                name="unique_user_item_book_edition",
+            ),
+        ]
+        ordering = ["-updated_at"]
+
+    def __str__(self):
+        """Return string representation."""
+        return f"{self.user.username}'s edition of {self.item.title}"
+
+    @property
+    def total_pages(self):
+        """The length typed wins over the edition's; None leaves the book's own."""
+        return self.custom_pages or self.edition_pages
+
+
+def edition_pages_by_title(user_ids, item_ids=None):
+    """Return {(user id, item id): pages} for the copies with a length of their own."""
+    rows = BookEditionPreference.objects.filter(user_id__in=user_ids)
+    if item_ids is not None:
+        rows = rows.filter(item_id__in=item_ids)
+    return {
+        (user_id, item_id): custom or edition
+        for user_id, item_id, custom, edition in rows.values_list("user_id", "item_id", "custom_pages", "edition_pages")
+        if custom or edition
+    }
+
+
+def prime_edition_pages(books):
+    """Load many Books' own lengths in one query, for Book.total_pages."""
+    books = list(books)
+    if not books:
+        return
+    pages = edition_pages_by_title({book.user_id for book in books}, {book.item_id for book in books})
+    for book in books:
+        book._edition_pages = pages.get((book.user_id, book.item_id))
 
 
 class PosterPalette(models.Model):

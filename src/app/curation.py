@@ -27,13 +27,20 @@ def music_picks_apply(item):
 
 
 _CURATORS = Q(user__is_staff=True) | Q(user__is_artwork_curator=True)
+
+
+def _picked_by_curators(model):
+    """Match a curator's picks; the cover of a copy they own isn't one (BE-004)."""
+    return _CURATORS & Q(from_edition=False) if model is CustomPosterPreference else _CURATORS
+
+
 # Admin picks first, then artwork curators' picks; newest first within each.
 _CURATED_ORDER = ("-user__is_staff", "-updated_at")
 
 
 def curated_preferences(model):
     """Curator picks of one kind of artwork, the winning pick first."""
-    return model.objects.filter(_CURATORS).order_by(*_CURATED_ORDER)
+    return model.objects.filter(_picked_by_curators(model)).order_by(*_CURATED_ORDER)
 
 
 def curated_prefetches(prefix=""):
@@ -70,7 +77,9 @@ def picked_image_urls(items, model, user):
     if not item_ids:
         return {}
     viewer_id = user.pk if user is not None and user.is_authenticated else None
-    owners = _CURATORS | Q(user_id=viewer_id) if viewer_id else _CURATORS
+    owners = _picked_by_curators(model)
+    if viewer_id:
+        owners |= Q(user_id=viewer_id)
     own, curated = {}, {}
     for preference in model.objects.filter(owners, item_id__in=item_ids).order_by(*_CURATED_ORDER):
         picks = own if preference.user_id == viewer_id else curated

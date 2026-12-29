@@ -1564,6 +1564,14 @@ def media_detail(  # noqa: C901, PLR0912, PLR0915
             sum(bool(episode.get("history")) for episode in raw_episodes),
             len(episodes),
         )
+    details = details_for_api(metadata)
+    book_edition = None
+    if media_type == MediaTypes.BOOK.value:
+        from api.services import book_editions
+
+        # The viewer's own copy, whose length and cover are theirs alone (BE-001).
+        book_edition = book_editions.state(book_editions.preference_for(user, item), item=item, metadata=metadata)
+        details = book_editions.details_with_edition(details, book_edition)
     return {
         **summary,
         "overview": synopsis,
@@ -1574,7 +1582,8 @@ def media_detail(  # noqa: C901, PLR0912, PLR0915
         "logo_height": logo.get("height") if logo else None,
         "logo_aspect_ratio": logo.get("aspect_ratio") if logo else None,
         "custom_logo_url": custom_logo_url,
-        "details": details_for_api(metadata),
+        "details": details,
+        **({"book_edition": book_edition} if book_edition else {}),
         **({"music": metadata["music"]} if "music" in metadata else {}),
         "parent": metadata.get("parent"),
         "external_links": metadata.get("external_links", {}),
@@ -3880,7 +3889,7 @@ def save_poster_preference(*, source, media_type, media_id, poster_url, user, se
     CustomPosterPreference.objects.update_or_create(
         user=user,
         item=item,
-        defaults={"custom_image_url": poster_url, "accent_color": palette["accent"]},
+        defaults={"custom_image_url": poster_url, "accent_color": palette["accent"], "from_edition": False},
     )
     # Only an admin's pick becomes the title's own cover; an artwork curator's
     # still shows for everyone through the curated picks.

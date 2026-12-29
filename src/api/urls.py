@@ -11,6 +11,11 @@ from api.views.auth import (
     RefreshView,
     RegisterView,
 )
+from api.views.book_editions import (
+    BookEditionPreferenceView,
+    BookEditionScanView,
+    BookEditionsView,
+)
 from api.views.diary import (
     DiaryDetailView,
     DiaryLikeView,
@@ -235,6 +240,9 @@ urlpatterns = [
     path("media/<str:source>/<str:media_type>/<str:media_id>/backdrop/", MediaBackdropPreferenceView.as_view(), name="api-media-backdrop"),
     path("media/<str:source>/<str:media_type>/<str:media_id>/logos/", MediaLogosView.as_view(), name="api-media-logos"),
     path("media/<str:source>/<str:media_type>/<str:media_id>/logo/", MediaLogoPreferenceView.as_view(), name="api-media-logo"),
+    path("media/<str:source>/<str:media_type>/<str:media_id>/editions/", BookEditionsView.as_view(), name="api-book-editions"),
+    path("media/<str:source>/<str:media_type>/<str:media_id>/editions/isbn/<str:isbn>/", BookEditionScanView.as_view(), name="api-book-edition-scan"),
+    path("media/<str:source>/<str:media_type>/<str:media_id>/edition/", BookEditionPreferenceView.as_view(), name="api-book-edition"),
     path("media/<str:source>/<str:media_type>/<str:media_id>/share/", MediaShareView.as_view(), name="api-media-share"),
     path("media/<str:source>/<str:media_type>/<str:media_id>/community/", CommunityStatsView.as_view(), name="api-media-community"),
     path("media/<str:source>/<str:media_type>/<str:media_id>/reviews/", MediaReviewsView.as_view(), name="api-media-reviews"),

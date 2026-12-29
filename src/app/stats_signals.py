@@ -3,7 +3,8 @@
 Every save or delete of a row Stats read bumps its owner's stats version once per
 transaction, on commit (api.services.stats_cache.bump_user): logs and their tags,
 likes, game and book sessions, every tracking row (each Media subclass), the owner's
-poster and backdrop picks (STAT-304 summaries show them), lists (bumping the list's
+poster and backdrop picks (STAT-304 summaries show them), the copies of books they
+hold (BE-001), lists (bumping the list's
 owner, so a collaborator's edit counts) and the user's own settings.
 
 List items have no receiver: adding, removing or reordering them touches the list's
@@ -22,6 +23,7 @@ from django.db.models.signals import post_delete, post_save
 
 from api.services import stats_cache
 from app.models import (
+    BookEditionPreference,
     BookSession,
     CustomBackdropPreference,
     CustomPosterPreference,
@@ -71,6 +73,7 @@ OWNERS = {
     MediaLike: lambda row: row.user_id,
     CustomPosterPreference: lambda row: row.user_id,
     CustomBackdropPreference: lambda row: row.user_id,
+    BookEditionPreference: lambda row: row.user_id,
     DiaryEntryTag: _child("diary_entry", "app.DiaryEntry"),
     GameSession: _child("related_game", "app.Game"),
     BookSession: _child("related_book", "app.Book"),

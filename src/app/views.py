@@ -1886,7 +1886,7 @@ def save_poster_preference(request):
         CustomPosterPreference.objects.update_or_create(
             user=request.user,
             item=item,
-            defaults={"custom_image_url": custom_image_url, "accent_color": palette["accent"]}
+            defaults={"custom_image_url": custom_image_url, "accent_color": palette["accent"], "from_edition": False}
         )
 
         # Only an admin's pick becomes the title's own cover; an artwork curator's

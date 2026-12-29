@@ -301,6 +301,124 @@ def lookup_book_by_isbn(isbn):
     return result
 
 
+EDITIONS_LIMIT = 200
+EDITIONS_TIMEOUT = 60 * 60 * 24
+AUDIOBOOK = "Listened"
+EDITION_FIELDS = """
+id
+title
+edition_format
+pages
+isbn_10
+isbn_13
+release_date
+users_count
+cached_image(path: "url")
+publisher { name }
+language { language }
+reading_format { format }
+"""
+
+
+def book_editions(media_id):
+    """Return a book's editions, the ones with most readers first.
+
+    One request, kept a day. Audiobooks are left out: they have no pages to read by.
+    """
+    cache_key = f"{Sources.HARDCOVER.value}_editions_v1_{media_id}"
+    data = cache.get(cache_key)
+    if data is None:
+        query = f"""
+        query BookEditions($book_id: Int!, $limit: Int!) {{
+          editions(
+            where: {{book_id: {{_eq: $book_id}}}},
+            order_by: {{users_count: desc}},
+            limit: $limit
+          ) {{ {EDITION_FIELDS} }}
+        }}
+        """
+        rows = _editions(query, {"book_id": int(media_id), "limit": EDITIONS_LIMIT})
+        data = [_edition(row) for row in rows if (row.get("reading_format") or {}).get("format") != AUDIOBOOK]
+        cache.set(cache_key, data, EDITIONS_TIMEOUT)
+    return data
+
+
+def edition(edition_id):
+    """Return one edition by its Hardcover id, or None."""
+    query = f"""
+    query Edition($id: Int!) {{
+      editions(where: {{id: {{_eq: $id}}}}, limit: 1) {{ {EDITION_FIELDS} }}
+    }}
+    """
+    rows = _editions(query, {"id": int(edition_id)})
+    return _edition(rows[0]) if rows else None
+
+
+def edition_by_isbn(isbn_13, isbn_10):
+    """Return (the edition with this ISBN, the book it is of), or None."""
+    isbns = [isbn for isbn in (isbn_13, isbn_10) if isbn]
+    query = f"""
+    query EditionByISBN($isbns: [String!]!) {{
+      editions(
+        where: {{_or: [{{isbn_13: {{_in: $isbns}}}}, {{isbn_10: {{_in: $isbns}}}}]}},
+        order_by: {{users_count: desc}},
+        limit: 1
+      ) {{
+        {EDITION_FIELDS}
+        book {{
+          id
+          canonical_id
+          title
+          cached_image(path: "url")
+          cached_contributors(path: "[0]['author']['name']")
+        }}
+      }}
+    }}
+    """
+    rows = _editions(query, {"isbns": isbns})
+    book_data = (rows[0].get("book") or {}) if rows else {}
+    if not book_data.get("id"):
+        return None
+    return _edition(rows[0]), {
+        "source": Sources.HARDCOVER.value,
+        # A duplicate record points at the one its readers use.
+        "media_id": str(book_data.get("canonical_id") or book_data["id"]),
+        "title": book_data.get("title") or rows[0].get("title") or "",
+        "author": book_data.get("cached_contributors") or None,
+        "image": book_data.get("cached_image") or None,
+    }
+
+
+def _editions(query, variables):
+    try:
+        response = graphql_request(query, variables)
+    except requests.RequestException as error:
+        raise services.ProviderAPIError(Sources.HARDCOVER.value, error) from error
+    return (response.get("data") or {}).get("editions") or []
+
+
+def _edition(row):
+    """Format one edition row; blanks and zeros are None."""
+    edition_format = (row.get("edition_format") or "").strip()
+    if not edition_format and (row.get("reading_format") or {}).get("format") == "Ebook":
+        edition_format = "Ebook"
+    return {
+        "source": Sources.HARDCOVER.value,
+        "id": str(row["id"]),
+        "title": row.get("title") or "",
+        # Hardcover's readers type it by hand: "ebook", "Paperback", "Mass Market Paperback".
+        "edition_format": edition_format[:1].upper() + edition_format[1:] or None,
+        "pages": row.get("pages") or None,
+        "isbn_13": row.get("isbn_13") or None,
+        "isbn_10": row.get("isbn_10") or None,
+        "publisher": (row.get("publisher") or {}).get("name") or None,
+        "release_date": format_release_date(row.get("release_date")),
+        "image": row.get("cached_image") or None,
+        "users_count": row.get("users_count") or 0,
+        "language": ((row.get("language") or {}).get("language") or "").split(";")[0] or None,
+    }
+
+
 def discover(*, page=1, page_size=None, genre=None, year=None):
     """Browse Hardcover books by genre/tag and/or release year."""
     per_page = page_size or settings.PER_PAGE

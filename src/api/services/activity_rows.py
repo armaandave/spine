@@ -47,6 +47,7 @@ from app.models import (
     Music,
     SeriesAttempt,
     Status,
+    edition_pages_by_title,
 )
 from social.models import Follow, FollowStatus, ProgressChange, Visibility
 
@@ -785,9 +786,8 @@ def _read_before_mark(marked_at, recorded_id, current_id, journeys, by_journey):
     return by_journey.get(last.pk)
 
 
-def _book_title(actor_id, item, book, sessions, saves, entries, zone, marked_at):
-    title = Title(actor_id, item.pk, MediaTypes.BOOK.value, PAGE)
-    total = item.total_pages or None
+def _book_title(actor_id, item_id, total, book, sessions, saves, entries, zone, marked_at):
+    title = Title(actor_id, item_id, MediaTypes.BOOK.value, PAGE)
     by_session = _walk_journeys(title, sessions, saves, total, zone, marked_at)
     # A log with no journey behind it is a whole read on its own date.
     for entry in entries:
@@ -850,7 +850,10 @@ def _book_rows(result, owners, _viewer, titles, piles):
         book = SimpleNamespace(**fields)
         books[book.user_id, book.item_id] = book
     keys = {*sessions, *entries, *books}
-    items = Item.objects.only("total_pages").in_bulk({item_id for _actor_id, item_id in keys})
+    item_ids = {item_id for _actor_id, item_id in keys}
+    lengths = dict(Item.objects.filter(pk__in=item_ids).values_list("pk", "total_pages"))
+    # A reader's own copy sets the length of their rows alone (BE-001).
+    own_lengths = edition_pages_by_title({actor_id for actor_id, _item_id in keys}) if keys else {}
     zones = {owner.pk: user_calendar.calendar_tz(owner) for owner in owners}
     moments = marked_moments(Book, [book.id for key, book in books.items() if book.completed_manually and key in sessions])
     for key in keys:
@@ -858,7 +861,8 @@ def _book_rows(result, owners, _viewer, titles, piles):
         book = books.get(key)
         title = _book_title(
             actor_id,
-            items[item_id],
+            item_id,
+            own_lengths.get(key) or lengths[item_id] or None,
             book,
             sessions[key],
             changes,

@@ -178,6 +178,48 @@ def lookup_book_by_isbn(isbn):
     return result
 
 
+def edition(edition_id):
+    """Return one edition by its Open Library id ("OL123M"), or None."""
+    return _edition_at(f"https://openlibrary.org/books/{quote(str(edition_id), safe='')}.json")
+
+
+def edition_by_isbn(isbn):
+    """Return the edition with this ISBN, or None."""
+    return _edition_at(f"https://openlibrary.org/isbn/{quote(isbn, safe='')}.json")
+
+
+def _edition_at(url):
+    """Read an edition record in the shape Hardcover's editions have."""
+    try:
+        row = services.api_request(Sources.OPENLIBRARY.value, "GET", url, headers=headers)
+    except requests.HTTPError as error:
+        if error.response is not None and error.response.status_code == requests.codes.not_found:
+            return None
+        raise services.ProviderAPIError(Sources.OPENLIBRARY.value, error) from error
+    except requests.RequestException as error:
+        raise services.ProviderAPIError(Sources.OPENLIBRARY.value, error) from error
+
+    edition_id = extract_openlibrary_id(row.get("key"))
+    if not edition_id:
+        return None
+    covers = [cover for cover in row.get("covers") or [] if isinstance(cover, int) and cover > 0]
+    pages = row.get("number_of_pages")
+    return {
+        "source": Sources.OPENLIBRARY.value,
+        "id": edition_id,
+        "title": row.get("title") or "",
+        "edition_format": (row.get("physical_format") or "").strip() or None,
+        "pages": pages if isinstance(pages, int) and pages > 0 else None,
+        "isbn_13": next(iter(row.get("isbn_13") or []), None),
+        "isbn_10": next(iter(row.get("isbn_10") or []), None),
+        "publisher": next(iter(row.get("publishers") or []), None),
+        "release_date": row.get("publish_date") or None,
+        "image": f"https://covers.openlibrary.org/b/id/{covers[0]}-L.jpg" if covers else None,
+        "users_count": 0,
+        "language": None,
+    }
+
+
 def discover(*, page=1, page_size=None, genre=None, year=None):
     """Browse Open Library books by subject and/or first publish year."""
     per_page = page_size or settings.PER_PAGE
