@@ -9,6 +9,8 @@ Release builds always use production.
 -->
 <plist version="1.0">
 <dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Spine uses the camera to read a book's barcode or ISBN and find your edition.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>InterTight-Variable.ttf</string>

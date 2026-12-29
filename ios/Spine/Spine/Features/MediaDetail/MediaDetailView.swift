@@ -38,6 +38,8 @@ final class MediaDetailViewModel {
 
     /// Tags this page's MediaStateChange posts, so its own observer can skip them.
     let changeOrigin: UUID
+    /// A book's page changed copies, so its next refresh replaces everything on it.
+    private var needsWholeDetail = false
     /// Each confirmed TV write's show state: a tick, untick or mark, the earlier-episodes Yes, or a saved log.
     /// Continue Watching's episode sheet puts it on its card (TV-701).
     @ObservationIgnored var onTVShowChange: ((TVShowState) -> Void)?
@@ -450,11 +452,13 @@ final class MediaDetailViewModel {
                 userState = (userState ?? .untracked).applying(tracking)
             }
             let lostRace = generation != stateGeneration || hasPendingWrites
-            if refreshesWholeDetail || detail == nil || ref.isAnime || refreshReplacesMusicPage(with: loaded) {
+            if refreshesWholeDetail || detail == nil || ref.isAnime || needsWholeDetail
+                || refreshReplacesMusicPage(with: loaded) {
                 var next = loaded
                 next.userState = lostRace ? detail?.userState : userState
                 if lostRace, ref.isAnime { next.animeRows = detail?.animeRows }
                 detail = next
+                needsWholeDetail = false
                 // The fresh lists show every confirmed write, unless one confirmed while they loaded.
                 if !lostRace { tvConfirmed = TVConfirmedWrites() }
             } else {
@@ -1567,6 +1571,16 @@ final class MediaDetailViewModel {
         MediaStateChange.post(ref: ref, origin: changeOrigin)
     }
 
+    /// The new copy's name and length show at once; its cover, details and progress come with the page's reload.
+    func applyEditionSave(_ edition: BookEditionState) {
+        guard let ref = detail?.ref else { return }
+        detail?.bookEdition = edition
+        detail?.details?["number_of_pages"] = edition.totalPages.map { .number(Double($0)) }
+        needsWholeDetail = true
+        MediaStateChange.post(ref: ref, origin: changeOrigin)
+        scheduleRefresh(.full, after: .zero)
+    }
+
     func applyBackdropSave(_ response: BackdropSaveResponse) {
         detail = detail?.replacingBackdrop(with: response)
     }
@@ -1861,6 +1875,8 @@ struct MediaCreditPresentation: Hashable {
 private struct MediaDetailChip: Hashable, Identifiable {
     let label: String
     let discoverRequest: MediaDiscoverRequest?
+    /// The book's edition, which opens the ones to pick from.
+    var opensEditions = false
 
     var id: String {
         [label, discoverRequest?.id ?? "_"].joined(separator: ":")
@@ -2433,6 +2449,9 @@ private struct MediaDetailPageView: View {
     @State private var presentedSong: MusicSongSelection?
     @State private var presentedFriend: UserSummary?
     @State private var isPosterPickerPresented = false
+    @State private var isEditionSheetPresented = false
+    /// Another book a scan found, opened once the edition sheet has gone.
+    @State private var scannedBook: MediaRef?
     @State private var isSharing = false
     @State private var isBackdropPickerPresented = false
     @State private var isLogoPickerPresented = false
@@ -2865,6 +2884,19 @@ private struct MediaDetailPageView: View {
         }
         .sheet(isPresented: $isSharing) {
             shareSheet
+        }
+        .sheet(isPresented: $isEditionSheetPresented, onDismiss: openScannedBook) {
+            if let detail = viewModel.detail, let edition = detail.bookEdition {
+                BookEditionSheet(
+                    ref: detail.ref,
+                    title: detail.displayTitle,
+                    current: edition,
+                    mediaRepository: mediaRepository,
+                    onUnauthorized: onUnauthorized,
+                    onSaved: viewModel.applyEditionSave,
+                    onOpenBook: { scannedBook = $0 }
+                )
+            }
         }
         .fullScreenCover(isPresented: $isPosterPickerPresented, onDismiss: applyPendingPosterSave) {
             if let detail = viewModel.detail {
@@ -3782,6 +3814,12 @@ private struct MediaDetailPageView: View {
             likeAlertAfterClose = false
             isLikeAlertPresented = viewModel.likeErrorMessage != nil
         }
+    }
+
+    private func openScannedBook() {
+        guard let book = scannedBook else { return }
+        scannedBook = nil
+        presentedRef = book
     }
 
     private func openPosterPicker(for detail: MediaDetail) {
@@ -5017,14 +5055,31 @@ private struct MediaDetailPageView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Browse \(chip.label)")
+            } else if chip.opensEditions {
+                Button {
+                    isEditionSheetPresented = true
+                } label: {
+                    chipLabel(chip.label, showsMenu: true)
+                        .contentShape(.rect.inset(by: -7))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Edition, \(chip.label)")
+                .accessibilityIdentifier("book.edition")
             } else {
                 chipLabel(chip.label)
             }
         }
     }
 
-    private func chipLabel(_ label: String) -> some View {
-        Text(label)
+    private func chipLabel(_ label: String, showsMenu: Bool = false) -> some View {
+        HStack(spacing: 5) {
+            Text(label)
+            if showsMenu {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .heavy))
+                    .foregroundStyle(.white.opacity(0.5))
+            }
+        }
             .font(.system(size: 11, weight: .bold))
             .foregroundStyle(.white.opacity(0.82))
             .lineLimit(1)
@@ -5057,7 +5112,9 @@ private struct MediaDetailPageView: View {
         if ["tv", "anime"].contains(detail.ref.mediaType), let episodes = episodeCount(detail) {
             chips.append(MediaDetailChip(label: "\(episodes) episodes", discoverRequest: nil))
         }
-        if detail.ref.mediaType == "book", let pages = detailString(detail, "number_of_pages") ?? detailString(detail, "pages") {
+        if let edition = detail.bookEdition {
+            chips.append(MediaDetailChip(label: edition.label, discoverRequest: nil, opensEditions: true))
+        } else if detail.ref.mediaType == "book", let pages = detailString(detail, "number_of_pages") ?? detailString(detail, "pages") {
             chips.append(MediaDetailChip(label: "\(pages) pages", discoverRequest: nil))
         }
         if detail.ref.mediaType == "manga", let chapters = detailString(detail, "number_of_chapters") {

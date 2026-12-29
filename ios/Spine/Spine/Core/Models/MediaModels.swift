@@ -1023,7 +1023,7 @@ struct MediaDetail: Decodable, Identifiable {
     let defaultSource: String?
     var userState: UserMediaState?
     let backdropUrl: String?
-    let details: [String: JSONValue]?
+    var details: [String: JSONValue]?
     let music: MusicDetail?
     let related: [String: JSONValue]?
     let externalLinks: [String: String]
@@ -1049,6 +1049,8 @@ struct MediaDetail: Decodable, Identifiable {
     var tvUnlistedEpisodes: [TVUnlistedEpisode]? = nil
     /// An anime title's episode rows for the viewer (AN-101). Anime pages only, signed in.
     var animeRows: AnimeRows? = nil
+    /// The copy of the book the viewer holds. Book pages only, from a server that has editions.
+    var bookEdition: BookEditionState? = nil
     /// The shown poster's biggest colors by share of its pixels. Null until the server has counted them (the first
     /// open of a page queues the count).
     var posterPalette: [PosterSwatch]? = nil
@@ -1124,6 +1126,7 @@ struct MediaDetail: Decodable, Identifiable {
         case tvUnlistedSeasons
         case tvUnlistedEpisodes
         case animeRows
+        case bookEdition
         case posterPalette
     }
 
@@ -1171,7 +1174,8 @@ struct MediaDetail: Decodable, Identifiable {
         customLogoUrl: String? = nil,
         tvUnlistedSeasons: [TVUnlistedSeason]? = nil,
         tvUnlistedEpisodes: [TVUnlistedEpisode]? = nil,
-        animeRows: AnimeRows? = nil
+        animeRows: AnimeRows? = nil,
+        bookEdition: BookEditionState? = nil
     ) {
         self.ref = ref
         self.title = title
@@ -1217,6 +1221,7 @@ struct MediaDetail: Decodable, Identifiable {
         self.tvUnlistedSeasons = tvUnlistedSeasons
         self.tvUnlistedEpisodes = tvUnlistedEpisodes
         self.animeRows = animeRows
+        self.bookEdition = bookEdition
     }
 
     init(from decoder: Decoder) throws {
@@ -1270,7 +1275,8 @@ struct MediaDetail: Decodable, Identifiable {
             customLogoUrl: try container.decodeIfPresent(String.self, forKey: .customLogoUrl),
             tvUnlistedSeasons: try container.decodeIfPresent([TVUnlistedSeason].self, forKey: .tvUnlistedSeasons),
             tvUnlistedEpisodes: try container.decodeIfPresent([TVUnlistedEpisode].self, forKey: .tvUnlistedEpisodes),
-            animeRows: container.decodeLossily(AnimeRows.self, forKey: .animeRows)
+            animeRows: container.decodeLossily(AnimeRows.self, forKey: .animeRows),
+            bookEdition: container.decodeLossily(BookEditionState.self, forKey: .bookEdition)
         )
         posterPalette = container.decodeLossily([PosterSwatch].self, forKey: .posterPalette)
     }
@@ -1320,7 +1326,8 @@ struct MediaDetail: Decodable, Identifiable {
             customLogoUrl: customLogoUrl,
             tvUnlistedSeasons: tvUnlistedSeasons,
             tvUnlistedEpisodes: tvUnlistedEpisodes,
-            animeRows: animeRows
+            animeRows: animeRows,
+            bookEdition: bookEdition
         )
     }
 
@@ -1369,7 +1376,8 @@ struct MediaDetail: Decodable, Identifiable {
             customLogoUrl: customLogoUrl,
             tvUnlistedSeasons: tvUnlistedSeasons,
             tvUnlistedEpisodes: tvUnlistedEpisodes,
-            animeRows: animeRows
+            animeRows: animeRows,
+            bookEdition: bookEdition
         )
     }
 
@@ -1418,7 +1426,8 @@ struct MediaDetail: Decodable, Identifiable {
             customLogoUrl: response.customLogoUrl,
             tvUnlistedSeasons: tvUnlistedSeasons,
             tvUnlistedEpisodes: tvUnlistedEpisodes,
-            animeRows: animeRows
+            animeRows: animeRows,
+            bookEdition: bookEdition
         )
     }
 
@@ -1467,7 +1476,8 @@ struct MediaDetail: Decodable, Identifiable {
             customLogoUrl: customLogoUrl,
             tvUnlistedSeasons: tvUnlistedSeasons,
             tvUnlistedEpisodes: tvUnlistedEpisodes,
-            animeRows: animeRows
+            animeRows: animeRows,
+            bookEdition: bookEdition
         )
     }
 
@@ -1516,7 +1526,8 @@ struct MediaDetail: Decodable, Identifiable {
             customLogoUrl: customLogoUrl,
             tvUnlistedSeasons: tvUnlistedSeasons,
             tvUnlistedEpisodes: tvUnlistedEpisodes,
-            animeRows: animeRows
+            animeRows: animeRows,
+            bookEdition: bookEdition
         )
     }
 
@@ -1569,7 +1580,8 @@ struct MediaDetail: Decodable, Identifiable {
             customLogoUrl: customLogoUrl,
             tvUnlistedSeasons: tvUnlistedSeasons,
             tvUnlistedEpisodes: tvUnlistedEpisodes,
-            animeRows: animeRows
+            animeRows: animeRows,
+            bookEdition: bookEdition
         )
     }
 
