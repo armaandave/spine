@@ -120,7 +120,8 @@ def state(preference, *, item=None, metadata=None):
     """
     details = (metadata or {}).get("details") or {}
     default_pages = (item.total_pages if item else None) or details.get("number_of_pages") or None
-    default_format = details.get("format")
+    # Open Library's pages say physical_format.
+    default_format = details.get("format") or details.get("physical_format")
     return {
         "is_default": preference is None,
         "source": (preference.source or None) if preference else None,
@@ -152,6 +153,7 @@ def details_with_edition(details, edition):
     if edition["id"]:
         details.update(
             format=edition["edition_format"],
+            physical_format=edition["edition_format"],
             publishers=[edition["publisher"]] if edition["publisher"] else None,
             publish_date=edition["release_date"],
         )
@@ -346,7 +348,7 @@ def _is_this_book(edition, book, *, source, media_id):
     """Return whether a scan is of the book whose page it was made on.
 
     By id, else by title: Hardcover holds some books twice, and Open Library has its own
-    ids. A subtitle or a "(Movie Tie-In)" doesn't make it another book.
+    ids. A "(Movie Tie-In)" doesn't make it another book, and a subtitle might.
     """
     if (book["source"], book["media_id"]) == (source, str(media_id)):
         return True
@@ -357,5 +359,5 @@ def _is_this_book(edition, book, *, source, media_id):
 
 def _titles(value):
     raw = str(value or "")
-    names = (raw, re.sub(r"\([^)]*\)", " ", raw), raw.split(":", 1)[0])
+    names = (raw, re.sub(r"\([^)]*\)", " ", raw))
     return {name for part in names if (name := normalize_search_text(part))}

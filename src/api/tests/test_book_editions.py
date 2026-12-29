@@ -93,6 +93,7 @@ METADATA = {
 
 
 def http_error(status_code):
+    """Return what a provider's failed request raises."""
     response = MagicMock(status_code=status_code, text="", headers={})
     response.json.return_value = {}
     return requests.HTTPError(response=response)
@@ -102,6 +103,7 @@ class Providers:
     """Answers for Hardcover and Open Library, by what a request asks."""
 
     def __init__(self):
+        """Start with one book's editions and nothing by ISBN."""
         self.editions = [NO_LENGTH, ACE, HOLDER]
         self.by_isbn = {}
         self.open_library = {}
@@ -175,7 +177,8 @@ class EditionTestCase(TestCase):
 
 
 class OwnLengthTests(EditionTestCase):
-    # BE-001.
+    """BE-001: a length is one reader's."""
+
     def test_a_length_is_one_readers_and_the_shared_book_never_changes(self):
         self.read_to(100)
         self.read_to(100, user=self.other)
@@ -242,7 +245,8 @@ class OwnLengthTests(EditionTestCase):
 
 
 class ReadingTests(EditionTestCase):
-    # BE-003.
+    """BE-003: the read under way moves onto the copy held."""
+
     def test_a_page_typed_stays_that_page_of_the_new_copy(self):
         self.read_to(100)
 
@@ -307,7 +311,8 @@ class ReadingTests(EditionTestCase):
 
 
 class PastReadTests(EditionTestCase):
-    # BE-003, STAT-201.
+    """BE-003, STAT-201: logged reads keep their length."""
+
     def test_a_logged_read_keeps_the_length_it_was_read_in(self):
         _book, entry = self.finish()
         DiaryEntry.objects.filter(pk=entry.pk).update(rating=Decimal(9), review="Better than the first.")
@@ -333,7 +338,8 @@ class PastReadTests(EditionTestCase):
 
 
 class CoverTests(EditionTestCase):
-    # BE-004.
+    """BE-004: the held edition's cover."""
+
     cover = "https://assets.hardcover.app/edition/2.jpeg"
     own_pick = "https://example.com/my-pick.jpg"
 
@@ -377,7 +383,8 @@ class CoverTests(EditionTestCase):
 
 
 class EditionListTests(EditionTestCase):
-    # BE-002.
+    """BE-002: the editions to pick from."""
+
     def test_most_read_first_with_no_length_last_and_repeats_and_audio_out(self):
         self.providers.editions = [
             NO_LENGTH,
@@ -405,7 +412,8 @@ class EditionListTests(EditionTestCase):
 
 
 class ScanTests(EditionTestCase):
-    # BE-005.
+    """BE-005: a scanned ISBN."""
+
     def scan(self, isbn, expected=200):
         response = self.client.get(f"{BASE}editions/isbn/{isbn}/")
         self.assertEqual(response.status_code, expected, response.data)
@@ -466,6 +474,11 @@ class ScanTests(EditionTestCase):
         self.assertEqual(found["status"], "other_book")
         self.assertEqual((found["book"]["media_id"], found["book"]["title"]), ("5", "Children of Dune"))
 
+    def test_a_title_that_only_starts_the_same_is_another_book(self):
+        prequel = {**BOOK, "id": 6, "title": "Dune Messiah: The Graphic Novel"}
+        self.providers.by_isbn = {"9780441172696": {**ACE, "title": prequel["title"], "book": prequel}}
+        self.assertEqual(self.scan("9780441172696")["status"], "other_book")
+
     def test_hardcovers_second_record_of_a_book_is_still_that_book(self):
         self.providers.by_isbn = {"9780441172696": {**ACE, "title": "Dune 2", "book": {**BOOK, "id": 9, "canonical_id": 427393}}}
         self.assertEqual(self.scan("9780441172696")["status"], "matched")
@@ -476,6 +489,8 @@ class ScanTests(EditionTestCase):
 
 
 class BookPageTests(EditionTestCase):
+    """The book page shows the copy held."""
+
     def page(self, user=None):
         self.client.force_authenticate(user or self.user)
         with patch("api.services.media.provider_services.get_media_metadata", return_value=METADATA):
@@ -513,6 +528,8 @@ class BookPageTests(EditionTestCase):
 
 
 class ProviderTests(TestCase):
+    """The providers' own answers."""
+
     def test_hardcovers_refusal_is_an_error_and_never_an_empty_list(self):
         cache.clear()
         with (
@@ -523,6 +540,8 @@ class ProviderTests(TestCase):
 
 
 class IsbnPairTests(SimpleTestCase):
+    """Both forms of an ISBN."""
+
     def test_both_forms_come_from_either(self):
         self.assertEqual(isbn_pair("978-0-441-17269-6"), ("9780441172696", "0441172695"))
         self.assertEqual(isbn_pair("0441172695"), ("9780441172696", "0441172695"))
