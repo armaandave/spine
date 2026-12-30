@@ -1875,8 +1875,6 @@ struct MediaCreditPresentation: Hashable {
 private struct MediaDetailChip: Hashable, Identifiable {
     let label: String
     let discoverRequest: MediaDiscoverRequest?
-    /// The book's edition, which opens the ones to pick from.
-    var opensEditions = false
 
     var id: String {
         [label, discoverRequest?.id ?? "_"].joined(separator: ":")
@@ -5055,31 +5053,14 @@ private struct MediaDetailPageView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Browse \(chip.label)")
-            } else if chip.opensEditions {
-                Button {
-                    isEditionSheetPresented = true
-                } label: {
-                    chipLabel(chip.label, showsMenu: true)
-                        .contentShape(.rect.inset(by: -7))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Edition, \(chip.label)")
-                .accessibilityIdentifier("book.edition")
             } else {
                 chipLabel(chip.label)
             }
         }
     }
 
-    private func chipLabel(_ label: String, showsMenu: Bool = false) -> some View {
-        HStack(spacing: 5) {
-            Text(label)
-            if showsMenu {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 8, weight: .heavy))
-                    .foregroundStyle(.white.opacity(0.5))
-            }
-        }
+    private func chipLabel(_ label: String) -> some View {
+        Text(label)
             .font(.system(size: 11, weight: .bold))
             .foregroundStyle(.white.opacity(0.82))
             .lineLimit(1)
@@ -5112,9 +5093,7 @@ private struct MediaDetailPageView: View {
         if ["tv", "anime"].contains(detail.ref.mediaType), let episodes = episodeCount(detail) {
             chips.append(MediaDetailChip(label: "\(episodes) episodes", discoverRequest: nil))
         }
-        if let edition = detail.bookEdition {
-            chips.append(MediaDetailChip(label: edition.label, discoverRequest: nil, opensEditions: true))
-        } else if detail.ref.mediaType == "book", let pages = detailString(detail, "number_of_pages") ?? detailString(detail, "pages") {
+        if detail.ref.mediaType == "book", let pages = detailString(detail, "number_of_pages") ?? detailString(detail, "pages") {
             chips.append(MediaDetailChip(label: "\(pages) pages", discoverRequest: nil))
         }
         if detail.ref.mediaType == "manga", let chapters = detailString(detail, "number_of_chapters") {
@@ -5292,6 +5271,9 @@ private struct MediaDetailPageView: View {
             DetailFactRow(label: "Status", value: detailString(detail, "status")),
             DetailFactRow(label: "Format", value: detailString(detail, "format")),
         ]
+        if let edition = detail.bookEdition {
+            rows.insert(DetailFactRow(label: "Edition", value: edition.label) { isEditionSheetPresented = true }, at: 0)
+        }
 
         switch mediaType {
         case "movie":
@@ -7201,6 +7183,8 @@ struct DetailFactRow: Identifiable {
     var people: [MediaPersonCredit]
     var companies: [MediaCompanyCredit]
     var destination: URL?
+    /// Opens choices for the value.
+    var onChoose: (() -> Void)?
 
     var id: String { label }
     var isEmpty: Bool { label.isEmpty || (value?.isEmpty != false && people.isEmpty && companies.isEmpty) }
@@ -7209,7 +7193,7 @@ struct DetailFactRow: Identifiable {
     }
 
     private static let symbolNames: [String: String] = [
-        "Status": "flag", "Format": "tag", "Physical Format": "book.closed", "Release Type": "opticaldisc",
+        "Status": "flag", "Format": "tag", "Edition": "books.vertical", "Physical Format": "book.closed", "Release Type": "opticaldisc",
         "Release Date": "calendar", "First Aired": "calendar", "Aired": "calendar", "Publish Date": "calendar",
         "Year": "calendar", "Last Aired": "calendar.badge.clock", "Broadcast": "antenna.radiowaves.left.and.right",
         "Runtime": "clock", "Time to Beat": "hourglass",
@@ -7228,12 +7212,13 @@ struct DetailFactRow: Identifiable {
         "Country": "globe", "Languages": "character.bubble", "Platforms": "gamecontroller",
     ]
 
-    init(label: String, value: String?, destination: URL? = nil) {
+    init(label: String, value: String?, destination: URL? = nil, onChoose: (() -> Void)? = nil) {
         self.label = label
         self.value = value
         people = []
         companies = []
         self.destination = destination
+        self.onChoose = onChoose
     }
 
     init(label: String, people: [MediaPersonCredit]) {
@@ -7305,6 +7290,12 @@ struct DetailFactRowView: View {
             .buttonStyle(MediaDetailRowButtonStyle())
             .accessibilityLabel("\(row.label), \(row.value ?? "")")
             .accessibilityHint("Opens in the system browser")
+        } else if let onChoose = row.onChoose {
+            Button(action: onChoose) {
+                layout(trailingSymbol: "chevron.down")
+            }
+            .buttonStyle(MediaDetailRowButtonStyle())
+            .accessibilityLabel("\(row.label), \(row.value ?? "")")
         } else if row.people.count == 1, let person = row.people.first, let personRef = person.personRef {
             Button {
                 onPersonSelected(personRef)

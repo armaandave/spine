@@ -47,10 +47,10 @@ struct BookEditionState: Codable, Hashable {
     let totalPages: Int?
     let defaultPages: Int?
 
-    /// "Paperback · 304p" on the book's page.
+    /// "Paperback · 304p" in the book's details.
     var label: String {
         guard let editionFormat else {
-            return totalPages.map { "\($0) pages" } ?? "Edition"
+            return totalPages.map { "\($0) pages" } ?? "Choose"
         }
         return [editionFormat, totalPages.map { "\($0)p" }].compactMap { $0 }.joined(separator: " · ")
     }
