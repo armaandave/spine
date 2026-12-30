@@ -134,25 +134,70 @@ class WritesAtOnceTests(TransactionTestCase):
         self.assertEqual({call.kwargs["task_id"] for call in task.apply_async.call_args_list}, {run.task_id})
         self.assertEqual({response.data["task_id"] for response in responses}, {run.task_id})
 
-    def test_two_editors_of_a_ranked_list_leave_its_places_whole(self):
+    def held_at_its_write(self, write, first, second):
+        """Stop the first request just before `write`, send the second, return both."""
+        writing, second_done = threading.Event(), threading.Event()
+        responses = [None, None]
+        real_write = getattr(CustomListItem.objects, write)
+
+        def held_write(*args, **kwargs):
+            if not writing.is_set():
+                writing.set()
+                # The second can't finish while the first has the list: this runs out.
+                second_done.wait(timeout=3)
+            return real_write(*args, **kwargs)
+
+        def send(index, user, method, path, body):
+            client = APIClient(raise_request_exception=False)
+            client.force_authenticate(user)
+            try:
+                responses[index] = getattr(client, method)(path, body, format="json")
+            finally:
+                connection.close()
+
+        with patch.object(CustomListItem.objects, write, held_write):
+            threads = [threading.Thread(target=send, args=(index, *request)) for index, request in enumerate((first, second))]
+            threads[0].start()
+            self.assertTrue(writing.wait(timeout=20))
+            threads[1].start()
+            threads[1].join(timeout=60)
+            second_done.set()
+            threads[0].join(timeout=60)
+        self.assertNotIn(None, responses)
+        return responses
+
+    def ranked_list(self, films):
         custom_list = CustomList.objects.create(owner=self.owner, name="Films", is_ranked=True)
         custom_list.collaborators.add(self.helper)
-        held, added = self.films[:4], self.films[4:]
-        for position, item in enumerate(held, start=1):
+        for position, item in enumerate(films, start=1):
             CustomListItem.objects.create(custom_list=custom_list, item=item, position=position)
-        base = f"/api/v1/lists/{custom_list.id}/items/"
-        order = {"item_ids": [item.id for item in reversed(held)]}
+        return custom_list, f"/api/v1/lists/{custom_list.id}/items/"
 
-        responses = self.at_once(
-            *[(self.helper, "post", base, {"ref": self.ref(item)}, "json") for item in added],
-            (self.owner, "delete", f"{base}{held[0].id}/", None, "json"),
-            (self.owner, "delete", f"{base}{held[1].id}/", None, "json"),
-            (self.owner, "patch", f"{base}reorder/", order, "json"),
+    def places(self, custom_list):
+        rows = CustomListItem.objects.filter(custom_list=custom_list).order_by("position")
+        return list(rows.values_list("item__title", "position"))
+
+    def test_two_editors_adding_at_once_take_different_places(self):
+        custom_list, items = self.ranked_list(self.films[:2])
+
+        responses = self.held_at_its_write(
+            "get_or_create",
+            (self.owner, "post", items, {"ref": self.ref(self.films[2])}),
+            (self.helper, "post", items, {"ref": self.ref(self.films[3])}),
         )
 
-        *others, reorder = [response.status_code for response in responses]
-        self.assertEqual(others, [201] * 4 + [204] * 2)
-        # The order was right only if it got in first.
-        self.assertIn(reorder, (200, 400))
-        positions = CustomListItem.objects.filter(custom_list=custom_list).values_list("position", flat=True)
-        self.assertEqual(sorted(positions), [1, 2, 3, 4, 5, 6])
+        self.assertEqual([response.status_code for response in responses], [201, 201])
+        self.assertEqual(self.places(custom_list), [("Film 1", 1), ("Film 2", 2), ("Film 3", 3), ("Film 4", 4)])
+
+    def test_a_removal_during_a_reorder_leaves_no_gap(self):
+        custom_list, items = self.ranked_list(self.films[:4])
+        order = {"item_ids": [item.id for item in reversed(self.films[:4])]}
+
+        responses = self.held_at_its_write(
+            "bulk_update",
+            (self.owner, "patch", f"{items}reorder/", order),
+            (self.helper, "delete", f"{items}{self.films[2].id}/", None),
+        )
+
+        self.assertEqual([response.status_code for response in responses], [200, 204])
+        self.assertEqual(self.places(custom_list), [("Film 4", 1), ("Film 2", 2), ("Film 1", 3)])

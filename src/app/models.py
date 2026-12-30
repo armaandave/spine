@@ -2546,10 +2546,12 @@ class DiaryMutation(models.Model):
     """At-most-once record of a film, album or book log that carried a mutation ID.
 
     The unique row is claimed in the log's own transaction (api.services.log_once), and
-    the fingerprint ties the ID to the request it saved.
+    the fingerprint ties the ID to the request it saved. No database constraint on its
+    links: code from before this table can still delete a log or an account after a
+    rollback, and a row whose log is gone reads as a deleted log.
     """
 
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, db_constraint=False)
     operation = models.CharField(max_length=32)
     mutation_id = models.UUIDField()
     fingerprint = models.CharField(max_length=64)
@@ -2559,6 +2561,7 @@ class DiaryMutation(models.Model):
         blank=True,
         on_delete=models.SET_NULL,
         related_name="+",
+        db_constraint=False,
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
