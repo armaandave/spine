@@ -17,6 +17,7 @@ final class MyAnimeListImportRepositoryTests: RefreshTestCase {
             fileData: gzipBytes,
             fileName: "animelist_1727800000_-_12345.xml.gz",
             mode: .overwrite,
+            uploadId: UUID(),
             progressHandler: nil
         )
 
@@ -43,6 +44,7 @@ final class MyAnimeListImportRepositoryTests: RefreshTestCase {
             fileData: xml,
             fileName: "mangalist.xml",
             mode: .new,
+            uploadId: UUID(),
             progressHandler: nil
         )
 

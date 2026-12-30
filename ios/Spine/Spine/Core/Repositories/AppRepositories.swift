@@ -56,6 +56,12 @@ protocol MediaRepository {
     func setHomePicture(ref: MediaRef, backdropURL: String) async throws -> HomePictureResponse
     func logos(ref: MediaRef) async throws -> [LogoOption]
     func saveLogo(ref: MediaRef, logoURL: String) async throws -> LogoSaveResponse
+    func bookEditions(ref: MediaRef) async throws -> BookEditionList
+    func saveBookEdition(ref: MediaRef, request: BookEditionSaveRequest) async throws -> BookEditionState
+    func clearBookEdition(ref: MediaRef) async throws -> BookEditionState
+    func scanBook(ref: MediaRef, isbn: String) async throws -> BookScanResult
+    func findBook(isbn: String) async throws -> BookScanResult
+    func resetPoster(ref: MediaRef) async throws -> PosterSaveResponse
 }
 
 protocol MusicRepository {
@@ -170,6 +176,30 @@ extension MediaRepository {
 
     func lists(ref _: MediaRef) async throws -> MediaLists {
         MediaLists()
+    }
+
+    func bookEditions(ref _: MediaRef) async throws -> BookEditionList {
+        throw APIError.httpStatus(501, nil)
+    }
+
+    func saveBookEdition(ref _: MediaRef, request _: BookEditionSaveRequest) async throws -> BookEditionState {
+        throw APIError.httpStatus(501, nil)
+    }
+
+    func clearBookEdition(ref _: MediaRef) async throws -> BookEditionState {
+        throw APIError.httpStatus(501, nil)
+    }
+
+    func scanBook(ref _: MediaRef, isbn _: String) async throws -> BookScanResult {
+        throw APIError.httpStatus(501, nil)
+    }
+
+    func findBook(isbn _: String) async throws -> BookScanResult {
+        throw APIError.httpStatus(501, nil)
+    }
+
+    func resetPoster(ref _: MediaRef) async throws -> PosterSaveResponse {
+        throw APIError.httpStatus(501, nil)
     }
 }
 
@@ -387,7 +417,8 @@ protocol ActivityRepository {
     /// All of a post's comments, oldest first.
     func comments(post: ActivityPostRef) async throws -> [PostComment]
     /// Comments on the post, or replies to `parentId`, a comment on it.
-    func addComment(post: ActivityPostRef, body: String, parentId: Int?) async throws -> PostComment
+    /// Sending again under the same mutation ID returns the comment it already posted.
+    func addComment(post: ActivityPostRef, body: String, parentId: Int?, mutationId: UUID) async throws -> PostComment
     func deleteComment(id: Int) async throws
 }
 
@@ -425,7 +456,7 @@ extension ActivityRepository {
         []
     }
 
-    func addComment(post _: ActivityPostRef, body _: String, parentId _: Int?) async throws -> PostComment {
+    func addComment(post _: ActivityPostRef, body _: String, parentId _: Int?, mutationId _: UUID) async throws -> PostComment {
         fatalError("Not implemented")
     }
 
@@ -828,16 +859,19 @@ protocol StreamingRepository {
 }
 
 protocol ImportRepository {
+    /// Each file goes with an upload ID: sending it again under the same one returns the import it already started.
     func queueLetterboxdImport(
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse
     func queueStoryGraphImport(
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse
     /// The export's shelves that need their owner to say what they are.
@@ -847,18 +881,21 @@ protocol ImportRepository {
         fileName: String,
         mode: ImportMode,
         shelfStatuses: [String: String],
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse
     func queueMarginsImport(
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse
     func queueMyAnimeListImport(
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)?
     ) async throws -> ImportQueueResponse
     func importTaskStatus(taskId: String) async throws -> ImportTaskStatus
@@ -1249,6 +1286,37 @@ struct APIMediaRepository: MediaRepository {
             authenticated: true
         )
         return response.posters
+    }
+
+    func bookEditions(ref: MediaRef) async throws -> BookEditionList {
+        try await client.get("/media/\(ref.source)/\(ref.mediaType)/\(ref.mediaId)/editions/", authenticated: true)
+    }
+
+    func saveBookEdition(ref: MediaRef, request: BookEditionSaveRequest) async throws -> BookEditionState {
+        try await client.put(
+            "/media/\(ref.source)/\(ref.mediaType)/\(ref.mediaId)/edition/",
+            body: request,
+            authenticated: true
+        )
+    }
+
+    func clearBookEdition(ref: MediaRef) async throws -> BookEditionState {
+        try await client.delete("/media/\(ref.source)/\(ref.mediaType)/\(ref.mediaId)/edition/", authenticated: true)
+    }
+
+    func scanBook(ref: MediaRef, isbn: String) async throws -> BookScanResult {
+        try await client.get(
+            "/media/\(ref.source)/\(ref.mediaType)/\(ref.mediaId)/editions/isbn/\(isbn)/",
+            authenticated: true
+        )
+    }
+
+    func findBook(isbn: String) async throws -> BookScanResult {
+        try await client.get("/media/book/isbn/\(isbn)/", authenticated: true)
+    }
+
+    func resetPoster(ref: MediaRef) async throws -> PosterSaveResponse {
+        try await client.delete("/media/\(ref.source)/\(ref.mediaType)/\(ref.mediaId)/poster/", authenticated: true)
     }
 
     func savePoster(ref: MediaRef, posterURL: String) async throws -> PosterSaveResponse {
@@ -1943,10 +2011,10 @@ struct APIActivityRepository: ActivityRepository {
         }
     }
 
-    func addComment(post: ActivityPostRef, body: String, parentId: Int?) async throws -> PostComment {
+    func addComment(post: ActivityPostRef, body: String, parentId: Int?, mutationId: UUID) async throws -> PostComment {
         try await client.post(
             "\(Self.path(for: post))comments/",
-            body: PostCommentRequest(body: body, parentId: parentId),
+            body: PostCommentRequest(body: body, parentId: parentId, mutationId: mutationId),
             authenticated: true
         )
     }
@@ -2480,11 +2548,12 @@ struct APIImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)? = nil
     ) async throws -> ImportQueueResponse {
         try await client.uploadMultipart(
             "/imports/letterboxd/",
-            formFields: ["mode": mode.rawValue],
+            formFields: ["mode": mode.rawValue, "upload_id": uploadId.uuidString],
             fileFieldName: "file",
             fileName: fileName,
             fileData: fileData,
@@ -2498,11 +2567,12 @@ struct APIImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)? = nil
     ) async throws -> ImportQueueResponse {
         try await client.uploadMultipart(
             "/imports/storygraph/",
-            formFields: ["mode": mode.rawValue],
+            formFields: ["mode": mode.rawValue, "upload_id": uploadId.uuidString],
             fileFieldName: "file",
             fileName: fileName,
             fileData: fileData,
@@ -2531,9 +2601,10 @@ struct APIImportRepository: ImportRepository {
         fileName: String,
         mode: ImportMode,
         shelfStatuses: [String: String],
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)? = nil
     ) async throws -> ImportQueueResponse {
-        var formFields = ["mode": mode.rawValue]
+        var formFields = ["mode": mode.rawValue, "upload_id": uploadId.uuidString]
         if !shelfStatuses.isEmpty {
             formFields["shelf_statuses"] = String(decoding: try JSONEncoder().encode(shelfStatuses), as: UTF8.self)
         }
@@ -2553,11 +2624,12 @@ struct APIImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)? = nil
     ) async throws -> ImportQueueResponse {
         try await client.uploadMultipart(
             "/imports/margins/",
-            formFields: ["mode": mode.rawValue],
+            formFields: ["mode": mode.rawValue, "upload_id": uploadId.uuidString],
             fileFieldName: "file",
             fileName: fileName,
             fileData: fileData,
@@ -2571,11 +2643,12 @@ struct APIImportRepository: ImportRepository {
         fileData: Data,
         fileName: String,
         mode: ImportMode,
+        uploadId: UUID,
         progressHandler: (@MainActor @Sendable (Double) -> Void)? = nil
     ) async throws -> ImportQueueResponse {
         try await client.uploadMultipart(
             "/imports/mal_export/",
-            formFields: ["mode": mode.rawValue],
+            formFields: ["mode": mode.rawValue, "upload_id": uploadId.uuidString],
             fileFieldName: "file",
             fileName: fileName,
             fileData: fileData,

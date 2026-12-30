@@ -224,7 +224,7 @@ def create_diary_entry(
             tags=tags,
             review_title=review_title,
             contains_spoilers=contains_spoilers,
-            mutation_id=uuid4(),
+            mutation_id=mutation_id or uuid4(),
             import_source=import_source,
             import_source_id=import_source_id,
             import_source_order=import_source_order,

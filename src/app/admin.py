@@ -11,6 +11,7 @@ from app.external_ratings import RATING_SOURCES
 
 from app.models import (
     HomePicture,
+    BookEditionPreference,
     BookSession,
     CustomBackdropPreference,
     CustomLogoPreference,
@@ -213,6 +214,14 @@ class CustomLogoPreferenceAdmin(admin.ModelAdmin):
     list_filter = ["user"]
 
 
+class BookEditionPreferenceAdmin(admin.ModelAdmin):
+    """Custom admin for BookEditionPreference model."""
+
+    search_fields = ["item__title", "user__username", "isbn_13", "isbn_10"]
+    list_display = ["__str__", "edition_format", "publisher", "edition_pages", "custom_pages", "updated_at"]
+    list_filter = ["user"]
+
+
 class DiaryEntryAdmin(admin.ModelAdmin):
     """Custom admin for DiaryEntry model with search and filter options."""
     
@@ -250,6 +259,7 @@ class BookSessionAdmin(admin.ModelAdmin):
 admin.site.register(CustomPosterPreference, CustomPosterPreferenceAdmin)
 admin.site.register(CustomBackdropPreference, CustomBackdropPreferenceAdmin)
 admin.site.register(CustomLogoPreference, CustomLogoPreferenceAdmin)
+admin.site.register(BookEditionPreference, BookEditionPreferenceAdmin)
 admin.site.register(DiaryEntry, DiaryEntryAdmin)
 admin.site.register(Tag, TagAdmin)
 admin.site.register(DiaryEntryTag, DiaryEntryTagAdmin)
@@ -265,6 +275,7 @@ SpecialModels = [
     "CustomBackdropPreference",
     "CustomLogoPreference",
     "CustomPosterPreference",
+    "BookEditionPreference",
     "PosterPalette",
     "DiaryEntry",
     "Tag",
@@ -285,6 +296,7 @@ SpecialModels = [
     "UserMessage",
     "TVListing",
     "TVMutation",
+    "DiaryMutation",
     "AnimeListing",
     "AnimeMark",
     "AnimeViewing",

@@ -234,6 +234,9 @@ def edit(request):
     )
     if custom_list.user_can_edit(request.user):
         form = CustomListForm(request.POST, instance=custom_list)
+        if custom_list.owner != request.user:
+            # Only the owner chooses who else edits it.
+            del form.fields["collaborators"]
         if form.is_valid():
             form.save()
             logger.info("%s list edited successfully.", custom_list)
@@ -319,7 +322,7 @@ def list_item_toggle(request):
     exposure.require_media_type(item.media_type)
     custom_list = get_object_or_404(
         CustomList.objects.filter(
-            Q(owner=request.user) | Q(collaborators=request.user),
+            CustomList.edited_by(request.user),
             id=custom_list_id,
             list_type=CustomList.ListType.MEDIA,
         ).distinct(),  # To prevent duplicates, when user is owner and collaborator

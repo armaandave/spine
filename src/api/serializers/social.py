@@ -34,6 +34,8 @@ class CommentWriteSerializer(serializers.Serializer):
 
     body = serializers.CharField(max_length=2000)
     parent_id = serializers.IntegerField(min_value=1, required=False)
+    # The same for every retry of one send; installed builds from before it send none.
+    mutation_id = serializers.UUIDField(required=False)
 
 
 class NotificationSettingsSerializer(serializers.ModelSerializer):

@@ -8,6 +8,7 @@ from django.conf import settings
 from django.core.cache import cache
 
 from app import helpers
+from app.canonical_pages import EDITIONS_FIELD, canonical_pages
 from app.models import Item, MediaTypes, Sources
 from app.providers import quota, services
 from app.providers.search_rank import rank_results
@@ -219,7 +220,11 @@ def search_people(query, *, limit=10, timeout=None):
 
 
 def lookup_book_by_isbn(isbn):
-    """Return the Hardcover book related to an exact edition ISBN."""
+    """Return the Hardcover book related to an exact edition ISBN.
+
+    Its length is the book's (canonical_pages), not that edition's: the Item it makes is
+    everyone's. The edition's own only stands in when there's no better.
+    """
     normalized = str(isbn or "").strip().upper()
     if not normalized:
         return None
@@ -231,30 +236,31 @@ def lookup_book_by_isbn(isbn):
     if cached is not None:
         return cached
 
-    query = """
-    query BookByISBN($isbn: String!) {
+    query = f"""
+    query BookByISBN($isbn: String!) {{
       editions(
-        where: {
+        where: {{
           _or: [
-            {isbn_13: {_eq: $isbn}},
-            {isbn_10: {_eq: $isbn}}
+            {{isbn_13: {{_eq: $isbn}}}},
+            {{isbn_10: {{_eq: $isbn}}}}
           ]
-        },
-        order_by: {users_count: desc},
+        }},
+        order_by: {{users_count: desc}},
         limit: 1
-      ) {
+      ) {{
         isbn_10
         isbn_13
         pages
-        book {
+        book {{
           id
           title
           pages
           cached_image(path: "url")
           cached_contributors(path: "[0]['author']['name']")
-        }
-      }
-    }
+          {EDITIONS_FIELD}
+        }}
+      }}
+    }}
     """
 
     try:
@@ -285,7 +291,7 @@ def lookup_book_by_isbn(isbn):
         cache.set(cache_key, False, timeout=24 * 60 * 60)
         return None
 
-    total_pages = edition.get("pages") or book_data.get("pages")
+    total_pages = _canonical_pages(book_data) or edition.get("pages") or book_data.get("pages")
     result = {
         "media_id": str(book_data["id"]),
         "source": Sources.HARDCOVER.value,
@@ -301,6 +307,129 @@ def lookup_book_by_isbn(isbn):
     return result
 
 
+def _canonical_pages(book_data):
+    """Return the length of the copy a book's readers hold, or None."""
+    return canonical_pages(book_data.get("editions"), title=book_data.get("title"))
+
+
+EDITIONS_LIMIT = 200
+EDITIONS_TIMEOUT = 60 * 60 * 24
+AUDIOBOOK = "Listened"
+EDITION_FIELDS = """
+id
+title
+edition_format
+pages
+isbn_10
+isbn_13
+release_date
+users_count
+cached_image(path: "url")
+publisher { name }
+language { language }
+reading_format { format }
+"""
+
+
+def book_editions(media_id):
+    """Return a book's editions, the ones with most readers first.
+
+    One request, kept a day. Audiobooks are left out: they have no pages to read by.
+    """
+    cache_key = f"{Sources.HARDCOVER.value}_editions_v1_{media_id}"
+    data = cache.get(cache_key)
+    if data is None:
+        query = f"""
+        query BookEditions($book_id: Int!, $limit: Int!) {{
+          editions(
+            where: {{book_id: {{_eq: $book_id}}}},
+            order_by: {{users_count: desc}},
+            limit: $limit
+          ) {{ {EDITION_FIELDS} }}
+        }}
+        """
+        rows = _editions(query, {"book_id": int(media_id), "limit": EDITIONS_LIMIT})
+        data = [_edition(row) for row in rows if (row.get("reading_format") or {}).get("format") != AUDIOBOOK]
+        cache.set(cache_key, data, EDITIONS_TIMEOUT)
+    return data
+
+
+def edition(edition_id):
+    """Return one edition by its Hardcover id, or None."""
+    query = f"""
+    query Edition($id: Int!) {{
+      editions(where: {{id: {{_eq: $id}}}}, limit: 1) {{ {EDITION_FIELDS} }}
+    }}
+    """
+    rows = _editions(query, {"id": int(edition_id)})
+    return _edition(rows[0]) if rows else None
+
+
+def edition_by_isbn(isbn_13, isbn_10):
+    """Return (the edition with this ISBN, the book it is of), or None."""
+    isbns = [isbn for isbn in (isbn_13, isbn_10) if isbn]
+    query = f"""
+    query EditionByISBN($isbns: [String!]!) {{
+      editions(
+        where: {{_or: [{{isbn_13: {{_in: $isbns}}}}, {{isbn_10: {{_in: $isbns}}}}]}},
+        order_by: {{users_count: desc}},
+        limit: 1
+      ) {{
+        {EDITION_FIELDS}
+        book {{
+          id
+          canonical_id
+          title
+          cached_image(path: "url")
+          cached_contributors(path: "[0]['author']['name']")
+        }}
+      }}
+    }}
+    """
+    rows = _editions(query, {"isbns": isbns})
+    book_data = (rows[0].get("book") or {}) if rows else {}
+    if not book_data.get("id"):
+        return None
+    return _edition(rows[0]), {
+        "source": Sources.HARDCOVER.value,
+        # A duplicate record points at the one its readers use.
+        "media_id": str(book_data.get("canonical_id") or book_data["id"]),
+        "title": book_data.get("title") or rows[0].get("title") or "",
+        "author": book_data.get("cached_contributors") or None,
+        "image": book_data.get("cached_image") or None,
+    }
+
+
+def _editions(query, variables):
+    try:
+        response = graphql_request(query, variables)
+    except requests.RequestException as error:
+        raise services.ProviderAPIError(Sources.HARDCOVER.value, error) from error
+    return (response.get("data") or {}).get("editions") or []
+
+
+def _edition(row):
+    """Format one edition row; blanks and zeros are None."""
+    edition_format = (row.get("edition_format") or "").strip()
+    if not edition_format and (row.get("reading_format") or {}).get("format") == "Ebook":
+        edition_format = "Ebook"
+    return {
+        "source": Sources.HARDCOVER.value,
+        "id": str(row["id"]),
+        "title": row.get("title") or "",
+        # Hardcover's readers type it by hand: "ebook", "Paperback", "Mass Market Paperback".
+        "edition_format": edition_format[:1].upper() + edition_format[1:] or None,
+        "pages": row.get("pages") or None,
+        "isbn_13": row.get("isbn_13") or None,
+        "isbn_10": row.get("isbn_10") or None,
+        "publisher": (row.get("publisher") or {}).get("name") or None,
+        "release_date": format_release_date(row.get("release_date")),
+        "image": row.get("cached_image") or None,
+        "users_count": row.get("users_count") or 0,
+        "language": ((row.get("language") or {}).get("language") or "").split(";")[0] or None,
+    }
+
+
 def discover(*, page=1, page_size=None, genre=None, year=None):
     """Browse Hardcover books by genre/tag and/or release year."""
     per_page = page_size or settings.PER_PAGE
@@ -310,14 +439,14 @@ def discover(*, page=1, page_size=None, genre=None, year=None):
     data = cache.get(cache_key)
 
     if data is None:
-        discover_query = """
-        query DiscoverBooks($where: books_bool_exp!, $limit: Int!, $offset: Int!) {
+        discover_query = f"""
+        query DiscoverBooks($where: books_bool_exp!, $limit: Int!, $offset: Int!) {{
           books(
             where: $where,
             limit: $limit,
             offset: $offset,
-            order_by: {ratings_count: desc}
-          ) {
+            order_by: {{ratings_count: desc}}
+          ) {{
             id
             title
             cached_image(path: "url")
@@ -327,13 +456,14 @@ def discover(*, page=1, page_size=None, genre=None, year=None):
             release_year
             pages
             author_name: cached_contributors(path: "[0]['author']['name']")
-          }
-          books_aggregate(where: $where) {
-            aggregate {
+            {EDITIONS_FIELD}
+          }}
+          books_aggregate(where: $where) {{
+            aggregate {{
               count
-            }
-          }
-        }
+            }}
+          }}
+        }}
         """
 
         response = graphql_request(
@@ -355,7 +485,7 @@ def discover(*, page=1, page_size=None, genre=None, year=None):
                 "first_publish_year": row.get("release_year"),
                 "author_name": row.get("author_name"),
                 "release_date": str(row["release_year"]) if row.get("release_year") else None,
-                "pages": row.get("pages"),
+                "pages": _canonical_pages(row) or row.get("pages"),
             }
             for row in rows
         ]
@@ -380,14 +510,15 @@ def _discover_where(*, genre=None, year=None):
 
 def book(media_id):
     """Get metadata for a book from Hardcover."""
-    # v9: release_date is the book's own date, not its default edition's.
-    cache_key = f"{Sources.HARDCOVER.value}_{MediaTypes.BOOK.value}_{media_id}_v9"
+    # v10: the length is worked out from the editions (canonical_pages). v9: release_date
+    # is the book's own date, not its default edition's.
+    cache_key = f"{Sources.HARDCOVER.value}_{MediaTypes.BOOK.value}_{media_id}_v10"
     data = cache.get(cache_key)
 
     if data is None:
-        book_query = """
-        query GetBookDetails($book_id: Int!) {
-          books_by_pk(id: $book_id) {
+        book_query = f"""
+        query GetBookDetails($book_id: Int!) {{
+          books_by_pk(id: $book_id) {{
             id
             title
             cached_image(path: "url")
@@ -401,25 +532,26 @@ def book(media_id):
             canonical_id
             cached_featured_series
             cached_contributors(path: "[0]['author']['name']")
-            contributions(where: {contributable_type: {_eq: "Book"}}) {
+            contributions(where: {{contributable_type: {{_eq: "Book"}}}}) {{
               contribution
-              author {
+              author {{
                 id
                 name
                 cached_image(path: "url")
-              }
-            }
-            default_cover_edition {
+              }}
+            }}
+            default_cover_edition {{
               edition_format
               isbn_13
               isbn_10
               release_date
-              publisher {
+              publisher {{
                 name
-              }
-            }
-          }
-        }
+              }}
+            }}
+            {EDITIONS_FIELD}
+          }}
+        }}
         """
 
         variables = {
@@ -527,13 +659,15 @@ def book(media_id):
         if featured_series and series_items:
             related[featured_series["name"]] = series_items
 
+        pages = _canonical_pages(book_data)
         data = {
             "media_id": book_data["id"],
             "source": Sources.HARDCOVER.value,
             "source_url": f"https://hardcover.app/books/{book_data['slug']}",
             "media_type": MediaTypes.BOOK.value,
             "title": book_data["title"],
-            "max_progress": book_data.get("pages"),
+            "max_progress": pages or book_data.get("pages"),
+            "canonical_pages": pages,
             "image": book_data.get("cached_image") or settings.IMG_NONE,
             "synopsis": book_data.get("description") or "No synopsis available.",
             "genres": get_tags(book_data.get("cached_tags")),
@@ -541,7 +675,7 @@ def book(media_id):
             "score_count": book_data.get("ratings_count", 0),
             "details": {
                 "format": edition_details.get("format"),
-                "number_of_pages": book_data.get("pages"),
+                "number_of_pages": pages or book_data.get("pages"),
                 "publish_date": release_date,
                 "release_date": release_date,  # Formatted release date for details display
                 # The book's first publication, which stats use as its year. None when
@@ -692,9 +826,9 @@ def saved_book(media_id):
 
 
 BOOK_METADATA_BATCH_SIZE = 50
-BOOK_METADATA_BATCH_QUERY = """
-query BookMetadataBatch($ids: [Int!]) {
-  books(where: {id: {_in: $ids}}) {
+BOOK_METADATA_BATCH_QUERY = f"""
+query BookMetadataBatch($ids: [Int!]) {{
+  books(where: {{id: {{_in: $ids}}}}) {{
     id
     title
     cached_tags(path: "Genre")
@@ -702,19 +836,20 @@ query BookMetadataBatch($ids: [Int!]) {
     release_date
     cached_featured_series
     cached_contributors(path: "[0]['author']['name']")
-    contributions(where: {contributable_type: {_eq: "Book"}}) {
+    contributions(where: {{contributable_type: {{_eq: "Book"}}}}) {{
       contribution
-      author {
+      author {{
         id
         name
         cached_image(path: "url")
-      }
-    }
-    default_cover_edition {
+      }}
+    }}
+    default_cover_edition {{
       release_date
-    }
-  }
-}
+    }}
+    {EDITIONS_FIELD}
+  }}
+}}
 """
 SERIES_BATCH_QUERY = """
 query SeriesBatch($ids: [Int!]) {
@@ -773,15 +908,17 @@ def _book_metadata(book_data, featured_series, series):
     related = {}
     if featured_series and series_items:
         related[featured_series["name"]] = series_items
+    pages = _canonical_pages(book_data)
     return {
         "media_id": book_data["id"],
         "source": Sources.HARDCOVER.value,
         "media_type": MediaTypes.BOOK.value,
         "title": book_data.get("title") or "",
-        "max_progress": book_data.get("pages"),
+        "max_progress": pages or book_data.get("pages"),
+        "canonical_pages": pages,
         "genres": get_tags(book_data.get("cached_tags")),
         "details": {
-            "number_of_pages": book_data.get("pages"),
+            "number_of_pages": pages or book_data.get("pages"),
             "publish_date": release_date,
             "release_date": release_date,
             "original_release_date": format_release_date(book_release_date),

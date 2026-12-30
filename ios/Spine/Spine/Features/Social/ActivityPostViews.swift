@@ -31,6 +31,9 @@ final class PostEngagementModel {
     private var sentCommentIds = Set<Int>()
     /// The "@name " that replying to a reply put in front of the draft.
     private var insertedMention: String?
+    /// What a draft that came back from a failed send was sent as. The comment may have posted without the answer
+    /// arriving, so sending the draft again goes under the same ID and can't post it twice.
+    private var unansweredSend: UUID?
 
     init(post: ActivityPostRef, repository: ActivityRepository, onUnauthorized: @escaping () -> Void) {
         self.post = post
@@ -143,12 +146,19 @@ final class PostEngagementModel {
         let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let parent = replyingTo
         let mention = insertedMention
+        let mutationId = unansweredSend ?? UUID()
+        unansweredSend = nil
         draft = ""
         replyingTo = nil
         insertedMention = nil
 
         do {
-            let comment = try await repository.addComment(post: post, body: body, parentId: parent?.id)
+            let comment = try await repository.addComment(
+                post: post,
+                body: body,
+                parentId: parent?.id,
+                mutationId: mutationId
+            )
             sentCommentIds.insert(comment.id)
             comments.append(comment)
             lastSent = comment
@@ -163,9 +173,15 @@ final class PostEngagementModel {
                 draft = body
                 replyingTo = parent
                 insertedMention = mention
+                unansweredSend = mutationId
             }
             actionErrorMessage = error.localizedDescription
             handleUnauthorized(error)
+            // It did post the first time: show it, and what's typed now is a new comment.
+            if (error as? APIError)?.apiErrorCode == "mutation_reused" {
+                unansweredSend = nil
+                await loadComments()
+            }
         }
     }
 

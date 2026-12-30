@@ -119,6 +119,7 @@ class PostCommentsView(APIView):
             request.user,
             serializer.validated_data["body"],
             parent_id=serializer.validated_data.get("parent_id"),
+            mutation_id=serializer.validated_data.get("mutation_id"),
             **self.write_target(request, **target),
         )
         return Response(_comment_payload(comment, request), status=status.HTTP_201_CREATED)

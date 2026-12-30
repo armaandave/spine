@@ -68,7 +68,9 @@ from app import (
 )
 from app.curation import (
     curated_image_url,
+    edition_cover,
     music_picks_apply,
+    pick_poster,
     picked_image_urls,
     prime_curated_artwork,
 )
@@ -144,7 +146,7 @@ DISCOVER_TTL = 60 * 60 * 6
 DISCOVER_EMPTY_TTL = 60 * 5
 DETAIL_TTL = 60 * 60 * 24
 DETAIL_CACHE_VERSION = "v9"
-BOOK_DETAIL_CACHE_VERSION = "v2"
+BOOK_DETAIL_CACHE_VERSION = "v3"
 MOVIE_DETAIL_CACHE_VERSION = "v1"
 EPISODE_DETAIL_CACHE_VERSION = "v1"
 MUSIC_DETAIL_CACHE_VERSION = "v4"
@@ -1186,6 +1188,13 @@ def discover_media(
     }
 
 
+def _details_with_stored_pages(details, item):
+    """Say the length a book's percents are out of, whatever a cached page has."""
+    if item is None or item.media_type != MediaTypes.BOOK.value or not item.total_pages:
+        return details
+    return {**details, "number_of_pages": item.total_pages}
+
+
 def _external_rating_item(ref, metadata):
     item = find_item(ref)
     if item is not None:
@@ -1564,6 +1573,14 @@ def media_detail(  # noqa: C901, PLR0912, PLR0915
             sum(bool(episode.get("history")) for episode in raw_episodes),
             len(episodes),
         )
+    details = _details_with_stored_pages(details_for_api(metadata), item)
+    book_edition = None
+    if media_type == MediaTypes.BOOK.value:
+        from api.services import book_editions
+
+        # The viewer's own copy, whose length and cover are theirs alone (BE-001).
+        book_edition = book_editions.state(book_editions.preference_for(user, item), item=item, metadata=metadata)
+        details = book_editions.details_with_edition(details, book_edition)
     return {
         **summary,
         "overview": synopsis,
@@ -1574,7 +1591,8 @@ def media_detail(  # noqa: C901, PLR0912, PLR0915
         "logo_height": logo.get("height") if logo else None,
         "logo_aspect_ratio": logo.get("aspect_ratio") if logo else None,
         "custom_logo_url": custom_logo_url,
-        "details": details_for_api(metadata),
+        "details": details,
+        **({"book_edition": book_edition} if book_edition else {}),
         **({"music": metadata["music"]} if "music" in metadata else {}),
         "parent": metadata.get("parent"),
         "external_links": metadata.get("external_links", {}),
@@ -3877,22 +3895,25 @@ def save_poster_preference(*, source, media_type, media_id, poster_url, user, se
 
     item = _customizable_item(source=source, media_type=media_type, media_id=media_id, season_number=season_number)
     palette = build_accent_palette(get_poster_accent_from_url(poster_url))
-    CustomPosterPreference.objects.update_or_create(
-        user=user,
-        item=item,
-        defaults={"custom_image_url": poster_url, "accent_color": palette["accent"]},
-    )
-    # Only an admin's pick becomes the title's own cover; an artwork curator's
-    # still shows for everyone through the curated picks.
-    if user.is_staff:
-        item.image = poster_url
-        item.poster_accent_color = palette["accent"]
-        item.save(update_fields=["image", "poster_accent_color"])
+    pick_poster(user, item, poster_url, palette["accent"])
     return {
         "poster_url": poster_url,
         "custom_poster_url": poster_url,
         "poster_accent_color": palette["accent"],
     }
+
+
+def reset_poster_preference(*, source, media_type, media_id, user, season_number=None, request=None):
+    """Drop a user's pick, for their edition's cover, else the title's own."""
+    season_number = _required_season_number(media_type, season_number)
+    item = _customizable_item(source=source, media_type=media_type, media_id=media_id, season_number=season_number)
+    if cover := edition_cover(user, item):
+        return save_poster_preference(source=source, media_type=media_type, media_id=media_id, poster_url=cover, user=user)
+    # One at a time, so each delete reaches the stats signal.
+    for preference in CustomPosterPreference.objects.filter(user=user, item=item):
+        preference.delete()
+    default = absolute_poster_url(request, curated_image_url(CustomPosterPreference, item) or item.image)
+    return {"poster_url": default, "custom_poster_url": None, "poster_accent_color": item.poster_accent_color or None}
 
 
 def anime_poster_options(*, source, media_id, request=None, user=None):
@@ -4024,11 +4045,18 @@ def book_cover_options(*, source, media_id, request=None, user=None):
         current.custom_image_url if current else curated_image_url(CustomPosterPreference, item) or item.image
     )
     selected_absolute = absolute_poster_url(request, selected_url)
+    # What dropping a pick goes back to (BE-004).
+    held_cover = edition_cover(user, item)
+    default_url = held_cover or curated_image_url(CustomPosterPreference, item) or item.image
 
     posters = []
     seen = set()
     covers = [
         {"url": item.image, "thumbnail_url": item.image, "is_original": True},
+        # Always here, whatever the providers list today.
+        {"url": held_cover},
+        {"url": default_url},
+        {"url": selected_url},
         *_book_cover_candidates(source, media_id, isbns),
     ]
     for cover in covers:
@@ -4050,6 +4078,8 @@ def book_cover_options(*, source, media_id, request=None, user=None):
                 "provider_name": cover.get("provider_name"),
                 "provider_url": cover.get("provider_url"),
                 "is_original": bool(cover.get("is_original")),
+                "is_edition": url == held_cover,
+                "is_default": url == default_url,
                 "is_selected": absolute_url == selected_absolute,
             },
         )

@@ -1141,7 +1141,7 @@ final class TVTrackingSurfacesTests: XCTestCase {
         XCTAssertTrue(diary.tvCreates.isEmpty)
         let body = try Self.object(try XCTUnwrap(diary.creates.first))
         XCTAssertNotNil(body["is_rewatch"])
-        XCTAssertNil(body["mutation_id"])
+        XCTAssertNotNil(body["mutation_id"], "A retried log of any type saves once")
         XCTAssertTrue(tracking.detailRequests.isEmpty)
     }
 

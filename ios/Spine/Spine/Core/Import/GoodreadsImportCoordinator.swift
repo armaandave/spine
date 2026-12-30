@@ -35,6 +35,7 @@ final class GoodreadsImportCoordinator {
 
     @ObservationIgnored private let importRepository: ImportRepository
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let uploadKey: ImportUploadKey
     @ObservationIgnored private let pollInterval: Duration
     @ObservationIgnored private let timeout: TimeInterval
     @ObservationIgnored private var uploadTask: Task<Void, Never>?
@@ -52,6 +53,7 @@ final class GoodreadsImportCoordinator {
     ) {
         self.importRepository = importRepository
         self.defaults = defaults
+        uploadKey = ImportUploadKey(source: "goodreads", defaults: defaults)
         self.pollInterval = pollInterval
         self.timeout = timeout
     }
@@ -116,6 +118,7 @@ final class GoodreadsImportCoordinator {
         pollingTask?.cancel()
         pollingTask = nil
         clearPersistedJob()
+        uploadKey.forget()
         clearShelves()
         uploadFileSize = nil
         phase = .idle
@@ -175,6 +178,7 @@ final class GoodreadsImportCoordinator {
         pollingTask?.cancel()
         uploadTask?.cancel()
         clearPersistedJob()
+        uploadKey.forget()
         clearShelves()
         uploadFileSize = nil
         lastFileName = nil
@@ -215,6 +219,7 @@ final class GoodreadsImportCoordinator {
             fileName: file.name,
             mode: mode,
             shelfStatuses: shelfStatuses,
+            uploadId: uploadKey.id(fileData: file.data, mode: mode, answers: shelfStatuses),
             progressHandler: { [weak self] progress in
                 guard let self else { return }
                 self.phase = .uploading(fileName: file.name, progress: progress)
@@ -300,6 +305,7 @@ final class GoodreadsImportCoordinator {
         case "SUCCESS":
             ImportLiveActivity.finish(taskId: taskId, run: run, failed: false)
             clearPersistedJob()
+            uploadKey.forget()
             clearShelves()
             problems = task.problems ?? []
             phase = .succeeded(message: (task.summary ?? task.result)?.trimmedNonEmpty ?? "Goodreads import complete.")
@@ -312,6 +318,7 @@ final class GoodreadsImportCoordinator {
         case "FAILURE":
             ImportLiveActivity.finish(taskId: taskId, run: run, failed: true)
             clearPersistedJob()
+            uploadKey.forget()
             phase = .failed(message: task.result?.trimmedNonEmpty ?? run?.message?.trimmedNonEmpty ?? "Goodreads import failed.")
             return true
         default:
@@ -358,6 +365,7 @@ final class GoodreadsImportCoordinator {
         pollingTask?.cancel()
         pollingTask = nil
         clearPersistedJob()
+        uploadKey.forget()
         phase = .failed(message: Self.unknownJobMessage)
     }
 

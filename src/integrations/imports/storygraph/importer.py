@@ -51,6 +51,10 @@ class StoryGraphImporter:
             # Each book shows as it's found, with its cover.
             self.resolver.on_resolved = self._resolved_one
         resolved = self.resolver.resolve_rows(rows)
+        if self.mode == "overwrite":
+            # A row with a status StoryGraph doesn't have is never imported.
+            usable = [row for row in rows if row.status is not None]
+            helpers.check_safe_to_replace(sum(row.index in resolved for row in usable), len(usable), noun="books")
         self._report(rows, resolved)
 
         with transaction.atomic():

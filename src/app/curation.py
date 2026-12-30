@@ -6,7 +6,7 @@ curator's, whichever came first.
 
 from django.db.models import Prefetch, Q, prefetch_related_objects
 
-from app.models import CustomBackdropPreference, CustomPosterPreference, MediaTypes, Sources
+from app.models import BookEditionPreference, CustomBackdropPreference, CustomPosterPreference, MediaTypes, Sources
 
 # Item relation and attribute that hold prefetched curator picks, per kind of artwork.
 _PREFETCHED = {
@@ -27,13 +27,27 @@ def music_picks_apply(item):
 
 
 _CURATORS = Q(user__is_staff=True) | Q(user__is_artwork_curator=True)
+
+
+def _picked_by_curators(model):
+    """Match a curator's picks; the cover of a copy they own isn't one (BE-004)."""
+    if model is CustomPosterPreference:
+        return _CURATORS & (Q(from_edition=False) | ~Q(pick_behind_edition=""))
+    return _CURATORS
+
+
+def _curated_url(preference):
+    """Return the artwork a curator picked, behind the cover of a copy they own."""
+    return getattr(preference, "pick_behind_edition", "") or preference.custom_image_url
+
+
 # Admin picks first, then artwork curators' picks; newest first within each.
 _CURATED_ORDER = ("-user__is_staff", "-updated_at")
 
 
 def curated_preferences(model):
     """Curator picks of one kind of artwork, the winning pick first."""
-    return model.objects.filter(_CURATORS).order_by(*_CURATED_ORDER)
+    return model.objects.filter(_picked_by_curators(model)).order_by(*_CURATED_ORDER)
 
 
 def curated_prefetches(prefix=""):
@@ -61,7 +75,7 @@ def curated_image_url(model, item):
         preference = curated_preferences(model).filter(item=item).first()
     else:
         preference = prefetched[0] if prefetched else None
-    return preference.custom_image_url if preference else None
+    return _curated_url(preference) if preference else None
 
 
 def picked_image_urls(items, model, user):
@@ -70,9 +84,40 @@ def picked_image_urls(items, model, user):
     if not item_ids:
         return {}
     viewer_id = user.pk if user is not None and user.is_authenticated else None
-    owners = _CURATORS | Q(user_id=viewer_id) if viewer_id else _CURATORS
+    owners = _picked_by_curators(model)
+    if viewer_id:
+        owners |= Q(user_id=viewer_id)
     own, curated = {}, {}
     for preference in model.objects.filter(owners, item_id__in=item_ids).order_by(*_CURATED_ORDER):
-        picks = own if preference.user_id == viewer_id else curated
-        picks.setdefault(preference.item_id, preference.custom_image_url)
+        if preference.user_id == viewer_id:
+            own[preference.item_id] = preference.custom_image_url
+        else:
+            curated.setdefault(preference.item_id, _curated_url(preference))
     return {**curated, **own}
+
+
+def edition_cover(user, item):
+    """Return the cover of the copy of a book this reader holds, or "" (BE-004)."""
+    held = BookEditionPreference.objects.filter(user=user, item=item).first()
+    return held.shown_cover if held else ""
+
+
+def pick_poster(user, item, url, accent):
+    """Save a reader's poster. Picking their edition's own cover goes back to following it."""
+    from_edition = url == edition_cover(user, item)
+    CustomPosterPreference.objects.update_or_create(
+        user=user,
+        item=item,
+        defaults={
+            "custom_image_url": url,
+            "accent_color": accent,
+            "from_edition": from_edition,
+            "pick_behind_edition": "",
+        },
+    )
+    # Only an admin's pick becomes the title's own cover, and an edition's cover is never
+    # one; an artwork curator's still shows for everyone through the curated picks.
+    if user.is_staff and not from_edition:
+        item.image = url
+        item.poster_accent_color = accent
+        item.save(update_fields=["image", "poster_accent_color"])

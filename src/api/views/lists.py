@@ -393,12 +393,19 @@ def _touch_list(custom_list):
     custom_list.save(update_fields=["updated_at"])
 
 
-def _may_write_tags(request, custom_list):
-    """Return False when anyone but the owner sends ``tags`` (STAT-402).
+def _may_write_fields(request, custom_list):
+    """Return False when anyone but the owner sends a field only the owner writes.
 
-    Such a request saves nothing, even from a collaborator who may edit the rest.
+    Those are ``tags`` (STAT-402) and who collaborates. Such a request saves nothing,
+    even from a collaborator who may edit the rest.
     """
-    return "tags" not in request.data or custom_list.owner_id == request.user.pk
+    owner_only = {"tags", "collaborator_usernames"}
+    return custom_list.owner_id == request.user.pk or owner_only.isdisjoint(request.data)
+
+
+def _locked_list(custom_list):
+    """Lock a list's row, in a transaction, so writes to its order take turns."""
+    return get_object_or_404(CustomList.objects.select_for_update(), id=custom_list.id)
 
 
 def _can_view_list(user, custom_list):
@@ -525,7 +532,7 @@ class ListsView(APIView):
             )
         else:
             lists = (
-                CustomList.objects.filter(Q(owner=request.user) | Q(collaborators=request.user))
+                CustomList.objects.filter(CustomList.edited_by(request.user))
                 .select_related("owner")
                 .prefetch_related("collaborators")
                 .distinct()
@@ -725,44 +732,46 @@ class ListDetailView(APIView):
 
     def patch(self, request, list_id):
         custom_list = get_object_or_404(CustomList, id=list_id)
-        if not custom_list.user_can_edit(request.user) or not _may_write_tags(request, custom_list):
+        if not custom_list.user_can_edit(request.user) or not _may_write_fields(request, custom_list):
             return Response(status=status.HTTP_403_FORBIDDEN)
         serializer = CustomListWriteSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        previous_visibility = custom_list.visibility
         if "list_type" in data:
             raise ValidationError({
                 "list_type": ["List type cannot be changed."],
             })
-        for field in ["name", "slug", "description", "visibility", "tags"]:
-            if field in data:
-                setattr(custom_list, field, data[field])
-        if data.get("is_ranked") is True and not custom_list.is_ranked:
-            _renumber_list_items(custom_list)
-        if "is_ranked" in data:
-            custom_list.is_ranked = data["is_ranked"]
-        custom_list.save()
-        if "visibility" in data:
-            Activity.objects.filter(
-                target_type=ContentLike.CUSTOM_LIST,
-                target_id=custom_list.id,
-            ).update(visibility=custom_list.visibility)
-            if custom_list.visibility != previous_visibility:
-                SocialAuditLog.objects.create(
-                    actor=request.user,
-                    action="list_visibility_update",
+        with transaction.atomic():
+            custom_list = _locked_list(custom_list)
+            previous_visibility = custom_list.visibility
+            for field in ["name", "slug", "description", "visibility", "tags"]:
+                if field in data:
+                    setattr(custom_list, field, data[field])
+            if data.get("is_ranked") is True and not custom_list.is_ranked:
+                _renumber_list_items(custom_list)
+            if "is_ranked" in data:
+                custom_list.is_ranked = data["is_ranked"]
+            custom_list.save()
+            if "visibility" in data:
+                Activity.objects.filter(
                     target_type=ContentLike.CUSTOM_LIST,
                     target_id=custom_list.id,
-                    metadata={
-                        "previous": previous_visibility,
-                        "current": custom_list.visibility,
-                        "list_type": custom_list.list_type,
-                    },
-                )
-        if "collaborator_usernames" in data:
-            users = get_user_model().objects.filter(username__in=data["collaborator_usernames"])
-            custom_list.collaborators.set(users)
+                ).update(visibility=custom_list.visibility)
+                if custom_list.visibility != previous_visibility:
+                    SocialAuditLog.objects.create(
+                        actor=request.user,
+                        action="list_visibility_update",
+                        target_type=ContentLike.CUSTOM_LIST,
+                        target_id=custom_list.id,
+                        metadata={
+                            "previous": previous_visibility,
+                            "current": custom_list.visibility,
+                            "list_type": custom_list.list_type,
+                        },
+                    )
+            if "collaborator_usernames" in data:
+                users = get_user_model().objects.filter(username__in=data["collaborator_usernames"])
+                custom_list.collaborators.set(users)
         return Response(list_payload(custom_list, request=request, include_items=True))
 
     def delete(self, request, list_id):
@@ -873,30 +882,33 @@ class ListItemsView(APIView):
         serializer = ListItemWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         item = _item_from_ref(serializer.validated_data["ref"])
-        defaults = {}
-        if custom_list.is_ranked:
-            max_position = (
-                CustomListItem.objects.filter(custom_list=custom_list).aggregate(Max("position"))["position__max"] or 0
-            )
-            defaults["position"] = max_position + 1
-        # A person adds an item once; only award histories repeat one (occurrence 1+).
-        _, created = CustomListItem.objects.get_or_create(
-            custom_list=custom_list,
-            item=item,
-            occurrence=0,
-            defaults=defaults,
-        )
-        if created:
-            _touch_list(custom_list)
-            Activity.objects.create(
-                actor=request.user,
-                verb="list_item_added",
-                target_type="list",
-                target_id=custom_list.id,
+        with transaction.atomic():
+            custom_list = _locked_list(custom_list)
+            defaults = {}
+            if custom_list.is_ranked:
+                max_position = (
+                    CustomListItem.objects.filter(custom_list=custom_list).aggregate(Max("position"))["position__max"]
+                    or 0
+                )
+                defaults["position"] = max_position + 1
+            # A person adds an item once; award histories repeat one (occurrence 1+).
+            _, created = CustomListItem.objects.get_or_create(
+                custom_list=custom_list,
                 item=item,
-                visibility=custom_list.visibility,
-                snapshot={"list_name": custom_list.name},
+                occurrence=0,
+                defaults=defaults,
             )
+            if created:
+                _touch_list(custom_list)
+                Activity.objects.create(
+                    actor=request.user,
+                    verb="list_item_added",
+                    target_type="list",
+                    target_id=custom_list.id,
+                    item=item,
+                    visibility=custom_list.visibility,
+                    snapshot={"list_name": custom_list.name},
+                )
         return Response({"item": media_summary_from_item(item, request=request, user=request.user)}, status=status.HTTP_201_CREATED)
 
 
@@ -912,11 +924,13 @@ class ListItemDetailView(APIView):
         _require_list_type(custom_list, CustomList.ListType.MEDIA)
         item = get_object_or_404(custom_list.items, id=item_id)
         exposure.require_media_type(item.media_type)
-        deleted, _ = CustomListItem.objects.filter(custom_list=custom_list, item_id=item_id).delete()
-        if deleted and custom_list.is_ranked:
-            _renumber_list_items(custom_list)
-        if deleted:
-            _touch_list(custom_list)
+        with transaction.atomic():
+            custom_list = _locked_list(custom_list)
+            deleted, _ = CustomListItem.objects.filter(custom_list=custom_list, item_id=item_id).delete()
+            if deleted and custom_list.is_ranked:
+                _renumber_list_items(custom_list)
+            if deleted:
+                _touch_list(custom_list)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -933,20 +947,19 @@ class ListItemsReorderView(APIView):
         serializer = ListItemsReorderSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         item_ids = serializer.validated_data["item_ids"]
-        current_ids = list(CustomListItem.objects.filter(custom_list=custom_list).values_list("item_id", flat=True))
-        if len(item_ids) != len(current_ids) or set(item_ids) != set(current_ids):
-            return Response(
-                {"item_ids": ["Must include exactly all items currently in the list."]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        list_items = {
-            list_item.item_id: list_item
-            for list_item in CustomListItem.objects.filter(custom_list=custom_list)
-        }
-        for index, item_id in enumerate(item_ids, start=1):
-            list_items[item_id].position = index
-        CustomListItem.objects.bulk_update(list_items.values(), ["position"])
-        _touch_list(custom_list)
+        with transaction.atomic():
+            custom_list = _locked_list(custom_list)
+            rows = list(CustomListItem.objects.select_for_update().filter(custom_list=custom_list))
+            list_items = {list_item.item_id: list_item for list_item in rows}
+            if len(item_ids) != len(rows) or set(item_ids) != set(list_items):
+                return Response(
+                    {"item_ids": ["Must include exactly all items currently in the list."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            for index, item_id in enumerate(item_ids, start=1):
+                list_items[item_id].position = index
+            CustomListItem.objects.bulk_update(list_items.values(), ["position"])
+            _touch_list(custom_list)
         return Response(list_payload(custom_list, request=request, include_items=True))
 
 

@@ -37,6 +37,9 @@ erases a stored value:
     [unknown] are left out; a list with no ID at all isn't carried;
   - book: details.authors ({person_id, source, name, image_url}), the same rule.
   Seasons, episodes and other types store none.
+- A book's length: "canonical_pages" (Hardcover, app.canonical_pages) replaces the
+  stored one whenever it differs. "total_pages", "max_progress" and
+  "details.number_of_pages" can be any one edition's, so they only fill a blank.
 """
 
 from functools import partial
@@ -79,7 +82,8 @@ CURRENT_METADATA_VERSION = {
     # 3: album artists.
     MediaTypes.MUSIC.value: 3,
     # 3: the page count, which Goodreads imports left blank. 4: authors.
-    MediaTypes.BOOK.value: 4,
+    # 5: the length of the copy most readers hold (app.canonical_pages).
+    MediaTypes.BOOK.value: 5,
     MediaTypes.GAME.value: 2,
 }
 
@@ -157,7 +161,10 @@ def store_item_metadata(item, metadata, *, complete=True, persist_series=True):
 
 
 def _store_book_pages(item, metadata):
-    """Fill a book's blank page count from the provider (imports left it empty)."""
+    """Store the book's canonical length, or fill a blank from what the provider has."""
+    if metadata.get("canonical_pages"):
+        set_book_pages(item, metadata["canonical_pages"])
+        return
     details = metadata.get("details") or {}
     for value in (
         metadata.get("total_pages"),
@@ -174,16 +181,28 @@ def _store_book_pages(item, metadata):
 
 
 def fill_book_pages(item, pages):
-    """Fill a book's blank page count; a provider's count never replaces one.
+    """Fill a book's blank page count; one edition's count never replaces one."""
+    if not item.total_pages:
+        set_book_pages(item, pages)
+
+
+def set_book_pages(item, pages):
+    """Store a book's length, moving everyone's place in it when it replaces another.
 
     A book's numbers are worked out from its length, so a change is everyone's who holds
     it (STAT-006), a blank filled included.
     """
-    if item.total_pages or not pages:
+    from app import book_tracking
+
+    if not pages or item.total_pages == pages:
         return
-    item.total_pages = pages
-    item.save(update_fields=["total_pages"])
-    bump_holders(item)
+    previous = item.total_pages
+    with transaction.atomic():
+        item.total_pages = pages
+        item.save(update_fields=["total_pages"])
+        if previous:
+            book_tracking.fit_reads_to_length(item, previous)
+        bump_holders(item)
 
 
 # The types whose numbers are worked out from a title's length when read: a book's page

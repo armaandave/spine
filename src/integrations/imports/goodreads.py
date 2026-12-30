@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from api.services import progress_posts
 from api.services.item_metadata import fill_book_pages
+from app.isbn import clean_isbn, isbn10_to_isbn13, isbn13_to_isbn10
 from app.models import Book, DiaryEntry, Item, MediaTypes, Sources, Status
 from app.providers import hardcover, openlibrary, services
 from app.providers.search_rank import normalize_search_text
@@ -50,7 +51,6 @@ SHELF_GUESSES = (
     ),
     (Status.IN_PROGRESS.value, re.compile(r"^reading$|\b(currently|(now|still) reading|reading now|in progress|started)\b")),
 )
-ISBN_RE = re.compile(r"[\s=\"'-]+")
 
 
 @dataclass
@@ -91,8 +91,8 @@ class GoodreadsRow:
     @property
     def identifiers(self):
         """Return ISBN-13 then ISBN-10, deriving an equivalent form when possible."""
-        isbn13 = self.isbn13 or _isbn10_to_isbn13(self.isbn10)
-        isbn10 = self.isbn10 or _isbn13_to_isbn10(self.isbn13)
+        isbn13 = self.isbn13 or isbn10_to_isbn13(self.isbn10)
+        isbn10 = self.isbn10 or isbn13_to_isbn10(self.isbn13)
         return list(dict.fromkeys(value for value in (isbn13, isbn10) if value))
 
     @property
@@ -188,8 +188,8 @@ def _normalize_row(index, row, answers):
         additional_authors=cleaned.get("Additional Authors", ""),
         isbn10_raw=cleaned.get("ISBN", ""),
         isbn13_raw=cleaned.get("ISBN13", ""),
-        isbn10=_isbn(cleaned.get("ISBN", ""), length=10),
-        isbn13=_isbn(cleaned.get("ISBN13", ""), length=13),
+        isbn10=clean_isbn(cleaned.get("ISBN", ""), length=10),
+        isbn13=clean_isbn(cleaned.get("ISBN13", ""), length=13),
         exclusive_shelf=exclusive_shelf,
         status=status,
         status_was_fallback=exclusive_shelf not in STATUS_MAP and exclusive_shelf not in answers,
@@ -319,6 +319,8 @@ class GoodReadsImporter:
             # Each book shows as it's found, with its cover.
             self.resolver.on_resolved = lambda row, result: import_runs.found_book(result)
         resolved = self.resolver.resolve_rows(rows)
+        if self.mode == "overwrite":
+            helpers.check_safe_to_replace(sum(row.index in resolved for row in rows), len(rows), noun="books")
         self._report(rows, resolved)
 
         with transaction.atomic():
@@ -645,44 +647,3 @@ def _date(value):
 
 def _date_text(value):
     return value.strftime("%Y/%m/%d") if value else ""
-
-
-def _isbn(value, *, length):
-    cleaned = ISBN_RE.sub("", str(value or "")).upper()
-    if length == 13 and _valid_isbn13(cleaned):
-        return cleaned
-    if length == 10 and _valid_isbn10(cleaned):
-        return cleaned
-    return ""
-
-
-def _valid_isbn13(value):
-    if len(value) != 13 or not value.isdigit():
-        return False
-    total = sum((1 if index % 2 == 0 else 3) * int(digit) for index, digit in enumerate(value[:12]))
-    return (10 - total % 10) % 10 == int(value[-1])
-
-
-def _valid_isbn10(value):
-    if len(value) != 10 or not value[:9].isdigit() or not (value[-1].isdigit() or value[-1] == "X"):
-        return False
-    total = sum((10 - index) * (10 if digit == "X" else int(digit)) for index, digit in enumerate(value))
-    return total % 11 == 0
-
-
-def _isbn10_to_isbn13(value):
-    if not _valid_isbn10(value):
-        return ""
-    prefix = f"978{value[:9]}"
-    total = sum((1 if index % 2 == 0 else 3) * int(digit) for index, digit in enumerate(prefix))
-    return f"{prefix}{(10 - total % 10) % 10}"
-
-
-def _isbn13_to_isbn10(value):
-    if not _valid_isbn13(value) or not value.startswith("978"):
-        return ""
-    body = value[3:12]
-    total = sum((10 - index) * int(digit) for index, digit in enumerate(body))
-    check = (11 - total % 11) % 11
-    suffix = "X" if check == 10 else str(check)
-    return f"{body}{suffix}"

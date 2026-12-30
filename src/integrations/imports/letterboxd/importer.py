@@ -10,7 +10,7 @@ from app import single_weight
 from app.models import DiaryEntry, Item, MediaLike, MediaTypes, Movie, Sources, Status
 from app.providers import tmdb
 from integrations import import_runs
-from integrations.imports.helpers import MediaImportError
+from integrations.imports import helpers
 from integrations.imports.letterboxd.parser import (
     SECTIONS,
     parse_export,
@@ -197,9 +197,7 @@ class LetterboxdImporter:
         if self.mode != "overwrite":
             return
         matched = [row.get("uri") in resolved or film_key(row) in self.resolved_by_film for row in rows]
-        if sum(matched) < len(matched) / 2:
-            msg = "Couldn't look up enough of your films right now, so nothing was replaced. Please try again later."
-            raise MediaImportError(msg)
+        helpers.check_safe_to_replace(sum(matched), len(matched), noun="films")
 
     def _cleanup(self):
         imported_entries = list(DiaryEntry.objects.filter(

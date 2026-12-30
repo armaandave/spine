@@ -639,7 +639,7 @@ People is a section of its own, in the response key `people`, on the tabs STAT-2
 - a show is one TMDB call (its seasons are already current); the show's cast now comes with every season-batched request too;
 - an Apple Music album is one background call (1 a second), now with its artists;
 - a MusicBrainz album that has its length is one call without the tracklist enrichment, spaced 3 s apart; one without its length still takes the full fetch;
-- Hardcover books come 50 to a batch call, which now asks for their authors; an Open Library book is its usual fetch of about 4 calls (10 a minute, 1,000 calls a day);
+- Hardcover books come 50 to a batch call, which now asks for their authors and their editions (BK-311); an Open Library book is its usual fetch of about 4 calls (10 a minute, 1,000 calls a day);
 - an album or book that has everything but its credits is fetched instead of only stamped.
 
 With about 3,000 distinct films that is roughly 6,000 TMDB calls, about 50 minutes, plus a few minutes for shows and the music and book time above. `fill_item_metadata` without `--apply` prints the exact counts and minutes for the data at hand.

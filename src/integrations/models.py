@@ -62,6 +62,14 @@ class ImportRun(models.Model):
     source = models.CharField(max_length=20)
     mode = models.CharField(max_length=10)
     task_id = models.CharField(max_length=255, blank=True, default="", db_index=True)
+    # The app's own ID for the upload, so a retry after a lost answer finds this run, and
+    # a hash of what it asked for. Code from before these columns still saves runs.
+    upload_id = models.UUIDField(null=True, blank=True)
+    request_hash = models.CharField(max_length=64, blank=True, default="", db_default="")
+    # The uploaded file the task reads, and when the task was handed to the queue: a run
+    # with no such time may never have reached it, so a retry hands it over again.
+    file_path = models.CharField(max_length=1024, blank=True, default="", db_default="")
+    dispatched_at = models.DateTimeField(null=True, blank=True)
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.QUEUED)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -89,6 +97,12 @@ class ImportRun(models.Model):
 
         ordering = ["-created_at", "-id"]
         indexes = [models.Index(fields=["user", "source", "-created_at"])]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "upload_id"],
+                name="integrations_importrun_unique_user_upload",
+            ),
+        ]
 
     def __str__(self):
         """Return the source and status."""

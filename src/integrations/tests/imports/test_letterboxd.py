@@ -143,6 +143,18 @@ class ImportLetterboxdTests(TestCase):
         self.assertEqual(DiaryEntry.objects.filter(user=self.user).count(), entries)
         self.assertEqual(CustomList.objects.filter(owner=self.user).count(), lists)
 
+    def test_replacing_with_a_zip_that_isnt_an_export_keeps_everything(self):
+        self._import()
+        entries = DiaryEntry.objects.filter(user=self.user).count()
+        lists = CustomList.objects.filter(owner=self.user).count()
+
+        for files in ({"photos.txt": "Not films"}, {"watched.csv": "Date,Name,Year,Letterboxd URI\n"}):
+            with self.subTest(files=files), self.assertRaises(MediaImportError):
+                self._import_bytes(export_zip(files), mode="overwrite")
+
+        self.assertEqual(DiaryEntry.objects.filter(user=self.user).count(), entries)
+        self.assertEqual(CustomList.objects.filter(owner=self.user).count(), lists)
+
     def test_parse_zip_and_list_csv(self):
         with FIXTURE.open("rb") as file:
             export = parse_export(file.read())
@@ -876,7 +888,6 @@ class LetterboxdApiTests(TestCase):
 
     def test_post_returns_task_and_poll_returns_status(self):
         task = Mock()
-        task.delay.return_value = SimpleNamespace(id="letterboxd-task")
         task_map = {"letterboxd": task}
 
         with FIXTURE.open("rb") as file:
@@ -895,18 +906,19 @@ class LetterboxdApiTests(TestCase):
                 )
 
         self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
-        self.assertEqual(response.data["task_id"], "letterboxd-task")
-        self.assertIsInstance(task.delay.call_args.kwargs["file_path"], str)
+        task_id = response.data["task_id"]
+        self.assertEqual(task.apply_async.call_args.kwargs["task_id"], task_id)
+        self.assertIsInstance(task.apply_async.call_args.kwargs["kwargs"]["file_path"], str)
 
         TaskResult.objects.create(
-            task_id="letterboxd-task",
+            task_id=task_id,
             task_name="Import from Letterboxd",
             task_kwargs=f"{{'file_path': '/tmp/letterboxd.zip', 'user_id': {self.user.id}, 'mode': 'new'}}",
             status="SUCCESS",
             result="Imported 1 Movie.",
         )
 
-        poll = self.client.get("/api/v1/imports/tasks/letterboxd-task/")
+        poll = self.client.get(f"/api/v1/imports/tasks/{task_id}/")
 
         self.assertEqual(poll.status_code, status.HTTP_200_OK)
         self.assertEqual(poll.data["status"], "SUCCESS")

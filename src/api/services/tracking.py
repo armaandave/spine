@@ -21,6 +21,7 @@ from api.serializers.common import (
     tracking_state,
 )
 from api.serializers.tracking import validate_tv_rating
+from api.services import log_once
 from app import (
     anime_listing,
     anime_tracking,
@@ -524,7 +525,12 @@ def perform_book_action(user, *, source, media_id, action, data):
 
 
 def complete_book(user, *, source, media_id, data):
-    """Atomically complete a book journey and its diary entry."""
+    """Atomically complete a book journey and its diary entry, once per mutation ID."""
+    request = {**data, "source": source, "media_id": str(media_id)}
+    mutation_id = request.pop("mutation_id")
+    entry = log_once.replayed_log(user, mutation_id, request)
+    if entry is not None:
+        return Book.objects.filter(user=user, item_id=entry.item_id).first(), entry
     book = get_tracking(
         user,
         source=source,
@@ -534,7 +540,12 @@ def complete_book(user, *, source, media_id, data):
     item = book.item if book is not None else _materialize_book_item(source, media_id)
     payload = dict(data)
     payload["rating"] = single_weight.rating_from_wire(payload.get("rating"))
-    return _call_book(book_tracking.complete, user, item, **payload)
+
+    def create():
+        return _call_book(book_tracking.complete, user, item, **payload)[1]
+
+    entry = log_once.save_log(user, mutation_id, request, create)
+    return Book.objects.filter(user=user, item=item).first(), entry
 
 
 def update_book_journey(user, *, source, media_id, journey_id, data):

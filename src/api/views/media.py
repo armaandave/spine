@@ -24,6 +24,7 @@ from api.exceptions import (
     SearchReplaced,
 )
 from api.pagination import StandardResultsSetPagination
+from api.permissions import users_blocked
 from api.serializers.common import (
     PersonCompletionResponseSerializer,
     prime_viewer_state,
@@ -270,7 +271,9 @@ class FilterOptionsView(APIView):
         if scope == "list":
             list_id = request.query_params.get("list_id")
             custom_list = get_object_or_404(CustomList, id=list_id)
-            if custom_list.visibility == CustomList.Visibility.PRIVATE and not custom_list.user_can_view(request.user):
+            if users_blocked(request.user, custom_list.owner) or (
+                custom_list.visibility == CustomList.Visibility.PRIVATE and not custom_list.user_can_view(request.user)
+            ):
                 return Response(status=status.HTTP_404_NOT_FOUND)
             if custom_list.list_type != CustomList.ListType.MEDIA:
                 raise ListTypeMismatch
@@ -951,7 +954,7 @@ class MediaPostersView(MediaExposureMixin, APIView):
 
 
 class MediaPosterPreferenceView(MediaExposureMixin, APIView):
-    """Save the viewer's selected poster."""
+    """Save or reset the viewer's selected poster."""
 
     permission_classes = [IsAuthenticated]
 
@@ -965,6 +968,22 @@ class MediaPosterPreferenceView(MediaExposureMixin, APIView):
                     season_number=request.data.get("season_number"),
                     poster_url=request.data.get("poster_url"),
                     user=request.user,
+                ),
+            )
+        except ValueError as error:
+            return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, source, media_type, media_id):
+        """Go back to the viewer's edition's cover, else the title's own."""
+        try:
+            return Response(
+                media_service.reset_poster_preference(
+                    source=source,
+                    media_type=media_type,
+                    media_id=media_id,
+                    season_number=request.query_params.get("season_number"),
+                    user=request.user,
+                    request=request,
                 ),
             )
         except ValueError as error:

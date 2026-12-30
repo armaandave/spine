@@ -16,7 +16,7 @@ from api.serializers.common import (
     user_state_for_item,
     user_summary,
 )
-from api.services import sharing
+from api.services import log_once, sharing
 from api.services import tracking as tracking_service
 from app import (
     anime_tracking,
@@ -317,20 +317,27 @@ def create_entry(user, data):
     """Create a diary entry from API payload, checking its favorite first."""
     ref = data["ref"]
     favorite = favorite_payload(data.get("favorite"), ref["media_type"], ref.get("season_number"))
-    create = _create_series_entry if series_tracking.supports(ref["media_type"]) else _create_entry
-    entry = create(user, data)
-    if favorite:
-        _save_favorite(entry, favorite)
-    return entry
-
-
-def _create_entry(user, data):  # noqa: C901
-    """Create a diary entry from API payload."""
-    ref = data["ref"]
     if tv_tracking.supports(ref["media_type"]):
-        return _create_tv_entry(user, data)
+        return _create_tv_entry(user, data, favorite)
+    # The rest have no favorite, so only the ordinary path below saves one.
     if anime_tracking.supports(ref["media_type"]):
         return _create_anime_entry(user, data)
+    if series_tracking.supports(ref["media_type"]):
+        return _create_series_entry(user, data)
+    return _create_entry(user, data, favorite)
+
+
+def _create_entry(user, data, favorite):  # noqa: C901
+    """Create a film, album, book or game log, once per mutation ID.
+
+    The log, its tracking, activity and favorite save together or not at all.
+    """
+    ref = data["ref"]
+    mutation_id = data.get("mutation_id")
+    request = {key: value for key, value in data.items() if key != "mutation_id"}
+    saved = log_once.replayed_log(user, mutation_id, request)
+    if saved is not None:
+        return saved
     metadata = provider_services.get_media_metadata(
         ref["media_type"],
         ref["media_id"],
@@ -355,7 +362,7 @@ def _create_entry(user, data):  # noqa: C901
         rating = _stored_rating(rating, ref["media_type"])
     auto_mark_consumed = data.get("auto_mark_consumed", False)
 
-    with transaction.atomic():
+    def create():
         item = get_or_create_item_from_metadata(ref, metadata)
         if ref["media_type"] == "game":
             if not data.get("mutation_id"):
@@ -389,6 +396,7 @@ def _create_entry(user, data):  # noqa: C901
             review_title=data.get("review_title", ""),
             contains_spoilers=data.get("contains_spoilers", False),
             visibility="public" if is_single_weight else data.get("visibility", "public"),
+            mutation_id=mutation_id,
         )
         if not is_single_weight:
             Activity.objects.create(
@@ -403,7 +411,11 @@ def _create_entry(user, data):  # noqa: C901
                     "liked": bool(entry.liked),
                 },
             )
-    return entry
+        if favorite:
+            _save_favorite(entry, favorite)
+        return entry
+
+    return log_once.save_log(user, mutation_id, request, create)
 
 
 def _create_series_entry(user, data):
@@ -452,7 +464,7 @@ TV_LOG_FIELDS = (
 )
 
 
-def _create_tv_entry(user, data):
+def _create_tv_entry(user, data, favorite):
     """Save a TV log through tv_tracking.create_log (TV-400 to TV-407, TV-703).
 
     It fetches what it needs before its own transaction, so no provider call runs inside
@@ -509,6 +521,7 @@ def _create_tv_entry(user, data):
         visibility=data.get("visibility", "public"),
         entry_point=tv_tracking.LEGACY_APP if installed_build else tv_tracking.APP,
         mutation_id=data.get("mutation_id"),
+        favorite=favorite,
     )
     entry = result.entry
     if entry is None:
@@ -573,7 +586,7 @@ def _update_anime_entry(entry, data, tags):
 
 def _update_tv_entry(entry, data, tags):
     """Edit a TV log through tv_tracking.update_log (TV-405, TV-407, TV-501, TV-502)."""
-    payload = {key: value for key, value in data.items() if key in TV_LOG_FIELDS}
+    payload = {key: value for key, value in data.items() if key in (*TV_LOG_FIELDS, "favorite")}
     if "rating" in payload:
         payload["rating"] = _stored_rating(payload["rating"], entry.item.media_type)
     result = tracking_service._call_tv(
@@ -594,12 +607,16 @@ def update_entry(entry, data):
     tags = data.pop("tags", None)
     for page_key in TV_PAGE_FIELDS:
         data.pop(page_key, None)
-    if "favorite" in data:
-        favorite = favorite_payload(data.pop("favorite"), entry.item.media_type, entry.item.season_number)
+    if "favorite" not in data:
+        return _update_entry(entry, data, tags)
+    favorite = favorite_payload(data.pop("favorite"), entry.item.media_type, entry.item.season_number)
+    if tv_tracking.supports(entry.item):
+        # Saved by the edit itself: a transaction around it would span a provider call.
+        return _update_entry(entry, {**data, "favorite": favorite}, tags)
+    with transaction.atomic():
         updated = _update_entry(entry, data, tags)
         _save_favorite(updated, favorite)
-        return updated
-    return _update_entry(entry, data, tags)
+    return updated
 
 
 def _update_entry(entry, data, tags):

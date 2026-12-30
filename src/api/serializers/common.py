@@ -1389,18 +1389,18 @@ def progress_for_media(media):  # noqa: C901, PLR0911 - media kinds are intentio
         if snapshot and snapshot.has_percentage and not snapshot.has_pages:
             return {"kind": "percentage", "value": snapshot.percentage, "max": 100, "unit": "percent"}
         if not snapshot and media.status == Status.COMPLETED.value:
-            if media.item.total_pages:
+            if media.total_pages:
                 return {
                     "kind": "pages",
-                    "value": media.item.total_pages,
-                    "max": media.item.total_pages,
+                    "value": media.total_pages,
+                    "max": media.total_pages,
                     "unit": "page",
                 }
             return {"kind": "percentage", "value": 100, "max": 100, "unit": "percent"}
         progress = {
             "kind": "pages",
             "value": snapshot.pages if snapshot and snapshot.has_pages else value,
-            "max": media.item.total_pages,
+            "max": snapshot.total_pages if snapshot else media.total_pages,
             "unit": "page",
         }
         if snapshot and snapshot.has_percentage:

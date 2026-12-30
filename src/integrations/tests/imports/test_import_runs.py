@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx
+from celery.exceptions import Ignore
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError
 from django.test import TestCase, override_settings
@@ -335,6 +336,35 @@ class ImportRunTests(TestCase):
         self.assertEqual(run.status, ImportRun.Status.FAILED)
         self.assertEqual(run.message, str(raised.exception))
         self.assertIsNotNone(run.finished_at)
+
+    def test_a_run_is_imported_once_however_often_its_task_is_delivered(self):
+        run = letterboxd_run(self.user)
+        entries = DiaryEntry.objects.count()
+        with tempfile.NamedTemporaryFile(suffix=".zip") as export:
+            for status in (ImportRun.Status.SUCCEEDED, ImportRun.Status.RUNNING, ImportRun.Status.FAILED):
+                ImportRun.objects.filter(pk=run.pk).update(status=status)
+                with self.subTest(status=status), patch("integrations.tasks.import_media") as import_media:
+                    with self.assertRaises(Ignore):
+                        tasks.import_letterboxd(export.name, self.user.id, "new", run_id=run.pk)
+                    import_media.assert_not_called()
+                    run.refresh_from_db()
+                    self.assertEqual(run.status, status)
+                    # The file is the first delivery's to delete.
+                    self.assertTrue(Path(export.name).exists())
+        self.assertEqual(DiaryEntry.objects.count(), entries)
+
+    def test_an_import_counts_as_done_when_what_follows_it_cant_be_queued(self):
+        down = ConnectionError("queue down")
+        with self.assertLogs("integrations.tasks", "ERROR"):
+            run = letterboxd_run(
+                self.user,
+                None,
+                patch("integrations.tasks.events.tasks.reload_calendar.delay", side_effect=down),
+                patch("integrations.tasks.sweep_item_metadata.apply_async", side_effect=down),
+            )
+
+        self.assertEqual(run.status, ImportRun.Status.SUCCEEDED)
+        self.assertTrue(DiaryEntry.objects.filter(user=self.user).exists())
 
     def test_an_import_whose_titles_to_check_cant_be_kept_still_counts_as_done(self):
         unkeepable = patch.object(ImportUnmatched.objects, "bulk_create", side_effect=DatabaseError("no room"))

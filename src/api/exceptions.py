@@ -22,6 +22,14 @@ class BookTrackingConflict(exceptions.APIException):
     default_code = "book_tracking_conflict"
 
 
+class MutationReused(exceptions.APIException):
+    """A mutation ID came back with a different request from the one it saved."""
+
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = "This was already saved before you changed it. Close this and edit the saved one."
+    default_code = "mutation_reused"
+
+
 class ProgressRowConflict(exceptions.APIException):
     """The row isn't the one it was when the page loaded: it is no longer the newest."""
 
