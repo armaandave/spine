@@ -470,7 +470,7 @@ def _opening_place(book):
     if last is None:
         return book.progress or None, None
     if last.status == Status.DROPPED.value:
-        return last.pages_read, last.percentage_read
+        return _place_in_copy(book, last) if book.edition_pages else (last.pages_read, last.percentage_read)
     return None, None
 
 
@@ -536,6 +536,40 @@ def fit_reads_to_length(item, previous_length):
     ).select_related("item")
     for book in read:
         Book.objects.filter(pk=book.pk).update(progress=book.total_pages)
+
+
+def _place_in_copy(book, session):
+    """Return a journey's (pages, percent) in the length of the copy held now (BE-003).
+
+    What was typed stays and the other follows it: a page typed is a page of the book in
+    hand. A place typed in percent, or a page past this copy's end, keeps its percent.
+    """
+    pages, percentage, total = session.pages_read, session.percentage_read, book.total_pages
+    if not total or (pages is None and percentage is None):
+        return pages, percentage
+    if percentage is not None and (pages is None or pages > total or _typed_in_percent(book, session)):
+        return int(round(float(percentage / 100 * total))), percentage
+    pages = min(pages, total)
+    return pages, Decimal(pages * 100) / Decimal(total)
+
+
+def fit_open_journey(user, item):
+    """Move the read under way onto the length of the copy just picked (BE-003).
+
+    Finished and stopped reads keep the pages they were read in, and nothing is recorded:
+    a new copy isn't reading.
+    """
+    book = _locked_book(user, item)
+    session = _open_session(book) if book else None
+    if session is None:
+        return
+    pages, percentage = _place_in_copy(book, session)
+    if (pages, percentage) == (session.pages_read, session.percentage_read):
+        return
+    session.pages_read = pages
+    session.percentage_read = percentage
+    session.save(update_fields=["pages_read", "percentage_read"])
+    _set_book_from_session(book, session)
 
 
 def place_on_file(book):
@@ -673,7 +707,7 @@ def restart(user, item, *, start_date=None, end_date=None, mutation_id=None):
     return book
 
 
-def _sent_place(item, progress_type, value):
+def _sent_place(total_pages, progress_type, value):
     """Return the pages and percent a sent number stands for, or refuse it."""
     try:
         amount = Decimal(str(value))
@@ -682,7 +716,6 @@ def _sent_place(item, progress_type, value):
     if amount < 0:
         raise ValidationError("Progress cannot be negative.")
 
-    total_pages = item.total_pages
     pages = None
     percentage = None
     if progress_type == "pages":
@@ -732,9 +765,9 @@ def update_progress(
         session = _open_session(book)
         if session is not None and legacy_progress:
             session.pages_read = legacy_progress
-            if item.total_pages:
+            if book.total_pages:
                 session.percentage_read = (
-                    Decimal(legacy_progress * 100) / Decimal(item.total_pages)
+                    Decimal(legacy_progress * 100) / Decimal(book.total_pages)
                 )
             session.save(update_fields=["pages_read", "percentage_read"])
     if session is None or session.status != Status.IN_PROGRESS.value:
@@ -742,7 +775,7 @@ def update_progress(
     if value is None and note:
         pages, percentage = session.pages_read, session.percentage_read
     else:
-        pages, percentage = _sent_place(item, progress_type, value)
+        pages, percentage = _sent_place(book.total_pages, progress_type, value)
 
     today = user_calendar.today(user)
     # The save's day is the one sent (the date picker), and the row keeps it (AC-2).
@@ -1193,7 +1226,7 @@ def complete(
             pre_completion_progress=_direct_read_note(book, from_file=force_direct),
         )
 
-    total_pages = item.total_pages
+    total_pages = book.total_pages
     session.status = Status.COMPLETED.value
     session.end_date = completed_at
     session.percentage_read = Decimal(100)
@@ -1785,9 +1818,9 @@ def completion_required(book):
     if session.percentage_read is not None and session.percentage_read >= 100:
         return True
     return bool(
-        book.item.total_pages
+        book.total_pages
         and session.pages_read is not None
-        and session.pages_read >= book.item.total_pages
+        and session.pages_read >= book.total_pages
     )
 
 

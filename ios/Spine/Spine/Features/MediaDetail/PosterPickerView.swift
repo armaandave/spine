@@ -62,6 +62,12 @@ final class PosterPickerViewModel {
         selectedPosterURL != nil && !isSaving
     }
 
+    /// The cover a book goes back to, while another one shows.
+    var resetTarget: PosterOption? {
+        guard let target = posters.first(where: { $0.isDefault == true }), !target.isSelected else { return nil }
+        return target
+    }
+
     func load() async {
         guard posters.isEmpty else { return }
         isLoading = true
@@ -70,7 +76,7 @@ final class PosterPickerViewModel {
 
         do {
             posters = try await mediaRepository.posters(ref: ref)
-            selectedPosterURL = posters.first(where: \.isSelected)?.url ?? posters.first?.url
+            selectedPosterURL = posters.first(where: \.isSelected)?.url
             if !posters.contains(where: { $0.language == selectedLanguage }) {
                 selectedLanguage = languageOptions.contains(where: { $0.id == "en" }) ? "en" : "all"
             }
@@ -83,14 +89,23 @@ final class PosterPickerViewModel {
     }
 
     func save() async {
-        guard let selectedPosterURL, !isSaving else { return }
+        guard let selectedPosterURL else { return }
+        await save { try await self.mediaRepository.savePoster(ref: self.ref, posterURL: selectedPosterURL) }
+    }
+
+    /// Drops the picked cover, for the held edition's or else the book's own.
+    func reset() async {
+        await save { try await self.mediaRepository.resetPoster(ref: self.ref) }
+    }
+
+    private func save(_ write: () async throws -> PosterSaveResponse) async {
+        guard !isSaving else { return }
         isSaving = true
         errorMessage = nil
         defer { isSaving = false }
 
         do {
-            let response = try await mediaRepository.savePoster(ref: ref, posterURL: selectedPosterURL)
-            onSaved(response)
+            onSaved(try await write())
         } catch {
             errorMessage = error.localizedDescription
             if case APIError.unauthorized = error {
@@ -169,12 +184,7 @@ struct PosterPickerView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
-                        Task {
-                            await viewModel.save()
-                            if viewModel.errorMessage == nil {
-                                dismiss()
-                            }
-                        }
+                        finish { await viewModel.save() }
                     } label: {
                         Group {
                             if viewModel.isSaving {
@@ -187,12 +197,29 @@ struct PosterPickerView: View {
                     }
                     .disabled(!viewModel.canSave)
                 }
+                if let target = viewModel.resetTarget {
+                    ToolbarItem(placement: .bottomBar) {
+                        Button(target.isEdition == true ? "Use edition cover" : "Use default cover") {
+                            finish { await viewModel.reset() }
+                        }
+                        .disabled(viewModel.isSaving)
+                    }
+                }
             }
             .task {
                 await viewModel.load()
             }
         }
         .interactiveDismissDisabled(viewModel.isSaving)
+    }
+
+    private func finish(_ save: @escaping () async -> Void) {
+        Task {
+            await save()
+            if viewModel.errorMessage == nil {
+                dismiss()
+            }
+        }
     }
 
     private var contentPhase: SpineContentPhase {

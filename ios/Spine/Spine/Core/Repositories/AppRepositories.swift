@@ -56,6 +56,12 @@ protocol MediaRepository {
     func setHomePicture(ref: MediaRef, backdropURL: String) async throws -> HomePictureResponse
     func logos(ref: MediaRef) async throws -> [LogoOption]
     func saveLogo(ref: MediaRef, logoURL: String) async throws -> LogoSaveResponse
+    func bookEditions(ref: MediaRef) async throws -> BookEditionList
+    func saveBookEdition(ref: MediaRef, request: BookEditionSaveRequest) async throws -> BookEditionState
+    func clearBookEdition(ref: MediaRef) async throws -> BookEditionState
+    func scanBook(ref: MediaRef, isbn: String) async throws -> BookScanResult
+    func findBook(isbn: String) async throws -> BookScanResult
+    func resetPoster(ref: MediaRef) async throws -> PosterSaveResponse
 }
 
 protocol MusicRepository {
@@ -170,6 +176,30 @@ extension MediaRepository {
 
     func lists(ref _: MediaRef) async throws -> MediaLists {
         MediaLists()
+    }
+
+    func bookEditions(ref _: MediaRef) async throws -> BookEditionList {
+        throw APIError.httpStatus(501, nil)
+    }
+
+    func saveBookEdition(ref _: MediaRef, request _: BookEditionSaveRequest) async throws -> BookEditionState {
+        throw APIError.httpStatus(501, nil)
+    }
+
+    func clearBookEdition(ref _: MediaRef) async throws -> BookEditionState {
+        throw APIError.httpStatus(501, nil)
+    }
+
+    func scanBook(ref _: MediaRef, isbn _: String) async throws -> BookScanResult {
+        throw APIError.httpStatus(501, nil)
+    }
+
+    func findBook(isbn _: String) async throws -> BookScanResult {
+        throw APIError.httpStatus(501, nil)
+    }
+
+    func resetPoster(ref _: MediaRef) async throws -> PosterSaveResponse {
+        throw APIError.httpStatus(501, nil)
     }
 }
 
@@ -1249,6 +1279,37 @@ struct APIMediaRepository: MediaRepository {
             authenticated: true
         )
         return response.posters
+    }
+
+    func bookEditions(ref: MediaRef) async throws -> BookEditionList {
+        try await client.get("/media/\(ref.source)/\(ref.mediaType)/\(ref.mediaId)/editions/", authenticated: true)
+    }
+
+    func saveBookEdition(ref: MediaRef, request: BookEditionSaveRequest) async throws -> BookEditionState {
+        try await client.put(
+            "/media/\(ref.source)/\(ref.mediaType)/\(ref.mediaId)/edition/",
+            body: request,
+            authenticated: true
+        )
+    }
+
+    func clearBookEdition(ref: MediaRef) async throws -> BookEditionState {
+        try await client.delete("/media/\(ref.source)/\(ref.mediaType)/\(ref.mediaId)/edition/", authenticated: true)
+    }
+
+    func scanBook(ref: MediaRef, isbn: String) async throws -> BookScanResult {
+        try await client.get(
+            "/media/\(ref.source)/\(ref.mediaType)/\(ref.mediaId)/editions/isbn/\(isbn)/",
+            authenticated: true
+        )
+    }
+
+    func findBook(isbn: String) async throws -> BookScanResult {
+        try await client.get("/media/book/isbn/\(isbn)/", authenticated: true)
+    }
+
+    func resetPoster(ref: MediaRef) async throws -> PosterSaveResponse {
+        try await client.delete("/media/\(ref.source)/\(ref.mediaType)/\(ref.mediaId)/poster/", authenticated: true)
     }
 
     func savePoster(ref: MediaRef, posterURL: String) async throws -> PosterSaveResponse {

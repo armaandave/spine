@@ -631,9 +631,10 @@ presentation, but it must reconcile to the returned authoritative state.
 
 ## Scope boundary
 
-This contract does not add edition switching, timed reading sessions, reading
-goals, or multiple retrospective reads without diary logs. Those features need
-separate contracts if introduced later.
+This contract does not add timed reading sessions, reading goals, or multiple
+retrospective reads without diary logs. Those features need separate contracts if
+introduced later. Holding your own edition or page count is in the
+[Book Editions Contract](book-editions-contract.md).
 
 ## Contract change policy
 

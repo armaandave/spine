@@ -951,7 +951,7 @@ class MediaPostersView(MediaExposureMixin, APIView):
 
 
 class MediaPosterPreferenceView(MediaExposureMixin, APIView):
-    """Save the viewer's selected poster."""
+    """Save or reset the viewer's selected poster."""
 
     permission_classes = [IsAuthenticated]
 
@@ -965,6 +965,22 @@ class MediaPosterPreferenceView(MediaExposureMixin, APIView):
                     season_number=request.data.get("season_number"),
                     poster_url=request.data.get("poster_url"),
                     user=request.user,
+                ),
+            )
+        except ValueError as error:
+            return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, source, media_type, media_id):
+        """Go back to the viewer's edition's cover, else the title's own."""
+        try:
+            return Response(
+                media_service.reset_poster_preference(
+                    source=source,
+                    media_type=media_type,
+                    media_id=media_id,
+                    season_number=request.query_params.get("season_number"),
+                    user=request.user,
+                    request=request,
                 ),
             )
         except ValueError as error:

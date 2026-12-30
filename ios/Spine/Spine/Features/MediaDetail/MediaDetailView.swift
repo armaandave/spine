@@ -38,6 +38,8 @@ final class MediaDetailViewModel {
 
     /// Tags this page's MediaStateChange posts, so its own observer can skip them.
     let changeOrigin: UUID
+    /// A book's page changed copies, so its next refresh replaces everything on it.
+    private var needsWholeDetail = false
     /// Each confirmed TV write's show state: a tick, untick or mark, the earlier-episodes Yes, or a saved log.
     /// Continue Watching's episode sheet puts it on its card (TV-701).
     @ObservationIgnored var onTVShowChange: ((TVShowState) -> Void)?
@@ -450,11 +452,13 @@ final class MediaDetailViewModel {
                 userState = (userState ?? .untracked).applying(tracking)
             }
             let lostRace = generation != stateGeneration || hasPendingWrites
-            if refreshesWholeDetail || detail == nil || ref.isAnime || refreshReplacesMusicPage(with: loaded) {
+            if refreshesWholeDetail || detail == nil || ref.isAnime || needsWholeDetail
+                || refreshReplacesMusicPage(with: loaded) {
                 var next = loaded
                 next.userState = lostRace ? detail?.userState : userState
                 if lostRace, ref.isAnime { next.animeRows = detail?.animeRows }
                 detail = next
+                needsWholeDetail = false
                 // The fresh lists show every confirmed write, unless one confirmed while they loaded.
                 if !lostRace { tvConfirmed = TVConfirmedWrites() }
             } else {
@@ -1567,6 +1571,16 @@ final class MediaDetailViewModel {
         MediaStateChange.post(ref: ref, origin: changeOrigin)
     }
 
+    /// The new copy's name and length show at once; its cover, details and progress come with the page's reload.
+    func applyEditionSave(_ edition: BookEditionState) {
+        guard let ref = detail?.ref else { return }
+        detail?.bookEdition = edition
+        detail?.details?["number_of_pages"] = edition.totalPages.map { .number(Double($0)) }
+        needsWholeDetail = true
+        MediaStateChange.post(ref: ref, origin: changeOrigin)
+        scheduleRefresh(.full, after: .zero)
+    }
+
     func applyBackdropSave(_ response: BackdropSaveResponse) {
         detail = detail?.replacingBackdrop(with: response)
     }
@@ -2433,6 +2447,9 @@ private struct MediaDetailPageView: View {
     @State private var presentedSong: MusicSongSelection?
     @State private var presentedFriend: UserSummary?
     @State private var isPosterPickerPresented = false
+    @State private var isEditionSheetPresented = false
+    /// Another book a scan found, opened once the edition sheet has gone.
+    @State private var scannedBook: MediaRef?
     @State private var isSharing = false
     @State private var isBackdropPickerPresented = false
     @State private var isLogoPickerPresented = false
@@ -2865,6 +2882,19 @@ private struct MediaDetailPageView: View {
         }
         .sheet(isPresented: $isSharing) {
             shareSheet
+        }
+        .sheet(isPresented: $isEditionSheetPresented, onDismiss: openScannedBook) {
+            if let detail = viewModel.detail, let edition = detail.bookEdition {
+                BookEditionSheet(
+                    ref: detail.ref,
+                    title: detail.displayTitle,
+                    current: edition,
+                    mediaRepository: mediaRepository,
+                    onUnauthorized: onUnauthorized,
+                    onSaved: viewModel.applyEditionSave,
+                    onOpenBook: { scannedBook = $0 }
+                )
+            }
         }
         .fullScreenCover(isPresented: $isPosterPickerPresented, onDismiss: applyPendingPosterSave) {
             if let detail = viewModel.detail {
@@ -3782,6 +3812,12 @@ private struct MediaDetailPageView: View {
             likeAlertAfterClose = false
             isLikeAlertPresented = viewModel.likeErrorMessage != nil
         }
+    }
+
+    private func openScannedBook() {
+        guard let book = scannedBook else { return }
+        scannedBook = nil
+        presentedRef = book
     }
 
     private func openPosterPicker(for detail: MediaDetail) {
@@ -5235,6 +5271,9 @@ private struct MediaDetailPageView: View {
             DetailFactRow(label: "Status", value: detailString(detail, "status")),
             DetailFactRow(label: "Format", value: detailString(detail, "format")),
         ]
+        if let edition = detail.bookEdition {
+            rows.insert(DetailFactRow(label: "Edition", value: edition.label) { isEditionSheetPresented = true }, at: 0)
+        }
 
         switch mediaType {
         case "movie":
@@ -7144,6 +7183,8 @@ struct DetailFactRow: Identifiable {
     var people: [MediaPersonCredit]
     var companies: [MediaCompanyCredit]
     var destination: URL?
+    /// Opens choices for the value.
+    var onChoose: (() -> Void)?
 
     var id: String { label }
     var isEmpty: Bool { label.isEmpty || (value?.isEmpty != false && people.isEmpty && companies.isEmpty) }
@@ -7152,7 +7193,7 @@ struct DetailFactRow: Identifiable {
     }
 
     private static let symbolNames: [String: String] = [
-        "Status": "flag", "Format": "tag", "Physical Format": "book.closed", "Release Type": "opticaldisc",
+        "Status": "flag", "Format": "tag", "Edition": "books.vertical", "Physical Format": "book.closed", "Release Type": "opticaldisc",
         "Release Date": "calendar", "First Aired": "calendar", "Aired": "calendar", "Publish Date": "calendar",
         "Year": "calendar", "Last Aired": "calendar.badge.clock", "Broadcast": "antenna.radiowaves.left.and.right",
         "Runtime": "clock", "Time to Beat": "hourglass",
@@ -7171,12 +7212,13 @@ struct DetailFactRow: Identifiable {
         "Country": "globe", "Languages": "character.bubble", "Platforms": "gamecontroller",
     ]
 
-    init(label: String, value: String?, destination: URL? = nil) {
+    init(label: String, value: String?, destination: URL? = nil, onChoose: (() -> Void)? = nil) {
         self.label = label
         self.value = value
         people = []
         companies = []
         self.destination = destination
+        self.onChoose = onChoose
     }
 
     init(label: String, people: [MediaPersonCredit]) {
@@ -7248,6 +7290,12 @@ struct DetailFactRowView: View {
             .buttonStyle(MediaDetailRowButtonStyle())
             .accessibilityLabel("\(row.label), \(row.value ?? "")")
             .accessibilityHint("Opens in the system browser")
+        } else if let onChoose = row.onChoose {
+            Button(action: onChoose) {
+                layout(trailingSymbol: "chevron.down")
+            }
+            .buttonStyle(MediaDetailRowButtonStyle())
+            .accessibilityLabel("\(row.label), \(row.value ?? "")")
         } else if row.people.count == 1, let person = row.people.first, let personRef = person.personRef {
             Button {
                 onPersonSelected(personRef)

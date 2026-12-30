@@ -203,7 +203,7 @@ class Plan:
         if self.kind == "percentage":
             return 100
         if self.kind == "pages":
-            return self.item.total_pages or None
+            return self.tracking.total_pages or None
         if self.kind == "count":
             return series_tracking.total(self.item)
         return None
@@ -406,7 +406,7 @@ def _restore_book(plan, first, remaining):
     session, book = plan.container, plan.tracking
     previous = first.previous_progress
     value = _number(previous) or Decimal(0)
-    total = plan.item.total_pages
+    total = book.total_pages
     if not remaining and value == 0:
         session.pages_read = None
         session.percentage_read = None
@@ -506,8 +506,9 @@ def fix(owner, item, day, value, *, unit=None, note_id=None):
 
 def _stand_at(plan, number):
     """Put the read at the newest save's fixed number."""
-    read, tracking, total = plan.container, plan.tracking, plan.item.total_pages
+    read, tracking = plan.container, plan.tracking
     if plan.item.media_type == MediaTypes.BOOK.value:
+        total = tracking.total_pages
         if plan.kind == "pages":
             read.pages_read = int(number)
             read.percentage_read = number * 100 / Decimal(total) if total else None
