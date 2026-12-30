@@ -333,7 +333,7 @@ class CreditVersionTests(CreditTestCase):
                 media_type: CURRENT_METADATA_VERSION[media_type]
                 for media_type in ("movie", "tv", "music", "book", "season", "episode")
             },
-            {"movie": 3, "tv": 3, "music": 3, "book": 4, "season": 2, "episode": 2},
+            {"movie": 3, "tv": 3, "music": 3, "book": 5, "season": 2, "episode": 2},
         )
         self.assertFalse(is_metadata_current(film))
         self.assertTrue(is_metadata_current(season))
