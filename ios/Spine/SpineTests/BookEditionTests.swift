@@ -148,6 +148,113 @@ final class BookEditionTests: XCTestCase {
         XCTAssertEqual(end, .saved)
     }
 
+    // MARK: Scanning from Search
+
+    func testOnlyBooksCanBeScannedAndOnlyWhereATitleOpensItsPage() {
+        for tab in SearchViewModel.tabs(for: APIConstants.fallbackMediaTypes, supportedMediaTypes: nil, includesUsers: true) {
+            XCTAssertEqual(SearchViewModel.showsBookScan(tab: tab, opensPages: true), tab == "book", tab)
+            XCTAssertFalse(SearchViewModel.showsBookScan(tab: tab, opensPages: false), tab)
+        }
+    }
+
+    func testAScanFromSearchHoldsTheEditionAndOpensItsBookWithOrWithoutALength() async {
+        for pages in [281, nil] {
+            repository.saves = []
+            repository.scan = found(edition(pages: pages))
+            let model = SearchBookScanModel(mediaRepository: repository, onUnauthorized: {})
+            let end = await model.lookUp("9780593098233")
+            XCTAssertEqual(end, .open(ref))
+            XCTAssertEqual(repository.savedRefs.last, ref)
+            XCTAssertEqual(repository.saves, [.init(edition: .init(source: "openlibrary", id: "OL1M"))])
+            XCTAssertEqual(model.lookup, .none)
+        }
+    }
+
+    func testScanningTheCopyAlreadyHeldOpensItAndKeepsItsTypedPages() async {
+        var held = edition(pages: 354)
+        held.isSelected = true
+        repository.scan = found(held)
+        let end = await SearchBookScanModel(mediaRepository: repository, onUnauthorized: {}).lookUp("9780593098233")
+        XCTAssertEqual(end, .open(ref))
+        XCTAssertEqual(repository.saves, [])
+    }
+
+    func testABookNobodyListsIsSaidAndCanBeScannedAgain() async {
+        repository.scan = scan(.notFound, edition: nil)
+        let model = SearchBookScanModel(mediaRepository: repository, onUnauthorized: {})
+        let end = await model.lookUp("9780593098233")
+        XCTAssertEqual(end, .stay)
+        XCTAssertEqual(model.lookup, .notFound(isbn: "9780593098233"))
+        XCTAssertEqual(repository.saves, [])
+
+        repository.scan = found(edition(pages: 281))
+        model.scanAgain()
+        let again = await model.lookUp("9780593098233")
+        XCTAssertEqual(again, .open(ref))
+    }
+
+    func testAScanFromSearchThatFailsOpensNothing() async {
+        let model = SearchBookScanModel(mediaRepository: repository, onUnauthorized: {})
+        let end = await model.lookUp("9780593098233")
+        XCTAssertEqual(end, .stay)
+        guard case .failed = model.lookup else { return XCTFail("\(model.lookup)") }
+    }
+
+    func testReadsTheServersScanFromSearch() throws {
+        let scan = try decode(BookScanResult.self, """
+        {"isbn_13": "9780441172696", "isbn_10": null, "status": "found",
+         "edition": {"source": "hardcover", "id": "2", "title": "Dune Messiah", "edition_format": null, "pages": null,
+                     "isbn_13": "9780441172696", "isbn_10": null, "publisher": null, "release_date": null,
+                     "image": null, "users_count": 9, "language": null, "is_selected": true},
+         "book": {"source": "hardcover", "media_type": "book", "media_id": "427393", "title": "Dune Messiah",
+                  "author": "Frank Herbert", "image": null}}
+        """)
+        XCTAssertEqual(scan.status, .found)
+        XCTAssertEqual(scan.book?.ref, ref)
+        XCTAssertEqual(scan.edition?.isSelected, true)
+    }
+
+    // MARK: The cover
+
+    func testThePickerOpensOnTheEditionsCoverAndHasNothingToReset() async {
+        repository.covers = [cover("book"), cover("ace", isSelected: true, isEdition: true, isDefault: true)]
+        let picker = await openPicker()
+        XCTAssertEqual(picker.selectedPosterURL, "ace")
+        XCTAssertEqual(picker.filteredPosters.map(\.url), ["ace", "book"])
+        XCTAssertNil(picker.resetTarget)
+    }
+
+    func testThePickerNeverMarksACoverThatIsntTheOneShown() async {
+        repository.covers = [cover("book"), cover("other")]
+        let picker = await openPicker()
+        XCTAssertNil(picker.selectedPosterURL)
+        XCTAssertFalse(picker.canSave)
+    }
+
+    func testCustomizingAndResettingTheCoverLeaveTheEditionAlone() async {
+        let held = state(id: "1", editionPages: 354, customPages: 281)
+        let page = page(held, pages: 281, cover: "ace")
+        var savedCover: PosterSaveResponse?
+        repository.covers = [
+            cover("book"), cover("ace", isEdition: true, isDefault: true), cover("mine", isSelected: true),
+        ]
+        let picker = await openPicker { savedCover = $0 }
+        XCTAssertEqual(picker.selectedPosterURL, "mine")
+        XCTAssertEqual(picker.resetTarget?.url, "ace")
+
+        picker.selectedPosterURL = "book"
+        await picker.save()
+        XCTAssertEqual(savedCover.map(page.replacingPoster)?.displayPosterURL, "book")
+        XCTAssertEqual(savedCover.map(page.replacingPoster)?.bookEdition, held)
+
+        await picker.reset()
+        XCTAssertEqual(repository.resets, 1)
+        XCTAssertEqual(savedCover.map(page.replacingPoster)?.displayPosterURL, "ace")
+        XCTAssertEqual(savedCover.map(page.replacingPoster)?.bookEdition, held)
+        XCTAssertEqual(repository.saves, [])
+        XCTAssertEqual(repository.clears, 0)
+    }
+
     // MARK: The page
 
     func testThePageTakesTheNewCopyAtOnceAndTheRestWhenItReloads() async {
@@ -180,6 +287,28 @@ final class BookEditionTests: XCTestCase {
             details: ["number_of_pages": .number(pages)],
             customPosterUrl: cover,
             bookEdition: edition
+        )
+    }
+
+    private func openPicker(onSaved: @escaping (PosterSaveResponse) -> Void = { _ in }) async -> PosterPickerViewModel {
+        let picker = PosterPickerViewModel(ref: ref, mediaRepository: repository, onUnauthorized: {}, onSaved: onSaved)
+        await picker.load()
+        return picker
+    }
+
+    private func cover(
+        _ url: String, isSelected: Bool = false, isEdition: Bool = false, isDefault: Bool = false
+    ) -> PosterOption {
+        PosterOption(
+            url: url, thumbnailUrl: nil, width: 0, height: 0, aspectRatio: nil, voteAverage: 0, voteCount: 0,
+            language: nil, isOriginal: url == "book", isSelected: isSelected, isEdition: isEdition, isDefault: isDefault
+        )
+    }
+
+    private func found(_ edition: BookEdition) -> BookScanResult {
+        BookScanResult(
+            isbn13: "9780593098233", isbn10: nil, status: .found, edition: edition,
+            book: .init(source: ref.source, mediaId: ref.mediaId, title: "Dune Messiah", author: nil, image: nil)
         )
     }
 
@@ -216,6 +345,9 @@ final class BookEditionTests: XCTestCase {
 
 private final class EditionRepository: MediaRepository {
     var saves: [BookEditionSaveRequest] = []
+    var savedRefs: [MediaRef] = []
+    var covers: [PosterOption] = []
+    var resets = 0
     var clears = 0
     var scan: BookScanResult?
     var page: MediaDetail?
@@ -229,8 +361,9 @@ private final class EditionRepository: MediaRepository {
         )
     }
 
-    func saveBookEdition(ref _: MediaRef, request: BookEditionSaveRequest) async throws -> BookEditionState {
+    func saveBookEdition(ref: MediaRef, request: BookEditionSaveRequest) async throws -> BookEditionState {
         saves.append(request)
+        savedRefs.append(ref)
         return Self.state(
             id: request.edition?.id,
             editionPages: request.edition == nil ? nil : 354,
@@ -248,12 +381,24 @@ private final class EditionRepository: MediaRepository {
         return scan
     }
 
+    func findBook(isbn _: String) async throws -> BookScanResult {
+        guard let scan else { throw URLError(.notConnectedToInternet) }
+        return scan
+    }
+
+    func resetPoster(ref _: MediaRef) async throws -> PosterSaveResponse {
+        resets += 1
+        return PosterSaveResponse(posterUrl: "ace", customPosterUrl: "ace", posterAccentColor: nil)
+    }
+
     func meta() async throws -> MetaResponse { fatalError("Not used") }
     func search(query _: String, mediaType _: String) async throws -> [MediaSummary] { fatalError("Not used") }
     func detail(ref: MediaRef) async throws -> MediaDetail { page ?? MediaDetail(ref: ref, title: "") }
     func reviews(ref _: MediaRef) async throws -> [MediaReview] { [] }
-    func posters(ref _: MediaRef) async throws -> [PosterOption] { fatalError("Not used") }
-    func savePoster(ref _: MediaRef, posterURL _: String) async throws -> PosterSaveResponse { fatalError("Not used") }
+    func posters(ref _: MediaRef) async throws -> [PosterOption] { covers }
+    func savePoster(ref _: MediaRef, posterURL: String) async throws -> PosterSaveResponse {
+        PosterSaveResponse(posterUrl: posterURL, customPosterUrl: posterURL, posterAccentColor: nil)
+    }
     func backdrops(ref _: MediaRef) async throws -> [PosterOption] { fatalError("Not used") }
     func saveBackdrop(ref _: MediaRef, backdropURL _: String) async throws -> BackdropSaveResponse { fatalError("Not used") }
     func homePicture() async throws -> HomePictureResponse { fatalError("Not used") }

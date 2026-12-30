@@ -37,8 +37,18 @@ the [Book Tracking Contract](book-tracking-contract.md) and the
 
 ## BE-004: The edition's cover
 
-- The edition's cover shows to its reader everywhere, unless they picked a poster by hand.
-- It goes when the edition does, and it's never anyone else's default, whoever picked it.
+- The last thing chosen shows, everywhere its reader sees the book: picking or scanning a new
+  edition shows its cover, and picking a poster after that shows the poster.
+- A poster changes only the cover. The edition, its format, ISBN and length stay.
+- Choosing the edition already held again (or typing its length) never replaces a poster picked by
+  hand.
+- An edition's cover stands in front of an earlier poster, which is back when the edition goes or
+  gives way to one with no cover.
+- Resetting a poster goes back to the edition's cover, else the book's own.
+- The poster picker always lists the cover shown, the edition's cover and the one a reset goes back
+  to, and marks the one shown.
+- An edition's cover is never anyone else's default, whoever picked it. A curator's pick stays
+  everyone's default behind it.
 
 ## BE-005: Scanning
 
@@ -49,3 +59,12 @@ the [Book Tracking Contract](book-tracking-contract.md) and the
   not found. Not found is only said when both answered.
 - A found edition with no length asks for it and keeps the edition. A book nobody lists can be
   kept with its ISBN and a typed length.
+
+## BE-006: Scanning from Search
+
+- With Books picked, Search's field has a scan button. It finds the ISBN as BE-005 does, holds that
+  edition and opens its book, whether or not the edition has a length.
+- An edition only Open Library has goes to Hardcover's book when the title and an author are the
+  same, else to Open Library's.
+- Scanning the copy already held changes nothing, so a typed length stays.
+- When nobody lists the ISBN, nothing is saved and the scanner says so.

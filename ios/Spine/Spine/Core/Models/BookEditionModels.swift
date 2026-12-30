@@ -72,6 +72,8 @@ struct BookEditionSaveRequest: Codable, Equatable {
 /// What a scanned ISBN is (BE-005).
 struct BookScanResult: Codable, Hashable {
     enum Status: String, Codable {
+        /// From Search, where there's no book to match (BE-006).
+        case found
         case matched
         case otherBook = "other_book"
         case notFound = "not_found"

@@ -7,6 +7,7 @@ out of and shows its cover to them, and never touches the Item everyone shares.
 import logging
 import re
 
+import requests
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
@@ -30,6 +31,7 @@ logger = logging.getLogger(__name__)
 MAX_PAGES = 99_999
 PROVIDERS = {Sources.HARDCOVER.value: hardcover, Sources.OPENLIBRARY.value: openlibrary}
 # What a scan found (BE-005).
+FOUND = "found"
 MATCHED = "matched"
 OTHER_BOOK = "other_book"
 NOT_FOUND = "not_found"
@@ -182,15 +184,19 @@ def save(*, source, media_id, user, edition=None, isbn=None, custom_pages=None):
         raise ValidationError(message)
 
     item = media_service._customizable_item(source=source, media_type=MediaTypes.BOOK.value, media_id=media_id)
+    held = preference_for(user, item)
+    is_new = held is None or (held.source, held.edition_id) != (fields["source"], fields["edition_id"])
+    shown_cover = BookEditionPreference(cover_url=fields["cover_url"]).shown_cover
+    cover = _next_cover(user, item, shown_cover, is_new=is_new)
     # Read before the transaction: it downloads the cover.
-    accent = _cover_accent(user, item, fields["cover_url"])
+    accent = _cover_accent(cover[0]) if cover else ""
     with transaction.atomic():
         preference, _created = BookEditionPreference.objects.update_or_create(
             user=user,
             item=item,
             defaults={**fields, "custom_pages": custom_pages},
         )
-        _show_cover(user, item, fields["cover_url"], accent)
+        _show_cover(user, item, cover, accent, from_edition=bool(shown_cover))
         book_tracking.fit_open_journey(user, item)
     return state(preference, item=item)
 
@@ -200,9 +206,11 @@ def clear(*, source, media_id, user):
     item = find_item(source, media_id)
     preference = preference_for(user, item)
     if preference:
+        cover = _next_cover(user, item, "", is_new=False)
+        accent = _cover_accent(cover[0]) if cover else ""
         with transaction.atomic():
             preference.delete()
-            _show_cover(user, item, "", "")
+            _show_cover(user, item, cover, accent, from_edition=False)
             book_tracking.fit_open_journey(user, item)
     return state(None, item=item)
 
@@ -274,37 +282,113 @@ def _edition_fields(row):
 # Its cover
 
 
-def _picked_artwork(user, item):
-    """Return whether this reader picked a poster, which an edition never replaces."""
-    return CustomPosterPreference.objects.filter(user=user, item=item, from_edition=False).exists()
+def _artwork(user, item):
+    return CustomPosterPreference.objects.filter(user=user, item=item).first()
 
 
-def _cover_accent(user, item, cover_url):
-    if not cover_url or _picked_artwork(user, item):
-        return ""
-    return build_accent_palette(get_poster_accent_from_url(cover_url))["accent"]
+def _next_cover(user, item, cover_url, *, is_new):
+    """Return the poster to save as (url, the pick behind it), or None for no change.
+
+    A new edition's cover shows, in front of a poster picked by hand; the edition
+    already held never takes one back. With no cover, that pick shows again (BE-004).
+    """
+    shown = _artwork(user, item)
+    picked = bool(shown) and not shown.from_edition
+    if picked and not (cover_url and is_new):
+        return None
+    behind = ""
+    if shown:
+        behind = shown.custom_image_url if picked else shown.pick_behind_edition
+    return (cover_url, behind) if cover_url else (behind, "")
 
 
-def _show_cover(user, item, cover_url, accent):
-    """Show the held edition's cover, unless its reader picked a poster (BE-004)."""
-    if _picked_artwork(user, item):
+def _cover_accent(url):
+    return build_accent_palette(get_poster_accent_from_url(url))["accent"] if url else ""
+
+
+def _show_cover(user, item, cover, accent, *, from_edition):
+    if cover is None:
         return
-    if cover_url and len(cover_url) <= CustomPosterPreference._meta.get_field("custom_image_url").max_length:
+    url, behind = cover
+    if url:
         CustomPosterPreference.objects.update_or_create(
             user=user,
             item=item,
-            defaults={"custom_image_url": cover_url, "accent_color": accent, "from_edition": True},
+            defaults={
+                "custom_image_url": url,
+                "accent_color": accent,
+                "from_edition": from_edition,
+                "pick_behind_edition": behind,
+            },
         )
-        return
-    for poster in CustomPosterPreference.objects.filter(user=user, item=item, from_edition=True):
-        poster.delete()
+    elif shown := _artwork(user, item):
+        shown.delete()
 
 
 # The scan
 
 
 def resolve_isbn(*, source, media_id, isbn):
-    """Find a scanned ISBN: Hardcover first, then Open Library (BE-005)."""
+    """Find a scanned ISBN, and whether it's of the book whose page is open (BE-005)."""
+    result = _find_isbn(isbn)
+    if result["status"] == FOUND:
+        matched = _is_this_book(result["edition"], result["book"], source=source, media_id=media_id)
+        result["status"] = MATCHED if matched else OTHER_BOOK
+    return result
+
+
+def find_book(*, isbn, user):
+    """Find the book and edition a scanned ISBN names, from Search (BE-006)."""
+    result = _find_isbn(isbn)
+    if result["status"] == NOT_FOUND:
+        return result
+    edition, book = result["edition"], result["book"]
+    if book["source"] == Sources.OPENLIBRARY.value:
+        book = _hardcovers_book(edition)
+    preference = preference_for(user, find_item(book["source"], book["media_id"]))
+    return {
+        **result,
+        "edition": {**edition, "is_selected": bool(preference and _is_picked(edition, preference))},
+        "book": {**book, "media_type": MediaTypes.BOOK.value},
+    }
+
+
+def _hardcovers_book(edition):
+    """Name Hardcover's book for an edition only Open Library has, else Open Library's.
+
+    Hardcover's is the one Search opens, so the reader's copy joins the book they may
+    already track. The title and an author must be the same.
+    """
+    metadata = openlibrary.book(edition["id"])
+    authors = {normalize_search_text(author["name"]) for author in metadata["details"]["authors"] or []}
+    own = {
+        **_open_library_book(edition),
+        "title": metadata["title"],
+        "author": metadata["details"]["author"],
+    }
+    if not authors:
+        return own
+    title = re.sub(r"\([^)]*\)", " ", metadata["title"]).strip() or metadata["title"]
+    try:
+        rows = hardcover.search(f"{title} {own['author']}", 1, preserve_ranking_fields=True)["results"]
+    except (provider_services.ProviderAPIError, requests.RequestException) as error:
+        logger.warning("Hardcover couldn't look up %s: %s", title, error)
+        return own
+    for row in rows:
+        names = row.get("author_name") or []
+        if _titles(title) & _titles(row["title"]) and authors & {normalize_search_text(name) for name in names}:
+            return {
+                "source": Sources.HARDCOVER.value,
+                "media_id": str(row["media_id"]),
+                "title": row["title"],
+                "author": ", ".join(names),
+                "image": row["image"],
+            }
+    return own
+
+
+def _find_isbn(isbn):
+    """Return the edition an ISBN names and its book, or that nobody lists it."""
     isbn_13, isbn_10 = _checked_isbn(isbn)
     result = {"isbn_13": isbn_13 or None, "isbn_10": isbn_10 or None, "edition": None, "book": None}
     failure = None
@@ -328,8 +412,7 @@ def resolve_isbn(*, source, media_id, isbn):
     edition, book = found
     # The number scanned is the book's own, whatever the record says beside it.
     edition = {**edition, "isbn_13": isbn_13 or edition["isbn_13"], "isbn_10": isbn_10 or edition["isbn_10"]}
-    matched = _is_this_book(edition, book, source=source, media_id=media_id)
-    return {**result, "status": MATCHED if matched else OTHER_BOOK, "edition": edition, "book": book}
+    return {**result, "status": FOUND, "edition": edition, "book": book}
 
 
 def _open_library_book(edition):

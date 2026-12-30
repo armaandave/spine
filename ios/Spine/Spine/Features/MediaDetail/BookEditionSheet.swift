@@ -4,19 +4,12 @@ import SwiftUI
 /// (docs/book-editions-contract.md).
 @MainActor
 @Observable
-final class BookEditionViewModel {
+final class BookEditionViewModel: BookScanModel {
     /// A scanned copy still missing its page count, kept while you type it.
     enum Draft: Equatable {
         case edition(BookEdition)
         /// Nobody lists this ISBN.
         case isbn(String)
-    }
-
-    enum Lookup: Equatable {
-        case none
-        case looking
-        case failed(isbn: String, message: String)
-        case otherBook(edition: BookEdition, book: BookScanResult.Book)
     }
 
     private(set) var current: BookEditionState
@@ -28,7 +21,7 @@ final class BookEditionViewModel {
     /// The edition being saved, so its row can say so.
     private(set) var savingID: String?
     private(set) var draft: Draft?
-    private(set) var lookup = Lookup.none
+    private(set) var lookup = BookLookup.none
     var pagesText: String
 
     private let ref: MediaRef
@@ -143,16 +136,7 @@ final class BookEditionViewModel {
 
     // MARK: Scanning
 
-    enum ScanEnd {
-        /// The copy is saved.
-        case saved
-        /// The sheet asks for its page count.
-        case needsPages
-        /// The scanner has something to say, or keeps looking.
-        case stay
-    }
-
-    func lookUp(_ isbn: String) async -> ScanEnd {
+    func lookUp(_ isbn: String) async -> BookScanEnd {
         guard lookup != .looking else { return .stay }
         lookup = .looking
         do {
@@ -172,7 +156,7 @@ final class BookEditionViewModel {
     }
 
     /// Holds a scanned edition, or asks for its page count when it has none.
-    func use(_ edition: BookEdition, isbn: String) async -> ScanEnd {
+    func use(_ edition: BookEdition, isbn: String) async -> BookScanEnd {
         guard edition.pages != nil else { return needsPages(.edition(edition)) }
         lookup = .looking
         if await choose(edition) {
@@ -186,7 +170,7 @@ final class BookEditionViewModel {
 
     func scanAgain() { lookup = .none }
 
-    private func needsPages(_ draft: Draft) -> ScanEnd {
+    private func needsPages(_ draft: Draft) -> BookScanEnd {
         lookup = .none
         self.draft = draft
         pagesText = ""

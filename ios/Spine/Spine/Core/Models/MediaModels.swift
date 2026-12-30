@@ -1638,6 +1638,9 @@ struct PosterOption: Codable, Identifiable, Equatable {
     var providerUrl: String? = nil
     let isOriginal: Bool
     let isSelected: Bool
+    /// The cover of the edition you hold, and the cover resetting goes back to. Books only (BE-004).
+    var isEdition: Bool? = nil
+    var isDefault: Bool? = nil
 
     var id: String { url }
 }

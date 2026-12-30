@@ -15,6 +15,7 @@ from api.views.book_editions import (
     BookEditionPreferenceView,
     BookEditionScanView,
     BookEditionsView,
+    BookScanView,
 )
 from api.views.diary import (
     DiaryDetailView,
@@ -230,6 +231,7 @@ urlpatterns = [
     path("filter-options/", FilterOptionsView.as_view(), name="api-filter-options"),
     path("media/discover/", MediaDiscoverView.as_view(), name="api-media-discover"),
     path("media/sources/", MediaSourcesView.as_view(), name="api-media-sources"),
+    path("media/book/isbn/<str:isbn>/", BookScanView.as_view(), name="api-book-scan"),
     path("media/manual/", ManualMediaView.as_view(), name="api-media-manual"),
     path("media/<str:source>/tv/<str:media_id>/seasons/", TVSeasonsView.as_view(), name="api-tv-seasons"),
     path("media/<str:source>/tv/<str:media_id>/seasons/<int:season_number>/", SeasonDetailView.as_view(), name="api-season-detail"),

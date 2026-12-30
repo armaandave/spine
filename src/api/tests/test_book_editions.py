@@ -16,7 +16,7 @@ from rest_framework.test import APIClient
 from api.serializers.common import progress_for_media
 from api.services import activity_rows
 from app import book_tracking
-from app.curation import curated_image_url
+from app.curation import curated_image_url, picked_image_urls
 from app.isbn import isbn_pair
 from app.models import (
     BasicMedia,
@@ -353,23 +353,123 @@ class CoverTests(EditionTestCase):
         self.client.delete(f"{BASE}edition/")
         self.assertIsNone(self.poster())
 
-    def test_a_poster_picked_by_hand_wins_before_and_after(self):
-        CustomPosterPreference.objects.create(user=self.user, item=self.item, custom_image_url=self.own_pick)
-
-        self.pick(2)
-        self.assertEqual(self.poster().custom_image_url, self.own_pick)
-
-        self.client.delete(f"{BASE}edition/")
-        self.assertEqual(self.poster().custom_image_url, self.own_pick)
-
-    def test_picking_a_poster_over_an_editions_cover_keeps_it(self):
-        self.pick(2)
+    def customize(self, url):
         with patch("api.services.media.get_poster_accent_from_url", return_value="#112233"):
-            self.client.put(f"{BASE}poster/", {"poster_url": self.own_pick}, format="json")
+            response = self.client.put(f"{BASE}poster/", {"poster_url": url}, format="json")
+        self.assertEqual(response.status_code, 200)
+
+    def reset(self):
+        with patch("api.services.media.get_poster_accent_from_url", return_value="#112233"):
+            response = self.client.delete(f"{BASE}poster/")
+        self.assertEqual(response.status_code, 200)
+        return response.data
+
+    def picker(self):
+        """Return the picker's rows by url, with one other cover listed."""
+        listed = [{"url": "https://covers.openlibrary.org/b/id/9-L.jpg"}]
+        with (
+            patch("api.services.media._book_isbns", return_value=[]),
+            patch("api.services.media._book_cover_candidates", return_value=listed),
+        ):
+            rows = self.client.get(f"{BASE}posters/").data["posters"]
+        self.assertEqual(len({row["url"] for row in rows}), len(rows))
+        return {row["url"]: row for row in rows}
+
+    def assert_shown(self, url):
+        """Check the page and the picker agree on the one cover shown."""
+        with patch("api.services.media.provider_services.get_media_metadata", return_value=METADATA):
+            page = self.client.get(BASE).data
+        self.assertEqual(page["custom_poster_url"] or page["poster_url"], url)
+        self.assertEqual([row["url"] for row in self.picker().values() if row["is_selected"]], [url])
+
+    def test_a_picked_editions_cover_is_the_one_selected_in_the_picker(self):
+        self.assert_shown(self.item.image)
+
+        self.pick(2)
+
+        self.assert_shown(self.cover)
+        row = self.picker()[self.cover]
+        self.assertTrue(row["is_edition"] and row["is_default"])
+
+    def test_customizing_the_cover_keeps_the_edition_and_its_length(self):
+        self.pick(2, custom_pages=281)
+        held = BookEditionPreference.objects.values().get()
+
+        self.customize(self.own_pick)
+
+        self.assert_shown(self.own_pick)
+        self.assertTrue(self.picker()[self.cover]["is_default"])
+        self.assertEqual(BookEditionPreference.objects.values().get(), held)
+        self.pick(2, custom_pages=280)
+        self.assert_shown(self.own_pick)
+
+    def test_resetting_goes_back_to_the_editions_cover_else_the_books_own(self):
+        self.customize(self.own_pick)
+        self.assertEqual(self.reset()["poster_url"], self.item.image)
+        self.assertIsNone(self.poster())
+        self.assert_shown(self.item.image)
+
+        self.pick(2)
+        self.customize(self.own_pick)
+        held = BookEditionPreference.objects.values().get()
+        self.assertEqual(self.reset()["custom_poster_url"], self.cover)
+
+        self.assert_shown(self.cover)
+        self.assertEqual(BookEditionPreference.objects.values().get(), held)
+        self.client.delete(f"{BASE}edition/")
+        self.assert_shown(self.item.image)
+
+    def test_picking_the_editions_cover_in_the_picker_follows_the_edition_again(self):
+        self.pick(2)
+        self.customize(self.own_pick)
+        self.customize(self.cover)
 
         self.pick(1)
 
-        self.assertEqual(self.poster().custom_image_url, self.own_pick)
+        self.assert_shown("https://assets.hardcover.app/edition/1.jpeg")
+
+    def test_each_new_edition_shows_its_cover_over_an_older_pick(self):
+        self.customize(self.own_pick)
+        for edition_id in (2, 1):
+            self.pick(edition_id)
+            self.assert_shown(f"https://assets.hardcover.app/edition/{edition_id}.jpeg")
+
+        self.client.delete(f"{BASE}edition/")
+        self.assert_shown(self.own_pick)
+
+    def test_an_edition_with_no_cover_leaves_the_pick_or_the_books_own(self):
+        self.providers.editions = [ACE, hardcover_row(1, cached_image=None)]
+        self.pick(2)
+        self.pick(1)
+        self.assert_shown(self.item.image)
+
+        self.customize(self.own_pick)
+        self.pick(2)
+        self.pick(1)
+        self.assert_shown(self.own_pick)
+
+    def test_a_curators_pick_stays_everyones_behind_their_own_copy(self):
+        self.user.is_artwork_curator = True
+        self.user.save()
+        self.customize(self.own_pick)
+
+        self.pick(2)
+
+        self.assert_shown(self.cover)
+        self.assertEqual(curated_image_url(CustomPosterPreference, self.item), self.own_pick)
+        self.assertEqual(
+            picked_image_urls([self.item], CustomPosterPreference, self.other), {self.item.pk: self.own_pick}
+        )
+
+    def test_an_admin_going_back_to_their_editions_cover_leaves_the_shared_one(self):
+        self.user.is_staff = True
+        self.user.save()
+        self.pick(2)
+
+        self.customize(self.cover)
+
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.image, "https://assets.hardcover.app/book.jpeg")
 
     def test_an_admins_copy_is_nobody_elses_cover(self):
         self.user.is_staff = True
@@ -486,6 +586,85 @@ class ScanTests(EditionTestCase):
     def test_a_barcode_that_is_no_book_is_refused(self):
         self.scan("5012345678900", expected=400)
         self.scan("9780441172697", expected=400)
+
+
+class SearchScanTests(EditionTestCase):
+    """BE-006: an ISBN scanned from Search, with no book picked first."""
+
+    open_library_book = {
+        "title": "Dune Messiah (Movie Tie-In)",
+        "details": {"author": "Frank Herbert", "authors": [{"name": "Frank Herbert"}]},
+    }
+
+    def scan(self, isbn, expected=200):
+        response = self.client.get(f"/api/v1/media/book/isbn/{isbn}/")
+        self.assertEqual(response.status_code, expected, response.data)
+        return response.data
+
+    def scan_open_librarys(self, rows):
+        """Scan a copy only Open Library has, with what Hardcover's search answers."""
+        self.providers.open_library = {
+            AIRPORT_ISBN: {"key": "/books/OL123M", "title": "Dune Messiah (Movie Tie-In)", "number_of_pages": 281},
+        }
+        search = {"side_effect": rows} if isinstance(rows, Exception) else {"return_value": {"results": rows}}
+        with (
+            patch("app.providers.openlibrary.book", return_value=self.open_library_book),
+            patch("app.providers.hardcover.search", **search),
+        ):
+            return self.scan(AIRPORT_ISBN)
+
+    def test_names_the_book_and_its_edition(self):
+        self.providers.by_isbn = {"9780441172696": {**ACE, "book": BOOK}}
+
+        found = self.scan("0-441-17269-5")
+
+        self.assertEqual(found["status"], "found")
+        self.assertEqual(
+            found["book"],
+            {
+                "source": "hardcover",
+                "media_type": "book",
+                "media_id": "427393",
+                "title": "Dune Messiah",
+                "author": "Frank Herbert",
+                "image": "https://assets.hardcover.app/book.jpeg",
+            },
+        )
+        self.assertEqual((found["edition"]["id"], found["edition"]["pages"]), ("2", 331))
+        self.assertFalse(found["edition"]["is_selected"])
+
+        self.put(edition={key: found["edition"][key] for key in ("source", "id")}, custom_pages=281)
+        self.assertTrue(self.scan("9780441172696")["edition"]["is_selected"])
+
+    def test_an_edition_only_open_library_has_joins_hardcovers_book(self):
+        namesake = {"media_id": 8, "title": "Dune Messiah", "author_name": ["Someone Else"], "image": None}
+        other = {"media_id": 9, "title": "Dune", "author_name": ["Frank Herbert"], "image": None}
+        same = {"media_id": 427393, "title": "Dune Messiah", "author_name": ["Frank Herbert"], "image": None}
+
+        found = self.scan_open_librarys([namesake, other, same])
+
+        self.assertEqual((found["book"]["source"], found["book"]["media_id"]), ("hardcover", "427393"))
+        self.assertEqual((found["edition"]["source"], found["edition"]["id"]), ("openlibrary", "OL123M"))
+
+        for rows in ([namesake, other], http_error(500)):
+            book = self.scan_open_librarys(rows)["book"]
+            self.assertEqual(
+                (book["source"], book["media_id"], book["media_type"], book["author"]),
+                ("openlibrary", "OL123M", "book", "Frank Herbert"),
+            )
+
+    def test_not_found_is_only_said_when_both_answered(self):
+        found = self.scan(AIRPORT_ISBN)
+        self.assertEqual((found["status"], found["edition"], found["book"]), ("not_found", None, None))
+        self.assertEqual(found["isbn_13"], AIRPORT_ISBN)
+
+        self.providers.by_isbn = http_error(500)
+        self.scan(AIRPORT_ISBN, expected=503)
+
+    def test_a_barcode_that_is_no_book_and_a_stranger_are_refused(self):
+        self.scan("5012345678900", expected=400)
+        self.client.force_authenticate(None)
+        self.scan(AIRPORT_ISBN, expected=401)
 
 
 class BookPageTests(EditionTestCase):

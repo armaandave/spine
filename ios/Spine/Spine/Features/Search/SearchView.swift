@@ -90,6 +90,11 @@ final class SearchViewModel {
         return supportedMediaTypes.contains(lastUsed) ? lastUsed : supportedMediaTypes.first ?? lastUsed
     }
 
+    /// Books alone can be scanned, and only where a title opens its page instead of being picked.
+    static func showsBookScan(tab: String, opensPages: Bool) -> Bool {
+        opensPages && tab == "book"
+    }
+
     func loadMeta() async {
         do {
             let meta = try await mediaRepository.meta()
@@ -305,6 +310,9 @@ private struct SearchViewContainer: View {
     @State private var focusesSearchOnDismiss = false
     @Namespace private var featuredZoom
     @State private var returnFocusRequest = 0
+    @State private var bookScan: SearchBookScanModel?
+    /// The book a scan found, opened once the scanner has gone.
+    @State private var scannedBook: MediaRef?
 
     let mediaRepository: MediaRepository
     let trackingRepository: TrackingRepository
@@ -343,14 +351,34 @@ private struct SearchViewContainer: View {
                     selectedRef = media.ref
                 }
             },
+            onScanBook: picker == nil ? {
+                bookScan = SearchBookScanModel(mediaRepository: mediaRepository, onUnauthorized: onUnauthorized)
+            } : nil,
             isShowingPage: selectedRef != nil || selectedFeaturedList != nil,
             rootDestinations: { root in AnyView(destinations(root)) }
         )
         .environment(\.featuredZoomNamespace, featuredZoom)
         .environment(\.pickSearchTitle, picker?.onPick)
+        .fullScreenCover(
+            isPresented: Binding(get: { bookScan != nil }, set: { if !$0 { bookScan = nil } }),
+            onDismiss: openScannedBook
+        ) {
+            if let bookScan {
+                BookScannerView(viewModel: bookScan) { book in
+                    scannedBook = book
+                    self.bookScan = nil
+                }
+            }
+        }
         .onChange(of: appNavigationState?.returnToSearchRequest) {
             focusesSearchOnDismiss = true
         }
+    }
+
+    private func openScannedBook() {
+        guard let book = scannedBook else { return }
+        scannedBook = nil
+        selectedRef = book
     }
 
     /// The pages Search opens, pushed on its stack (`SearchViewContent` puts these on the stack's first page).
@@ -606,6 +634,8 @@ struct SearchViewContent: View {
     let isPicked: ((MediaSummary) -> Bool)?
     let onFeaturedList: (FeaturedListSelection) -> Void
     let onSelect: (MediaSummary) -> Void
+    /// Scans a book, from the field while Books is picked.
+    let onScanBook: (() -> Void)?
     /// A title or list opened from here is on screen: the search stays as it was for coming back to it.
     let isShowingPage: Bool
     /// Adds the pages the stack's first page opens (only the Search tab opens any).
@@ -632,6 +662,7 @@ struct SearchViewContent: View {
         onUnauthorized: @escaping () -> Void,
         onFeaturedList: @escaping (FeaturedListSelection) -> Void = { _ in },
         onSelect: @escaping (MediaSummary) -> Void,
+        onScanBook: (() -> Void)? = nil,
         isShowingPage: Bool = false,
         rootDestinations: @escaping (AnyView) -> AnyView = { $0 }
     ) {
@@ -662,6 +693,7 @@ struct SearchViewContent: View {
         self.isPicked = isPicked
         self.onFeaturedList = onFeaturedList
         self.onSelect = onSelect
+        self.onScanBook = onScanBook
         self.isShowingPage = isShowingPage
         self.rootDestinations = rootDestinations
     }
@@ -696,7 +728,9 @@ struct SearchViewContent: View {
                                 isSearchActive = true
                             }
                         },
-                        focusRequest: focusRequest + reselectFocusRequest
+                        focusRequest: focusRequest + reselectFocusRequest,
+                        onScan: SearchViewModel.showsBookScan(tab: selectedSearchType, opensPages: onScanBook != nil)
+                            ? onScanBook : nil
                     )
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { searchBarHeight = $0 }
 

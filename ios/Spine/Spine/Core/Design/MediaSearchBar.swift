@@ -28,6 +28,8 @@ struct MediaSearchBar: View {
     var onDismiss: () -> Void = {}
     var onFocusChange: (Bool) -> Void = { _ in }
     var focusRequest: Int = 0
+    /// Scans a book, from a button at the end of the field; nil for none.
+    var onScan: (() -> Void)?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -122,9 +124,24 @@ struct MediaSearchBar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
             }
+
+            if let onScan {
+                Button(action: onScan) {
+                    Image(systemName: "barcode.viewfinder")
+                        .font(.system(size: 18))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 32, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Scan book")
+                .accessibilityIdentifier("search.scan")
+                .transition(.opacity)
+            }
         }
+        .animation(.smooth(duration: 0.25), value: onScan == nil)
         .padding(.leading, 14)
-        .padding(.trailing, text.isEmpty ? 14 : 8)
+        .padding(.trailing, text.isEmpty && onScan == nil ? 14 : 8)
         .frame(minHeight: 44)
         .glassEffect(.regular, in: .capsule)
         .glassEffectID("field", in: glass)

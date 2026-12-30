@@ -3530,6 +3530,9 @@ class CustomPosterPreference(models.Model):
     # The cover of the edition its reader picked, not a pick of artwork: it goes with the
     # edition, a real pick replaces it, and it's never anyone else's default (BE-004).
     from_edition = models.BooleanField(default=False, db_default=False)
+    # The pick an edition's cover stands in front of: back when the edition goes, and a
+    # curator's is still everyone's default meanwhile.
+    pick_behind_edition = models.URLField(blank=True, default="", db_default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -3590,6 +3593,12 @@ class BookEditionPreference(models.Model):
     def total_pages(self):
         """The length typed wins over the edition's; None leaves the book's own."""
         return self.custom_pages or self.edition_pages
+
+    @property
+    def shown_cover(self):
+        """The edition's cover, or "" when it has none a poster can hold."""
+        limit = CustomPosterPreference._meta.get_field("custom_image_url").max_length
+        return self.cover_url if len(self.cover_url) <= limit else ""
 
 
 def edition_pages_by_title(user_ids, item_ids=None):

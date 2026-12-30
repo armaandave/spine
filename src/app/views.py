@@ -32,7 +32,7 @@ from app.providers import igdb, manual, mdblist, services, tmdb
 from app.templatetags import app_tags
 from users import hall_of_fame
 from users.models import HomeSortChoices, MediaSortChoices, MediaStatusChoices, User
-from app.curation import curated_image_url
+from app.curation import curated_image_url, pick_poster
 from app.forms import DiaryEntryForm
 from app.models import DiaryEntry, MediaLike
 from app.utils.color import (
@@ -1878,23 +1878,8 @@ def save_poster_preference(request):
                 media_type=media_type,
             )
         
-        # Update or create the preference
-        from app.models import CustomPosterPreference
-
         palette = build_accent_palette(get_poster_accent_from_url(custom_image_url))
-
-        CustomPosterPreference.objects.update_or_create(
-            user=request.user,
-            item=item,
-            defaults={"custom_image_url": custom_image_url, "accent_color": palette["accent"], "from_edition": False}
-        )
-
-        # Only an admin's pick becomes the title's own cover; an artwork curator's
-        # still shows for everyone through the curated picks.
-        if request.user.is_staff:
-            item.image = custom_image_url
-            item.poster_accent_color = palette["accent"]
-            item.save(update_fields=["image", "poster_accent_color"])
+        pick_poster(request.user, item, custom_image_url, palette["accent"])
 
         return JsonResponse(
             {

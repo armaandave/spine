@@ -6,6 +6,7 @@ from rest_framework.views import APIView
 
 from api.services import book_editions
 from api.views.mixins import MediaExposureMixin
+from app import exposure
 from app.models import MediaTypes
 
 
@@ -51,6 +52,19 @@ class BookEditionPreferenceView(_BookView):
 
     def delete(self, request, source, media_type, media_id):
         return Response(book_editions.clear(source=source, media_id=media_id, user=request.user))
+
+
+class BookScanView(APIView):
+    """Find the book and edition a scanned ISBN names, from Search."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, isbn):
+        exposure.require_media_type(MediaTypes.BOOK.value)
+        try:
+            return Response(book_editions.find_book(isbn=isbn, user=request.user))
+        except DjangoValidationError as error:
+            raise ValidationError({"detail": error.messages[0]}) from error
 
 
 class BookEditionScanView(_BookView):

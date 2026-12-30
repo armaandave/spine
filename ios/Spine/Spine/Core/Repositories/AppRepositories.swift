@@ -60,6 +60,8 @@ protocol MediaRepository {
     func saveBookEdition(ref: MediaRef, request: BookEditionSaveRequest) async throws -> BookEditionState
     func clearBookEdition(ref: MediaRef) async throws -> BookEditionState
     func scanBook(ref: MediaRef, isbn: String) async throws -> BookScanResult
+    func findBook(isbn: String) async throws -> BookScanResult
+    func resetPoster(ref: MediaRef) async throws -> PosterSaveResponse
 }
 
 protocol MusicRepository {
@@ -189,6 +191,14 @@ extension MediaRepository {
     }
 
     func scanBook(ref _: MediaRef, isbn _: String) async throws -> BookScanResult {
+        throw APIError.httpStatus(501, nil)
+    }
+
+    func findBook(isbn _: String) async throws -> BookScanResult {
+        throw APIError.httpStatus(501, nil)
+    }
+
+    func resetPoster(ref _: MediaRef) async throws -> PosterSaveResponse {
         throw APIError.httpStatus(501, nil)
     }
 }
@@ -1292,6 +1302,14 @@ struct APIMediaRepository: MediaRepository {
             "/media/\(ref.source)/\(ref.mediaType)/\(ref.mediaId)/editions/isbn/\(isbn)/",
             authenticated: true
         )
+    }
+
+    func findBook(isbn: String) async throws -> BookScanResult {
+        try await client.get("/media/book/isbn/\(isbn)/", authenticated: true)
+    }
+
+    func resetPoster(ref: MediaRef) async throws -> PosterSaveResponse {
+        try await client.delete("/media/\(ref.source)/\(ref.mediaType)/\(ref.mediaId)/poster/", authenticated: true)
     }
 
     func savePoster(ref: MediaRef, posterURL: String) async throws -> PosterSaveResponse {

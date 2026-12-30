@@ -3,6 +3,78 @@ import SwiftUI
 import Vision
 import VisionKit
 
+enum BookLookup: Equatable {
+    case none
+    case looking
+    case failed(isbn: String, message: String)
+    case notFound(isbn: String)
+    case otherBook(edition: BookEdition, book: BookScanResult.Book)
+}
+
+enum BookScanEnd: Equatable {
+    /// The copy is saved.
+    case saved
+    /// The copy is saved, from Search: its book's page opens.
+    case open(MediaRef)
+    /// The sheet asks for its page count.
+    case needsPages
+    /// The scanner has something to say, or keeps looking.
+    case stay
+}
+
+/// What a scanned ISBN does.
+@MainActor
+protocol BookScanModel: AnyObject {
+    var lookup: BookLookup { get }
+    func lookUp(_ isbn: String) async -> BookScanEnd
+    /// Holds another book's copy for the page it was scanned on.
+    func use(_ edition: BookEdition, isbn: String) async -> BookScanEnd
+    func scanAgain()
+}
+
+/// Search's scan: holds the scanned copy and opens its book, with no book picked first (BE-006).
+@MainActor
+@Observable
+final class SearchBookScanModel: BookScanModel {
+    private(set) var lookup = BookLookup.none
+    private let mediaRepository: MediaRepository
+    private let onUnauthorized: () -> Void
+
+    init(mediaRepository: MediaRepository, onUnauthorized: @escaping () -> Void) {
+        self.mediaRepository = mediaRepository
+        self.onUnauthorized = onUnauthorized
+    }
+
+    func lookUp(_ isbn: String) async -> BookScanEnd {
+        guard lookup != .looking else { return .stay }
+        lookup = .looking
+        do {
+            let result = try await mediaRepository.findBook(isbn: isbn)
+            guard let edition = result.edition, let book = result.book else {
+                lookup = .notFound(isbn: isbn)
+                return .stay
+            }
+            // Saving replaces the whole copy, so the one already held is left with the pages typed for it.
+            if edition.isSelected != true {
+                let request = BookEditionSaveRequest(edition: .init(source: edition.source, id: edition.id))
+                _ = try await mediaRepository.saveBookEdition(ref: book.ref, request: request)
+                MediaStateChange.post(ref: book.ref)
+            }
+            lookup = .none
+            return .open(book.ref)
+        } catch {
+            if case APIError.unauthorized = error { onUnauthorized() }
+            lookup = .failed(isbn: isbn, message: error.localizedDescription)
+            return .stay
+        }
+    }
+
+    /// Only a book's own page finds "another book".
+    func use(_: BookEdition, isbn _: String) async -> BookScanEnd { .stay }
+
+    func scanAgain() { lookup = .none }
+}
+
 /// Reads a book's ISBN from its barcode or the copyright page, or takes it typed when there's no camera to use.
 struct BookScannerView: View {
     private enum Camera {
@@ -16,9 +88,9 @@ struct BookScannerView: View {
     @State private var typedISBN = ""
     @State private var foundOtherBarcode = false
     @FocusState private var isFieldFocused: Bool
-    let viewModel: BookEditionViewModel
-    let title: String
-    let onSaved: () -> Void
+    let viewModel: any BookScanModel
+    var title = ""
+    var onSaved: () -> Void = {}
     let onOpenBook: (MediaRef) -> Void
 
     private var isLooking: Bool { viewModel.lookup == .looking }
@@ -98,26 +170,41 @@ struct BookScannerView: View {
         }
         .overlay(alignment: .bottom) {
             VStack(spacing: 16) {
-                Text(foundOtherBarcode
-                    ? "That barcode isn't an ISBN. Try inside the cover, or the copyright page."
-                    : "Barcode on the back, or ISBN on the copyright page")
+                Text(cameraNote)
                     .font(.subheadline.weight(.medium))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 12)
                     .glassEffect(.regular, in: .rect(cornerRadius: 22))
-                Button("Type ISBN") {
-                    isTyping = true
-                    isFieldFocused = true
+                Group {
+                    if notFoundISBN != nil {
+                        Button("Scan again") { viewModel.scanAgain() }
+                    } else {
+                        Button("Type ISBN") {
+                            isTyping = true
+                            isFieldFocused = true
+                        }
+                        .disabled(isLooking)
+                    }
                 }
                 .font(.headline)
                 .buttonStyle(.glass)
                 .controlSize(.large)
-                .disabled(isLooking)
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 24)
         }
+    }
+
+    private var cameraNote: String {
+        if let notFoundISBN { return Self.notFoundNote(notFoundISBN) }
+        return foundOtherBarcode
+            ? "That barcode isn't an ISBN. Try inside the cover, or the copyright page."
+            : "Barcode on the back, or ISBN on the copyright page"
+    }
+
+    static func notFoundNote(_ isbn: String) -> String {
+        "No book found for \(isbn). Try searching by title."
     }
 
     /// Settings can turn the camera off, and a simulator has none.
@@ -145,6 +232,7 @@ struct BookScannerView: View {
                     .monospacedDigit()
                     .focused($isFieldFocused)
                     .onSubmit(lookUpTyped)
+                    .onChange(of: typedISBN) { if notFoundISBN != nil { viewModel.scanAgain() } }
                     .disabled(isLooking)
                     .accessibilityIdentifier("scan.isbn")
             } footer: {
@@ -165,6 +253,7 @@ struct BookScannerView: View {
     }
 
     private var typingNote: String {
+        if let notFoundISBN { return Self.notFoundNote(notFoundISBN) }
         let typed = typedISBN.filter { $0.isNumber || $0 == "X" || $0 == "x" }.count
         if typed == 13 || (typed == 10 && !typedISBN.hasPrefix("97")), BookISBN.normalized(typedISBN) == nil {
             return "That number isn't an ISBN. Check its digits."
@@ -177,7 +266,7 @@ struct BookScannerView: View {
 
     private func lookUpTyped() {
         guard let isbn = BookISBN.normalized(typedISBN) else { return }
-        lookUp(isbn)
+        lookUp(isbn, again: notFoundISBN != nil)
     }
 
     private func lookUp(_ isbn: String, again: Bool = false) {
@@ -191,9 +280,10 @@ struct BookScannerView: View {
         Task { end(await viewModel.use(edition, isbn: edition.isbn13 ?? edition.isbn10 ?? "")) }
     }
 
-    private func end(_ end: BookEditionViewModel.ScanEnd) {
+    private func end(_ end: BookScanEnd) {
         switch end {
         case .saved: onSaved()
+        case let .open(book): onOpenBook(book)
         case .needsPages: dismiss()
         case .stay: break
         }
@@ -201,6 +291,10 @@ struct BookScannerView: View {
 
     private var failure: (isbn: String, message: String)? {
         if case let .failed(isbn, message) = viewModel.lookup { (isbn, message) } else { nil }
+    }
+
+    private var notFoundISBN: String? {
+        if case let .notFound(isbn) = viewModel.lookup { isbn } else { nil }
     }
 
     private var otherBook: (edition: BookEdition, book: BookScanResult.Book)? {
