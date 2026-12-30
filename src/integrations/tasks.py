@@ -3,6 +3,7 @@ import os
 from functools import partial
 
 from celery import shared_task
+from celery.exceptions import Ignore
 from django.contrib.auth import get_user_model
 from django.db import transaction
 
@@ -108,20 +109,32 @@ def import_media(
         # may have saved some rows (STAT-006).
         stats_cache.bump_user(user)
 
+    message = format_import_message(imported_counts, warnings)
+    # A file import queued from the app keeps a run: this ends it with what came in. The
+    # titles are in, so nothing queued after this can make the import read as failed.
+    import_runs.progress().finish(imported_counts, warnings, message)
+    _queue_follow_ups(item_ids)
+    return message
+
+
+def _queue_follow_ups(item_ids):
+    """Queue what fills in the imported titles; each also runs on its own schedule."""
     transaction.on_commit(
         partial(enqueue_external_rating_batches, sorted(item_ids)),
         robust=True,
     )
-    events.tasks.reload_calendar.delay()
-    # Fill the imported titles' details (page counts, runtimes, genres: what stats read)
-    # now rather than at the next hourly sweep. The minute lets the provider rate limits
-    # the import just used reset first.
-    sweep_item_metadata.apply_async(countdown=IMPORT_FILL_DELAY_SECONDS)
-
-    message = format_import_message(imported_counts, warnings)
-    # A file import queued from the app keeps a run: this ends it with what came in.
-    import_runs.progress().finish(imported_counts, warnings, message)
-    return message
+    follow_ups = (
+        events.tasks.reload_calendar.delay,
+        # Fill the imported titles' details (page counts, runtimes, genres: what stats read)
+        # now rather than at the next hourly sweep. The minute lets the provider rate limits
+        # the import just used reset first.
+        partial(sweep_item_metadata.apply_async, countdown=IMPORT_FILL_DELAY_SECONDS),
+    )
+    for queue in follow_ups:
+        try:
+            queue()
+        except Exception:
+            logger.exception("Couldn't queue an import's follow-up; its schedule will run it")
 
 
 @shared_task(name="Import from Trakt")
@@ -188,75 +201,53 @@ def import_imdb(file, user_id, mode):
     return import_media(imdb.importer, file, user_id, mode)
 
 
-@shared_task(name="Import from GoodReads")
-def import_goodreads(file_path, user_id, mode, shelf_statuses=None, run_id=None):
-    """Celery task for importing media data from GoodReads."""
+def import_file(importer_func, file_path, user_id, mode, run_id, **kwargs):
+    """Import an uploaded file, then delete it.
+
+    A run is taken once: a second delivery of its task leaves the file, the run and the
+    task's result to the first.
+    """
+    if run_id and not import_runs.claim(run_id, user_id):
+        logger.info("Import run %s was already taken", run_id)
+        raise Ignore
     try:
         with import_runs.track(run_id, user_id), open(file_path, "rb") as export_file:
-            return import_media(
-                goodreads.importer,
-                export_file,
-                user_id,
-                mode,
-                shelf_statuses=shelf_statuses,
-            )
+            return import_media(importer_func, export_file, user_id, mode, **kwargs)
     finally:
         try:
             os.unlink(file_path)
         except OSError:
-            logger.warning("Could not delete temporary Goodreads import file: %s", file_path)
+            logger.warning("Could not delete temporary import file: %s", file_path)
+
+
+@shared_task(name="Import from GoodReads")
+def import_goodreads(file_path, user_id, mode, shelf_statuses=None, run_id=None):
+    """Celery task for importing media data from GoodReads."""
+    return import_file(goodreads.importer, file_path, user_id, mode, run_id, shelf_statuses=shelf_statuses)
 
 
 @shared_task(name="Import from Letterboxd")
 def import_letterboxd(file_path, user_id, mode, run_id=None):
     """Celery task for importing media data from Letterboxd."""
-    try:
-        with import_runs.track(run_id, user_id), open(file_path, "rb") as export_file:
-            return import_media(letterboxd.importer, export_file, user_id, mode)
-    finally:
-        try:
-            os.unlink(file_path)
-        except OSError:
-            logger.warning("Could not delete temporary Letterboxd import file: %s", file_path)
+    return import_file(letterboxd.importer, file_path, user_id, mode, run_id)
 
 
 @shared_task(name="Import from StoryGraph")
 def import_storygraph(file_path, user_id, mode, run_id=None):
     """Celery task for importing book data from a StoryGraph CSV export."""
-    try:
-        with import_runs.track(run_id, user_id), open(file_path, "rb") as export_file:
-            return import_media(storygraph.importer, export_file, user_id, mode)
-    finally:
-        try:
-            os.unlink(file_path)
-        except OSError:
-            logger.warning("Could not delete temporary StoryGraph import file: %s", file_path)
+    return import_file(storygraph.importer, file_path, user_id, mode, run_id)
 
 
 @shared_task(name="Import from Margins")
 def import_margins(file_path, user_id, mode, run_id=None):
     """Celery task for importing book data from a Margins CSV export."""
-    try:
-        with import_runs.track(run_id, user_id), open(file_path, "rb") as export_file:
-            return import_media(margins.importer, export_file, user_id, mode)
-    finally:
-        try:
-            os.unlink(file_path)
-        except OSError:
-            logger.warning("Could not delete temporary Margins import file: %s", file_path)
+    return import_file(margins.importer, file_path, user_id, mode, run_id)
 
 
 @shared_task(name="Import from MyAnimeList export")
 def import_mal_export(file_path, user_id, mode, run_id=None):
     """Celery task for importing anime and manga from a MyAnimeList XML export."""
-    try:
-        with import_runs.track(run_id, user_id), open(file_path, "rb") as export_file:
-            return import_media(mal_export.importer, export_file, user_id, mode)
-    finally:
-        try:
-            os.unlink(file_path)
-        except OSError:
-            logger.warning("Could not delete temporary MyAnimeList import file: %s", file_path)
+    return import_file(mal_export.importer, file_path, user_id, mode, run_id)
 
 
 MAL_BACKFILL_CHUNK_SIZE = 20

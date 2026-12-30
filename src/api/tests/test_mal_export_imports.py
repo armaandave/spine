@@ -45,15 +45,15 @@ class MALExportImportApiTests(TestCase):
 
     def test_upload_queues_task_with_temp_file(self):
         task = Mock()
-        task.delay.return_value = SimpleNamespace(id="mal-export-task")
         payload = gzip.compress(FIXTURE.read_bytes())
         upload = SimpleUploadedFile("animelist.xml.gz", payload, content_type="application/gzip")
 
         response = self._post("mal_export", {"mode": "overwrite", "file": upload}, task)
 
         self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
-        self.assertEqual(response.data, {"task_id": "mal-export-task", "status": "queued"})
-        kwargs = task.delay.call_args.kwargs
+        task_id = task.apply_async.call_args.kwargs["task_id"]
+        self.assertEqual(response.data, {"task_id": task_id, "status": "queued"})
+        kwargs = task.apply_async.call_args.kwargs["kwargs"]
         self.assertEqual(kwargs["user_id"], self.user.id)
         self.assertEqual(kwargs["mode"], "overwrite")
         temp_path = Path(kwargs["file_path"])
@@ -61,13 +61,13 @@ class MALExportImportApiTests(TestCase):
         self.assertEqual(temp_path.read_bytes(), payload)
 
         TaskResult.objects.create(
-            task_id="mal-export-task",
+            task_id=task_id,
             task_name="Import from MyAnimeList export",
             task_kwargs=f"{{'file_path': '{temp_path}', 'user_id': {self.user.id}, 'mode': 'overwrite'}}",
             status="SUCCESS",
             result='"Imported 9 Anime."',
         )
-        poll = self.client.get("/api/v1/imports/tasks/mal-export-task/")
+        poll = self.client.get(f"/api/v1/imports/tasks/{task_id}/")
         self.assertEqual(poll.status_code, status.HTTP_200_OK)
         self.assertEqual(poll.data["status"], "SUCCESS")
 
@@ -81,7 +81,7 @@ class MALExportImportApiTests(TestCase):
             response.data["error"]["fields"]["file"],
             ["A MyAnimeList XML export file is required."],
         )
-        task.delay.assert_not_called()
+        task.apply_async.assert_not_called()
 
     def test_username_mal_import_is_unchanged(self):
         task = Mock()

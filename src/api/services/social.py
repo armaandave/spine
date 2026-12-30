@@ -1,9 +1,10 @@
 from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 
+from api.exceptions import MutationReused
 from api.permissions import can_view_user_profile, user_blocks, users_blocked
 from api.services import notifications
 from app import single_weight
@@ -200,19 +201,50 @@ def viewable_list(viewer, list_id):
     return custom_list
 
 
-def add_comment(user, body, *, owner, parent_id=None, **target):
+def add_comment(user, body, *, owner, parent_id=None, mutation_id=None, **target):
     """Comment on something of ``owner``'s the user can see, or reply to a comment.
 
     ``target`` is the comment's field for what it's on: a log, a day's progress or a
-    list. A reply to a reply joins its thread, so replies stay one level deep.
+    list. A reply to a reply joins its thread, so replies stay one level deep. The
+    comment and its notifications save together, once per ``mutation_id``.
     """
-    with transaction.atomic():
-        parent = _locked_thread(user, parent_id, target) if parent_id is not None else None
-        comment = Comment.objects.create(user=user, body=body, parent=parent, **target)
-    replied_to = get_user_model().objects.filter(comments__id=parent_id).first() if parent_id is not None else None
-    notifications.commented(comment, owner=owner, replied_to=replied_to)
-    target_type, target_id = comment.target
-    SocialAuditLog.objects.create(actor=user, action="comment", target_type=target_type, target_id=target_id)
+    sent = {"body": body, "parent_id": parent_id, **target}
+    posted = _posted_comment(user, mutation_id, **sent)
+    if posted is not None:
+        return posted
+    try:
+        with transaction.atomic():
+            parent = _locked_thread(user, parent_id, target) if parent_id is not None else None
+            comment = Comment.objects.create(user=user, body=body, parent=parent, mutation_id=mutation_id, **target)
+            replied_to = (
+                get_user_model().objects.filter(comments__id=parent_id).first() if parent_id is not None else None
+            )
+            notifications.commented(comment, owner=owner, replied_to=replied_to)
+            target_type, target_id = comment.target
+            SocialAuditLog.objects.create(actor=user, action="comment", target_type=target_type, target_id=target_id)
+    except IntegrityError:
+        # The same send, twice at once: the other one saved it.
+        posted = _posted_comment(user, mutation_id, **sent)
+        if posted is None:
+            raise
+        return posted
+    return comment
+
+
+def _posted_comment(user, mutation_id, *, body, parent_id, **target):
+    """Return the comment this send already posted, or None if it hasn't."""
+    if mutation_id is None:
+        return None
+    comment = Comment.objects.filter(user=user, mutation_id=mutation_id).first()
+    if comment is None:
+        return None
+    if comment.is_deleted:
+        raise NotFound
+    # A reply to a reply joined its thread, so this send's would have too.
+    thread_id = Comment.objects.filter(id=parent_id).values_list("parent_id", flat=True).first() or parent_id
+    same_post = all(getattr(comment, field) == value for field, value in target.items())
+    if comment.body != body or comment.parent_id != thread_id or not same_post:
+        raise MutationReused(detail="Your comment was already posted before you changed it.")
     return comment
 
 

@@ -501,7 +501,8 @@ final class MediaLogViewModel {
                 autoMarkConsumed: true,
                 containsSpoilers: containsSpoilers,
                 visibility: selectedRef.isSingleWeight ? "public" : visibility,
-                tags: tagDraft.tags
+                tags: tagDraft.tags,
+                mutationId: completionMutationId
             )
             request.favorite = favoriteToSave
             let entry = try await diaryRepository.create(request)

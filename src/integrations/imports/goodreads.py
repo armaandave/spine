@@ -319,6 +319,8 @@ class GoodReadsImporter:
             # Each book shows as it's found, with its cover.
             self.resolver.on_resolved = lambda row, result: import_runs.found_book(result)
         resolved = self.resolver.resolve_rows(rows)
+        if self.mode == "overwrite":
+            helpers.check_safe_to_replace(sum(row.index in resolved for row in rows), len(rows), noun="books")
         self._report(rows, resolved)
 
         with transaction.atomic():

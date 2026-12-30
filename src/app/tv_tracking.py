@@ -3775,6 +3775,7 @@ def _do_create_log(  # noqa: C901, PLR0912, PLR0915
     contains_spoilers,
     visibility,
     emit_activity,
+    favorite=None,
 ):
     _validate_log_target(ctx, level, season_number, episode_number)
     if day > ctx.today:
@@ -3817,6 +3818,7 @@ def _do_create_log(  # noqa: C901, PLR0912, PLR0915
         contains_spoilers=bool(contains_spoilers),
         visibility=visibility or "public",
         progress_snapshot=snapshot,
+        favorite=favorite,
     )
     single_weight._replace_tags(entry, tags or [])
     if level == SEASON:
@@ -3893,6 +3895,7 @@ def create_log(  # noqa: PLR0913
     emit_activity=True,
     entry_point=APP,
     mutation_id=None,
+    favorite=None,
 ):
     """Save a log of an episode, a season or the show (TV-400 to TV-404, TV-407).
 
@@ -3936,6 +3939,7 @@ def create_log(  # noqa: PLR0913
             contains_spoilers=contains_spoilers,
             visibility=visibility,
             emit_activity=emit_activity,
+            favorite=favorite,
         )
 
     return _perform(
@@ -3986,6 +3990,7 @@ def update_log(entry, data, *, tags=None, entry_point=APP):
             "is_rewatch",
             "contains_spoilers",
             "visibility",
+            "favorite",
         ):
             if name in data and getattr(locked, name) != data[name]:
                 setattr(locked, name, data[name])

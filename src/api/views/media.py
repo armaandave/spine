@@ -24,6 +24,7 @@ from api.exceptions import (
     SearchReplaced,
 )
 from api.pagination import StandardResultsSetPagination
+from api.permissions import users_blocked
 from api.serializers.common import (
     PersonCompletionResponseSerializer,
     prime_viewer_state,
@@ -270,7 +271,9 @@ class FilterOptionsView(APIView):
         if scope == "list":
             list_id = request.query_params.get("list_id")
             custom_list = get_object_or_404(CustomList, id=list_id)
-            if custom_list.visibility == CustomList.Visibility.PRIVATE and not custom_list.user_can_view(request.user):
+            if users_blocked(request.user, custom_list.owner) or (
+                custom_list.visibility == CustomList.Visibility.PRIVATE and not custom_list.user_can_view(request.user)
+            ):
                 return Response(status=status.HTTP_404_NOT_FOUND)
             if custom_list.list_type != CustomList.ListType.MEDIA:
                 raise ListTypeMismatch

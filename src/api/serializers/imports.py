@@ -9,6 +9,8 @@ class ImportSerializer(serializers.Serializer):
     mode = serializers.ChoiceField(choices=["new", "overwrite"])
     username = serializers.CharField(required=False, allow_blank=True)
     file = serializers.FileField(required=False)
+    # The same for every retry of one upload; installed builds from before it send none.
+    upload_id = serializers.UUIDField(required=False)
     # Goodreads only: each custom shelf's status, as {"romance": "Completed"}.
     shelf_statuses = serializers.JSONField(required=False)
 

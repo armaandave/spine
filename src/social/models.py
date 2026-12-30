@@ -425,6 +425,8 @@ class Comment(models.Model):
     body = models.TextField()
     # A deleted comment with replies stays, emptied, as "Comment deleted" above them.
     is_deleted = models.BooleanField(default=False)
+    # The app's own ID for the send, so a retry after a lost answer posts nothing new.
+    mutation_id = models.UUIDField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     objects = CommentQuerySet.as_manager()
@@ -451,6 +453,10 @@ class Comment(models.Model):
                     )
                 ),
                 name="social_comment_on_one_post",
+            ),
+            models.UniqueConstraint(
+                fields=["user", "mutation_id"],
+                name="social_comment_unique_user_mutation",
             ),
         ]
 
@@ -513,8 +519,7 @@ class NotificationQuerySet(models.QuerySet):
             & ~Exists(
                 custom_list.objects.filter(
                     ~Q(visibility=custom_list.Visibility.PRIVATE)
-                    | Q(owner=user)
-                    | Q(collaborators=user),
+                    | custom_list.edited_by(user),
                     id=OuterRef("target_id"),
                 )
             )

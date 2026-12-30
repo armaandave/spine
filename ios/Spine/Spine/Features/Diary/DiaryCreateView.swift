@@ -32,7 +32,8 @@ final class DiaryCreateViewModel {
     private let mediaRepository: MediaRepository
     private let trackingRepository: TrackingRepository?
     private let onUnauthorized: () -> Void
-    private let mutationId = UUID()
+    /// Saving the same title again after a failure applies at most once; another title is another log.
+    private var mutationId = UUID()
     private var searchID = 0
     private var selectionID = 0
 
@@ -165,8 +166,7 @@ final class DiaryCreateViewModel {
                 journeyId: selectedMedia.ref.mediaType == "book"
                     ? selectedMedia.userState?.book?.currentJourney?.id
                     : nil,
-                // A TV log from this build applies at most once (TV-705), as a manga's or comic's does (BK-501).
-                mutationId: selectedMedia.ref.mediaType == "book" || isTV || selectedMedia.ref.isSeries ? mutationId : nil
+                mutationId: mutationId
             )
             if isTV {
                 request.includesIsRewatch = isRewatchForRequest != nil
@@ -196,6 +196,9 @@ final class DiaryCreateViewModel {
     }
 
     func select(_ media: MediaSummary) {
+        if media.ref.id != selectedMedia?.ref.id {
+            mutationId = UUID()
+        }
         selectedMedia = media
         ratingText = media.userState?.rating ?? ""
         liked = media.userState?.hasLiked ?? false

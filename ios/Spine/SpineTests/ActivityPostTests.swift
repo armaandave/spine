@@ -320,6 +320,45 @@ final class ActivityPostTests: XCTestCase {
         XCTAssertTrue(model.comments.isEmpty)
     }
 
+    /// The failed send may have posted, so the draft goes again under the same ID; the next comment has its own.
+    @MainActor
+    func testADraftThatCameBackIsSentUnderTheSameID() async {
+        let repository = FakePostRepository()
+        let model = model(repository)
+        model.draft = "Finally"
+        await model.send()
+        model.draft = "Finally!"
+        await model.send()
+        repository.nextComment = comment(5)
+        await model.send()
+        model.draft = "Another"
+        await model.send()
+
+        XCTAssertEqual(repository.mutationIds.count, 4)
+        XCTAssertEqual(Set(repository.mutationIds.prefix(3)).count, 1)
+        XCTAssertNotEqual(repository.mutationIds[3], repository.mutationIds[2])
+    }
+
+    @MainActor
+    func testADraftChangedAfterItPostedShowsThePostedCommentAndGoesNextAsItsOwn() async {
+        let repository = FakePostRepository()
+        let model = model(repository)
+        model.draft = "Finally"
+        await model.send()
+        repository.addError = APIError.httpStatus(409, #"{"error": {"code": "mutation_reused", "message": "Already posted."}}"#)
+        repository.comments = [comment(5)]
+        model.draft = "Finally!"
+        await model.send()
+
+        XCTAssertEqual(model.comments.map(\.id), [5])
+        XCTAssertEqual(model.draft, "Finally!")
+        XCTAssertEqual(model.actionErrorMessage, "Already posted.")
+
+        await model.send()
+        XCTAssertEqual(repository.mutationIds[0], repository.mutationIds[1])
+        XCTAssertNotEqual(repository.mutationIds[1], repository.mutationIds[2])
+    }
+
     @MainActor
     func testAnEmptyDraftCantBeSent() async {
         let repository = FakePostRepository()
@@ -586,6 +625,8 @@ private final class FakePostRepository: ActivityRepository {
     var nextComment: PostComment?
     var sent: [String] = []
     var sentParents: [Int?] = []
+    var addError: Error = URLError(.notConnectedToInternet)
+    var mutationIds: [UUID] = []
     var deleted: [Int] = []
 
     func userActivity(username _: String, limit _: Int) async throws -> [ActivityItem] {
@@ -615,8 +656,9 @@ private final class FakePostRepository: ActivityRepository {
         return comments
     }
 
-    func addComment(post _: ActivityPostRef, body: String, parentId: Int?) async throws -> PostComment {
-        guard let nextComment else { throw URLError(.notConnectedToInternet) }
+    func addComment(post _: ActivityPostRef, body: String, parentId: Int?, mutationId: UUID) async throws -> PostComment {
+        mutationIds.append(mutationId)
+        guard let nextComment else { throw addError }
         whileAdding?()
         sent.append(body)
         sentParents.append(parentId)

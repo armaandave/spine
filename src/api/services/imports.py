@@ -1,13 +1,19 @@
+import hashlib
 import json
 import os
 import re
 import tempfile
 from contextlib import suppress
 from pathlib import Path
+from uuid import uuid4
 
+from celery import states
+from django.utils import timezone
 from django_celery_results.models import TaskResult
 
+from api.exceptions import MutationReused
 from api.services import import_runs as run_service
+from api.services.log_once import fingerprint
 from integrations import import_runs, tasks
 from integrations.imports import goodreads
 from integrations.models import ImportRun
@@ -52,29 +58,9 @@ def queue_import(source, user, data, files=None):
     username = data.get("username")
     if source in FILE_SUFFIXES:
         uploaded_file = data.get("file") or (files.get("file") if files else None)
-        run = None
-        fd, path = tempfile.mkstemp(suffix=FILE_SUFFIXES[source])
-        try:
-            with os.fdopen(fd, "wb") as tmp:
-                if hasattr(uploaded_file, "chunks"):
-                    for chunk in uploaded_file.chunks():
-                        tmp.write(chunk)
-                else:
-                    tmp.write(uploaded_file.read())
-            answers = {}
-            if source == "goodreads" and "shelf_statuses" in data:
-                answers["shelf_statuses"] = data["shelf_statuses"]
-            # The run the app follows while the import runs, and finds it by afterwards.
-            run = ImportRun.objects.create(user=user, source=source, mode=mode)
-            result = task.delay(file_path=path, user_id=user.id, mode=mode, **answers, run_id=run.pk)
-        except Exception:
-            with suppress(OSError):
-                Path(path).unlink()
-            if run is not None:
-                run.delete()
-            raise
-        ImportRun.objects.filter(pk=run.pk).update(task_id=result.id)
-    elif source in {"yamtrack", "hltb", "imdb"}:
+        run = _queue_file_import(task, source, user, data, uploaded_file)
+        return {"task_id": run.task_id, "status": "queued"}
+    if source in {"yamtrack", "hltb", "imdb"}:
         uploaded_file = data.get("file") or (files.get("file") if files else None)
         result = task.delay(file=uploaded_file, user_id=user.id, mode=mode)
     elif source == "trakt" or source == "anilist":
@@ -84,37 +70,130 @@ def queue_import(source, user, data, files=None):
     return {"task_id": result.id, "status": "queued"}
 
 
+def _queue_file_import(task, source, user, data, uploaded_file):
+    """Keep a run for an uploaded file and hand it to the queue, once per upload ID.
+
+    The run holds its task ID and file before the queue has it, so an answer lost at
+    any point leaves a run the retry finds. A run whose hand-over may have failed is
+    handed over again, under the same task ID, and the worker takes a run only once.
+    """
+    answers = {}
+    if source == "goodreads" and "shelf_statuses" in data:
+        answers["shelf_statuses"] = data["shelf_statuses"]
+    mode = data["mode"]
+    upload_id = data.get("upload_id")
+    path, file_hash = _keep_file(uploaded_file, FILE_SUFFIXES[source])
+    try:
+        request_hash = fingerprint({"source": source, "mode": mode, "file": file_hash, **answers})
+        # The run the app follows while the import runs, and finds it by afterwards.
+        new_run = {
+            "source": source,
+            "mode": mode,
+            "task_id": str(uuid4()),
+            "request_hash": request_hash,
+            "file_path": path,
+        }
+        if upload_id is None:
+            run, created = ImportRun.objects.create(user=user, **new_run), True
+        else:
+            run, created = ImportRun.objects.get_or_create(user=user, upload_id=upload_id, defaults=new_run)
+    except Exception:
+        _remove_file(path)
+        raise
+    if not created:
+        if run.request_hash != request_hash:
+            _remove_file(path)
+            raise MutationReused(detail="This import was already sent before you changed it. Start it again.")
+        waiting = run.status == ImportRun.Status.QUEUED and run.dispatched_at is None
+        if waiting and not Path(run.file_path).exists():
+            run.file_path = path
+            run.save(update_fields=["file_path"])
+        else:
+            _remove_file(path)
+        if not waiting:
+            return run
+    kwargs = {"file_path": run.file_path, "user_id": user.id, "mode": mode, **answers, "run_id": run.pk}
+    try:
+        task.apply_async(kwargs=kwargs, task_id=run.task_id)
+    except Exception:
+        # The queue may have it all the same. A keyed upload's retry finds its run and
+        # file; nothing finds an unkeyed one again, so it's called off.
+        if upload_id is None:
+            run.delete()
+            _remove_file(path)
+        raise
+    ImportRun.objects.filter(pk=run.pk).update(dispatched_at=timezone.now())
+    return run
+
+
+def _keep_file(uploaded_file, suffix):
+    """Write an upload to a temporary file; return its path and a hash of it."""
+    digest = hashlib.sha256()
+    fd, path = tempfile.mkstemp(suffix=suffix)
+    try:
+        with os.fdopen(fd, "wb") as tmp:
+            chunks = uploaded_file.chunks() if hasattr(uploaded_file, "chunks") else [uploaded_file.read()]
+            for chunk in chunks:
+                digest.update(chunk)
+                tmp.write(chunk)
+    except Exception:
+        _remove_file(path)
+        raise
+    return path, digest.hexdigest()
+
+
+def _remove_file(path):
+    with suppress(OSError):
+        Path(path).unlink()
+
+
 def task_status(task_id, user, request=None):
     """Return task status if it belongs to the current user.
 
     A task with a run is its run's owner's; any other is the user_id its kwargs name.
     """
     task = TaskResult.objects.filter(task_id=task_id).first()
-    if task is None:
-        return None
-
     run = run_service.runs_of(user).filter(task_id=task_id).first()
     if run is None and (
-        ImportRun.objects.filter(task_id=task_id).exists() or task_owner(task.task_kwargs) != user.id
+        task is None
+        or ImportRun.objects.filter(task_id=task_id).exists()
+        or task_owner(task.task_kwargs) != user.id
     ):
         return None
 
-    message = _result_message(task)
-    summary, _, problems = (message or "").partition(tasks.ERROR_TITLE.strip())
+    # The import run the app shows, for a file import queued from it.
+    summary = run_service.run_summary(run, user, request) if run is not None else None
+    state = task.status if task is not None else states.PENDING
+    message = _result_message(task) if task is not None else None
+    ended = _run_state(run)
+    if ended is not None and state != ended and (ended == states.SUCCESS or state not in states.READY_STATES):
+        # The run knows better: its titles are in, whatever went wrong after, or it
+        # ended without its task saying so.
+        state, message = ended, run.message or None
+    text, _, problems = (message or "").partition(tasks.ERROR_TITLE.strip())
     return {
-        "task_id": task.task_id,
-        "task_name": task.task_name,
-        "status": task.status,
-        "date_created": task.date_created,
-        "date_done": task.date_done,
+        "task_id": task_id,
+        "task_name": task.task_name if task is not None else TASKS_BY_SOURCE[run.source].name,
+        "status": state,
+        "date_created": task.date_created if task is not None else run.created_at,
+        "date_done": task.date_done if task is not None else run.finished_at,
         "result": message,
         # The same message in two parts: its first sentence, and a line for each
         # thing to check, such as a book that wasn't found.
-        "summary": summary.strip() or None,
+        "summary": text.strip() or None,
         "problems": [line.strip() for line in problems.splitlines() if line.strip()],
-        # The import run the app shows, for a file import queued from it.
-        "run": run_service.run_summary(run, user, request) if run is not None else None,
+        "run": summary,
     }
+
+
+def _run_state(run):
+    """Return the task state an ended run stands for, or None."""
+    if run is None:
+        return None
+    return {
+        ImportRun.Status.SUCCEEDED: states.SUCCESS,
+        ImportRun.Status.FAILED: states.FAILURE,
+    }.get(run.status)
 
 
 def task_owner(kwargs_text):

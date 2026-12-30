@@ -73,6 +73,7 @@ struct PostCommentThread: Identifiable, Equatable {
 struct PostCommentRequest: Encodable {
     let body: String
     var parentId: Int? = nil
+    var mutationId: UUID? = nil
 }
 
 extension ActivityItem {

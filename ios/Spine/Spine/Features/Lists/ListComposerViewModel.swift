@@ -121,6 +121,10 @@ final class ListComposerViewModel {
     private var serverListID: Int?
     private var serverItemsByRefID: [String: MediaSummary]
     private var serverPeopleByEntryID: [Int: PersonListEntry]
+    /// What was taken out here. Only these leave the server's list: an entry that's merely missing from the draft
+    /// is one another editor added.
+    private var removedItemRefIDs = Set<String>()
+    private var removedPersonRefs = Set<PersonRef>()
     private var needsReconciliation = false
     private var nextTemporaryPersonEntryID = -1
 
@@ -273,8 +277,10 @@ final class ListComposerViewModel {
     func toggleSelection(_ item: MediaSummary) {
         if let index = draft.items.firstIndex(where: { $0.ref.id == item.ref.id }) {
             draft.items.remove(at: index)
+            removedItemRefIDs.insert(item.ref.id)
         } else {
             draft.items.append(item)
+            removedItemRefIDs.remove(item.ref.id)
         }
         removedItem = nil
         removedPerson = nil
@@ -284,6 +290,7 @@ final class ListComposerViewModel {
     func removeItem(id: String) {
         guard let index = draft.items.firstIndex(where: { $0.id == id }) else { return }
         let item = draft.items.remove(at: index)
+        removedItemRefIDs.insert(item.ref.id)
         removedItem = RemovedListComposerItem(item: item, index: index)
         removedPerson = nil
         clearFailure()
@@ -297,6 +304,7 @@ final class ListComposerViewModel {
             return
         }
         draft.items.insert(removedItem.item, at: index)
+        removedItemRefIDs.remove(removedItem.item.ref.id)
         self.removedItem = nil
     }
 
@@ -386,6 +394,7 @@ final class ListComposerViewModel {
     func removePerson(entryId: Int) {
         guard let index = draft.people.firstIndex(where: { $0.entryId == entryId }) else { return }
         let person = draft.people.remove(at: index)
+        removedPersonRefs.insert(person.ref)
         removedPerson = RemovedListComposerPerson(person: person, index: index)
         removedItem = nil
         clearFailure()
@@ -398,7 +407,9 @@ final class ListComposerViewModel {
     func toggleSelection(_ person: PersonSearchResult) {
         if let index = draft.people.firstIndex(where: { $0.ref == person.ref }) {
             draft.people.remove(at: index)
+            removedPersonRefs.insert(person.ref)
         } else {
+            removedPersonRefs.remove(person.ref)
             draft.people.append(
                 PersonListEntry(
                     entryId: nextTemporaryPersonEntryID,
@@ -426,6 +437,7 @@ final class ListComposerViewModel {
             return
         }
         draft.people.insert(removedPerson.person, at: index)
+        removedPersonRefs.remove(removedPerson.person.ref)
         self.removedPerson = nil
     }
 
@@ -510,7 +522,6 @@ final class ListComposerViewModel {
     }
 
     private func saveMediaEntries(listID: Int) async -> Bool {
-        let desiredRefIDs = Set(draft.items.map(\.ref.id))
         let additions = draft.items.filter { serverItemsByRefID[$0.ref.id] == nil }
         var addFailures: [String] = []
         for (offset, item) in additions.enumerated() {
@@ -533,7 +544,7 @@ final class ListComposerViewModel {
             return false
         }
 
-        let removals = serverItemsByRefID.values.filter { !desiredRefIDs.contains($0.ref.id) }
+        let removals = serverItemsByRefID.values.filter { removedItemRefIDs.contains($0.ref.id) }
         var removeFailures: [String] = []
         for (offset, item) in removals.enumerated() {
             phase = .removing(current: offset + 1, total: removals.count)
@@ -544,6 +555,7 @@ final class ListComposerViewModel {
             do {
                 try await listRepository.removeItem(listId: listID, itemId: itemID)
                 serverItemsByRefID[item.ref.id] = nil
+                removedItemRefIDs.remove(item.ref.id)
                 CustomListChange.post(listId: listID, listType: .media)
             } catch {
                 removeFailures.append(item.title)
@@ -600,14 +612,14 @@ final class ListComposerViewModel {
             return false
         }
 
-        let desiredRefs = Set(draft.people.map(\.ref))
-        let removals = serverPeopleByEntryID.values.filter { !desiredRefs.contains($0.ref) }
+        let removals = serverPeopleByEntryID.values.filter { removedPersonRefs.contains($0.ref) }
         var removeFailures: [String] = []
         for (offset, person) in removals.enumerated() {
             phase = .removing(current: offset + 1, total: removals.count)
             do {
                 try await listRepository.removePerson(listId: listID, entryId: person.entryId)
                 serverPeopleByEntryID[person.entryId] = nil
+                removedPersonRefs.remove(person.ref)
                 CustomListChange.post(listId: listID, listType: .people)
             } catch {
                 removeFailures.append(person.name)
@@ -666,6 +678,8 @@ final class ListComposerViewModel {
 
         serverItemsByRefID = Dictionary(uniqueKeysWithValues: items.map { ($0.ref.id, $0) })
         draft.items = draft.items.map { serverItemsByRefID[$0.ref.id] ?? $0 }
+        // Another editor's additions join the end, so the saved order has them too.
+        draft.items += items.filter { !contains($0) && !removedItemRefIDs.contains($0.ref.id) }
     }
 
     private func reconcileServerPeople(listID: Int) async throws {
@@ -682,6 +696,8 @@ final class ListComposerViewModel {
         serverPeopleByEntryID = Dictionary(uniqueKeysWithValues: people.map { ($0.entryId, $0) })
         let serverPeopleByRef = peopleByRef(people)
         draft.people = draft.people.map { serverPeopleByRef[$0.ref] ?? $0 }
+        let draftRefs = Set(draft.people.map(\.ref))
+        draft.people += people.filter { !draftRefs.contains($0.ref) && !removedPersonRefs.contains($0.ref) }
     }
 
     private func replaceDraftItem(_ savedItem: MediaSummary) {

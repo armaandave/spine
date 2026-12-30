@@ -6,8 +6,6 @@ on their list, and a list is never said to be missing because nobody looked.
 
 import re
 
-from django.db.models import Q
-
 from ai.guide import typed
 from ai.guide.notes import NAMED as MOST_NAMED
 from app.providers.search_rank import normalize_search_text
@@ -31,8 +29,7 @@ NO_ORDER = "That list isn't ranked, so nothing on it has a place: hold it with a
 
 def changeable(user):
     """Return the lists of titles they can change: theirs, and any they help edit."""
-    mine = Q(owner=user) | Q(collaborators=user)
-    return CustomList.objects.filter(mine, list_type=CustomList.ListType.MEDIA).distinct()
+    return CustomList.objects.filter(CustomList.edited_by(user), list_type=CustomList.ListType.MEDIA).distinct()
 
 
 def named(user, said):

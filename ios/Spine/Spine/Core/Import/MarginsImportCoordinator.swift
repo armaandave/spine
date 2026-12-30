@@ -29,6 +29,7 @@ final class MarginsImportCoordinator {
 
     @ObservationIgnored private let importRepository: ImportRepository
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let uploadKey: ImportUploadKey
     @ObservationIgnored private let pollInterval: Duration
     @ObservationIgnored private let timeout: TimeInterval
     @ObservationIgnored private var uploadTask: Task<Void, Never>?
@@ -44,6 +45,7 @@ final class MarginsImportCoordinator {
     ) {
         self.importRepository = importRepository
         self.defaults = defaults
+        uploadKey = ImportUploadKey(source: "margins", defaults: defaults)
         self.pollInterval = pollInterval
         self.timeout = timeout
     }
@@ -86,6 +88,7 @@ final class MarginsImportCoordinator {
         pollingTask?.cancel()
         pollingTask = nil
         clearPersistedJob()
+        uploadKey.forget()
         uploadFileSize = nil
         phase = .idle
     }
@@ -144,6 +147,7 @@ final class MarginsImportCoordinator {
         pollingTask?.cancel()
         uploadTask?.cancel()
         clearPersistedJob()
+        uploadKey.forget()
         uploadFileSize = nil
         lastFileName = nil
         phase = .idle
@@ -165,6 +169,7 @@ final class MarginsImportCoordinator {
                 fileData: file.data,
                 fileName: file.name,
                 mode: mode,
+                uploadId: uploadKey.id(fileData: file.data, mode: mode),
                 progressHandler: { [weak self] progress in
                     guard let self else { return }
                     self.phase = .uploading(fileName: file.name, progress: progress)
@@ -245,6 +250,7 @@ final class MarginsImportCoordinator {
         case "SUCCESS":
             ImportLiveActivity.finish(taskId: taskId, run: run, failed: false)
             clearPersistedJob()
+            uploadKey.forget()
             phase = .succeeded(message: task.result?.trimmedNonEmpty ?? "Margins import complete.")
             NotificationCenter.default.post(
                 name: .marginsImportDidSucceed,
@@ -255,6 +261,7 @@ final class MarginsImportCoordinator {
         case "FAILURE":
             ImportLiveActivity.finish(taskId: taskId, run: run, failed: true)
             clearPersistedJob()
+            uploadKey.forget()
             phase = .failed(message: task.result?.trimmedNonEmpty ?? run?.message?.trimmedNonEmpty ?? "Margins import failed.")
             return true
         default:
@@ -301,6 +308,7 @@ final class MarginsImportCoordinator {
         pollingTask?.cancel()
         pollingTask = nil
         clearPersistedJob()
+        uploadKey.forget()
         phase = .failed(message: Self.unknownJobMessage)
     }
 

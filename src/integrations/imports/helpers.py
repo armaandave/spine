@@ -98,6 +98,20 @@ def should_process_media(existing_media, to_delete, media_type, source, media_id
     return True
 
 
+def check_safe_to_replace(found, total, *, noun):
+    """Refuse a Replace whose file can't stand in for what it would delete first.
+
+    At least half of the file has to have been found: fewer means the lookups failed, or
+    it isn't the file it says. ``noun`` is the source's word for its titles.
+    """
+    if not total:
+        msg = f"We didn't find any {noun} in this file, so nothing was replaced. Check that it's the right export."
+        raise MediaImportError(msg)
+    if found < total / 2:
+        msg = f"Couldn't look up enough of your {noun} right now, so nothing was replaced. Please try again later."
+        raise MediaImportError(msg)
+
+
 def cleanup_existing_media(to_delete, user):
     """Delete existing media if in overwrite mode."""
     for media_type, sources in to_delete.items():

@@ -12,8 +12,9 @@ import contextvars
 import logging
 import math
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 from celery import states
@@ -118,6 +119,13 @@ NO_LOOKUPS = SimpleNamespace(resolve_rows=lambda rows: {})
 def chosen_book(item):
     """Return a chosen book's Item as the search result an import of it would have found."""
     return {"media_id": item.media_id, "source": item.source, "title": item.title, "image": item.image}
+
+
+def claim(run_id, user_id):
+    """Take a queued run for this worker; False once it's been taken, ended or called off."""
+    now = timezone.now()
+    queued = ImportRun.objects.filter(pk=run_id, user_id=user_id, status=ImportRun.Status.QUEUED)
+    return bool(queued.update(status=ImportRun.Status.RUNNING, started_at=now, updated_at=now))
 
 
 @contextmanager
@@ -424,6 +432,10 @@ def settle(runs):
                 UNEXPECTED_FAILURE_MESSAGE,
                 now,
             )
+            if run.file_path:
+                # No task will read it now.
+                with suppress(OSError):
+                    Path(run.file_path).unlink()
             _end_live_activity(run)
         else:
             run.refresh_from_db()

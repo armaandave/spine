@@ -22,7 +22,7 @@ class CustomListManager(models.Manager):
         """Return the custom lists that the user owns or collaborates on."""
         item_order = [models.F("position").asc(nulls_last=True), "date_added"]
         return (
-            self.filter(Q(owner=user) | Q(collaborators=user))
+            self.filter(CustomList.edited_by(user))
             .select_related("owner")
             .prefetch_related(
                 "collaborators",
@@ -47,7 +47,7 @@ class CustomListManager(models.Manager):
         """Return user lists with item membership status."""
         return (
             self.filter(
-                Q(owner=user) | Q(collaborators=user),
+                CustomList.edited_by(user),
                 list_type=CustomList.ListType.MEDIA,
             )
             .annotate(
@@ -67,7 +67,7 @@ class CustomListManager(models.Manager):
         """Return user people lists with person membership status."""
         return (
             self.filter(
-                Q(owner=user) | Q(collaborators=user),
+                CustomList.edited_by(user),
                 list_type=CustomList.ListType.PEOPLE,
             )
             .annotate(
@@ -195,13 +195,29 @@ class CustomList(models.Model):
             return []
         return held_media_types([self.id]).get(self.id, [])
 
+    @staticmethod
+    def edited_by(user):
+        """Match the lists the user owns or helps edit, as user_can_edit has it.
+
+        Reads through collaborators, so a query using it needs distinct().
+        """
+        blocked = Q(owner__blocks_sent__blocked=user) | Q(owner__blocks_received__blocker=user)
+        return Q(owner=user) | (Q(collaborators=user) & ~blocked)
+
     def user_can_view(self, user):
         """Check if the user can view the list."""
-        return self.owner == user or user in self.collaborators.all()
+        return self.owner == user or self._helped_by(user)
 
     def user_can_edit(self, user):
         """Check if the user can edit the list."""
-        return self.owner == user or user in self.collaborators.all()
+        return self.owner == user or self._helped_by(user)
+
+    def _helped_by(self, user):
+        """Check if the user collaborates on the list; a block with its owner ends that."""
+        # Imported here: the API's modules import this one.
+        from api.permissions import users_blocked
+
+        return user in self.collaborators.all() and not users_blocked(user, self.owner)
 
     def user_can_delete(self, user):
         """Check if the user can delete the list."""
