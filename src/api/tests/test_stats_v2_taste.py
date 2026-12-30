@@ -554,24 +554,35 @@ class OpenLibraryFirstPublicationTests(SimpleTestCase):
     @patch("app.providers.openlibrary.get_authors", new_callable=AsyncMock, return_value=(None, True))
     @patch("app.providers.openlibrary.cache")
     @patch("app.providers.openlibrary.services.api_request")
-    def test_book_details_keep_the_first_publication_apart_from_the_edition(
+    def test_book_shows_its_works_first_publication(
         self, api_request, cache, *_mocks,
     ):
         cache.get.return_value = None
-        book = {
-            "key": "/books/OL1M",
-            "title": "The Fellowship of the Ring",
-            "publish_date": "Oct 01, 2017",
-            "works": [{"key": "/works/OL1W"}],
-        }
-        work = {"key": "/works/OL1W", "first_publish_date": "July 29, 1954"}
-        api_request.side_effect = lambda *args, **_kwargs: work if "/works/" in args[2] else book
+        for name, edition_date, work_date, shown, original in (
+            ("a reprint", "Oct 01, 2017", "July 29, 1954", "1954-07-29", "1954-07-29"),
+            ("an undated work", "Oct 01, 2017", None, "2017-10-01", None),
+            ("an undated edition", None, "1954", "1954", "1954"),
+            ("the same year", "Oct 01, 2017", "2017", "2017", "2017"),
+            # A work dated by a reprint, which this older edition proves wrong.
+            ("an edition older than its work", "August 1945", "1997", "August 1945", None),
+        ):
+            with self.subTest(name):
+                book = {
+                    "key": "/books/OL1M",
+                    "title": "The Fellowship of the Ring",
+                    **({"publish_date": edition_date} if edition_date else {}),
+                    "works": [{"key": "/works/OL1W"}],
+                }
+                work = {"key": "/works/OL1W", "first_publish_date": work_date}
+                api_request.side_effect = lambda *args, book=book, work=work, **_kwargs: (
+                    work if "/works/" in args[2] else book
+                )
 
-        metadata = openlibrary.book("OL1M")
+                details = openlibrary.book("OL1M")["details"]
 
-        self.assertEqual(metadata["details"]["release_date"], "2017-10-01")
-        self.assertEqual(metadata["details"]["original_release_date"], "1954-07-29")
-        self.assertTrue(cache.set.call_args.args[0].endswith("_v4"))
+                self.assertEqual(details["release_date"], shown)
+                self.assertEqual(details["publish_date"], shown)
+                self.assertEqual(details["original_release_date"], original)
 
 
 class OpenLibraryBookYearTests(TestCase):

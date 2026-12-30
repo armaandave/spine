@@ -130,22 +130,35 @@ class HardcoverBookDateTests(SimpleTestCase):
         cache.clear()
 
     @patch("app.providers.hardcover.services.api_request")
-    def test_book_keeps_the_first_publication_apart_from_the_edition_date(self, api_request):
-        api_request.return_value = {"data": {"books_by_pk": _hardcover_book()}}
+    def test_book_shows_its_own_date_not_its_default_editions(self, api_request):
+        # Dune as Hardcover has it: its default edition is a 1999 reprint.
+        api_request.return_value = {
+            "data": {
+                "books_by_pk": _hardcover_book(
+                    release_date="1965-06-01",
+                    default_cover_edition={"edition_format": "Hardcover", "release_date": "1999-10-01"},
+                ),
+            },
+        }
 
         details = hardcover.book("644")["details"]
 
-        self.assertEqual(details["release_date"], "2005-08-02")
-        self.assertEqual(details["original_release_date"], "1965-08-01")
+        self.assertEqual(details["release_date"], "1965-06-01")
+        self.assertEqual(details["publish_date"], "1965-06-01")
+        self.assertEqual(details["original_release_date"], "1965-06-01")
 
     @patch("app.providers.hardcover.services.api_request")
-    def test_book_without_its_own_date_has_no_first_publication(self, api_request):
-        api_request.return_value = {"data": {"books_by_pk": _hardcover_book(release_date=None)}}
+    def test_book_without_its_own_date_shows_its_default_editions(self, api_request):
+        for missing in (None, ""):
+            with self.subTest(release_date=missing):
+                cache.clear()
+                api_request.return_value = {"data": {"books_by_pk": _hardcover_book(release_date=missing)}}
 
-        details = hardcover.book("644")["details"]
+                details = hardcover.book("644")["details"]
 
-        self.assertEqual(details["release_date"], "2005-08-02")
-        self.assertIsNone(details["original_release_date"])
+                self.assertEqual(details["release_date"], "2005-08-02")
+                self.assertEqual(details["publish_date"], "2005-08-02")
+                self.assertIsNone(details["original_release_date"])
 
 
 def _series_row(series_id, name, book_ids):
@@ -212,20 +225,21 @@ class HardcoverBatchTests(SimpleTestCase):
                     "cached_featured_series": None,
                     "default_cover_edition": None,
                 },
+                {"id": 3, "title": "Undated", "release_date": None, "default_cover_edition": {"release_date": "2005-08-02"}},
             ],
             series=[_series_row(70, "Dune", [1, 3])],
         )
 
         with patch("app.providers.hardcover.services.api_request", side_effect=fake):
-            results = hardcover.book_metadata_batch(["1", "2", "404"])
+            results = hardcover.book_metadata_batch(["1", "2", "3", "404"])
 
-        self.assertEqual(set(results), {"1", "2"})
+        self.assertEqual(set(results), {"1", "2", "3"})
         dune = results["1"]
         self.assertEqual(dune["media_type"], "book")
         self.assertEqual(dune["genres"], ["Science fiction"])
         self.assertEqual(dune["max_progress"], 612)
         self.assertEqual(dune["details"]["number_of_pages"], 612)
-        self.assertEqual(dune["details"]["release_date"], "2005-08-02")
+        self.assertEqual(dune["details"]["release_date"], "1965-08-01")
         self.assertEqual(dune["details"]["original_release_date"], "1965-08-01")
         self.assertEqual(dune["details"]["series_id"], 70)
         self.assertEqual(dune["details"]["series_name"], "Dune")
@@ -238,7 +252,9 @@ class HardcoverBatchTests(SimpleTestCase):
         self.assertEqual(standalone["details"]["original_release_date"], "1999")
         self.assertIsNone(standalone["details"]["series_id"])
         self.assertEqual(standalone["related"], {})
-        self.assertEqual(fake.calls, [("books", [1, 2, 404]), ("series", [70])])
+        self.assertEqual(results["3"]["details"]["release_date"], "2005-08-02")
+        self.assertIsNone(results["3"]["details"]["original_release_date"])
+        self.assertEqual(fake.calls, [("books", [1, 2, 3, 404]), ("series", [70])])
 
     def test_batch_sends_at_most_fifty_ids_per_request(self):
         fake = FakeHardcover(books=[])

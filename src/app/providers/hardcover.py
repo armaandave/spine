@@ -392,7 +392,9 @@ def _discover_where(*, genre=None, year=None):
 
 def book(media_id):
     """Get metadata for a book from Hardcover."""
-    cache_key = f"{Sources.HARDCOVER.value}_{MediaTypes.BOOK.value}_{media_id}_v9"
+    # v10: the length is worked out from the editions (canonical_pages). v9: release_date
+    # is the book's own date, not its default edition's.
+    cache_key = f"{Sources.HARDCOVER.value}_{MediaTypes.BOOK.value}_{media_id}_v10"
     data = cache.get(cache_key)
 
     if data is None:
@@ -479,13 +481,11 @@ def book(media_id):
 
         authors_for_details = get_authors(book_data)
 
-        # Prefer release_date from default_cover_edition if available, otherwise use book's release_date
+        # The book's own date; its default edition may be a reprint decades later.
         default_edition = book_data.get("default_cover_edition")
         edition_release_date = default_edition.get("release_date") if default_edition else None
         book_release_date = book_data.get("release_date")
-        
-        # Use edition date if available, otherwise fall back to book date
-        raw_release_date = edition_release_date or book_release_date
+        raw_release_date = book_release_date or edition_release_date
         release_date = format_release_date(raw_release_date)
         
         logger.info("Raw release_date from Hardcover for book %s: book=%s, edition=%s, using=%s", 
@@ -560,8 +560,8 @@ def book(media_id):
                 "number_of_pages": pages or book_data.get("pages"),
                 "publish_date": release_date,
                 "release_date": release_date,  # Formatted release date for details display
-                # The book's first publication, which stats use as its year; the
-                # dates above belong to the default edition.
+                # The book's first publication, which stats use as its year. None when
+                # Hardcover has none; the dates above are then the default edition's.
                 "original_release_date": format_release_date(book_release_date),
                 "author": book_data.get("cached_contributors"),
                 "authors": authors_for_details,
@@ -785,7 +785,7 @@ def _book_metadata(book_data, featured_series, series):
     """Format one batch row like book()'s metadata."""
     default_edition = book_data.get("default_cover_edition") or {}
     book_release_date = book_data.get("release_date")
-    release_date = format_release_date(default_edition.get("release_date") or book_release_date)
+    release_date = format_release_date(book_release_date or default_edition.get("release_date"))
     series_items = series.get(str(featured_series["id"]), {}).get("books", []) if featured_series else []
     related = {}
     if featured_series and series_items:

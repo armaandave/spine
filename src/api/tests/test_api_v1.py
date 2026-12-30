@@ -5166,6 +5166,29 @@ class ApiV1FoundationTests(TestCase):
         self.assertEqual(response.data["external_ratings"][0]["value"], "4.1")
         self.assertEqual(response.data["external_ratings"][0]["url"], "https://openlibrary.org/books/OL1M")
 
+    @patch("app.providers.hardcover.services.api_request")
+    def test_hardcover_book_detail_shows_the_books_own_release_date(self, api_request_mock):
+        api_request_mock.return_value = {
+            "data": {
+                "books_by_pk": {
+                    "id": 312460,
+                    "title": "Dune",
+                    "slug": "dune",
+                    "release_date": "1965-06-01",
+                    "default_cover_edition": {"edition_format": "Hardcover", "release_date": "1999-10-01"},
+                },
+            },
+        }
+
+        response = self.client.get("/api/v1/media/hardcover/book/312460/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["release_date"], "1965-06-01")
+        self.assertEqual(response.data["year"], 1965)
+        self.assertEqual(response.data["details"]["release_date"], "1965-06-01")
+        self.assertEqual(response.data["details"]["publish_date"], "1965-06-01")
+        self.assertNotIn("1999", str(response.data))
+
     @patch("api.services.media.provider_services.get_media_metadata")
     def test_hardcover_book_detail_exposes_series_before_recommendations(self, metadata_mock):
         metadata_mock.return_value = {

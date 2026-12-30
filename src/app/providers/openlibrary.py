@@ -444,8 +444,8 @@ def book(media_id):
 
 async def async_book(media_id):
     """Asynchronous implementation of book metadata retrieval."""
-    # v4: details carry the work's first publication (original_release_date).
-    cache_key = f"{Sources.OPENLIBRARY.value}_{MediaTypes.BOOK.value}_{media_id}_v4"
+    # v5: release_date is the work's first publication, not the edition's date.
+    cache_key = f"{Sources.OPENLIBRARY.value}_{MediaTypes.BOOK.value}_{media_id}_v5"
     data = cache.get(cache_key)
 
     if data is None:
@@ -500,6 +500,8 @@ async def async_book(media_id):
         publishers = get_publishers(response_book)
         languages = get_languages(response_book, response_work)
         isbns = get_isbns(response_book)
+        edition_date = get_publish_date(response_book)
+        original_date = get_original_date(response_work, edition_date)
 
         logger.info("OpenLibrary book data for ID %s: %s", media_id, {
             "title": response_book.get("title"),
@@ -529,11 +531,11 @@ async def async_book(media_id):
             "details": {
                 "physical_format": get_physical_format(response_book),
                 "number_of_pages": response_book.get("number_of_pages"),
-                "publish_date": get_publish_date(response_book),
-                "release_date": get_publish_date(response_book),  # Add release_date for details display
-                # The work's first publication, which stats use as the book's year; the
-                # dates above belong to this edition.
-                "original_release_date": get_first_publish_date(response_work),
+                "publish_date": original_date or edition_date,
+                "release_date": original_date or edition_date,  # Add release_date for details display
+                # The work's first publication, which stats use as the book's year. None
+                # when Open Library has none; the dates above are then this edition's.
+                "original_release_date": original_date,
                 "author": ", ".join(a["name"] for a in authors_result) if authors_result else None,
                 "authors": authors_result,
                 "publishers": publishers,
@@ -641,6 +643,19 @@ def get_first_publish_date(response_work):
             continue
     year = re.search(r"(?<!\d)(\d{4})(?!\d)", text)
     return year.group(1) if year else None
+
+
+def get_original_date(response_work, edition_date):
+    """Return the work's first publication, or None if this edition came out before it.
+
+    Open Library's works sometimes carry a reprint's date ("Animal Farm": 1997), which
+    an older edition proves wrong.
+    """
+    original_date = get_first_publish_date(response_work)
+    edition_year = re.search(r"(?<!\d)(\d{4})(?!\d)", edition_date or "")
+    if original_date and edition_year and edition_year.group(1) < original_date[:4]:
+        return None
+    return original_date
 
 
 def _extract_author_key(author):
