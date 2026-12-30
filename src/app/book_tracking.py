@@ -487,7 +487,8 @@ def _place_in_length(book, session):
     if percentage is not None and (pages > total or _typed_in_percent(book, session)):
         return int(round(float(percentage / 100 * total))), percentage
     pages = min(pages, total)
-    return pages, (Decimal(pages * 100) / Decimal(total)).quantize(HUNDREDTH, rounding=ROUND_HALF_UP)
+    # Rounded as the column rounds, so a place whose length stays reads the same.
+    return pages, (Decimal(pages * 100) / Decimal(total)).quantize(HUNDREDTH)
 
 
 def _typed_in_percent(book, session):
