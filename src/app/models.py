@@ -3143,9 +3143,27 @@ class Book(Media):
             notes=notes,
         ).current_session
 
+    @property
+    def total_pages(self):
+        """The length this reader's pages are out of."""
+        return self.item.total_pages
+
+    def session_pages(self, session):
+        """Return the length a journey's pages are out of.
+
+        A finished read keeps the length on its log (STAT-201), whatever the book's is now.
+        """
+        total = self.total_pages
+        if session.pages_read is None or session.pages_read == total:
+            return total
+        if session.status == Status.COMPLETED.value and session.completion_diary_entry_id:
+            snapshot = session.completion_diary_entry.progress_snapshot or {}
+            return (snapshot.get("max") if snapshot.get("kind") == "pages" else None) or total
+        return total
+
     def get_max_progress(self):
         """Return total pages for the book."""
-        return self.item.total_pages
+        return self.total_pages
 
     def _get_progress_snapshot(self):
         """Return the latest reading progress snapshot."""
@@ -3161,7 +3179,7 @@ class Book(Media):
         if session is None:
             snapshot = None
         else:
-            total_pages = self.item.total_pages or None
+            total_pages = self.session_pages(session) or None
             pages = session.pages_read
             percentage = session.percentage_read
 

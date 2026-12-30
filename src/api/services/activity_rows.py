@@ -532,6 +532,11 @@ def _pages_of(snapshot, length):
     if value is None:
         return None
     if snapshot.get("kind") == "pages":
+        typed = typed_percent(snapshot)
+        if typed is not None and length and saved_number(snapshot.get("max")) != length:
+            # Typed in percent of a length the book no longer has: the percent stays
+            # and its page follows, or a day says "+4%" beside another length's pages.
+            return Decimal(round(typed / 100 * Decimal(length)))
         return value
     if snapshot.get("kind") == "percentage" and length:
         return Decimal(round(value / 100 * length))

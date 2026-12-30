@@ -1400,7 +1400,7 @@ def progress_for_media(media):  # noqa: C901, PLR0911 - media kinds are intentio
         progress = {
             "kind": "pages",
             "value": snapshot.pages if snapshot and snapshot.has_pages else value,
-            "max": media.item.total_pages,
+            "max": snapshot.total_pages if snapshot else media.item.total_pages,
             "unit": "page",
         }
         if snapshot and snapshot.has_percentage:
