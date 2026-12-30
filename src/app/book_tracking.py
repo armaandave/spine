@@ -487,8 +487,12 @@ def _place_in_length(book, session):
     if percentage is not None and (pages > total or _typed_in_percent(book, session)):
         return int(round(float(percentage / 100 * total))), percentage
     pages = min(pages, total)
-    # Rounded as the column rounds, so a place whose length stays reads the same.
-    return pages, (Decimal(pages * 100) / Decimal(total)).quantize(HUNDREDTH)
+    exact = Decimal(pages * 100) / Decimal(total)
+    if percentage is not None and abs(percentage - exact) <= HUNDREDTH / 2:
+        # This page's percent already. SQLite and Postgres round a half differently, so a
+        # place whose length stays keeps the one it was saved with.
+        return pages, percentage
+    return pages, exact.quantize(HUNDREDTH, rounding=ROUND_HALF_UP)
 
 
 def _typed_in_percent(book, session):

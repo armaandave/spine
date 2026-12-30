@@ -145,16 +145,17 @@ class CanonicalLengthTests(BookCalcBase):
     def test_a_reader_with_a_length_of_their_own_keeps_their_place(self):
         """Book.total_pages is where a reader's own copy wins over the book's length."""
         item = self.dune()
-        # A place whose percent ends in a half: 140 of 896 is 15.625%.
+        # A place whose percent ends in a half: 140 of 896 is 15.625%, which SQLite
+        # saves as 15.62 and Postgres as 15.63.
         with patch.object(Book, "total_pages", new_callable=PropertyMock, return_value=896):
             session = self.reading(item, 140)
-            BookSession.objects.filter(pk=session.pk).update(percentage_read=Decimal("15.625"))
-            before = self.progress(item)
-            store_item_metadata(item, canonical(704))
-            self.assertEqual(self.progress(item), before)
-            self.assertEqual(before[:2], (140, 896))
+            for stored, length in (("15.62", 704), ("15.63", 705)):
+                with self.subTest(stored=stored):
+                    BookSession.objects.filter(pk=session.pk).update(percentage_read=Decimal(stored))
+                    store_item_metadata(item, canonical(length))
+                    self.assertEqual(self.progress(item), (140, 896, float(stored)))
         item.refresh_from_db()
-        self.assertEqual(item.total_pages, 704)
+        self.assertEqual(item.total_pages, 705)
 
 
 class BookPageLengthTests(BookCalcBase):
