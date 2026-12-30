@@ -1186,6 +1186,13 @@ def discover_media(
     }
 
 
+def _details_with_stored_pages(details, item):
+    """Say the length a book's percents are out of, whatever a cached page has."""
+    if item is None or item.media_type != MediaTypes.BOOK.value or not item.total_pages:
+        return details
+    return {**details, "number_of_pages": item.total_pages}
+
+
 def _external_rating_item(ref, metadata):
     item = find_item(ref)
     if item is not None:
@@ -1574,7 +1581,7 @@ def media_detail(  # noqa: C901, PLR0912, PLR0915
         "logo_height": logo.get("height") if logo else None,
         "logo_aspect_ratio": logo.get("aspect_ratio") if logo else None,
         "custom_logo_url": custom_logo_url,
-        "details": details_for_api(metadata),
+        "details": _details_with_stored_pages(details_for_api(metadata), item),
         **({"music": metadata["music"]} if "music" in metadata else {}),
         "parent": metadata.get("parent"),
         "external_links": metadata.get("external_links", {}),

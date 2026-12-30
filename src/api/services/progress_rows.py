@@ -418,6 +418,8 @@ def _restore_book(plan, first, remaining):
         if typed is not None and _number(before) == value:
             # Back to a save typed in percent: that percent, not its page's.
             session.percentage_read = typed
+            if total:
+                session.pages_read = round(float(typed / 100 * total))
     else:
         session.percentage_read = value
         session.pages_read = round(float(value / 100 * total)) if total else None

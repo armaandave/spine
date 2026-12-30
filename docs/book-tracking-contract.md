@@ -474,6 +474,24 @@ reread derivation. It does not alter the current journey, DNF attempts,
 completed journeys, or diary entries. If no newer tracking state or history
 remains, the restoration behavior in BK-102 applies.
 
+### BK-311: A book's length is the copy its readers hold
+
+A Hardcover book's shared length is worked out from its editions, weighted by how
+many readers hold each (`app.canonical_pages`): the length its middle reader's copy
+has, always a real edition's. Hardcover's own number is its default cover edition's,
+which can be a rare printing. English editions decide when there are any. Audiobooks,
+box sets and impossible lengths don't count, nor do editions few readers hold that are
+under 60% or over 160% of the typical length.
+
+When that length replaces the stored one, on a page opening or in the metadata fill:
+
+- a page typed stays that page and its percent follows; a percent typed stays that
+  percent and its page follows; a page past the new end keeps its percent;
+- a logged read keeps the length on its log (STAT-201);
+- it is never activity.
+
+Any other page count, one edition's or a file's, only fills a blank.
+
 ## Journey completion and diary
 
 ### BK-400: Finishing a live journey requires the log composer

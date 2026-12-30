@@ -9,7 +9,7 @@ from django.db import transaction
 from django.db.models import Q
 
 from api.services import progress_posts, stats_cache
-from api.services.activity_rows import marked_moments
+from api.services.activity_rows import marked_moments, typed_percent
 from app import single_weight, user_calendar
 from app.models import (
     Book,
@@ -156,7 +156,6 @@ def _mutation(value):
 def _journey_progress(session):
     if session is None:
         return None
-    total_pages = session.related_book.item.total_pages
     if session.pages_read is None and session.percentage_read is None:
         return None
     if session.pages_read is None:
@@ -170,7 +169,7 @@ def _journey_progress(session):
     return {
         "kind": "pages",
         "value": session.pages_read,
-        "max": total_pages,
+        "max": session.related_book.session_pages(session),
         "unit": "page",
         "journey_id": session.id,
     }
@@ -473,6 +472,69 @@ def _opening_place(book):
     if last.status == Status.DROPPED.value:
         return last.pages_read, last.percentage_read
     return None, None
+
+
+def _place_in_length(book, session):
+    """Return a journey's (pages, percent) in the length its book has now.
+
+    What was typed stays and the other follows it. A place typed in percent, or a page
+    past the new end, keeps its percent.
+    """
+    pages, percentage, total = session.pages_read, session.percentage_read, book.total_pages
+    if not total or pages is None:
+        # A percent alone has no page to move.
+        return pages, percentage
+    if percentage is not None and (pages > total or _typed_in_percent(book, session)):
+        return int(round(float(percentage / 100 * total))), percentage
+    pages = min(pages, total)
+    return pages, (Decimal(pages * 100) / Decimal(total)).quantize(HUNDREDTH, rounding=ROUND_HALF_UP)
+
+
+def _typed_in_percent(book, session):
+    """Return whether a journey's newest number was typed in percent."""
+    newest = (
+        ProgressChange.objects.filter(
+            actor_id=book.user_id,
+            item_id=book.item_id,
+            current_progress__journey_id=session.id,
+        )
+        .exclude(current_progress__kind__in=ProgressChange.NOT_PROGRESS)
+        .order_by("-id")
+        .first()
+    )
+    return bool(newest and typed_percent(newest.current_progress) is not None)
+
+
+@transaction.atomic
+def fit_reads_to_length(item, previous_length):
+    """Move everyone's place in a book onto the length that replaced its last one.
+
+    A finished read keeps the length on its log (STAT-201). The rows are updated in place:
+    a new length isn't reading, so it leaves no history row, save or activity.
+    """
+    sessions = (
+        BookSession.objects.select_for_update(of=("self",))
+        .filter(related_book__item=item)
+        .exclude(status=Status.COMPLETED.value)
+        .select_related("related_book__item")
+    )
+    for session in sessions:
+        book = session.related_book
+        place = _place_in_length(book, session)
+        if place == (session.pages_read, session.percentage_read):
+            continue
+        BookSession.objects.filter(pk=session.pk).update(pages_read=place[0], percentage_read=place[1])
+        if book.current_session_id == session.pk:
+            Book.objects.filter(pk=book.pk).update(progress=place[0] or 0)
+    # A Read's progress is its length, unless the eye only leans on a log.
+    read = Book.objects.filter(
+        item=item,
+        status=Status.COMPLETED.value,
+        read_override_active=False,
+        progress=previous_length,
+    ).select_related("item")
+    for book in read:
+        Book.objects.filter(pk=book.pk).update(progress=book.total_pages)
 
 
 def place_on_file(book):
